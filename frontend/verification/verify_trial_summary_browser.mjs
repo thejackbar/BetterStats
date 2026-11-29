@@ -253,10 +253,11 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
   const fmt = (iso) => page.evaluate((v) => new Date(v).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }), iso)
   const repeatText = await textOf(row('Roles CC').locator('[data-testid="trial-repeat"]'))
   ck('...with the latest registration date', repeatText.includes(`latest ${await fmt(day(-20))}`), repeatText)
-  const repeatTitle = (await row('Roles CC').locator('[data-testid="trial-repeat"]').getAttribute('title')) || ''
+  const repeatEl = row('Roles CC').locator('[data-testid="trial-repeat"]')
+  const repeatTitle = (await repeatEl.count() ? await repeatEl.first().getAttribute('title') : '') || ''
   ck('...and every date on hover', repeatTitle.includes(await fmt(day(-90))) && repeatTitle.includes(await fmt(day(-20))), repeatTitle)
   ck('...but a club that registered once shows no flag', (await row('Offlist CC').locator('[data-testid="trial-repeat"]').count()) === 0)
-  ck('...and the amber flag stands out', /amber/.test(await row('Roles CC').locator('[data-testid="trial-repeat"] span').first().getAttribute('class')))
+  ck('...and the amber flag stands out', /amber/.test(await classOf(row('Roles CC').locator('[data-testid="trial-repeat"] span'))))
   ck('the Registered again chip counts the one club', (await textOf(page.locator('[data-testid="trial-chip-count-repeat"]'))).trim() === '1')
   await clickIf(page.locator('[data-testid="trial-chip-repeat"]'))
   ck('...and lists only it', (await page.locator('[data-testid="trial-row"]').count()) === 1 && /Roles CC/.test(await textOf(page.locator('[data-testid="trial-row"]'))))
