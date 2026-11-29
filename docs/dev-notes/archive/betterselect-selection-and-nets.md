@@ -2027,3 +2027,9 @@ Reported from Applecross: Russell Kingdon found his record and proved it with hi
 * FIX_399, Alembic only: pending claims before 26 Nov 2026 at a PIN-on club whose player has a `registration_claimed` audit row (written only after a PIN matched) become `approved`, `matched_by = 'pin'`.
 
 Proof. `verify_player_registration.py` 84 checks on a real Postgres (the Russell case as seeded: matched by mobile under "Russ", club's own email and batting hand kept, role and bowling filled, the bell row raised once, the fix touching only the bounded legacy row); the control on the previous commit fails 25 and does not crash. `verify_player_registration_browser.mjs` 41 checks on the production build at 390px and desktop. `verify_notifications.py` 146 (its harness now builds `player_registrations`), player dashboard switch 52, page dashboard 130.
+
+## v9.167.0.2: Player Dashboard button on the club home page (phone)
+
+On a portrait phone the navbar carries only a person icon for the Player Dashboard, and the full button was only in the menu. `pages/Dashboard.jsx` now adds a `PLAYER DASHBOARD` link (`data-home-player-dashboard`, `sm:hidden`) to `headerActions` beside Leaderboard. It reads the same `club.player_page_path` as the navbar, so a club that hides the site button, or has no link, gets nothing. It is phone-only because from `sm` up the navbar already shows the word. `headerActions` renders in the header, or in the filter row when a major sponsor slot is present.
+
+Proof: production build in Chromium with the API stubbed, 390 and 360px (button beside Leaderboard on one row, no sideways overflow, click goes to `/playerdash/tok123`), 1280px (not shown), and a club with no `player_page_path` (not shown).
