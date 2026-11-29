@@ -1502,3 +1502,46 @@ Asked for (November 2026, a club's own results graphic as the reference): a Resu
 - Service split into `_club_games` (one read of the club's games, sided and keyed) and `_record` (one opponent); `head_to_head_many` serves a round with one read. The batch route is a GET with paired `o`/`g` lists so a capability held at View can read it (a POST would be refused for View).
 - Headline layouts draw their first match as a feature outside the row loop; the first browser run caught both (FX5, RR4) with no chips on the Subiaco row.
 - Proof: `verify_social_head_to_head.py` 19/19 on Postgres (v9.158.0 control: exactly the 6 batch checks fail); ownership and route audits unchanged. `verify_design_effects_browser.mjs` 220/220: one GET for the round with each opponent once and no grade, each row's grade when narrowed, chips on the one row with history in all sixteen roundup layouts and on no other, off switch. Post designer 122/8 (same pre-existing 8); Association Socials 63/63; football build compiles. Exports checked by eye.
+
+
+## Past results on the older built-in layouts (v9.160.0)
+- Asked for: past results on the older built-in layouts too. Those draw their own way (T1 to T13, C2, C3, C4, RS1 to RS9, each different), so rather than edit each, the record is a data block the Content switch places above the layout's sponsor slot (`sponsorSlotFor`; a header slot puts it 96px above the foot). It can be dragged and given a dark, light or no backing, and it is also in Club data for any layout.
+- Proof: `verify_design_effects_browser.mjs` 248/248, incl. six older layouts (T11, T1, C4, RS1, C2, C3): nothing before the switch, the record on the exported node after, off again; the request for the typed opponent; a never-played club marked in the editor and absent from the export; the block in Club data. Post designer 122/8 (same pre-existing 8 as main); Association Socials 63/63; football build compiles. Placement checked by eye on six layouts; on C2 and C4 it sits near the date row and the performers box and may want dragging.
+
+
+## Past results strip placed higher on Toss and Result · Classic (v9.160.1)
+- Asked for: move the strip higher on those two. Measured each at three sizes from the export node: Toss has a clear gap from FIRST to the date row (762, 962 and 1300px tops); Result · Classic's boxes are 18px apart everywhere, so `C4_FinalScore` takes `pastRoom` (76px spacer after the score row, only while a strip is on) and the strip sits at 312.
+- A text-only overlap check passed on the old C4 spot (it covered the empty performers box, not text); the added check that the strip ends above the panel's top failed on v9.160.0 and on the first new spot, which led to the spacer. Proof: browser check 257/257 (v9.160.0: the 3 Toss and 3 panel checks fail); post designer 122/8 with the same pre-existing 8, so C4 without a strip is unchanged.
+
+
+## Existing strips moved on Toss and Result · Classic (v9.160.2)
+- Asked for: move strips already placed to the new spot. Done on open, in the editor, for a strip still exactly at v9.160.0's default (square: Toss y 884, Result · Classic y 782); a dragged one is the club's choice and stays. Saved templates are not rewritten on the server; re-saving keeps the new spot.
+- Proof: browser check 260/260 with saved templates at the old spots and one dragged; v9.160.1 control fails the two move checks (884, 782) and passes the dragged guard.
+
+## Club Colour backgrounds, Match Day V colours, tidier panels (v9.164.0)
+- Asked for: DL1 was pale, ignored home and away colours, and the Effects preview showed a different photo; Effects and Brand panels too busy; the noisy backgrounds unpopular; backgrounds after five reference posts (flat colour, paint wash, studio floor, colour glow) and an NFL airbrushed glow grid.
+- Backgrounds: `SOCIAL_BACKGROUNDS` entries can carry `retired: true` (hidden from the picker unless the post is on it; still render). New group 'Club Colour' (9 keys) exported as `CLEAN_BACKGROUNDS`; `LIGHT_BACKGROUNDS` (4) switch dark mode off when picked. For a clean ground the editor's default veil is 0 and the layout pattern off (`bgTintEff`, `bgTextureEff`).
+- DL1: `homeColour` = `orgAccent(settings)`, `awayColour` = `crestColour(opponent.logo)`; ground is a 100deg split of both darkened; parts dl1UsFill, dl1ThemFill, dl1Paper (one flat ground). Hero no longer runs `keptLook`.
+- Effects photo: `layoutPhotoSrc` follows the same order the layouts draw (heroImage, announcement, MOTM, featured template player, POTM, first collected photo). Eyedropper canvas carries `data-src`.
+- Panels: Brand sections fold (`bs_brand_open` localStorage), Effects frame and text extras behind `More`. Suites that open those panels set `bs_brand_open` open in an init script.
+- Proof: verify_design_effects 270/270; control on v9.163.0 fails the 9 new checks. post_designer same 8 pre-existing fails; association 63/63; leeming 29/29; parts_all 372/372; post_look 28/30, the 2 fails read the `bg-texture` switch removed in v9.150.1 (pre-existing).
+
+## Minimal layouts DL24-DL29 (v9.165.0)
+- Asked for: minimal layouts to go with the Club Colour backgrounds ("minimalistic posts ... effects on the images and simple layouts being powerful and clean").
+- `social/minimal-templates.jsx`: DL24 Clean Match Day (lineup, hero player, past strip), DL25 Clean Final (result, past strip), DL26 Clean Spotlight (announcement, alias C1), DL27 Clean Spotlight (motm, alias C3), DL28 Clean Fixtures and DL29 Clean Results (row form chips). Root is `palette.primary` (veiled to clear over a clean ground); every mark is the post's ink, because a Club Colour ground is the accent and accent type would vanish on it. One extra part, `mlHighlight`, Auto = ink. No texture layers; photos have no `fx`.
+- The big word is sized from its length (0.62 em a letter) rather than AutoFitText, which did not shrink one long word to the width ("MATCH DAY" ran off the left).
+- Swoosh: the white ellipse was a filled field from y 700 that swallowed white words at the foot; it is now a 40px band from y 968.
+- Proof: verify_design_effects 296/296; control on v9.164.0 fails 15 (tiles, texture and photo checks on DL24/26/27, word fit, Swoosh). post_designer same 8 pre-existing; association 63/63; leeming 29/29; parts_all 372/372; post_look 28/30 (pre-existing `bg-texture`).
+
+## Ladder crests and columns (v9.166.0)
+- Reported: the DL21 Ladder's PTS and NRR ran together ("480.969" was 24 and 80.969, "24-0.07" was 24 and -0.071) and every row drew a monogram, our own included, while the club crest loaded in the corner.
+- Cause, crests: rows carried only Cricket Australia's `owningOrganisation.logoUrl`, usually empty or a 404. `routers/ladders._use_stored_crests` now swaps in the crest a club keeps with us, matched by organisation id only (case-insensitive), not for an archived club; our own row gets ours. Rows also carry `org_id` and `ca_logo_url`. Runs for the admin and public ladders. Pure read.
+- Cause, columns: every figure column was a fixed 92px at the team-name size. Widths now come from each column's longest entry; figures are 0.9 of the row size; no slanted clip on the lit row. Monograms skip grade words (`mono` in design-templates-3.jsx). DL22 now prefers `team.logo` for our side.
+- Proof: backend/verification/verify_ladder_crests.py 8/8 on real Postgres; v9.165.0 control fails the 3 swap checks. Browser 303/303 (section 4n measures every figure's text box against its column); v9.165.0 control fails the overlap and own-crest checks (and the stored-crest check, but only for a missing `data-ladder-crest` marker). post_designer same 8 pre-existing; association 63/63; parts_all 372/372.
+
+## Head to Head and Stat Leaders tidy-up (v9.167.0)
+- Asked for: "do the same" as the Ladder (v9.166.0) for DL22 and DL23.
+- DL22 bars: the old `share` for a lower-wins stat was `(mag - v + 1) / mag`, which is 2 for a side on 0 when the other has 1: the LOST bar ran twice full length over the label. Net run rate was sized by `abs(v)`, so -1.5 beat +0.3. `h2hShares(st, a, b)` (exported) scales counts from zero and lower-wins or signed stats (`signed: true` on NRR and quotient) across the two values, 0.06 to 1, better side longer.
+- DL22 crests: theirs is `them.logo_url` (the stored crest from v9.166.0); Match Info's `opponent.logo` only when its first word matches the ladder row's name; initials from the ladder row. Figures sit in a fixed `figW` slot.
+- DL23: figure and detail columns sized to their longest entry, per-aspect row height and type.
+- Proof: browser 316/316 (section 4o reads bars and figures by position, so it runs on a build without the new markers); v9.166.0 control fails the LOST overrun, NRR sign, wrong initials and Stat Leaders column checks. post_designer same 8 pre-existing; association 63/63; parts_all 372/372.

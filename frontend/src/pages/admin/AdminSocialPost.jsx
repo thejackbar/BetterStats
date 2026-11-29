@@ -44,15 +44,32 @@ import { ResultHighlights, HIGHLIGHTS_FOCUS } from '../../social/highlights-cove
 import { GiantType } from '../../social/giant-type-template'
 import { MatchDayV, GamedayEcho, GameDayCard, SquadCollage, COLLAGE_MAX, FinalScoreV, FixturesEcho, ResultsEcho, ColourPopSpotlight, ColourPopAnnounce, DESIGN_PANEL_ALIAS } from '../../social/design-templates'
 import { DesignLadder, HeadToHead, StatLeaders } from '../../social/design-templates-3'
+import { CleanMatchDay, CleanFinal, CleanSpotlight, CleanPlayerOfMatch, CleanFixtures, CleanResults, DESIGN_PANEL_ALIAS_MIN } from '../../social/minimal-templates'
 import StandingsControls from '../../components/admin/socialpost/StandingsControls'
 import { SignedStamp, QuoteCard, Birthday, SquadUpdate, Countdown, StatHero, CoinToss, BigNumber, TheOval, SplitFinal, NumberedList, DESIGN_PANEL_ALIAS_2 } from '../../social/design-templates-2'
 // Which built-in layout's Content panel (and props) each design layout shares.
-const DESIGN_ALIAS = { ...DESIGN_PANEL_ALIAS, ...DESIGN_PANEL_ALIAS_2 }
+const DESIGN_ALIAS = { ...DESIGN_PANEL_ALIAS, ...DESIGN_PANEL_ALIAS_2, ...DESIGN_PANEL_ALIAS_MIN }
 // The design layouts that can show our past results against the one opponent.
-const PAST_TEMPLATES = ['DL1', 'DL2', 'DL8', 'DL9', 'DL20', 'DL3', 'DL19', 'DL16', 'DL22']
+const PAST_TEMPLATES = ['DL1', 'DL2', 'DL8', 'DL9', 'DL20', 'DL24', 'DL3', 'DL19', 'DL25', 'DL16', 'DL22']
 // The roundups put each row's last results beside that row's opponent.
-const PAST_ROUND_TEMPLATES = ['FX1', 'FX2', 'FX3', 'FX4', 'FX5', 'FX6', 'RR1', 'RR2', 'RR3', 'RR4', 'RR5', 'RR6', 'RR7', 'RR8', 'DL4', 'DL5']
+const PAST_ROUND_TEMPLATES = ['FX1', 'FX2', 'FX3', 'FX4', 'FX5', 'FX6', 'RR1', 'RR2', 'RR3', 'RR4', 'RR5', 'RR6', 'RR7', 'RR8', 'DL4', 'DL5', 'DL28', 'DL29']
 // What a roundup row is looked up by: the club (not the team) and, when asked, the row's grade.
+// The older built-in layouts with one opponent take past results as a block on
+// top of the layout (Club data, "Past results v opponent"), placed for them.
+const PAST_BLOCK_TABS = ['lineup', 'result', 'toss', 'motm']
+const isPastBlock = (it) => it && it.type === 'data' && it.kind === 'past'
+// Where the strip goes on a layout whose sponsor-slot default would sit on its
+// own content, by post shape (measured from the layouts: Toss's gap between
+// FIRST and the date row, Result · Classic's band between the score row and
+// Top Performers, which is the same at every size).
+const PAST_BLOCK_SPOTS = {
+  C2: { square: { y: 762 }, portrait: { y: 962 }, story: { y: 1300 } },
+  // Result · Classic has no free band, so it makes one: with the strip on, the
+  // Top Performers panels start PAST_ROOM_C4 lower and the strip sits in the gap.
+  C4: { square: { y: 312, h: 64 }, portrait: { y: 312, h: 64 }, story: { y: 312, h: 64 } },
+}
+const PAST_ROOM_C4 = 76
+const shapeOf = (w, h) => (h <= w ? 'square' : h / w > 1.5 ? 'story' : 'portrait')
 const rowPastKey = (r, gradeOnly) => `${String(r.oppClub || r.opp || '').trim().toLowerCase()}|${gradeOnly ? String(r.grade || '').trim().toLowerCase() : ''}`
 import { MilestoneCards, MilestoneBoard, MILESTONE_MAX } from '../../social/milestone-templates'
 import { ReviewWrap, ReviewPerformers, ReviewPlayer, ReviewMatch, ReviewResults, ReviewLeaders, ReviewMilestones, ReviewLadder, ReviewFixtures } from '../../social/round-review-templates'
@@ -68,7 +85,7 @@ import { exportNodeToPng } from '../../social/exportImage'
 import { shortClubName, stripGradeTail } from '../../social/clubNames'
 import { crestColour, paletteFromColour } from '../../social/crestColour'
 import { NO_WINNER_KINDS, noWinnerLine, noWinnerWord, detectNoWinner } from '../../social/resultOutcome'
-import { SocialBackground, SocialBackgroundDefs, SOCIAL_BACKGROUNDS, GRADIENT_ANGLES, LINED_BACKGROUNDS, DEFAULT_COLORS as BG_DEFAULT_COLORS } from '../../social/SocialBackgrounds'
+import { SocialBackground, SocialBackgroundDefs, SOCIAL_BACKGROUNDS, GRADIENT_ANGLES, LINED_BACKGROUNDS, CLEAN_BACKGROUNDS, LIGHT_BACKGROUNDS, DEFAULT_COLORS as BG_DEFAULT_COLORS } from '../../social/SocialBackgrounds'
 import { EVENT_TEMPLATES, EVENT_PRESETS, DEFAULT_EVENT, resolveMotif, eventPaletteFor, prepareEventList, defaultEventList } from '../../social/event-templates'
 import EventPostEditor from '../../components/admin/EventPostEditor'
 import { BlankCanvas, newBlankItem, defaultBlankItems, withDesign, itemBBox, headshotUrl, resolveBlankColor } from '../../social/blank-template'
@@ -122,11 +139,13 @@ const ALL_TEMPLATES = [
   { id: 'T9', name: 'Flyer',           component: T9_Flyer,           desc: 'Festival poster style',           maxPlayers: LINEUP_MAX },
   { id: 'T10', name: 'Team Sheet',     component: T10_TeamSheet,      desc: 'Full-bleed photo + torn strip',   maxPlayers: LINEUP_MAX },
   // Design layouts (design-templates.jsx): frames, echo type and colour splash.
-  { id: 'DL1', name: 'Match Day V',    component: MatchDayV,          desc: 'Pale poster, our player and their crest in V panels', maxPlayers: LINEUP_MAX },
+  { id: 'DL1', name: 'Match Day V',    component: MatchDayV,          desc: "Both clubs' colours, our player and their crest in V panels", maxPlayers: LINEUP_MAX },
   { id: 'DL2', name: 'Gameday Echo',   component: GamedayEcho,        desc: 'Stacked GAMEDAY, player in black and white, kit colour kept', maxPlayers: LINEUP_MAX },
   { id: 'DL8', name: 'Game Day Card',  component: GameDayCard,        desc: 'Duotone photo, GAME DAY with the player breaking out', maxPlayers: LINEUP_MAX },
   { id: 'DL9', name: 'Squad Collage',  component: SquadCollage,       desc: 'Up to seven players stacked on a torn poster', maxPlayers: LINEUP_MAX },
   { id: 'DL20', name: 'Numbered List', component: NumberedList,       desc: 'Outlined numbers, names stacked, duotone hero', maxPlayers: LINEUP_MAX },
+  // Minimal layouts (minimal-templates.jsx): one photo, one big word, quiet type. Made for the Club Colour backgrounds.
+  { id: 'DL24', name: 'Clean Match Day', component: CleanMatchDay,    desc: 'Minimal: the player big, the opponent big, the details small', maxPlayers: LINEUP_MAX },
   { id: 'C1', name: 'Announcement',    component: C1_CaptainAnnounce, desc: 'Captain / debut / award',         maxPlayers: 1 },
   { id: 'C5', name: 'Giant Type',      component: GiantType,          desc: 'FIRST XI / 100 / 5FA behind the player', maxPlayers: 1 },
   { id: 'C2', name: 'Toss',            component: C2_TossWon,         desc: 'Toss result post',                maxPlayers: 0 },
@@ -139,6 +158,8 @@ const ALL_TEMPLATES = [
   { id: 'DL13', name: 'Squad Update',  component: SquadUpdate,        desc: 'Muted photo and a status pill (injury, availability)', maxPlayers: 1 },
   { id: 'DL14', name: 'Countdown',     component: Countdown,          desc: 'One huge number (the headline), days to go', maxPlayers: 1 },
   { id: 'DL15', name: 'Stat Hero',     component: StatHero,           desc: 'The first figure huge, the player in front of it', maxPlayers: 1 },
+  { id: 'DL26', name: 'Clean Spotlight', component: CleanSpotlight,  desc: 'Minimal: the player beside their name, the news small', maxPlayers: 1 },
+  { id: 'DL27', name: 'Clean Spotlight', component: CleanPlayerOfMatch, desc: 'Minimal: the player beside their name and figures', maxPlayers: 1 },
   { id: 'DL16', name: 'Coin Toss',     component: CoinToss,           desc: "Split post, the winner's crest on a coin", maxPlayers: 0 },
   { id: 'C4', name: 'Result · Classic', component: C4_FinalScore,     desc: 'Result + top performers', maxPlayers: 0 },
   // Single-match result layouts (fold into the Final Score tab alongside C4).
@@ -153,6 +174,7 @@ const ALL_TEMPLATES = [
   { id: 'RS8', name: 'Highlights Cover', component: ResultHighlights, desc: 'Full-bleed photo, title and one score card', maxPlayers: 0, kind: 'singleresult' },
   { id: 'DL3', name: 'Final Score V',  component: FinalScoreV,        desc: 'Both crests in V frames, winner lit', maxPlayers: 0, kind: 'singleresult' },
   { id: 'DL19', name: 'Split Final',   component: SplitFinal,         desc: 'Diagonal split, giant scores, FULL TIME ribbon', maxPlayers: 0, kind: 'singleresult' },
+  { id: 'DL25', name: 'Clean Final',   component: CleanFinal,         desc: 'Minimal: two crests, two scores, one line', maxPlayers: 0, kind: 'singleresult' },
   // Fixtures roundup — one post, all grades.
   { id: 'FX1', name: 'List',           component: FixtureList,        desc: 'Clean factual rows',              maxPlayers: 0, kind: 'fixtures' },
   { id: 'FX2', name: 'Match-day Hype', component: FixtureHype,        desc: 'Diagonal poster',                 maxPlayers: 0, kind: 'fixtures' },
@@ -161,6 +183,7 @@ const ALL_TEMPLATES = [
   { id: 'FX5', name: 'Headline',       component: FixtureHeadline,    desc: 'Feature match + also-on',         maxPlayers: 0, kind: 'fixtures' },
   { id: 'FX6', name: 'Schedule',       component: FixtureSchedule,    desc: 'Match-day timeline',              maxPlayers: 0, kind: 'fixtures' },
   { id: 'DL4', name: 'Fixtures Echo',  component: FixturesEcho,       desc: 'Stacked heading, torn paper strips', maxPlayers: 0, kind: 'fixtures' },
+  { id: 'DL28', name: 'Clean Fixtures', component: CleanFixtures,     desc: 'Minimal: a big title, hairline rows', maxPlayers: 0, kind: 'fixtures' },
   // Results roundup — one post, all grades, win/loss coded.
   { id: 'RR1', name: 'Weekend Wrap',   component: ResultsList,        desc: 'Win/loss list',                   maxPlayers: 0, kind: 'results' },
   { id: 'RR7', name: 'Wrap + Leaders', component: ResultsListLeaders, desc: 'Win/loss list + our top scorers & wicket takers', maxPlayers: 0, kind: 'results', hasLeaders: true },
@@ -175,6 +198,7 @@ const ALL_TEMPLATES = [
   { id: 'DL22', name: 'Head to Head',  component: HeadToHead,         desc: 'Your ladder row against the opponent, as bars', maxPlayers: 0, kind: 'standings' },
   { id: 'DL23', name: 'Stat Leaders',  component: StatLeaders,        desc: 'Top run scorers, wicket takers or fielders', maxPlayers: 0, kind: 'standings' },
   { id: 'DL5', name: 'Results Echo',   component: ResultsEcho,        desc: 'Stacked heading, torn paper strips, win or loss tag', maxPlayers: 0, kind: 'results' },
+  { id: 'DL29', name: 'Clean Results', component: CleanResults,      desc: 'Minimal: a big title, hairline rows, W or L', maxPlayers: 0, kind: 'results' },
   // Team of the week — the round's best performers across every grade, 6 to 14 of them.
   { id: 'TW1', name: 'Team Sheet',     component: TeamOfWeekGrid,     desc: 'Photo cards, any team size',      maxPlayers: TOTW_MAX, kind: 'totw' },
   { id: 'TW2', name: 'Ranked Board',   component: TeamOfWeekBoard,    desc: 'One row per player, best first',  maxPlayers: TOTW_MAX, kind: 'totw' },
@@ -225,12 +249,12 @@ const HERO_CROP_ASPECT = { T1: 480 / 845, T3: 380 / 1080, T10: 720 / 1080, T13: 
 const HERO_FOCUS_TEMPLATES = Object.keys(HERO_CROP_ASPECT)
 // The layouts drawn around a hero photo. Derived from the same id list the Hero
 // Image panel is gated on, so the two can't drift apart.
-const HERO_SLOT_TEMPLATES = ['T1', 'T3', 'T6', 'T7', 'T10', 'T11', 'T13', 'C1', 'C3', 'C5', 'DL1', 'DL2', 'DL8', 'DL20', 'DL6', 'DL7', 'DL10', 'DL11', 'DL12', 'DL13', 'DL14', 'DL15', CUSTOM_LAYOUTS.lineup, CUSTOM_LAYOUTS.result, CUSTOM_LAYOUTS.motm, CUSTOM_LAYOUTS.announcement]
+const HERO_SLOT_TEMPLATES = ['T1', 'T3', 'T6', 'T7', 'T10', 'T11', 'T13', 'C1', 'C3', 'C5', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24', 'DL6', 'DL7', 'DL26', 'DL27', 'DL10', 'DL11', 'DL12', 'DL13', 'DL14', 'DL15', CUSTOM_LAYOUTS.lineup, CUSTOM_LAYOUTS.result, CUSTOM_LAYOUTS.motm, CUSTOM_LAYOUTS.announcement]
 // The lineups that can mark which listed player is the one in the photo, and
 // the ones whose Hero Player picker names that player. T7 and the announcement
 // layouts have a single player, so there is no list to mark.
 const HERO_MARK_TEMPLATES = ['T1', 'T3', 'T10', 'T11']
-const HERO_PLAYER_TEMPLATES = ['T1', 'T3', 'T6', 'T10', 'T11', 'DL1', 'DL2', 'DL8', 'DL20', CUSTOM_LAYOUT_ID]
+const HERO_PLAYER_TEMPLATES = ['T1', 'T3', 'T6', 'T10', 'T11', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24', CUSTOM_LAYOUT_ID]
 // The lineups that draw a DEBUT tag beside a flagged player. The flag is kept
 // on the player either way, so switching layout never loses it.
 const DEBUT_TEMPLATES = ['T1', 'T3', 'T10', 'T11', 'T12']
@@ -246,10 +270,11 @@ const matchDayIso = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(
 const TAB_MAP = {
   T1: 'lineup', T2: 'lineup', T3: 'lineup', T4: 'lineup', T5: 'lineup',
   T6: 'lineup', T7: 'lineup', T8: 'lineup', T9: 'lineup', T10: 'lineup', T11: 'lineup', T12: 'lineup', T13: 'lineup',
-  DL1: 'lineup', DL2: 'lineup', DL8: 'lineup', DL9: 'lineup', DL20: 'lineup', DL3: 'result', DL19: 'result',
+  DL1: 'lineup', DL2: 'lineup', DL8: 'lineup', DL9: 'lineup', DL20: 'lineup', DL24: 'lineup', DL3: 'result', DL19: 'result', DL25: 'result',
   DL10: 'announcement', DL11: 'announcement', DL12: 'announcement', DL13: 'announcement', DL14: 'announcement',
   DL15: 'motm', DL16: 'toss', DL17: 'milestones', DL18: 'totw',
   DL21: 'standings', DL22: 'standings', DL23: 'standings', DL4: 'fixtures', DL5: 'results', DL6: 'motm', DL7: 'announcement',
+  DL26: 'announcement', DL27: 'motm', DL28: 'fixtures', DL29: 'results',
   ...Object.fromEntries(Object.entries(CUSTOM_LAYOUTS).map(([type, id]) => [id, type])),
   FX1: 'fixtures', FX2: 'fixtures', FX3: 'fixtures', FX4: 'fixtures', FX5: 'fixtures', FX6: 'fixtures',
   C1: 'announcement', C5: 'announcement', C2: 'toss', C3: 'motm',
@@ -356,7 +381,7 @@ if (IS_AFL) {
 // Grouping for the Background picker (Splatter & Spray / Grit & Grunge /
 // Print / Geometric), in first-seen order from SOCIAL_BACKGROUNDS itself so
 // the picker stays in sync if that list changes.
-const BG_GROUPS = [...new Set(SOCIAL_BACKGROUNDS.map(s => s.group))]
+const BG_GROUPS = [...new Set(SOCIAL_BACKGROUNDS.filter(s => !s.retired).map(s => s.group))]
 const BG_COLOR_KEYS = [
   { key: 'primary', label: 'Primary' },
   { key: 'secondary', label: 'Secondary' },
@@ -788,21 +813,38 @@ const ROLE_FIELDS = [
   { key: 'accent', label: 'Accent' },
   { key: 'ink', label: 'Text' },
 ]
+// Whether the Brand cards are open, remembered in this browser (folded until opened).
+const BRAND_OPEN_KEY = 'bs_brand_open'
+function useBrandOpen(which, fallback) {
+  const [open, setOpenState] = useState(() => {
+    try { const v = JSON.parse(localStorage.getItem(BRAND_OPEN_KEY) || '{}'); return typeof v[which] === 'boolean' ? v[which] || fallback : fallback } catch { return fallback }
+  })
+  const setOpen = (fn) => setOpenState((cur) => {
+    const next = typeof fn === 'function' ? fn(cur) : fn
+    try { const v = JSON.parse(localStorage.getItem(BRAND_OPEN_KEY) || '{}'); localStorage.setItem(BRAND_OPEN_KEY, JSON.stringify({ ...v, [which]: next })) } catch { /* private window */ }
+    return next
+  })
+  return [open, setOpen]
+}
 function ColourRoles({ base, tweaks, onChange, onClear, onReset }) {
   const any = ROLE_FIELDS.some((f) => tweaks[f.key])
+  // Folded until opened or until a colour is set: most posts never need it.
+  const [open, setOpen] = useBrandOpen('roles', any)
   return (
     <section className="pb-card p-4" data-testid="colour-roles">
       <div className="flex items-center justify-between mb-1">
-        <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase">Colours</h2>
+        <button type="button" onClick={() => setOpen((o) => !o)} data-testid="colour-roles-toggle" className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase hover:text-pb-text">{open ? '– ' : '+ '}Colours</button>
         {any && <button type="button" onClick={onReset} className="text-[10px] font-mono text-pb-faintest hover:text-pb-text underline">Reset all</button>}
       </div>
-      <p className="text-pb-faintest text-[10px] mb-2">These four colours run every layout. Change one here and the whole post follows; use the elements below to colour one thing on its own.</p>
+      {open && <>
+      <p className="text-pb-faintest text-[10px] mb-2">The four colours every layout uses.</p>
       <div className="flex flex-col">
         {ROLE_FIELDS.map((f) => (
           <ColourField key={f.key} label={f.label} value={tweaks[f.key]} auto={base?.[f.key]}
             onChange={(v) => onChange(f.key, v)} onClear={() => onClear(f.key)} testId={`role-${f.key}`} />
         ))}
       </div>
+      </>}
     </section>
   )
 }
@@ -811,13 +853,15 @@ function ColourRoles({ base, tweaks, onChange, onClear, onReset }) {
 function LayoutElements({ name, spec, palette, parts, onChange, onClear, onReset }) {
   const groups = [...new Set(spec.map((p) => p.group))]
   const any = spec.some((p) => parts[p.key] !== undefined)
+  const [open, setOpen] = useBrandOpen('parts', any)
   return (
     <section className="pb-card p-4" data-testid="layout-elements">
       <div className="flex items-center justify-between mb-1">
-        <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase">{name} elements</h2>
+        <button type="button" onClick={() => setOpen((o) => !o)} data-testid="layout-elements-toggle" className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase hover:text-pb-text text-left">{open ? '– ' : '+ '}{name}: colours and words <span className="normal-case tracking-normal text-pb-faintest">({spec.length})</span></button>
         {any && <button type="button" onClick={onReset} className="text-[10px] font-mono text-pb-faintest hover:text-pb-text underline">Reset all</button>}
       </div>
-      <p className="text-pb-faintest text-[10px] mb-2">Set any part on its own: the title words, the name text, the backdrop behind each photo. Anything you leave on Auto follows the colours above.</p>
+      {open && <>
+      <p className="text-pb-faintest text-[10px] mb-2">Anything left on Auto follows the colours above.</p>
       {groups.map((g) => (
         <div key={g} className="mb-2 last:mb-0">
           <div className="font-mono text-[9px] text-pb-faintest uppercase tracking-wide2 mt-1 mb-0.5">{g}</div>
@@ -837,6 +881,7 @@ function LayoutElements({ name, spec, palette, parts, onChange, onClear, onReset
           ))}
         </div>
       ))}
+      </>}
     </section>
   )
 }
@@ -1961,6 +2006,8 @@ export default function AdminSocialPost() {
   // ids as the club arranged them; a picked player not in it follows in lineup
   // order. `off` are left out. Nothing set means the first players with photos.
   const [collage, setCollage] = useState({ order: [], off: [] })
+  // The opposition's colour, read from their crest (Match Day V's away colour).
+  const [awayCrest, setAwayCrest] = useState({ logo: null, hex: null })
   // Ladder & Leaders: the club's team ladders (null, 'loading', 'error' or the
   // /ladders/teams payload), what is picked, and the leaderboard read for it.
   const [ladders, setLadders] = useState(null)
@@ -3705,7 +3752,10 @@ export default function AdminSocialPost() {
   const pastGrade = !pastOpts.gradeOnly ? ''
     : templateId === 'DL22' ? ((ladders && Array.isArray(ladders.teams) ? ladders.teams.find((t) => t.team_id === standingsPick.teamKey) : null)?.grade_name || '')
       : (activeTab === 'result' && result.grade) ? result.grade : (match.competition && match.competition !== 'COMPETITION' ? match.competition : '')
-  const pastKey = PAST_TEMPLATES.includes(templateId) && pastOpts.on && !IS_AFL && settings && settings.workspace_kind !== 'association' && pastOpp.trim()
+  // Any layout with a Past results block asks too (a built-in one, the Blank
+  // canvas or an imported template).
+  const hasPastBlock = canvas.items.some(isPastBlock) || overlay.items.some(isPastBlock)
+  const pastKey = (PAST_TEMPLATES.includes(templateId) || hasPastBlock) && pastOpts.on && !IS_AFL && settings && settings.workspace_kind !== 'association' && pastOpp.trim()
     ? `${pastOpp.trim().toLowerCase()}|${pastGrade.toLowerCase()}` : ''
   useEffect(() => {
     if (!pastKey || pastRec.key === pastKey) return undefined
@@ -3929,7 +3979,8 @@ export default function AdminSocialPost() {
   const overlayOn = customOn && !isBlankTab
   // The post's sponsor grid is part of the post, not of Custom Edit, so it draws
   // (and exports) with Custom Edit off. Every other block waits for Custom Edit.
-  const overlayItems = overlayOn ? overlay.items : overlay.items.filter((it) => it.type === 'sponsors')
+  // The past results strip is part of the post the same way (its Content switch places it).
+  const overlayItems = overlayOn ? overlay.items : overlay.items.filter((it) => it.type === 'sponsors' || isPastBlock(it))
 
   // ONE STACK, whichever surface is being edited. On a built-in layout it holds
   // the layout's own elements and the added blocks together, ordered by
@@ -3962,6 +4013,35 @@ export default function AdminSocialPost() {
   // held by `tlayers`, and a block added this render is not in `stackIds` yet,
   // so the move waits for the next render (pendingMoves) and runs once it is.
   const pendingMoves = useRef([])
+  // Match Day V paints the opposition's half in their colour, read off their crest.
+  const awayLogo = templateId === 'DL1' ? (opponent.logo || null) : null
+  useEffect(() => {
+    if (!awayLogo || awayCrest.logo === awayLogo) return undefined
+    let live = true
+    crestColour(awayLogo).then((hex) => { if (live) setAwayCrest({ logo: awayLogo, hex }) })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awayLogo])
+  // A strip placed by v9.160.0 on Toss or Result · Classic sat on the layout's
+  // own content. One still exactly where that version put it (nobody has moved
+  // it) goes to the layout's spot now; a strip the club dragged stays put.
+  useEffect(() => {
+    const spots = PAST_BLOCK_SPOTS[templateId]
+    if (!spots) return
+    const sz = postSizeOf(postSize)
+    const w = sz.w, h = sz.h
+    const spot = spots[shapeOf(w, h)]
+    const slot = sponsorSlotFor(templateId, w, h, 1)
+    const oldY = Math.max(20, Math.round(slot && slot.y > h * 0.5 ? slot.y - 64 - 18 : h - 64 - 96))
+    const patch = {}
+    overlay.items.forEach((it) => {
+      if (isPastBlock(it) && it.x === 60 && it.y === oldY && it.w === w - 120 && (it.h || 64) === 64 && !it.rotation
+        && !(it.y === spot.y && (it.h || 64) === (spot.h || 64))) patch[it.id] = { y: spot.y, h: spot.h || 64 }
+    })
+    if (Object.keys(patch).length) overlay.patchMany(patch)
+    // overlay.patchMany is a fresh function each render; the items are what matter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateId, postSize, overlay.items])
   useEffect(() => {
     if (!pendingMoves.current.length) return
     const [a, b] = pendingMoves.current[0]
@@ -4068,8 +4148,10 @@ export default function AdminSocialPost() {
   const templatePalette = bgActive ? { ...renderPalette, primary: withAlpha(renderPalette.primary, DEFAULT_VEIL) } : renderPalette
   // The veil and the layout's own texture over the background (postLook.js).
   const ownPhotoBg = bgStyle === 'custom-image'
-  const bgTintEff = bgTint ?? (ownPhotoBg ? 0 : 0.6)
-  const bgTextureEff = bgTexture ?? !ownPhotoBg
+  // The Club Colour grounds are the look: no veil and no layout texture over them unless asked.
+  const cleanBg = CLEAN_BACKGROUNDS.has(bgStyle)
+  const bgTintEff = bgTint ?? (ownPhotoBg || cleanBg ? 0 : 0.6)
+  const bgTextureEff = bgTexture ?? !(ownPhotoBg || cleanBg)
   // One strength per texture: the club's pick, else on or off with the switch above.
   const finishEff = {
     dots: bgFinish.dots ?? (bgTextureEff ? 1 : 0),
@@ -4135,7 +4217,7 @@ export default function AdminSocialPost() {
       summary: motm.summary,
     }
   }
-  if (['T1', 'T3', 'T6', 'T7', 'T10', 'T11', 'T13', 'DL1', 'DL2', 'DL8', 'DL20'].includes(templateId) && heroImage.blobUrl) {
+  if (['T1', 'T3', 'T6', 'T7', 'T10', 'T11', 'T13', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24'].includes(templateId) && heroImage.blobUrl) {
     extraProps.heroImage = heroImage.blobUrl
   }
   // Only the templates that crop a photo into a box can act on a focal point;
@@ -4167,6 +4249,7 @@ export default function AdminSocialPost() {
   if (templateId === 'T13' || templateId === 'C5' || templateId === 'RR8') extraProps.sponsorCount = gridLogoCount
   if (templateId === 'C4') {
     if (resultSwap) extraProps.swap = true
+    if (overlay.items.some(isPastBlock)) extraProps.pastRoom = PAST_ROOM_C4
     extraProps.result = {
       winner: result.winner, margin: result.margin, grade: result.grade, teamScore: result.teamScore,
       // What a game with no winner says: "MATCH TIED", "MATCH ABANDONED"...
@@ -4275,6 +4358,10 @@ export default function AdminSocialPost() {
     extraProps.past = pastData
     if (extraProps.standings) extraProps.standings = { ...extraProps.standings, past: pastData }
   }
+  if (templateId === 'DL1') {
+    extraProps.homeColour = orgAccent(settings)
+    if (awayCrest.logo === oppData.logo && awayCrest.hex) extraProps.awayColour = awayCrest.hex
+  }
   if (templateId === 'DL9') extraProps.heroes = collagePlayers.filter((p) => !collage.off.includes(String(p._id))).slice(0, COLLAGE_MAX)
   const matchData = {
     competition: match.competition || 'COMPETITION',
@@ -4347,6 +4434,8 @@ export default function AdminSocialPost() {
   }
   const blankData = {
     team, match: matchData, fixtures, results, record: blankRecord,
+    // The Past results block: our record against the post's opponent, once looked up.
+    past: pastData, pastOpponent: pastOpp,
     scorecard: scorecardMatch, players: allPlayers, playerStats: playerStatsCache,
     // What bound text fields print (an imported template's player slots, opponent
     // and so on). null means the editor holds nothing for it yet.
@@ -5782,7 +5871,14 @@ export default function AdminSocialPost() {
                   canBehind={!!(fxItem && fxItem.type === 'text' && pictureUnder(fxItem.id))}
                   layoutName={!isBlankTab ? tmpl.name : null} photoFx={photoFx}
                   onPhotoFx={(v) => setPhotoFx(v && Object.keys(v).length ? v : null)}
-                  layoutPhotoSrc={!isBlankTab ? (collectPhotos({ players: templatePlayers, ...extraProps })[0] || null) : null} />
+                  layoutPhotoSrc={!isBlankTab ? (
+                    // The photo the layout actually draws: an uploaded hero image, the
+                    // announcement or spotlight player, the featured lineup player, the
+                    // player of the match; only then the first photo it carries.
+                    extraProps.heroImage || heroSrcOf(extraProps.announcement?.player) || heroSrcOf(extraProps.motm?.player)
+                    || (templatePlayers.length ? heroSrcOf(featuredOf(templatePlayers, extraProps.featuredId)) : null)
+                    || extraProps.result?.potm?.photo || collectPhotos({ players: templatePlayers, ...extraProps })[0] || null
+                  ) : null} />
               )
             })()}
             {tool === 'data' && <ClubDataPanel onAdd={addBlock} />}
@@ -5955,10 +6051,14 @@ export default function AdminSocialPost() {
                 <span className="font-mono text-[9px] text-pb-faintest uppercase tracking-wide2">Background</span>
                 <div className="flex gap-2 flex-wrap items-center mt-1.5 mb-1">
                   <BgStyleSwatch entry={{ key: 'none', label: 'Clean' }} colors={paletteToBgColors(renderPalette)} selected={bgStyle === 'none'} onClick={() => setBgStyle('none')} />
+                  {SOCIAL_BACKGROUNDS.filter(s => s.retired && bgStyle === s.key && !BG_GROUPS.includes(s.group)).map(s => (
+                    <BgStyleSwatch key={s.key} entry={s} colors={paletteToBgColors(renderPalette)} selected onClick={() => setBgStyle(s.key)} />
+                  ))}
                   {BG_GROUPS.map(group => (
                     <div key={group} className="flex gap-2 flex-wrap items-center">
-                      {SOCIAL_BACKGROUNDS.filter(s => s.group === group).map(s => (
-                        <BgStyleSwatch key={s.key} entry={s} colors={paletteToBgColors(renderPalette)} selected={bgStyle === s.key} onClick={() => setBgStyle(s.key)} />
+                      {SOCIAL_BACKGROUNDS.filter(s => s.group === group && (!s.retired || bgStyle === s.key)).map(s => (
+                        <BgStyleSwatch key={s.key} entry={s} colors={paletteToBgColors(renderPalette)} selected={bgStyle === s.key}
+                          onClick={() => { setBgStyle(s.key); if (CLEAN_BACKGROUNDS.has(s.key)) setDarkMode(!LIGHT_BACKGROUNDS.has(s.key)) }} />
                       ))}
                     </div>
                   ))}
@@ -7139,6 +7239,40 @@ export default function AdminSocialPost() {
             )}
 
             {/* Past results against the opponent, on the layouts that draw them */}
+            {/* Older built-in layouts: the past results ride as a block on top, placed for the club */}
+            {!PAST_TEMPLATES.includes(templateId) && !PAST_ROUND_TEMPLATES.includes(templateId) && PAST_BLOCK_TABS.includes(activeTab) && !IS_AFL && !isAssoc && (() => {
+              const blocks = layer.items.filter(isPastBlock)
+              const on = blocks.length > 0
+              const place = () => {
+                const spot = PAST_BLOCK_SPOTS[templateId]?.[shapeOf(W, H)]
+                const slot = sponsorSlotFor(templateId, W, H, 1)
+                const h = spot?.h || 64
+                const y = spot ? spot.y : slot && slot.y > H * 0.5 ? slot.y - h - 18 : H - h - 96
+                addBlock('data', { kind: 'past', x: 60, y: Math.max(20, Math.round(y)), w: W - 120, h })
+              }
+              return (
+                <section className="pb-card p-4" data-testid="past-meetings">
+                  <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-1">Past results against them</h2>
+                  <label className="flex items-center gap-2 text-[12px] text-pb-text mb-1.5">
+                    <input type="checkbox" checked={on} data-testid="past-block-on"
+                      onChange={(e) => { if (e.target.checked) { if (!pastOpts.on) setPastOpts((o) => ({ ...o, on: true })); place() } else blocks.forEach((b) => hRemove(b.id)) }} />
+                    Show our record and last five results on the post
+                  </label>
+                  <label className="flex items-center gap-2 text-[12px] text-pb-text mb-2">
+                    <input type="checkbox" checked={pastOpts.gradeOnly} disabled={!on} data-testid="past-grade" onChange={(e) => setPastOpts((o) => ({ ...o, gradeOnly: e.target.checked }))} />
+                    Only games in {pastGrade || 'this grade (set it in Match Info)'}
+                  </label>
+                  <p className="text-[11px] text-pb-dim leading-snug" data-testid="past-status">
+                    {!on ? `It goes on as a strip above the sponsors. Drag it anywhere, and pick a dark, light or no backing on the bar under the canvas.`
+                      : !pastOpp.trim() ? 'Type the opponent in Opponent to look up your games against them.'
+                        : pastRec.status === 'loading' || pastRec.key !== pastKey ? `Looking up your games against ${pastOpp}…`
+                          : pastRec.status === 'error' ? 'Your past results could not be read just now.'
+                            : pastData && pastData.found && pastData.meetings > 0 ? `${pastData.wins}-${pastData.losses}${pastData.draws ? `, ${pastData.draws} drawn` : ''}${pastData.ties ? `, ${pastData.ties} tied` : ''} in ${pastData.meetings} game${pastData.meetings === 1 ? '' : 's'} against ${pastData.opponent}${pastGrade ? ` in ${pastGrade}` : ''}, from your club’s results. Drag the strip to move it.`
+                              : `No past games against ${pastOpp}${pastGrade ? ` in ${pastGrade}` : ''} in your club’s results. The strip stays off the post until there are.`}
+                  </p>
+                </section>
+              )
+            })()}
             {PAST_ROUND_TEMPLATES.includes(templateId) && !IS_AFL && !isAssoc && (
               <section className="pb-card p-4" data-testid="past-meetings">
                 <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-1">Past results against each opponent</h2>

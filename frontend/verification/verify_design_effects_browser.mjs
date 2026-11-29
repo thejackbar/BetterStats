@@ -26,6 +26,17 @@ const ck = (name, cond, extra = '') => {
 }
 const textOf = async (loc) => { try { return (await loc.count()) ? await loc.first().innerText() : '' } catch { return '' } }
 const seen = async (loc) => { try { return (await loc.count()) > 0 && await loc.first().isVisible() } catch { return false } }
+// Effects folds its finer sections: open the one holding a control before using it.
+const reveal = async (page, testId, heading) => {
+  if (await page.getByTestId(testId).count()) return
+  const h = page.getByRole('button', { name: new RegExp(`^${heading}`) })
+  if (await h.count()) { await h.first().click().catch(() => {}); await page.waitForTimeout(150) }
+}
+const revealMore = async (page, testId, moreId) => {
+  if (await page.getByTestId(testId).count()) return
+  const m = page.getByTestId(moreId)
+  if (await m.count()) { await m.first().click().catch(() => {}); await page.waitForTimeout(150) }
+}
 const press = async (loc) => { try { if (await loc.count()) { await loc.first().click(); return true } } catch { /* reported by the check */ } return false }
 
 const CLUB = { id: 'org-1', name: 'Test Cricket Club', short_name: 'TCC', slug: 'tcc', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', theme_config: null }
@@ -160,6 +171,7 @@ const openEffects = async (page) => { await tool(page, 'Effects'); await page.wa
     isRed(before.px[0]) && isBlue(before.px[1]) && isRed(before.px[2]), JSON.stringify(before.px) + (before.error || ''))
 
   // Eyedropper: click the left (red) side of the thumbnail.
+  await reveal(page, 'fx-eyedropper', 'Colour splash')
   const eye = page.getByTestId('fx-eyedropper')
   await eye.waitFor({ timeout: 5000 }).catch(() => {})
   const box = await eye.boundingBox().catch(() => null)
@@ -185,6 +197,7 @@ const openEffects = async (page) => { await tool(page, 'Effects'); await page.wa
   const popHtml = await exportBlocks(page)
   ck('pop out adds the layer that lets a cut-out rise out of the frame', /data-pop-out/.test(popHtml))
   // Frame fill + outline
+  await revealMore(page, 'fx-frame-fill', 'fx-frame-more')
   await press(page.locator('[data-testid="fx-frame-fill"] button[title="accent"]'))
   const st = page.getByTestId('fx-frame-stroke')
   if (await st.count()) await st.fill('12')
@@ -252,6 +265,7 @@ const openEffects = async (page) => { await tool(page, 'Effects'); await page.wa
   await page.waitForTimeout(200)
   await openEffects(page)
   ck('the Effects panel shows the text styles for a text block', await seen(page.getByTestId('fx-text')))
+  await reveal(page, 'fx-echo-count', 'Echo stack')
   const ec = page.getByTestId('fx-echo-count')
   if (await ec.count()) await ec.fill('4')
   await page.waitForTimeout(200)
@@ -337,10 +351,11 @@ for (const [id, name, layer] of LAYOUTS) {
   // Match Day V on a square post with no players: the V frames are cut, so the
   // bottom corner of our frame is the background and its top is the accent.
   const { ctx, page } = await openLayout('DL1')
-  // Square: our panel runs from x 70 and from y ~330; the club is navy #0b1530.
+  // Square: our panel runs from x 70 and from y ~330, in the club colour (the
+  // test club's accent #ffc233); outside its V corner the deepened ground shows.
   const px = await exportPixels(page, [[90, 380], [74, 700]])
-  ck('PNG: Match Day V paints our panel in the club colour', near(px.px[0], [11, 21, 48], 30), JSON.stringify(px.px[0]))
-  ck('PNG: and cuts its bottom corner into a V (the paper shows)', near(px.px[1], [235, 232, 225], 30), JSON.stringify(px.px[1]))
+  ck('PNG: Match Day V paints our panel in the club colour', near(px.px[0], [255, 194, 51], 35), JSON.stringify(px.px[0]))
+  ck('PNG: and cuts its bottom corner into a V (the darker ground shows)', !near(px.px[1], [255, 194, 51], 60) && px.px[1][0] < 150, JSON.stringify(px.px[1]))
   await ctx.close()
 }
 {
@@ -667,6 +682,465 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   await ctx.close()
 }
 
+// ── 4i. Older built-in layouts: past results as a block placed on the post ─
+{
+  const PAST = { found: true, opponent: 'Subiaco-Floreat', meetings: 5, wins: 3, losses: 1, draws: 0, ties: 1, no_result: 0, form: ['W', 'W', 'L', 'T', 'W'], recent: [] }
+  const NONE = { found: false, opponent: null, meetings: 0, wins: 0, losses: 0, draws: 0, ties: 0, no_result: 0, form: [], recent: [], reason: 'no past games against that club' }
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+  const page = await ctx.newPage()
+  const errors = []
+  const asks = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+  await page.route('**/api/**', (route) => {
+    const url = route.request().url()
+    if (/\/admin\/social\/head-to-head\?/.test(url)) { asks.push(url); return route.fulfill(json(/Nobody/i.test(decodeURIComponent(url)) ? NONE : PAST)) }
+    if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials', 'select', 'stats'], status: 'active' } }))
+    if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(CLUB))
+    if (/social\/media|templates|sponsors|players|ladders/.test(url)) return route.fulfill(json([]))
+    return route.fulfill(json({}))
+  })
+  const counts = async () => page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px')
+    const shown = document.body.innerText
+    return { exp: h ? h.querySelectorAll('[data-past-line]').length : -1, placeholder: /NO PAST RESULTS AGAINST|PAST RESULTS · TYPE THE OPPONENT/.test(shown), expText: h ? h.innerText : '' }
+  })
+  for (const id of ['T11', 'T1', 'C4', 'RS1', 'C2', 'C3']) {
+    await page.goto(`${BASE}/admin/social-post?template=${id}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await page.waitForTimeout(400)
+    await press(page.getByRole('button', { name: 'Content', exact: true }))
+    await page.waitForTimeout(200)
+    const box = page.getByTestId('past-block-on')
+    ck(`${id}: Content offers past results for this older layout`, await seen(box))
+    const c0 = await counts()
+    ck(`${id}: control, nothing on the post before it is switched on`, c0.exp === 0)
+    await press(box)
+    await page.getByPlaceholder('Subiaco CC').first().fill('Subiaco-Floreat').catch(() => {})
+    await page.waitForTimeout(1300)
+    const c1 = await counts()
+    ck(`${id}: switched on, the record strip is on the exported post`, c1.exp === 1 && /3-1 1 T IN 5 MEETINGS/.test(c1.expText), JSON.stringify({ exp: c1.exp }))
+    if (id === 'T11') {
+      ck('it asks for that opponent', asks.some((u) => /opponent=Subiaco-Floreat/.test(u)))
+      await page.getByPlaceholder('Subiaco CC').first().fill('Nobody CC').catch(() => {})
+      await page.waitForTimeout(1300)
+      const c2 = await counts()
+      ck('a club never played: the editor marks where the strip is, the export holds no record', c2.placeholder && !/IN \d+ MEETINGS/.test(c2.expText))
+      await page.getByPlaceholder('Subiaco CC').first().fill('Subiaco-Floreat').catch(() => {})
+      await page.waitForTimeout(1300)
+    }
+    await press(box)
+    await page.waitForTimeout(300)
+    ck(`${id}: switched off, the strip comes off the post`, (await counts()).exp === 0)
+  }
+  // The block is in Club data for any layout, including the Blank canvas.
+  await page.goto(`${BASE}/admin/social-post?type=blank`, { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+  await press(page.locator('nav button[title="Club data"]'))
+  ck('Club data offers the Past results block', await seen(page.getByRole('button', { name: /Past results v opponent/ })))
+  ck('no page errors through the older layouts', errors.length === 0, errors.slice(0, 2).join(' | '))
+  await ctx.close()
+}
+
+// ── 4j. On Toss and Result · Classic the strip lands clear of the layout's text ─
+{
+  const PAST = { found: true, opponent: 'Subiaco-Floreat', meetings: 5, wins: 3, losses: 1, draws: 0, ties: 1, no_result: 0, form: ['W', 'W', 'L', 'T', 'W'], recent: [] }
+  const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+  for (const id of ['C2', 'C4']) for (const size of ['Square', 'Portrait', 'Story']) {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+    const page = await ctx.newPage()
+    await page.route('**/api/**', (route) => {
+      const url = route.request().url()
+      if (/\/admin\/social\/head-to-head\?/.test(url)) return route.fulfill(json(PAST))
+      if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials'], status: 'active' } }))
+      if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(CLUB))
+      if (/social\/media|templates|sponsors|players|ladders/.test(url)) return route.fulfill(json([]))
+      return route.fulfill(json({}))
+    })
+    await page.goto(`${BASE}/admin/social-post?template=${id}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await press(page.getByRole('button', { name: 'Design', exact: true }))
+    await press(page.getByRole('button', { name: new RegExp(`^${size}`) }))
+    await page.waitForTimeout(300)
+    await press(page.getByRole('button', { name: 'Content', exact: true }))
+    await press(page.getByTestId('past-block-on'))
+    await page.getByPlaceholder('Subiaco CC').first().fill('Subiaco-Floreat').catch(() => {})
+    await page.waitForTimeout(1300)
+    const r = await page.evaluate(() => {
+      const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px')
+      const root = h && h.firstElementChild
+      const strip = root && root.querySelector('[data-past-line]')
+      if (!strip) return null
+      const s = strip.getBoundingClientRect()
+      const hits = [...root.querySelectorAll('*')]
+        .filter((e) => !strip.contains(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
+        .map((e) => ({ t: e.textContent.trim().slice(0, 16), r: e.getBoundingClientRect() }))
+        // The giant ghost word behind Toss is texture, drawn under everything.
+        .filter((x) => !(x.r.height > 300))
+        .filter((x) => x.r.bottom > s.top + 1 && x.r.top < s.bottom - 1 && x.r.right > s.left && x.r.left < s.right)
+        .map((x) => x.t)
+      // Result · Classic: the Top Performers panel is a box that is mostly empty
+      // space, so text alone cannot tell the strip is on it. Its top edge is
+      // its border; the strip must end above the panel's heading row.
+      const perf = [...root.querySelectorAll('*')].find((e) => /TOP PERFORMERS/.test(e.textContent || '') && e.children.length === 0)
+      const panelTop = perf ? perf.parentElement.getBoundingClientRect().top : null
+      return { hits, aboveTop: panelTop === null ? null : s.bottom <= panelTop + 1 }
+    })
+    ck(`${id} ${size}: the strip lands clear of the layout's own text`, !!r && r.hits.length === 0, r ? r.hits.join(' | ') : 'no strip')
+    if (id === 'C4') ck(`C4 ${size}: and above the Top Performers panel, not on it`, !!r && r.aboveTop === true, JSON.stringify(r && r.aboveTop))
+    await ctx.close()
+  }
+}
+
+// ── 4k. Strips saved where v9.160.0 put them move to the new spot ───────────
+{
+  const PAST = { found: true, opponent: 'Subiaco-Floreat', meetings: 5, wins: 3, losses: 1, draws: 0, ties: 1, no_result: 0, form: ['W', 'W', 'L', 'T', 'W'], recent: [] }
+  const strip = (id, y) => ({ id, type: 'data', kind: 'past', x: 60, y, w: 960, h: 64, color: 'ink', accent: 'accent', count: 5, rotation: 0, panel: 'dark' })
+  const TPLS = [
+    { key: 'tpl_toss_old', name: 'Old toss', templateId: 'C2', custom: true, style: { palette: 'club' }, blank: [strip('s1', 884)], updated_at: '2026-11-28T10:00:00Z' },
+    { key: 'tpl_toss_moved', name: 'Moved toss', templateId: 'C2', custom: true, style: { palette: 'club' }, blank: [strip('s2', 500)], updated_at: '2026-11-28T09:00:00Z' },
+    { key: 'tpl_c4_old', name: 'Old result', templateId: 'C4', custom: true, style: { palette: 'club' }, blank: [strip('s3', 782)], updated_at: '2026-11-28T08:00:00Z' },
+  ]
+  const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+  const stripY = async (page) => page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px')
+    const root = h && h.firstElementChild
+    const el = root && root.querySelector('[data-past-line]')
+    if (!el) return null
+    return Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top)
+  })
+  for (const [name, tplId, want, why] of [['Old toss', 'C2', 762, 'a Toss strip still at the v9.160.0 spot moves to the new one'],
+    ['Moved toss', 'C2', 500, 'a strip the club dragged elsewhere stays where they put it'],
+    ['Old result', 'C4', 312, 'a Result · Classic strip at the v9.160.0 spot moves above Top Performers']]) {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+    const page = await ctx.newPage()
+    page.on('dialog', (d) => d.accept())
+    await page.route('**/api/**', (route) => {
+      const url = route.request().url()
+      if (/\/admin\/social\/head-to-head\?/.test(url)) return route.fulfill(json(PAST))
+      if (/\/admin\/social\/templates/.test(url)) return route.fulfill(json(route.request().method() === 'GET' ? TPLS : {}))
+      if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials'], status: 'active' } }))
+      if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(CLUB))
+      if (/social\/media|sponsors|players|ladders/.test(url)) return route.fulfill(json([]))
+      return route.fulfill(json({}))
+    })
+    await page.goto(`${BASE}/admin/social-post?template=${tplId}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await press(page.getByRole('button', { name: 'Design', exact: true }))
+    await page.waitForTimeout(300)
+    await press(page.locator('[data-testid="your-templates"]').getByRole('button', { name: new RegExp(name) }))
+    await page.waitForTimeout(400)
+    await press(page.getByRole('button', { name: 'Content', exact: true }))
+    await page.getByPlaceholder('Subiaco CC').first().fill('Subiaco-Floreat').catch(() => {})
+    await page.waitForTimeout(1300)
+    const y = await stripY(page)
+    ck(why, y === want, String(y))
+    await ctx.close()
+  }
+}
+
+// ── 4l. Club Colour backgrounds, Match Day V colours, the Effects photo ─────
+{
+  const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+  const open = async (settings, query, roster = []) => {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+    const page = await ctx.newPage()
+    const errors = []
+    const writes = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await page.route('**/api/**', (route) => {
+      const url = route.request().url()
+      if (route.request().method() !== 'GET') writes.push({ url, body: route.request().postData() })
+      if (/\/images\/players\//.test(url)) return route.fulfill({ status: 200, contentType: 'image/png', body: CUTOUT })
+      if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials'], status: 'active' } }))
+      if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(settings))
+      if (/\/club-admin\/players/.test(url)) return route.fulfill(json(roster))
+      if (/social\/media|templates|sponsors|ladders|head-to-head/.test(url)) return route.fulfill(json([]))
+      return route.fulfill(json({}))
+    })
+    await page.goto(`${BASE}/admin/social-post${query}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await page.waitForTimeout(400)
+    return { ctx, page, errors, writes }
+  }
+  const findSwatch = async (page, label) => {
+    for (const t of ['Design', 'Brand']) {
+      await press(page.getByRole('button', { name: t, exact: true }))
+      await page.waitForTimeout(150)
+      if (await page.locator(`button[title="${label}"]`).count()) return true
+    }
+    return false
+  }
+  {
+    const { ctx, page, errors, writes } = await open({ ...CLUB, socials_style: { palette: 'club', bg: 'none' } }, '?template=C5')
+    ck('the picker offers the new Club Colour backgrounds', await findSwatch(page, 'Halo Glow') && await page.locator('button[title="Flat Colour"]').count() === 1 && await page.locator('button[title="Edge Glow"]').count() === 1)
+    const retired = ['Ink Splatter', 'Spray Stencil', 'Paint Sweep', 'Drip Curtain', 'Graffiti Chaos', 'Airbrush Glow', 'Photo Spotlight', 'Torn Halftone', 'Riso Geometric', 'Bolt Energy', 'Shard Cut']
+    let shown = 0
+    for (const r of retired) shown += await page.locator(`button[title="${r}"]`).count()
+    ck('the eleven noisy backgrounds are no longer offered', shown === 0, String(shown))
+    await press(page.locator('button[title="Studio Light"]'))
+    await page.waitForTimeout(1600)
+    const st = writes.filter((w) => /club-admin\/settings/.test(w.url) && /socials_style/.test(w.body || '')).map((w) => JSON.parse(w.body).socials_style).pop()
+    ck('picking a light ground saves it and turns the post to light mode', st && st.bg === 'studio-light' && st.dark === false, JSON.stringify(st && { bg: st.bg, dark: st.dark }))
+    ck('no page errors on the background picker', errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+  {
+    const { ctx, page } = await open({ ...CLUB, socials_style: { palette: 'club', bg: 'ink-splatter' } }, '?template=C5')
+    ck('a post already on a retired background still shows it, selected', await findSwatch(page, 'Ink Splatter'))
+    await ctx.close()
+  }
+  {
+    const ROSTER2 = [{ id: 'p1', name: 'Harrison Kucan', display_name: 'Harrison Kucan', status: 'active', photo_url: '/api/images/players/p1/photo' },
+      { id: 'p2', name: 'Angus Castley', display_name: 'Angus Castley', status: 'active', photo_url: '/api/images/players/p2/photo' }]
+    const { ctx, page, errors } = await open({ ...CLUB, primary_color: '#c8102e', accent_color: '#c8102e' }, '?template=DL1', ROSTER2)
+    await press(page.getByRole('button', { name: 'Content', exact: true }))
+    await page.waitForTimeout(200)
+    await press(page.getByRole('button', { name: /^Harrison Kucan\b/ }))
+    await press(page.getByRole('button', { name: /^Angus Castley\b/ }))
+    // Long enough for a photo look to finish processing (the old black and
+    // white look swaps the photo for a processed image once it is ready).
+    await page.waitForTimeout(2500)
+    const html = await exportBlocks(page)
+    ck('Match Day V: the ground is the two clubs\' colours, not pale paper', /linear-gradient\(100deg/.test(html) && !/rgb\(235, 232, 225\)|#ebe8e1/i.test(html))
+    ck('Match Day V: the player photo is shown as it is (no black and white)', /<img[^>]+src="[^"]*images\/players\/p1\/photo/.test(html) && !/<img[^>]+src="(blob:|data:image\/png)/.test(html), (html.match(/<img[^>]+src="(blob:|data:image\/png)[^"]{0,20}/) || [''])[0])
+    // Make the second player the hero: the post and the Effects photo must agree.
+    for (const t of ['Photos', 'Content', 'Design']) {
+      const sel = page.locator('label:has-text("Hero Player") + select')
+      if (await sel.count()) { await sel.first().selectOption('p2').catch(() => {}); break }
+      await press(page.locator(`nav button[title="${t}"]`))
+      await press(page.getByRole('button', { name: t, exact: true }))
+      await page.waitForTimeout(150)
+    }
+    await page.waitForTimeout(400)
+    const drawn = await exportBlocks(page)
+    ck('control: the post now draws the second player', /images\/players\/p2\/photo/.test(drawn))
+    await press(page.locator('nav button[title="Effects"]'))
+    await page.waitForTimeout(200)
+    await reveal(page, 'fx-eyedropper', 'Colour splash')
+    const src = await page.getByTestId('fx-eyedropper').getAttribute('data-src').catch(() => null)
+    ck('Effects picks colours from the photo the post shows', /p2\/photo/.test(src || ''), String(src))
+    ck('no page errors on Match Day V', errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+}
+
+// ── 4m. Minimal layouts (DL24-DL29) and the reworked Swoosh ─────────────────
+{
+  const tiles = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-testid^="layout-tile-"]')].map((e) => e.getAttribute('data-testid').slice(12)))
+  const MIN = [['DL24', 'T11', 'Lineup'], ['DL25', 'C4', 'Final Score'], ['DL26', 'C1', 'Announcement'], ['DL27', 'C3', 'Player of the Match'], ['DL28', 'FX1', 'Fixtures'], ['DL29', 'RR1', 'Results']]
+  {
+    const { ctx, page, errors } = await openEditor({ query: '?template=T11' })
+    for (const [id, home, label] of MIN) {
+      await page.goto(`${BASE}/admin/social-post?template=${home}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+      await press(page.getByRole('button', { name: 'Design', exact: true }))
+      await page.waitForTimeout(250)
+      ck(`${id} is offered in the ${label} layouts`, (await tiles(page)).includes(id), (await tiles(page)).join(','))
+    }
+    ck('no page errors through the layout lists', errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+  for (const [id] of MIN) {
+    const { ctx, page, errors } = await openEditor({ query: `?template=${id}`, settings: { ...CLUB, socials_style: { palette: 'club', bg: 'flat-club', dark: true } }, roster: ROSTER })
+    if (['DL24', 'DL26', 'DL27'].includes(id)) {
+      await press(page.getByRole('button', { name: 'Content', exact: true }))
+      await page.waitForTimeout(200)
+      await press(page.getByRole('button', { name: /^Sam Player1\b/ }))
+      await press(page.getByRole('button', { name: /^Sam Player2\b/ }))
+      await page.waitForTimeout(1200)
+    }
+    const html = await exportBlocks(page)
+    const layers = [...html.matchAll(/data-layer="([^"]+)"/g)].map((m) => m[1])
+    ck(`${id}: draws with no texture layers (no grunge, halftone, streaks or burst)`, layers.length > 3 && !layers.some((l) => /Grunge|Halftone|streak|Burst|Splatter|Worn/i.test(l)), layers.slice(0, 8).join(','))
+    if (['DL24', 'DL26', 'DL27'].includes(id)) ck(`${id}: the player photo is drawn as it is (no processed look)`, /<img[^>]+src="[^"]*images\/players\/p1\/photo/.test(html) && !/<img[^>]+src="(blob:|data:image\/png)/.test(html))
+    ck(`${id}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+  // The big word behind the player shrinks to fit, in square and story.
+  for (const size of ['square', 'story']) {
+    const { ctx: c2, page } = await openEditor({ query: '?template=DL24' })
+    await page.evaluate((k) => { try { localStorage.setItem('bs_social_post_size', k) } catch {} }, size)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await page.waitForTimeout(600)
+    const fit = await page.evaluate(() => {
+      const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+      const box = h && h.querySelector('[data-layer="Big word"]')
+      const span = box && box.querySelector('span')
+      return box && span ? { box: box.getBoundingClientRect().width, word: span.getBoundingClientRect().width, text: span.textContent } : null
+    })
+    ck(`DL24 (${size}): MATCH DAY fits inside the post's width`, fit && fit.text === 'MATCH DAY' && fit.word <= fit.box + 1 && fit.word > fit.box * 0.5, JSON.stringify(fit))
+    await c2.close()
+  }
+  // Swoosh: the foot of the post is the club colour, not a white field that
+  // swallows white words (sampled below the fixture rows, centre).
+  {
+    const { ctx, page } = await openEditor({ query: '?template=DL28', settings: { ...CLUB, accent_color: '#e8711a', socials_style: { palette: 'club', bg: 'swoosh', dark: true } } })
+    await page.waitForTimeout(600)
+    const px = await exportPixels(page, [[540, 900], [540, 988]])
+    ck('Swoosh: the lower post is the club colour, not white', px.px[0][0] > 150 && px.px[0][2] < 120, JSON.stringify(px.px[0]))
+    ck('Swoosh: and the white sweep is still there, along the very foot', px.px[1][0] > 225 && px.px[1][1] > 225 && px.px[1][2] > 225, JSON.stringify(px.px[1]))
+    await ctx.close()
+  }
+}
+
+// ── 4n. Ladder: crests and columns (v9.166.0) ───────────────────────────────
+// The ladder a club sent: points and net run rate ran together ("480.969" was
+// 24 and 80.969) and every row drew a monogram, our own included.
+{
+  const cols = [['played', 'P'], ['won', 'W'], ['lost', 'L'], ['competitionPoints', 'PTS'], ['netRunRate', 'NRR']].map(([id, heading]) => ({ id, heading }))
+  const T = [['Applecross 7th XI', 24, 80.969, true, null], ["WSCC One Day 4's", 32, 1.03, false, '/api/images/organisations/wscc/logo?v=1'], ['High Wycombe 4th XI', 28, 0.265],
+    ['North Perth 4th XI', 24, 0.507], ['Bentley 5th XI', 24, -0.071], ['SMCC 8th XI - One Day', 24, -0.317], ['Balcatta Stirling 5th XI', 12, -0.679], ['SPSTCC 5th XI', 0, -1.679]]
+  const rows = T.map(([name, pts, nrr, ours = false, logo = null], i) => ({ rank: i + 1, team_name: name, logo_url: logo, is_club: ours, stats: { played: 6, won: [6, 4, 3, 3, 3, 3, 1, 0][i], lost: [0, 1, 2, 3, 3, 3, 4, 6][i], competitionPoints: pts, netRunRate: nrr } }))
+  const LADDERS = { teams: [{ team_id: 't1', team_name: '7th XI', grade_id: 'g1', grade_name: 'One Day Grade 4', available: true, views: [{ name: 'One Day', columns: cols, rows }] }], unlinked: [] }
+  const settings = { ...CLUB, logo_url: '/api/images/organisations/org-1/logo?v=1' }
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+  await page.route('**/api/**', (route) => {
+    const url = route.request().url()
+    if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials', 'select', 'stats'], status: 'active' } }))
+    if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(settings))
+    if (/\/images\/organisations\//.test(url)) return route.fulfill({ status: 200, contentType: 'image/png', body: PHOTO })
+    if (/\/ladders\/teams/.test(url)) return route.fulfill(json(LADDERS))
+    if (/social\/media|templates|sponsors|players|leaderboard|seasons|head-to-head/.test(url)) return route.fulfill(json([]))
+    return route.fulfill(json({}))
+  })
+  await page.goto(`${BASE}/admin/social-post?template=DL21`, { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+  await page.waitForTimeout(1200)
+  const lay = await page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+    const rowsEl = h ? [...h.querySelectorAll('[data-ladder-row]')] : []
+    return rowsEl.map((r) => {
+      const rb = r.getBoundingClientRect()
+      const spans = [...r.children]
+      const figs = spans.slice(3).map((s) => { const b = s.getBoundingClientRect(); const range = document.createRange(); range.selectNodeContents(s); const t = range.getBoundingClientRect(); return { l: b.left, r: b.right, tl: t.left, tr: t.right, text: s.textContent } })
+      const img = r.querySelector('[data-ladder-crest] img')
+      return { club: r.getAttribute('data-ladder-row') === 'club', right: rb.right, figs, img: img ? img.getAttribute('src') : null }
+    })
+  })
+  ck('the ladder draws all eight rows', lay.length === 8, String(lay.length))
+  // Each figure's text sits inside its own column, and columns do not overlap.
+  const clash = lay.flatMap((r, i) => r.figs.flatMap((x, k) => {
+    const bad = []
+    if (x.tl < x.l - 1 || x.tr > x.r + 1) bad.push(`row ${i + 1} ${x.text} spills its column`)
+    if (k > 0 && x.tl < r.figs[k - 1].tr + 4) bad.push(`row ${i + 1} ${x.text} touches ${r.figs[k - 1].text}`)
+    if (x.tr > r.right + 1) bad.push(`row ${i + 1} ${x.text} runs off the row`)
+    return bad
+  }))
+  ck('points and net run rate never run together (every figure inside its column)', lay.length === 8 && clash.length === 0, clash.slice(0, 3).join('; '))
+  ck('control: row 1 reads 24 points and 80.969', lay[0] && lay[0].figs.map((x) => x.text).join(' ') === '6 6 0 24 80.969', lay[0] && lay[0].figs.map((x) => x.text).join(' '))
+  const ours = lay.find((r) => r.club)
+  ck("our row draws the club's own crest, not a monogram", ours && /images\/organisations\/org-1\/logo/.test(ours.img || ''), String(ours && ours.img))
+  ck('a row with a crest on file draws it', lay[1] && /organisations\/wscc\/logo/.test(lay[1].img || ''), String(lay[1] && lay[1].img))
+  ck('a row with no crest falls back to its monogram', lay[2] && lay[2].img === null)
+  ck('no page errors on the ladder', errors.length === 0, errors.slice(0, 2).join(' | '))
+  await ctx.close()
+}
+
+// ── 4o. Head to Head and Stat Leaders: bars, crests and columns (v9.167.0) ──
+{
+  const cols = [['played', 'P'], ['won', 'W'], ['lost', 'L'], ['competitionPoints', 'PTS'], ['netRunRate', 'NRR']].map(([id, heading]) => ({ id, heading }))
+  const mk = (rank, name, w, l, pts, nrr, extra = {}) => ({ rank, team_name: name, logo_url: null, is_club: false, stats: { played: 6, won: w, lost: l, competitionPoints: pts, netRunRate: nrr }, ...extra })
+  const rows = [mk(1, 'Applecross 7th XI', 6, 0, 24, 0.3, { is_club: true }), mk(2, "WSCC One Day 4's", 4, 1, 32, -1.5, { logo_url: '/api/images/organisations/wscc/logo?v=1' }), mk(3, 'High Wycombe 4th XI', 3, 2, 28, 0.265)]
+  const LADDERS = { teams: [{ team_id: 't1', team_name: '7th XI', grade_id: 'g1', grade_name: 'One Day Grade 4', available: true, views: [{ name: 'One Day', columns: cols, rows }] }], unlinked: [] }
+  const BAT = [['Harrison Kucan', 1204, 17, '75.3', '161*'], ['Angus Castley', 355, 7, '50.7', '98*'], ['Jack Barendse', 98, 6, '19.6', '41'], ['Tom Reid', 7, 2, '3.5', '5'], ['Lachlan Moore', 1030, 16, '64.4', '140']]
+    .map(([n, r, i, a, h], k) => ({ player_id: `p${k + 1}`, name: n, total_runs: r, innings: i, average: a, high_score: h }))
+  const open2 = async (query) => {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+    const page = await ctx.newPage()
+    const errors = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
+    await page.route('**/api/**', (route) => {
+      const url = route.request().url()
+      if (/\/auth\/me/.test(url)) return route.fulfill(json({ id: 'u1', role: 'club_admin', club_slug: 'tcc', entitlements: { modules: ['socials', 'select', 'stats'], status: 'active' } }))
+      if (/\/club-admin\/settings/.test(url)) return route.fulfill(json({ ...CLUB, logo_url: '/api/images/organisations/org-1/logo?v=1' }))
+      if (/\/images\/organisations\//.test(url)) return route.fulfill({ status: 200, contentType: 'image/png', body: PHOTO })
+      if (/\/ladders\/teams/.test(url)) return route.fulfill(json(LADDERS))
+      if (/\/leaderboard\/batting/.test(url)) return route.fulfill(json(BAT))
+      if (/\/club-admin\/seasons/.test(url)) return route.fulfill(json([{ id: 's1', name: '2026-27', year: 2026 }]))
+      if (/social\/media|templates|sponsors|players|leaderboard|head-to-head/.test(url)) return route.fulfill(json([]))
+      return route.fulfill(json({}))
+    })
+    await page.goto(`${BASE}/admin/social-post${query}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /DOWNLOAD PNG|SLIDES/ }).first().waitFor({ timeout: 25000 }).catch(() => {})
+    await page.waitForTimeout(900)
+    return { ctx, page, errors }
+  }
+  const pickOpp = async (page, re) => {
+    await press(page.getByRole('button', { name: 'Data', exact: true }))
+    await page.waitForTimeout(250)
+    for (const sel of await page.locator('select').all()) {
+      const hit = (await sel.locator('option').allTextContents()).find((o) => re.test(o))
+      if (hit) { await sel.selectOption({ label: hit }).catch(() => {}); break }
+    }
+    await page.waitForTimeout(500)
+  }
+  const h2h = (page) => page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+    const root = h && h.firstElementChild
+    const rw = root ? root.getBoundingClientRect() : null
+    const out = {}
+    for (const row of h ? h.querySelectorAll('[data-h2h-row]') : []) {
+      // Read by position, not by marker, so the same check runs on a build
+      // without the markers: left cell [figure, bar], label, right cell [bar, figure].
+      const b = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, text: e.textContent } }
+      const [left, mid, right] = row.children
+      const label = mid.getBoundingClientRect()
+      out[row.getAttribute('data-h2h-row')] = { us: b(left?.children[1]), them: b(right?.children[0]), usFig: b(left?.children[0]), themFig: b(right?.children[1]), labelL: label.left, labelR: label.right, rootL: rw.left, rootR: rw.right }
+    }
+    const crests = [...(h ? h.querySelectorAll('[data-layer="Crests"] img, [data-layer="Crests"] svg') : [])].map((e) => (e.tagName === 'IMG' ? e.getAttribute('src') : `mono:${e.textContent}`))
+    return { rows: out, crests }
+  })
+  {
+    const { ctx, page, errors } = await open2('?template=DL22')
+    await pickOpp(page, /WSCC/)
+    const d = await h2h(page)
+    const lost = d.rows.lost
+    ck('H2H LOST: no lost games (0) is the longer bar than 1', lost && lost.us && lost.them && lost.us.w > lost.them.w, JSON.stringify(lost && [lost.us?.w, lost.them?.w]))
+    const inside = Object.entries(d.rows).filter(([, x]) => !(x.us && x.them && x.usFig && x.themFig && x.us.r <= x.labelL + 1 && x.them.l >= x.labelR - 1 && x.usFig.l >= x.rootL && x.themFig.r <= x.rootR))
+    ck('H2H: every bar stays on its own side of the label and every figure on the post', Object.keys(d.rows).length >= 5 && inside.length === 0, inside.map(([k]) => k).join(','))
+    const nrr = d.rows.netRunRate
+    ck('H2H NET RUN RATE: +0.3 is the longer bar than -1.5 (the sign counts)', nrr?.us && nrr?.them && nrr.us.w > nrr.them.w, JSON.stringify(nrr && [nrr.us?.w, nrr.them?.w]))
+    const pts = d.rows.competitionPoints
+    ck('control: a count still scales from zero (24 points against 32)', pts?.us && pts?.them && Math.abs(pts.us.w / pts.them.w - 0.75) < 0.05, JSON.stringify(pts && [pts.us?.w, pts.them?.w]))
+    ck("H2H: our crest is the club's own", /organisations\/org-1\/logo/.test(d.crests[0] || ''), d.crests.join(' | '))
+    ck("H2H: their crest is the one their ladder row carries", /organisations\/wscc\/logo/.test(d.crests[1] || ''), d.crests.join(' | '))
+    await pickOpp(page, /High Wycombe/)
+    const d2 = await h2h(page)
+    ck('H2H: a ladder club with no crest shows its own initials', d2.crests[1] === 'mono:HW', d2.crests.join(' | '))
+    ck('no page errors on Head to Head', errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+  {
+    const { ctx, page, errors } = await open2('?template=DL23')
+    await page.waitForTimeout(600)
+    const L = await page.evaluate(() => {
+      const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+      return [...(h ? h.querySelectorAll('[data-leader-row]') : [])].map((row) => {
+        const rr = row.getBoundingClientRect()
+        // By position: rank, name, [detail], figure (the figure is always last).
+        const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); const rg = document.createRange(); rg.selectNodeContents(e); const t = rg.getBoundingClientRect(); return { l: b.left, r: b.right, tl: t.left, tr: t.right, text: e.textContent } }
+        const kids = [...row.children]
+        return { right: rr.right, sub: kids.length > 3 ? box(kids[kids.length - 2]) : null, val: box(kids[kids.length - 1]) }
+      })
+    })
+    ck('Stat Leaders draws the four runners-up', L.length === 4, String(L.length))
+    const bad = L.filter((x) => !x.val || x.val.tl < x.val.l - 1 || x.val.tr > x.right + 1 || (x.sub && x.sub.r > x.val.l + 1))
+    ck('Stat Leaders: every figure fits its column and never meets the detail line', L.length === 4 && bad.length === 0, JSON.stringify(bad[0] || ''))
+    const same = (k) => L.every((x) => x[k] && Math.abs(x[k].r - L[0][k].r) < 1 && Math.abs(x[k].l - L[0][k].l) < 1)
+    ck('Stat Leaders: figures and detail lines sit in one column down the list', L.length === 4 && same('val') && same('sub'))
+    ck('control: the list holds a four-digit figure and a one-digit one, so the column is tested wide', L.some((x) => x.val && x.val.text === '1030') && L.some((x) => x.val && x.val.text === '7'), L.map((x) => x.val && x.val.text).join(','))
+    ck('no page errors on Stat Leaders', errors.length === 0, errors.slice(0, 2).join(' | '))
+    await ctx.close()
+  }
+}
+
 // ── 5. Association Socials workspace has the same tools ────────────────────
 {
   const { ctx, page, errors } = await openEditor({ settings: WORKSPACE, assoc: true })
@@ -676,6 +1150,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   await openEffects(page)
   ck('workspace: the Effects panel opens on a picture', await seen(page.getByTestId('fx-frame')))
   // Keep the accent (a yellow): the photo's red and blue are both outside it.
+  await reveal(page, 'splash-add-accent', 'Colour splash')
   await press(page.getByTestId('splash-add-accent'))
   await press(page.getByTestId('frame-hexagon'))
   await page.waitForTimeout(400)

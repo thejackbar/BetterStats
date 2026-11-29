@@ -14,6 +14,7 @@ import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
+import { MatchStatsExclusion } from '../components/admin/StatExclusions'
 
 // Cricket overs are base-6: 3.4 + 2.3 = 6.1 (3 ov 4 balls + 2 ov 3 balls = 6 ov 1 ball)
 function sumOversBalls(bowlingRows) {
@@ -271,7 +272,7 @@ function MatchHeader({ game, innings }) {
     const balls = t.overs != null ? oversToBalls(t.overs) : sumOversBalls(inn.bowling)
     const oversStr = ballsToOversStr(balls)
     const rr = (runs != null && balls > 0) ? (runs / (balls / 6)).toFixed(2) : null
-    return { ...inn, runs, wickets, oversStr, rr, battingTeam: t.batting_team || '', logoUrl: t.logo_url || null }
+    return { ...inn, runs, wickets, oversStr, rr, battingTeam: t.batting_team || '', logoUrl: t.logo_url || null, clubSlug: t.club_slug || null }
   })
   // A margin in wickets depends on who batted last, so a match whose scorebook
   // never recorded the batting order draws none rather than a guessed one.
@@ -332,7 +333,7 @@ function MatchHeader({ game, innings }) {
         <div className={`flex items-center gap-2.5 ${align === 'right' ? 'flex-row-reverse' : ''}`}>
           <TeamBadge name={teamName} logoUrl={inns[0]?.logoUrl} size={32} />
           <div className="font-display font-bold text-[14px] sm:text-[18px] text-pb-text tracking-tight leading-tight">
-            {teamName || '—'}
+            <ClubName slug={inns[0]?.clubSlug} name={teamName || '—'} />
           </div>
           {won && <WinnerTag />}
         </div>
@@ -380,6 +381,18 @@ function MatchHeader({ game, innings }) {
         <Side label={homeAwayKnown ? 'AWAY' : ''} teamName={awayTeam} inns={awayInns} won={awayWon} align="right" />
       </div>
     </div>
+  )
+}
+
+// A side's name, linked to its club's BetterCricket page when the backend
+// names one (`innings_totals[n].club_slug`: the viewing club, or the other
+// side when it is a BetterCricket club too). Plain text otherwise.
+function ClubName({ slug, name }) {
+  if (!slug) return <>{name}</>
+  return (
+    <Link to={`/${slug}`} className="hover:text-pb-accent transition-colors" data-testid="club-link">
+      {name}
+    </Link>
   )
 }
 
@@ -460,7 +473,7 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
             </div>
             <div className="flex items-center gap-2 min-w-0">
               <div className="font-display font-bold text-[16px] sm:text-[18px] tracking-tight text-pb-text leading-tight truncate">
-                {teamName}
+                <ClubName slug={inningsTotal?.club_slug} name={teamName} />
               </div>
               {won && <WinnerTag />}
             </div>
@@ -945,7 +958,7 @@ export default function MatchScorecard() {
   const [error, setError] = useState(null)
   const [orgData, setOrgData] = useState(null)
   const fmtName = useNameFormat(orgData)
-  const { hasCapability } = useAuth()
+  const { hasCapability, user } = useAuth()
   const canManage = hasCapability(CAP.MANAGE_PLAYERS)
   // Typing the fall of wickets Cricket Australia is missing: a synced match only (an uploaded card is
   // edited from Manual entries).
@@ -1057,6 +1070,17 @@ export default function MatchScorecard() {
         </button>
 
         <MatchHeader game={game} innings={innings} />
+
+        {/* The club this card is read from left the match out of its players' stats (a friendly, a
+            pre-season cup), and an admin of a club that played in it can exclude it or count it again. */}
+        <MatchStatsExclusion
+          gameId={gameId}
+          excluded={!!game.stats_excluded}
+          clubName={orgData?.name}
+          adminClubName={user?.club_name}
+          canEdit={canEditFow}
+          onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+        />
 
         <PremiershipBanner gameId={gameId} orgId={effectiveOrgId} refreshKey={premiersKey} />
         <PremiersTick gameId={gameId} onChanged={() => setPremiersKey(k => k + 1)} />
