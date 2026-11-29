@@ -1,0 +1,207 @@
+"""BetterAdmin > Payments: the club's merchant account for taking card payments.
+
+A club connects ONE or BOTH of:
+
+* **Stripe** (Stripe Connect, Express): the club's own Stripe account, so what members pay lands in the club's own
+  bank account. The connection lives on ``organisations.stripe_connect_*``.
+* **Square**: the club's Square account (OAuth), plus the location sales are taken at. The connection is
+  ``merch_square_connections``, which is ONE row per club shared with the BetterMerch till mirror and
+  BetterFees' Square import, so connecting here is connecting there.
+
+What is taken through it: a player paying what they owe from their own page, a Fines master taking a
+card payment at the fines session, teamwear orders, merch storefront orders and event registrations. Anyone
+who owes the club money is paid the same way, into the same account.
+
+This router is the club's setup screen only. It is not behind the member portal flag the older Stripe Connect
+screen sits behind (that one is Super Admin only); it needs BetterAdmin and the fees permission, like the rest
+of the money screens. The money paths themselves read the connection through ``services/online_pay.merchant``.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.capabilities import MANAGE_FEES, require_cap
+from app.config.settings import settings
+from app.models.db import Organisation, User, get_db
+from app.routers.auth import get_current_club
+from app.routers.merch import sign_square_state
+from app.services import online_pay, square_client, square_sync, stripe_connect_client
+
+router = APIRouter(prefix="/club-admin/payments", tags=["club-admin-payments"])
+_require = Depends(require_cap(MANAGE_FEES))
+
+# Where the Stripe hosted onboarding and Square's authorise page send the browser back to.
+RETURN_PATH = "/admin/clubhouse/payments"
+
+
+def _stripe_status(club: Organisation) -> dict:
+    return {
+        "configured": settings.stripe_configured,
+        "connected": bool(club.stripe_connect_account_id),
+        "details_submitted": bool(club.stripe_connect_details_submitted),
+        "charges_enabled": bool(club.stripe_connect_charges_enabled),
+        "payouts_enabled": bool(club.stripe_connect_payouts_enabled),
+    }
+
+
+def _square_status(conn) -> dict:
+    has = bool(conn and conn.access_token)
+    return {
+        "configured": settings.square_configured,
+        "connected": has,
+        "environment": (conn.environment if conn else settings.square_environment),
+        "merchant_id": conn.merchant_id if conn else None,
+        "location_id": conn.location_id if conn else None,
+        "location_name": conn.location_name if conn else None,
+        "needs_location": bool(has and not conn.location_id),
+        # A connection made before card payments were asked for reads sales but cannot take money.
+        "needs_reconnect": bool(has and not conn.can_take_payments),
+        "can_take_payments": bool(has and conn.can_take_payments and conn.location_id),
+    }
+
+
+async def _open_links(db: AsyncSession, club: Organisation) -> dict:
+    rows = (await db.execute(text(
+        "SELECT provider, COUNT(*) FROM online_payments WHERE organisation_id = :o AND status = 'open' "
+        "AND created_at > NOW() - INTERVAL '7 days' GROUP BY provider"), {"o": club.id})).fetchall()
+    return {p: int(n) for p, n in rows}
+
+
+async def _full_status(db: AsyncSession, club: Organisation) -> dict:
+    conn = await square_sync.get_connection(db, club.id)
+    ready = await online_pay.merchant(db, club)
+    return {
+        "stripe": _stripe_status(club),
+        "square": _square_status(conn),
+        "ready": {"stripe": ready["stripe"], "square": ready["square"], "available": ready["available"]},
+        # Card links still waiting to be paid, so a disconnect can say what it would strand.
+        "open_links": await _open_links(db, club),
+    }
+
+
+@router.get("/status", dependencies=[_require])
+async def status(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    return await _full_status(db, club)
+
+
+# ── Stripe ──────────────────────────────────────────────────────────────────
+
+@router.post("/stripe/connect", dependencies=[_require])
+async def stripe_connect(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """Creates the club's connected account on the first call (re-uses it after), then returns a fresh hosted
+    onboarding link. Stripe's links expire quickly, so one is minted per click and never cached."""
+    base = settings.public_base_url.rstrip("/")
+    try:
+        if not club.stripe_connect_account_id:
+            club.stripe_connect_account_id = await stripe_connect_client.create_connected_account(
+                club_name=club.name, club_email=club.contact_email)
+            await db.commit()
+        url = await stripe_connect_client.create_account_link(
+            club.stripe_connect_account_id,
+            return_url=f"{base}{RETURN_PATH}?stripe=return", refresh_url=f"{base}{RETURN_PATH}?stripe=refresh")
+    except stripe_connect_client.StripeNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    return {"url": url}
+
+
+@router.post("/stripe/refresh", dependencies=[_require])
+async def stripe_refresh(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """Re-reads the account's onboarding state from Stripe: used on return from the hosted flow, ahead of
+    the account.updated webhook."""
+    if not club.stripe_connect_account_id:
+        raise HTTPException(status_code=422, detail="Connect Stripe first")
+    try:
+        account = await stripe_connect_client.retrieve_account(club.stripe_connect_account_id)
+    except stripe_connect_client.StripeNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    club.stripe_connect_details_submitted = bool(account.details_submitted)
+    club.stripe_connect_charges_enabled = bool(account.charges_enabled)
+    club.stripe_connect_payouts_enabled = bool(account.payouts_enabled)
+    await db.commit()
+    return await _full_status(db, club)
+
+
+@router.post("/stripe/dashboard-link", dependencies=[_require])
+async def stripe_dashboard_link(club: Organisation = Depends(get_current_club)):
+    if not club.stripe_connect_account_id or not club.stripe_connect_details_submitted:
+        raise HTTPException(status_code=422, detail="Finish connecting Stripe first")
+    try:
+        return {"url": await stripe_connect_client.create_login_link(club.stripe_connect_account_id)}
+    except stripe_connect_client.StripeNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=422, detail="Finish connecting Stripe first")
+
+
+@router.post("/stripe/disconnect", dependencies=[_require])
+async def stripe_disconnect(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """Unlinks the account from this club. The Stripe account itself is left alone (it may hold real payout
+    history); connecting again makes a new one."""
+    club.stripe_connect_account_id = None
+    club.stripe_connect_details_submitted = False
+    club.stripe_connect_charges_enabled = False
+    club.stripe_connect_payouts_enabled = False
+    await db.commit()
+    return await _full_status(db, club)
+
+
+# ── Square ──────────────────────────────────────────────────────────────────
+
+@router.get("/square/connect-url")
+async def square_connect_url(current_user: User = Depends(require_cap(MANAGE_FEES)),
+                             club: Organisation = Depends(get_current_club)):
+    if not settings.square_configured:
+        raise HTTPException(status_code=400, detail="Square is not configured on this server")
+    # `ret` sends the browser back to this screen (the shared callback otherwise returns to BetterMerch).
+    return {"url": square_client.authorize_url(sign_square_state(club.id, current_user.id, ret="payments"))}
+
+
+@router.get("/square/locations", dependencies=[_require])
+async def square_locations(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    conn = await square_sync.get_connection(db, club.id)
+    if not conn or not conn.access_token:
+        raise HTTPException(status_code=400, detail="Connect Square first")
+    try:
+        token = await square_sync.ensure_fresh_token(db, conn)
+        locs = await square_client.list_locations(token)
+    except square_client.SquareError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"locations": [{"id": l.get("id"), "name": l.get("name"), "status": l.get("status")} for l in locs]}
+
+
+class LocationIn(BaseModel):
+    location_id: str
+    location_name: Optional[str] = None
+
+
+@router.post("/square/location", dependencies=[_require])
+async def square_set_location(body: LocationIn, club: Organisation = Depends(get_current_club),
+                              db: AsyncSession = Depends(get_db)):
+    conn = await square_sync.get_connection(db, club.id)
+    if not conn or not conn.access_token:
+        raise HTTPException(status_code=400, detail="Connect Square first")
+    conn.location_id = body.location_id
+    conn.location_name = body.location_name
+    await db.commit()
+    return await _full_status(db, club)
+
+
+@router.post("/square/disconnect", dependencies=[_require])
+async def square_disconnect(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """Drops the Square connection. It is shared with the BetterMerch till mirror and the fee import, so
+    those stop too; the screen says so before this is called."""
+    conn = await square_sync.get_connection(db, club.id)
+    if conn:
+        if conn.access_token:
+            try:
+                await square_client.revoke_token(conn.access_token)
+            except Exception:
+                pass  # best effort; our stored copy goes either way
+        await db.delete(conn)
+        await db.commit()
+    return await _full_status(db, club)

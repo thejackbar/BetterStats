@@ -18,6 +18,7 @@ import usePersistedState from '../../../lib/usePersistedState'
 import { Btn, Segmented } from './ui'
 import { Card, Modal, METHODS, inputCls, money, shortDate, todayISO, useLatest } from './finesUi'
 import AddFinesSession from './AddFinesSession'
+import CardPayment from './CardPayment'
 import FinesOverview, { Kpi, summarise } from './FinesOverview'
 import FinesReport from './FinesReport'
 
@@ -41,6 +42,8 @@ function PaymentModal({ teamId, player, onClose, onSaved }) {
   return (
     <Modal title={`${player.name} paid`} onClose={onClose}>
       <p className="text-[13px] text-pb-dim mb-3">Owes {money(player.owing)} right now. Paying more than that shows as credit.</p>
+      <CardPayment teamId={teamId} player={player} amount={amount && Number(amount) > 0 ? amount : ''}
+        onToast={(m) => toast.success(m)} onPaid={() => { onSaved(); onClose() }} />
       <div className="grid grid-cols-2 gap-2.5">
         <label className="text-[12px] text-pb-faint">Amount
           <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" autoFocus className={`${inputCls} w-full mt-1`} />

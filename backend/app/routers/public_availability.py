@@ -790,6 +790,18 @@ async def get_my_profile(token: str, request: Request, tz: Optional[str] = None,
             modules = [m for m in modules if m != "fines"]
         lap("fines")
 
+    # Pay online: what the player owes and which of the club's merchants can take it. It fails on its
+    # own like the other newer pieces: the Club admin section then simply has no pay button.
+    pay_online = None
+    if fees is not None or fines:
+        try:
+            from app.services import online_pay
+            pay_online = await online_pay.dashboard_offer(db, club, fees, fines)
+        except Exception:
+            logger.exception("player page: pay online failed for %s", player.id)
+            await rollback_keeping(db, club, player)
+        lap("pay_online")
+
     teamwear = None
     if "teamwear" in modules:
         try:
@@ -834,6 +846,7 @@ async def get_my_profile(token: str, request: Request, tz: Optional[str] = None,
         "season": season,
         "fees": fees,
         "fines": fines,
+        "pay_online": pay_online,
         "fantasy": fantasy,
         "votes": votes,
         "votes_cast": votes_cast,

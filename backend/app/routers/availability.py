@@ -355,7 +355,8 @@ async def availability_config(
 _AVAIL_WORD = {"AVAILABLE": "Available", "UNAVAILABLE": "Unavailable", "MAYBE": "Maybe", "NO_RESPONSE": "No response"}
 
 
-async def audit_availability(db: AsyncSession, club_id, player_id, on_date, old, new, note, self_service: bool = False) -> None:
+async def audit_availability(db: AsyncSession, club_id, player_id, on_date, old, new, note, self_service: bool = False,
+                             captain: Optional[str] = None) -> None:
     """One audit_events row for a recorded answer: who, which player, which date, from what to what."""
     from app.services import player_audit
     if (old or "NO_RESPONSE") == new and not note:
@@ -364,13 +365,17 @@ async def audit_availability(db: AsyncSession, club_id, player_id, on_date, old,
     when = on_date.strftime("%a %-d %b")
     was = f" (was {_AVAIL_WORD.get(old or 'NO_RESPONSE', old)})" if old and old != new else ""
     tail = f" - {note}" if note else ""
+    # A captain marking a teammate after the game: the trail names the captain (their own page
+    # link), not a user, so the club can see who answered for whom.
+    by_captain = f" by captain {captain}" if captain else ""
     await player_audit.record(
         db, club_id=club_id, area="availability", action="availability_set",
-        summary=f"{pname} marked {_AVAIL_WORD.get(new, new)} for {when}{was}{tail}",
+        summary=f"{pname} marked {_AVAIL_WORD.get(new, new)} for {when}{was}{tail}{by_captain}",
         player_id=player_id, player_name_=pname,
         detail={"date": on_date.isoformat(), "from": old, "to": new, "note": note},
         # The player's own answer through their link names the player, not a user.
         **({"user": None, "via": "player link", "by": pname} if self_service else {}),
+        **({"user": None, "via": "captain", "by": captain} if captain else {}),
     )
 
 

@@ -25,8 +25,10 @@ import TeamwearCard, { teamwearSummary } from './playerhome/TeamwearCard'
 import FantasyCard, { fmtLockShort, nextDeadline, ordinal } from './playerhome/FantasyCard'
 import PlayerHero from './playerhome/PlayerHero'
 import NetsToday, { netsSummary } from './playerhome/NetsToday'
+import CaptainsNight from './playerhome/CaptainsNight'
 import SeasonDashboard from './playerhome/SeasonDashboard'
 import CustomCard from './playerhome/CustomCard'
+import PayOnline, { watchPayment } from './playerhome/PayOnline'
 import { Muted, Section, fmtShort, money } from './playerhome/ui'
 
 
@@ -512,6 +514,30 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
   const [ranks, setRanks] = useState(null) // club ranks for the season shown; read once, when Stats opens
   const [cardsReady, setCardsReady] = useState(null) // packs to open, kept current as the player opens them
   const [netsLive, setNetsLive] = useState(null) // tonight's nets, kept current by the nets card so the Selection header can say where you bat
+  // Back from a card payment page (`?paid=<provider>&payment=<id>`): read that payment back until the
+  // provider has settled it, say what happened, and read what they owe again. Nothing here records
+  // money; the server does, once, whichever of the webhook or this read-back sees it first.
+  useEffect(() => {
+    let q
+    try { q = new URLSearchParams(window.location.search) } catch { return undefined }
+    const id = q.get('payment')
+    if (!id || !q.get('paid')) return undefined
+    let alive = true
+    setNotice('Checking your payment…')
+    watchPayment(token, id).then(async (status) => {
+      if (!alive) return
+      try { window.history.replaceState(null, '', window.location.pathname) } catch { /* the address bar is cosmetic */ }
+      if (status === 'paid') {
+        try { const d = await api.availPublicProfile(token); if (alive) setData(d) } catch { /* the old figures stay */ }
+        setNotice('Payment received. Thank you, your balance is updated.')
+      } else if (status === 'expired') {
+        setNotice('That payment page expired before it was paid. Nothing was charged.')
+      } else {
+        setNotice('We have not heard back from the payment page yet. If you were charged, your balance updates within a few minutes.')
+      }
+    })
+    return () => { alive = false }
+  }, [token])
   useEffect(() => {
     let alive = true
     // The first read is the one the page started with its other two; later reads are fresh.
@@ -624,8 +650,10 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
               summary={text} tone={tone} open={sections.isOpen(g.id)} onToggle={sections.toggle}>
               {g.id === 'availability' && availability({ selected: data?.selected || [] })}
               {g.id === 'selection' && data && modules.includes('training') && <NetsToday token={token} initial={data.nets} onSessions={setNetsLive} />}
+              {g.id === 'selection' && data && <CaptainsNight token={token} />}
               {g.id === 'selection' && data && g.mods.some((m) => GLANCE.includes(m)) && <SelectionGlance data={data} modules={modules} />}
               {g.mods.filter((m) => !GLANCE.includes(m)).map(render)}
+              {g.id === 'admin' && data?.pay_online && <PayOnline token={token} offer={data.pay_online} />}
             </Group>
           )
         })}

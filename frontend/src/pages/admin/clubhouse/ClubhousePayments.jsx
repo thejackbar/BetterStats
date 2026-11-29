@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../../../lib/api'
+import { useToast } from '../../../contexts/ToastContext'
+import BetterClubhouseLayout from '../../../components/admin/BetterClubhouseLayout'
+import { Badge, Button, Caption, Note, Select, SectionHeading } from '../../../components/admin/ui'
+
+// Payments: the club's merchant account for taking card payments. Connect Stripe, Square or both. Whatever is
+// connected here takes what players pay from their own page, what a Fines master takes at the fines session,
+// and anyone else who owes the club money. The money goes straight to the club's own account.
+
+function Panel({ name, badge, tone, children, detail }) {
+  return (
+    <div className="bg-pb-surface border border-pb-hairline rounded-[10px] px-4 py-3.5" data-merchant={name.toLowerCase()}>
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <span className="font-display font-semibold text-[14.5px] text-pb-text">{name}</span>
+        <Badge toneKey={tone}>{badge}</Badge>
+      </div>
+      {detail && <div className="text-[12.5px] text-pb-dim mt-1 leading-[1.6] max-w-[60ch]">{detail}</div>}
+      <div className="flex flex-wrap gap-2 mt-3">{children}</div>
+    </div>
+  )
+}
+
+function stripeView(s) {
+  if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Stripe is not set up on this platform yet. Ask BetterSports support.' }
+  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s own Stripe account. Card payments land in its bank account, with Stripe\'s fee taken by Stripe.' }
+  if (!s.details_submitted) return { tone: 'warn', badge: 'Finish setup', detail: 'Stripe still needs the club\'s bank and identity details before it can take a payment.' }
+  if (!s.charges_enabled) return { tone: 'warn', badge: 'Under review', detail: 'Stripe has the details and is checking them. This clears by itself, usually within a day. Check status to update.' }
+  return { tone: 'ok', badge: 'Ready', detail: s.payouts_enabled ? 'Taking card payments. Payouts are on.' : 'Taking card payments. Stripe has not turned payouts on yet.' }
+}
+
+function squareView(s) {
+  if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Square is not set up on this platform yet. Ask BetterSports support.' }
+  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s Square account. Payments land in the club\'s Square balance.' }
+  if (s.needs_reconnect) return { tone: 'warn', badge: 'Reconnect', detail: 'This connection was made before card payments were offered, so it can read sales but cannot take a payment. Reconnect to allow it.' }
+  if (s.needs_location) return { tone: 'warn', badge: 'Pick a location', detail: 'Choose which Square location card payments are taken at.' }
+  return { tone: 'ok', badge: 'Ready', detail: `Taking card payments at ${s.location_name || s.location_id}${s.environment === 'sandbox' ? ' (sandbox)' : ''}.` }
+}
+
+export default function ClubhousePayments() {
+  const toast = useToast()
+  const [st, setSt] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [locations, setLocations] = useState(null)
+
+  const load = useCallback(async () => {
+    try { setSt(await api.clubPaymentsStatus()); setFailed(false) } catch { setFailed(true) }
+  }, [])
+
+  // Back from Stripe's hosted setup or Square's authorise page.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      let q
+      try { q = new URLSearchParams(window.location.search) } catch { q = new URLSearchParams() }
+      const stripeBack = q.get('stripe')
+      const squareErr = q.get('error')
+      if (stripeBack) {
+        try { const s = await api.clubPaymentsStripeRefresh(); if (!cancelled) setSt(s) } catch { /* status below */ }
+      }
+      if (q.get('connected')) toast.success('Square connected')
+      if (squareErr) toast.error(`Square did not connect (${squareErr.replace(/_/g, ' ')}). Try again.`)
+      if (stripeBack || q.get('connected') || squareErr) {
+        try { window.history.replaceState(null, '', window.location.pathname) } catch { /* cosmetic */ }
+      }
+      if (!stripeBack && !cancelled) await load()
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Pick a Square location when a connection is made but has none.
+  useEffect(() => {
+    if (!st?.square?.needs_location || locations) return
+    api.clubPaymentsSquareLocations().then((r) => setLocations(r.locations || [])).catch(() => setLocations([]))
+  }, [st, locations])
+
+  const run = async (key, fn, okMsg) => {
+    setBusy(key)
+    try {
+      const r = await fn()
+      if (r?.url) { window.location.assign(r.url); return }
+      if (r?.stripe) setSt(r)
+      if (okMsg) toast.success(okMsg)
+    } catch (e) { toast.error(e.message || 'That did not work. Try again.') } finally { setBusy('') }
+  }
+
+  const disconnectStripe = () => {
+    const open = st?.open_links?.stripe || 0
+    const warn = open ? `\n\n${open} card payment link${open === 1 ? ' is' : 's are'} still waiting to be paid and will stop working.` : ''
+    if (window.confirm(`Disconnect Stripe? Players and the Fines master can no longer take card payments through it.${warn}`)) {
+      run('stripe-off', api.clubPaymentsStripeDisconnect, 'Stripe disconnected')
+    }
+  }
+  const disconnectSquare = () => {
+    const open = st?.open_links?.square || 0
+    const warn = open ? `\n\n${open} card payment link${open === 1 ? ' is' : 's are'} still waiting to be paid and will stop working.` : ''
+    if (window.confirm(`Disconnect Square? The same connection feeds the BetterMerch till mirror and the fee import from Square, so those stop too.${warn}`)) {
+      run('square-off', api.clubPaymentsSquareDisconnect, 'Square disconnected')
+    }
+  }
+  const connectSquare = () => run('square-on', api.clubPaymentsSquareConnectUrl)
+
+  const stripe = st ? stripeView(st.stripe) : null
+  const square = st ? squareView(st.square) : null
+  const ready = st?.ready
+  const caption = !st ? 'Checking' : ready.available
+    ? `Taking card payments: ${[ready.stripe && 'Stripe', ready.square && 'Square'].filter(Boolean).join(' and ')}`
+    : 'No merchant connected'
+
+  return (
+    <BetterClubhouseLayout title="Payments" caption={caption}>
+      <div className="max-w-[52rem]" data-payments>
+        {failed && <Note toneKey="warn" className="mb-3">The payment settings could not be loaded. Reload to try again.</Note>}
+        <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[62ch] mb-5">
+          Connect the club's own merchant account and anyone who owes the club money can pay it by card: players from
+          their own page, and at the fines session. The money goes straight to the club.
+          You can connect Stripe, Square or both. When both are on, the person paying picks.
+        </p>
+
+        <Caption>Merchant accounts</Caption>
+        <div className="flex flex-col gap-2 mt-2.5">
+          {st && (
+            <Panel name="Stripe" badge={stripe.badge} tone={stripe.tone} detail={stripe.detail}>
+              {st.stripe.configured && !st.stripe.connected && (
+                <Button variant="primary" size="inline" disabled={!!busy} onClick={() => run('stripe-on', api.clubPaymentsStripeConnect)}>
+                  {busy === 'stripe-on' ? 'Opening…' : 'Connect Stripe'}
+                </Button>
+              )}
+              {st.stripe.connected && !st.stripe.charges_enabled && (
+                <Button variant="primary" size="inline" disabled={!!busy} onClick={() => run('stripe-on', api.clubPaymentsStripeConnect)}>
+                  {busy === 'stripe-on' ? 'Opening…' : st.stripe.details_submitted ? 'Open Stripe setup' : 'Continue setup'}
+                </Button>
+              )}
+              {st.stripe.connected && (
+                <Button size="inline" disabled={!!busy} onClick={() => run('stripe-refresh', api.clubPaymentsStripeRefresh, 'Status updated')}>Check status</Button>
+              )}
+              {st.stripe.connected && st.stripe.details_submitted && (
+                <Button size="inline" disabled={!!busy} onClick={() => run('stripe-dash', api.clubPaymentsStripeDashboard)}>Open Stripe dashboard</Button>
+              )}
+              {st.stripe.connected && (
+                <Button variant="quiet-danger" size="inline" disabled={!!busy} onClick={disconnectStripe}>Disconnect</Button>
+              )}
+            </Panel>
+          )}
+          {st && (
+            <Panel name="Square" badge={square.badge} tone={square.tone} detail={square.detail}>
+              {st.square.configured && (!st.square.connected || st.square.needs_reconnect) && (
+                <Button variant="primary" size="inline" disabled={!!busy} onClick={connectSquare}>
+                  {busy === 'square-on' ? 'Opening…' : st.square.needs_reconnect ? 'Reconnect Square' : 'Connect Square'}
+                </Button>
+              )}
+              {st.square.needs_location && locations && (
+                locations.length === 0
+                  ? <span className="text-[12.5px] text-pb-dim">Square has no locations on this account to pick.</span>
+                  : (
+                    <Select aria-label="Square location" defaultValue="" style={{ width: 240 }} disabled={!!busy}
+                      onChange={(e) => {
+                        const l = locations.find((x) => x.id === e.target.value)
+                        if (l) run('square-loc', () => api.clubPaymentsSquareSetLocation(l.id, l.name), 'Location saved')
+                      }}>
+                      <option value="" disabled>Choose a location…</option>
+                      {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </Select>
+                  )
+              )}
+              {st.square.connected && (
+                <Button variant="quiet-danger" size="inline" disabled={!!busy} onClick={disconnectSquare}>Disconnect</Button>
+              )}
+            </Panel>
+          )}
+        </div>
+
+        <SectionHeading className="mt-8 mb-2">Where it is used</SectionHeading>
+        <ul className="text-[13px] text-pb-dim leading-[1.8] list-disc pl-5 max-w-[62ch]" data-payments-uses>
+          <li>A player's own page: a Pay online button under Club admin when they owe fees or fines.</li>
+          <li>BetterSelect Fines: the Fines master can take a card payment from a player at the session.</li>
+          <li>Teamwear orders, the merch shop and event registrations, as before.</li>
+        </ul>
+        <Note toneKey="calm" className="max-w-[56ch] mt-5">
+          Payments are recorded for you. A card payment lands in the player's fees or the squad's fines pot by
+          itself, so there is nothing to key in. It shows as a payment you can see and void in the usual place.
+          Square is one connection for the club, shared with the BetterMerch till mirror and the fee import.
+        </Note>
+      </div>
+    </BetterClubhouseLayout>
+  )
+}

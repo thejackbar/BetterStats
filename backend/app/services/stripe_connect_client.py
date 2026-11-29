@@ -62,16 +62,18 @@ async def create_connected_account(*, club_name: str, club_email: str | None, co
     return account.id
 
 
-async def create_account_link(account_id: str) -> str:
+async def create_account_link(account_id: str, *, return_url: str | None = None,
+                              refresh_url: str | None = None) -> str:
     """The one-time hosted onboarding URL for a connected account — redirect
     the club admin here to enter bank details / verify identity. Expires
     quickly (Stripe's own short TTL), so mint a fresh one per click rather
-    than caching."""
+    than caching. The BetterAdmin Payments screen passes its own return and
+    refresh addresses; the member portal screen keeps the defaults."""
     _require_configured()
     link = await stripe.AccountLink.create_async(
         account=account_id,
-        refresh_url=settings.stripe_connect_refresh_url,
-        return_url=settings.stripe_connect_return_url,
+        refresh_url=refresh_url or settings.stripe_connect_refresh_url,
+        return_url=return_url or settings.stripe_connect_return_url,
         type="account_onboarding",
     )
     return link.url
@@ -185,6 +187,40 @@ async def create_teamwear_checkout_session(*, connected_account_id: str, order_i
         metadata={"purpose": "teamwear_order", "org_id": str(org_id), "order_id": str(order_id)},
         stripe_account=connected_account_id,
     )
+
+
+async def create_player_balance_checkout_session(*, connected_account_id: str, payment_id: str, org_id: str,
+                                                 description: str, amount_cents: int,
+                                                 success_url: str, cancel_url: str):
+    """A one-off Checkout Session for what a player owes the club (fees and/or a squad's fines), on the
+    club's connected account. ``metadata.purpose = player_balance`` routes the webhook to
+    services/online_pay.stripe_completed, which records the payment into the ledgers once."""
+    _require_configured()
+    if amount_cents <= 0:
+        raise ValueError("amount must be positive")
+    return await stripe.checkout.Session.create_async(
+        mode="payment",
+        line_items=[{
+            "price_data": {
+                "currency": settings.stripe_currency,
+                "product_data": {"name": description[:250]},
+                "unit_amount": amount_cents,
+                "tax_behavior": "inclusive",
+            },
+            "quantity": 1,
+        }],
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={"purpose": "player_balance", "org_id": str(org_id), "payment_id": str(payment_id)},
+        stripe_account=connected_account_id,
+    )
+
+
+async def retrieve_checkout_session(connected_account_id: str, session_id: str):
+    """Reads a Checkout Session back from the connected account: the fallback for a webhook that is late,
+    used when a player returns to their page or a Fines master's screen polls."""
+    _require_configured()
+    return await stripe.checkout.Session.retrieve_async(session_id, stripe_account=connected_account_id)
 
 
 async def create_event_checkout_session(*, connected_account_id: str, registration_id: str, org_id: str,

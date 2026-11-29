@@ -1087,6 +1087,17 @@ export const api = {
   stripeConnectRefresh: () => request('/club-admin/stripe-connect/refresh', { method: 'POST' }),
   stripeConnectDashboardLink: () => request('/club-admin/stripe-connect/dashboard-link', { method: 'POST' }),
   stripeConnectDisconnect: () => request('/club-admin/stripe-connect/disconnect', { method: 'POST' }),
+  // BetterAdmin > Payments: the club's merchant account (Stripe Connect and/or Square) for taking card payments.
+  clubPaymentsStatus: () => request('/club-admin/payments/status'),
+  clubPaymentsStripeConnect: () => request('/club-admin/payments/stripe/connect', { method: 'POST' }),
+  clubPaymentsStripeRefresh: () => request('/club-admin/payments/stripe/refresh', { method: 'POST' }),
+  clubPaymentsStripeDashboard: () => request('/club-admin/payments/stripe/dashboard-link', { method: 'POST' }),
+  clubPaymentsStripeDisconnect: () => request('/club-admin/payments/stripe/disconnect', { method: 'POST' }),
+  clubPaymentsSquareConnectUrl: () => request('/club-admin/payments/square/connect-url'),
+  clubPaymentsSquareLocations: () => request('/club-admin/payments/square/locations'),
+  clubPaymentsSquareSetLocation: (locationId, locationName) =>
+    request('/club-admin/payments/square/location', { method: 'POST', body: JSON.stringify({ location_id: locationId, location_name: locationName }) }),
+  clubPaymentsSquareDisconnect: () => request('/club-admin/payments/square/disconnect', { method: 'POST' }),
 
   // Public member self-service portal (unauthenticated — magic-link email
   // sign-in, no shared link/PIN). See services/member_portal_auth.py.
@@ -3707,6 +3718,11 @@ export const api = {
   bsFinesVoidPayment: (id) => request(`/fines/payments/${id}/void`, { method: 'POST' }),
   bsFinesRestorePayment: (id) => request(`/fines/payments/${id}/restore`, { method: 'POST' }),
   bsFinesLedger: (teamId, playerId) => request(`/fines/squads/${teamId}/players/${playerId}/ledger`),
+  // Card payments through the club's merchant account (BetterAdmin > Payments).
+  bsFinesOnlineOptions: () => request('/fines/online/options'),
+  bsFinesStartOnline: (teamId, data) =>
+    request(`/fines/squads/${teamId}/online`, { method: 'POST', body: JSON.stringify(data) }),
+  bsFinesOnlineStatus: (id) => request(`/fines/online/${id}`),
   // The side picked in the squad's week (who to fine), and the report behind the PDF.
   bsFinesSession: (teamId, date) => request(`/fines/squads/${teamId}/session${date ? `?date=${date}` : ''}`),
   bsFinesReport: (teamId, { from, to } = {}) => {
@@ -3734,7 +3750,15 @@ export const api = {
   availPublicNets: (token) => request(`/public/availability/${token}/me/nets`),
   availPublicNetsCheckIn: (token, sessionId) =>
     request(`/public/availability/${token}/me/nets/${sessionId}/checkin`, { method: 'POST' }),
+  // The captain's after-the-game sheet: who is in for next week, for the side that has just played.
+  availPublicCaptain: (token) => request(`/public/availability/${token}/me/captain${tzQuery()}`),
+  availPublicCaptainSet: (token, data) =>
+    request(`/public/availability/${token}/me/captain/availability`, { method: 'POST', body: JSON.stringify({ tz: browserTz(), ...data }) }),
   availPublicProfile: (token) => request(`/public/availability/${token}/me/profile${tzQuery()}`),
+  // Pay what you owe the club by card (the page's Club admin section). The server works out the amounts.
+  availPublicPay: (token, body) =>
+    request(`/public/availability/${token}/me/pay`, { method: 'POST', body: JSON.stringify(body) }),
+  availPublicPayStatus: (token, paymentId) => request(`/public/availability/${token}/me/pay/${paymentId}`),
   // The competition ladder for the player's squads (the page's Ladder module).
   // Where the player ranks in the club this season (runs, wickets, catches). Read when Stats opens.
   availPublicRanks: (token) => request(`/public/availability/${token}/me/ranks`),

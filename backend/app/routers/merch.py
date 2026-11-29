@@ -47,13 +47,16 @@ from app.services import square_client, square_sync
 SQUARE_STATE_TYP = "square_oauth"
 
 
-def sign_square_state(org_id, user_id) -> str:
+def sign_square_state(org_id, user_id, ret: str | None = None) -> str:
     payload = {
         "org": str(org_id),
         "uid": str(user_id),
         "typ": SQUARE_STATE_TYP,
         "exp": datetime.now(timezone.utc) + timedelta(minutes=20),
     }
+    if ret:
+        # Where the callback sends the browser back to; a name from public_square.RETURNS, never a URL.
+        payload["ret"] = ret
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 router = APIRouter(prefix="/club-admin/merch", tags=["club-admin-merch"])

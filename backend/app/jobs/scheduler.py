@@ -1002,6 +1002,18 @@ def start_scheduler():
         max_instances=1,
         coalesce=True,
     )
+    # Card payments of what a player owes, taken on a Square payment link: read back every 15 minutes
+    # (the same reason as teamwear). Only links opened in the last 7 days are read.
+    from app.services.online_pay import run_square_checks as _online_pay_square
+    scheduler.add_job(
+        _online_pay_square,
+        trigger="interval",
+        minutes=15,
+        id="online_pay_square_checks",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     # BetterFantasyCricket — settle due fantasy rounds daily (after the weekly
     # sync, and to pick up any mid-week scorecard corrections).
     scheduler.add_job(

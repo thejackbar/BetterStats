@@ -1,5 +1,6 @@
 import { useAuth } from '../../contexts/AuthContext'
 import { CAP } from '../../lib/capabilities'
+import { IS_AFL } from '../../lib/sport'
 import { useClubhouseData, clubhouseModules } from '../../pages/admin/clubhouse/data'
 import ModuleLayout from './ModuleLayout'
 import ClubhouseContextControl from './ClubhouseContextControl'
@@ -73,6 +74,8 @@ function buildNav({ modules, counts, storefront }) {
     // operational areas. Dropping it from the sidebar left the whole
     // configuration layer unreachable except by typing a URL.
     { to: '/admin/clubhouse/areas-roles', label: 'Areas & roles', icon: 'settings', cap: [CAP.MANAGE_VOLUNTEERS, CAP.MANAGE_QUALIFICATIONS] },
+    // The club's Stripe / Square merchant account. Cricket only: the football silo has no card payment screens.
+    ...(IS_AFL ? [] : [{ to: '/admin/clubhouse/payments', label: 'Payments', icon: 'money', cap: CAP.MANAGE_FEES, module: 'fees' }]),
     { to: '/admin/clubhouse/integrations', label: 'Integrations', icon: 'share', cap: [CAP.MANAGE_FEES, CAP.MANAGE_MERCH, CAP.MANAGE_COMMS] },
     { to: '/admin/clubhouse/reports', label: 'Reports', icon: 'ladders', cap: [CAP.MANAGE_FEES, CAP.MANAGE_MERCH] },
     { to: '/admin/clubhouse/settings', label: 'Settings', icon: 'settings' },

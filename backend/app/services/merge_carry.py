@@ -81,6 +81,9 @@ CARRIED: tuple[tuple[str, str, str, Optional[tuple[str, ...]]], ...] = (
     # balance is derived from the two, so both must move together.
     ("fine_entries", "player_id", "uuid", None),
     ("fine_payments", "player_id", "uuid", None),
+    # A card checkout opened for a player (migration 403): the row that routes a provider's
+    # "paid" to the right ledgers, so it follows the player in a merge.
+    ("online_payments", "player_id", "uuid", None),
     ("comms_contacts", "player_id", "uuid", None),
     ("crm_people", "player_id", "uuid", None),
     ("fee_members", "player_id", "uuid", ("organisation_id",)),
@@ -183,7 +186,7 @@ _OWN_CLUB_TABLES = {
     "net_checkin_registrations", "fixture_lineups", "team_members",
     "player_name_aliases", "comms_contacts", "crm_people", "fee_members",
     "fantasy_pool_players", "fantasy_drafts", "fantasy_waiver_claims",
-    "fine_entries", "fine_payments",
+    "fine_entries", "fine_payments", "online_payments",
     "player_card_packs", "player_card_copies", "player_special_cards", "player_card_hidden",
     "player_card_swaps", "player_card_swap_items",
     "player_card_wants", "player_card_open_offers", "player_card_prefs", "player_card_alerts", "player_card_showcase",

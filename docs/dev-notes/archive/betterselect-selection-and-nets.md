@@ -2027,3 +2027,14 @@ Reported from Applecross: Russell Kingdon found his record and proved it with hi
 * FIX_399, Alembic only: pending claims before 26 Nov 2026 at a PIN-on club whose player has a `registration_claimed` audit row (written only after a PIN matched) become `approved`, `matched_by = 'pin'`.
 
 Proof. `verify_player_registration.py` 84 checks on a real Postgres (the Russell case as seeded: matched by mobile under "Russ", club's own email and batting hand kept, role and bowling filled, the bell row raised once, the fix touching only the bounded legacy row); the control on the previous commit fails 25 and does not crash. `verify_player_registration_browser.mjs` 41 checks on the production build at 390px and desktop. `verify_notifications.py` 146 (its harness now builds `player_registrations`), player dashboard switch 52, page dashboard 130.
+
+
+## Captain marks next week's availability after the game (v9.168.0)
+
+Asked for: when a team sits around after the match doing fines or whatever, the captain can mark availability for next week for the team that just played, so less goes on paper.
+
+Built as a card on the captain's own player page, not an admin screen, so a captain without an admin login can use it. `services/captain_availability.py` derives captaincy on read (lineup, synced scorecard or hand-entered game, within 2 days) and the router re-derives it on every write. The card lists the squad and the next 2 dates with Available, Maybe (if the club allows it) and Unavailable; a tap on the answer already there clears it. Writes use the player's row with `source='captain'` and an audit line that names the captain.
+
+Not built: a per-club switch; a captain who captained two squads in the window only sees the most recent; the card sits in the Selection group, so a club that serves none of its modules does not show it.
+
+Proof: `verify_captain_availability.py` 44 checks (control drops the captaincy re-check: 4 fail, none crash), `verify_captain_availability_browser.mjs` 26 checks (exact POST body, clear by re-tap, second date, refusal reverts, Maybe off, 390px).

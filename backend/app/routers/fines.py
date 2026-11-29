@@ -34,6 +34,7 @@ from app.models.db import Organisation, Player, User, get_db
 from app.routers.auth import get_current_club
 from app.routers.availability import active_self_service_players
 from app.services import fines as fines_svc
+from app.services import online_pay
 
 router = APIRouter(prefix="/fines", tags=["fines"])
 
@@ -758,3 +759,61 @@ async def player_ledger(
             for i, d, a, m, n, v in payments
         ],
     }
+
+
+# ── Card payments through the club's merchant account (BetterAdmin > Payments) ─────────────────────
+# The Fines master opens a card payment for one player, shows its QR code or link, and the screen reads
+# it back until it lands. The money goes to the club's own Stripe or Square account and is recorded as a
+# fine payment once, by services/online_pay. Offered only while the club has a merchant ready.
+
+class OnlineIn(BaseModel):
+    player_id: str
+    provider: str
+    amount: Optional[float | str] = None
+
+
+@router.get("/online/options")
+async def online_options(
+    db: AsyncSession = Depends(get_db),
+    club: Organisation = Depends(get_current_club),
+    user: User = Depends(require_any_cap(SELECT_FINES, MANAGE_SELECTIONS)),
+):
+    m = await online_pay.merchant(db, club)
+    return {"stripe": m["stripe"], "square": m["square"], "available": m["available"],
+            "minimum": float(online_pay.MIN_CARD)}
+
+
+@router.post("/squads/{team_id}/online")
+async def start_online(
+    team_id: str,
+    body: OnlineIn,
+    db: AsyncSession = Depends(get_db),
+    club: Organisation = Depends(get_current_club),
+    user: User = Depends(require_any_cap(SELECT_FINES, MANAGE_SELECTIONS)),
+):
+    squad = await _squad_or_404(db, club, team_id)
+    pid = _uuid(body.player_id, "player")
+    try:
+        return await online_pay.start_for_fines(db, club, user, team_id=squad["id"], player_id=pid,
+                                                provider=body.provider, amount=body.amount)
+    except online_pay.PayError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("fines card payment (%s) failed to open", body.provider)
+        await db.rollback()
+        raise HTTPException(status_code=502, detail="The card payment page could not be opened. Try again, or record the payment by hand.")
+
+
+@router.get("/online/{payment_id}")
+async def online_status(
+    payment_id: str,
+    db: AsyncSession = Depends(get_db),
+    club: Organisation = Depends(get_current_club),
+    user: User = Depends(require_any_cap(SELECT_FINES, MANAGE_SELECTIONS)),
+):
+    """Where a card payment this screen opened is, reading it back from the provider while it is open."""
+    try:
+        return await online_pay.refresh(db, club, payment_id, source="fines")
+    except online_pay.PayError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))

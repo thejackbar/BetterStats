@@ -32,11 +32,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/public/square", tags=["public-square"])
 
 
-def _back(ok: bool, msg: str | None = None) -> RedirectResponse:
+# Where a connect can send the browser back to. The state carries a NAME from this list, never a URL.
+RETURNS = {"merch": "/admin/merch/square", "payments": "/admin/clubhouse/payments"}
+
+
+def _back(ok: bool, msg: str | None = None, ret: str | None = None) -> RedirectResponse:
     base = settings.public_base_url.rstrip("/")
+    path = RETURNS.get(ret or "merch", RETURNS["merch"])
     if ok:
-        return RedirectResponse(url=f"{base}/admin/merch/square?connected=1", status_code=302)
-    return RedirectResponse(url=f"{base}/admin/merch/square?error={quote(msg or 'connect_failed')}", status_code=302)
+        return RedirectResponse(url=f"{base}{path}?connected=1", status_code=302)
+    return RedirectResponse(url=f"{base}{path}?error={quote(msg or 'connect_failed')}", status_code=302)
 
 
 def _parse_dt(s: str | None):
@@ -63,20 +68,21 @@ async def square_callback(
         return _back(False, "bad_state")
     if payload.get("typ") != SQUARE_STATE_TYP:
         return _back(False, "bad_state")
+    ret = payload.get("ret")
     try:
         org_id = uuid.UUID(payload["org"])
         user_id = uuid.UUID(payload["uid"]) if payload.get("uid") else None
     except (KeyError, ValueError, TypeError):
-        return _back(False, "bad_state")
+        return _back(False, "bad_state", ret)
 
     try:
         data = await square_client.obtain_token(code)
     except square_client.SquareError as e:
         logger.warning(f"Square token exchange failed: {e}")
-        return _back(False, "token_exchange_failed")
+        return _back(False, "token_exchange_failed", ret)
     access = data.get("access_token")
     if not access:
-        return _back(False, "no_token")
+        return _back(False, "no_token", ret)
 
     conn = (await db.execute(
         select(MerchSquareConnection).where(MerchSquareConnection.organisation_id == org_id)
@@ -108,4 +114,4 @@ async def square_callback(
         logger.warning(f"Square location prefetch failed: {e}")
 
     await db.commit()
-    return _back(True)
+    return _back(True, ret=ret)

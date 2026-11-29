@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../../../lib/api'
 import { useAuth } from '../../../contexts/AuthContext'
 import { MODULE } from '../../../lib/modules'
+import { IS_AFL } from '../../../lib/sport'
 import BetterClubhouseLayout from '../../../components/admin/BetterClubhouseLayout'
 import { Button, Badge, Caption, Note, SectionHeading } from '../../../components/admin/ui'
 import ScreenIntro, { useScreenIntro, INTROS } from './intro'
@@ -44,6 +45,7 @@ export default function ClubhouseIntegrations() {
   const intro = useScreenIntro('integrations')
   const [square, setSquare] = useState(null)
   const [xero, setXero] = useState(null)
+  const [payments, setPayments] = useState(null)
   const [email, setEmail] = useState(null)
   const [loading, setLoading] = useState(true)
 
@@ -60,9 +62,10 @@ export default function ClubhouseIntegrations() {
       hasMerch ? ok(api.merchSquareStatus()) : hasFees ? ok(api.feeSquareStatus()) : null,
       hasFees ? ok(api.feeXeroStatus()) : null,
       hasComms ? ok(api.commsGetSettings()) : null,
-    ]).then(([sq, xr, em]) => {
+      hasFees && !IS_AFL ? ok(api.clubPaymentsStatus()) : null,
+    ]).then(([sq, xr, em, pay]) => {
       if (!live) return
-      setSquare(sq); setXero(xr); setEmail(em); setLoading(false)
+      setSquare(sq); setXero(xr); setEmail(em); setPayments(pay); setLoading(false)
     })
     return () => { live = false }
   }, [hasFees, hasMerch, hasComms])
@@ -87,6 +90,19 @@ export default function ClubhouseIntegrations() {
       <div className="max-w-[52rem]">
         <Caption>Money in</Caption>
         <div className="flex flex-col gap-2 mt-2.5">
+          {hasFees && !IS_AFL && (
+            <Row
+              name="Card payments" to="/admin/clubhouse/payments"
+              blurb="Connect the club's Stripe or Square account so players, and anyone who owes the club money, can pay by card."
+              state={payments?.ready?.available
+                ? { tone: 'ok', label: 'Ready', detail: null }
+                : { tone: 'warn', label: 'Not connected', detail: 'Players cannot pay online until Stripe or Square is connected.' }}
+              extra={payments?.ready?.available
+                ? `Taking card payments: ${[payments.ready.stripe && 'Stripe', payments.ready.square && 'Square'].filter(Boolean).join(' and ')}`
+                : null}
+              action={payments?.ready?.available ? 'Manage' : 'Set up'}
+            />
+          )}
           {(hasMerch || hasFees) && (
             <Row
               name="Square" to={hasMerch ? '/admin/merch/square' : '/admin/fees/square'}
