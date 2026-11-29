@@ -2038,3 +2038,9 @@ Built as a card on the captain's own player page, not an admin screen, so a capt
 Not built: a per-club switch; a captain who captained two squads in the window only sees the most recent; the card sits in the Selection group, so a club that serves none of its modules does not show it.
 
 Proof: `verify_captain_availability.py` 44 checks (control drops the captaincy re-check: 4 fail, none crash), `verify_captain_availability_browser.mjs` 26 checks (exact POST body, clear by re-tap, second date, refusal reverts, Maybe off, 390px).
+
+## v9.167.1.1: Player Dashboard button on the club home page (phone)
+
+On a portrait phone the navbar carries only a person icon for the Player Dashboard, and the full button was only in the menu. `pages/Dashboard.jsx` now adds a `PLAYER DASHBOARD` link (`data-home-player-dashboard`, `sm:hidden`) to `headerActions` beside Leaderboard. It reads the same `club.player_page_path` as the navbar, so a club that hides the site button, or has no link, gets nothing. It is phone-only because from `sm` up the navbar already shows the word. `headerActions` renders in the header, or in the filter row when a major sponsor slot is present.
+
+Proof: production build in Chromium with the API stubbed, 390 and 360px (button beside Leaderboard on one row, no sideways overflow, click goes to `/playerdash/tok123`), 1280px (not shown), and a club with no `player_page_path` (not shown).
