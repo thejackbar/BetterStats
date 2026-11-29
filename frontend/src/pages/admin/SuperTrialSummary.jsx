@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../lib/api'
 import AdminLayout from '../../components/admin/AdminLayout'
-import { SORTS } from '../../lib/trialSummarySort'
+import { DEFAULT_SORT, SORT_COLUMNS, nextSort, sortClubs } from '../../lib/trialSummarySort'
 
 // Better HQ > Reporting > Trial Summary. One row per club that signed up or went on a trial
 // (services/trial_summary.py): when it signed up, what it is trialling, how much its own people
@@ -112,11 +112,26 @@ function Modules({ c }) {
   )
 }
 
+// A column heading that sorts the table. Declared here, not inside the page, so it is not remounted on every render.
+function SortHeader({ col, sort, onSort }) {
+  const on = sort.key === col
+  return (
+    <th className="px-3 py-2.5" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" data-testid={`trial-sort-${col}`} data-sort-dir={on ? sort.dir : ''} onClick={() => onSort(col)}
+        title={`Sort by ${SORT_COLUMNS[col].label.toLowerCase()}`}
+        className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wide2 hover:text-pb-text ${on ? 'text-pb-text' : ''}`}>
+        {SORT_COLUMNS[col].label}
+        <span aria-hidden="true" className={on ? '' : 'opacity-30'}>{on ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  )
+}
+
 export default function SuperTrialSummary() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [chip, setChip] = useState('active')
-  const [sort, setSort] = useState('signed_up')
+  const [sort, setSort] = useState(DEFAULT_SORT)
   const [q, setQ] = useState('')
 
   useEffect(() => {
@@ -131,10 +146,7 @@ export default function SuperTrialSummary() {
   const shown = useMemo(() => {
     const test = CHIPS.find((ch) => ch.key === chip)?.test || (() => true)
     const needle = q.trim().toLowerCase()
-    return clubs
-      .filter((c) => test(c, now) && (!needle || (c.name || '').toLowerCase().includes(needle)))
-      .slice()
-      .sort(SORTS[sort].fn)
+    return sortClubs(clubs.filter((c) => test(c, now) && (!needle || (c.name || '').toLowerCase().includes(needle))), sort)
   }, [clubs, chip, sort, q, now])
   const recentDays = data?.recent_days || 7
 
@@ -166,13 +178,6 @@ export default function SuperTrialSummary() {
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search club name" data-testid="trial-search"
             className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] bg-pb-surface2 border pb-hairline rounded px-3 py-1.5 text-pb-text text-sm focus:outline-none focus:border-pb-accent" />
-          <label className="flex items-center gap-1.5 font-mono text-[10px] text-pb-dim">
-            Sort
-            <select value={sort} onChange={(e) => setSort(e.target.value)} data-testid="trial-sort"
-              className="bg-pb-surface2 border border-pb-hairline rounded px-2 py-1 font-mono text-[10px] text-pb-text">
-              {Object.entries(SORTS).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
-            </select>
-          </label>
         </div>
 
         {!data && !error && <p className="text-sm text-pb-dim">Loading&hellip;</p>}
@@ -188,11 +193,11 @@ export default function SuperTrialSummary() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left font-mono text-[10px] tracking-wide2 uppercase text-pb-faint border-b pb-hairline">
-                  <th className="px-3 py-2.5">Club</th>
-                  <th className="px-3 py-2.5">Signed up</th>
+                  <SortHeader col="club" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
+                  <SortHeader col="signed_up" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
                   <th className="px-3 py-2.5">Modules</th>
-                  <th className="px-3 py-2.5">Trial ends</th>
-                  <th className="px-3 py-2.5">Activity</th>
+                  <SortHeader col="trial_end" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
+                  <SortHeader col="activity" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
                 </tr>
               </thead>
               <tbody>

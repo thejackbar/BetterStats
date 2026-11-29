@@ -85,7 +85,9 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
   ck('Current lists every club but the archived one', (await rows.count()) === 5, String(await rows.count()))
   ck('the Current chip counts 5', (await textOf(page.locator('[data-testid="trial-chip-count-active"]'))).trim() === '5')
   const soon = await textOf(rows.filter({ hasText: 'Soon CC' }))
-  ck('the newest sign-up is first', (await textOf(rows.first())).includes('Quiet CC'), await textOf(rows.first()))
+  const nameOrder = async () => (await rows.allInnerTexts()).map((t) => ['Quiet', 'Paying', 'Later', 'Soon', 'Lapsed'].find((n) => t.includes(n)) || '?').join()
+  ck('the page opens on Trial ends, latest date first', await nameOrder() === 'Quiet,Paying,Later,Soon,Lapsed', await nameOrder())
+  ck('...and the Trial ends heading says so', (await page.locator('[data-testid="trial-sort-trial_end"]').getAttribute('data-sort-dir').catch(() => '')) === 'desc')
   ck('a trial ending in two days says how long is left', /2 days left/i.test(soon), soon)
   ck('and stands out', /amber/.test(await classOf(rows.filter({ hasText: 'Soon CC' }))))
   ck('it names what is on trial', /BetterStats/.test(soon) && /BetterSelect/.test(soon))
@@ -109,8 +111,8 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
   await clickIf(page.locator('[data-testid="trial-chip-all"]'))
   ck('All brings the archived club back', (await rows.count()) === 6 && await has(rows.filter({ hasText: 'Archived CC' })))
   await clickIf(page.locator('[data-testid="trial-chip-active"]'))
-  if (await page.locator('[data-testid="trial-sort"]').count()) await page.locator('[data-testid="trial-sort"]').selectOption('trial_end')
-  ck('sorting by trial end puts the soonest first', (await textOf(rows.first())).includes('Soon CC'), await textOf(rows.first()))
+  await clickIf(page.locator('[data-testid="trial-sort-trial_end"]'))
+  ck('clicking Trial ends flips it to earliest date first', await nameOrder() === 'Lapsed,Soon,Later,Paying,Quiet', await nameOrder())
   if (await page.locator('[data-testid="trial-search"]').count()) await page.locator('[data-testid="trial-search"]').fill('quiet')
   ck('the search narrows by club name', (await rows.count()) === 1)
   ck('no page errors', errors.length === 0, errors.join(' | '))
@@ -126,10 +128,11 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
   await ctx.close()
 }
 
-// Sorting. The Trial ends column shows the end date of a running trial, the date an ended trial
-// ended, and a dash for the rest; "Trial ends soonest" must order by THAT date. It once ordered
-// running trials only and left every ended trial in sign-up order, so a trial that ended 3 days ago
-// sat below one that ended 27 days ago. Server order is newest sign-up first, as the real API sends.
+// Sorting. Clicking Club, Signed up, Trial ends or Activity sorts by that column; a second click on the
+// same heading reverses it. The page opens on Trial ends, latest date first. Each column sorts by what it
+// SHOWS: Trial ends is the end date of a running trial or the date an ended one ended, in one run. It once
+// ordered running trials only and left every ended trial in sign-up order, so a trial that ended 3 days
+// ago sat below one that ended 27 days ago. Server order is newest sign-up first, as the real API sends.
 {
   const act = (active_days, views) => ({ views, views_recent: 0, active_days, active_days_recent: 0, active_people: 1, last_active_at: null, top_areas: [] })
   const SORT_CLUBS = [
@@ -142,41 +145,58 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
     base({ org_id: 's7', name: 'Quairading CC', status: 'trial_ended', trial_ended_at: day(0), signed_up_at: '2026-10-07T08:00:00Z' }),
     base({ org_id: 's8', name: 'Steady CC', status: 'paying', trial_ends_at: null, signed_up_at: '2026-09-01T08:00:00Z' }),
   ]
-  const { page, ctx } = await open('/admin/super/trial-summary', { clubs: SORT_CLUBS })
+  const { page, ctx, errors } = await open('/admin/super/trial-summary', { clubs: SORT_CLUBS })
   const rows = page.locator('[data-testid="trial-row"]')
   const names = ['Ballajura', 'Terrigal', 'Bannockburn', 'Open', 'Harman', 'Brisbane', 'Quairading', 'Steady']
-  const order = async () => {
-    const texts = await rows.allInnerTexts()
-    return texts.map((t) => names.find((n) => t.includes(n)) || '?')
-  }
-  const pick = async (key) => { if (await page.locator('[data-testid="trial-sort"]').count()) await page.locator('[data-testid="trial-sort"]').selectOption(key, { timeout: 2000 }).catch(() => {}) }
-  const labels = await page.locator('[data-testid="trial-sort"] option').allInnerTexts().catch(() => [])
+  const order = async () => (await rows.allInnerTexts()).map((t) => names.find((n) => t.includes(n)) || '?').join()
+  const head = (k) => page.locator(`[data-testid="trial-sort-${k}"]`)
+  const dirOf = async (k) => (await head(k).count() ? await head(k).getAttribute('data-sort-dir') : 'MISSING')
+  const ariaOf = async (k) => (await head(k).count() ? await head(k).locator('xpath=ancestor::th').getAttribute('aria-sort') : 'MISSING')
+  const click = async (k) => { await clickIf(head(k)) }
 
-  ck('server order is newest sign-up first (the default sort)', (await order()).join() === 'Ballajura,Terrigal,Bannockburn,Open,Harman,Brisbane,Quairading,Steady', (await order()).join())
+  // Trial ends, the default
+  ck('opens on Trial ends, latest date first (running and ended trials in one run, no-date clubs last)',
+     await order() === 'Ballajura,Terrigal,Bannockburn,Quairading,Brisbane,Harman,Open,Steady', await order())
+  ck('Brisbane (ended 3 days ago) is above Harman (ended 27), whatever order they signed up in',
+     (await order()).indexOf('Brisbane') > -1 && (await order()).indexOf('Brisbane') < (await order()).indexOf('Harman'), await order())
+  ck('an add-on trial on a paying club is sorted on its end date, not left unsorted', (await order()).indexOf('Bannockburn') < (await order()).indexOf('Quairading') && (await order()).indexOf('Terrigal') < (await order()).indexOf('Bannockburn'), await order())
+  ck('the Trial ends heading says descending, the others say nothing',
+     await dirOf('trial_end') === 'desc' && await ariaOf('trial_end') === 'descending' && await dirOf('club') === '' && await ariaOf('club') === 'none', `${await dirOf('trial_end')}/${await ariaOf('trial_end')}/${await dirOf('club')}`)
+  ck('the old Sort dropdown is gone', (await page.locator('[data-testid="trial-sort"]').count()) === 0)
+  await click('trial_end')
+  ck('a second click on Trial ends reverses it: earliest date first, no-date clubs STILL last',
+     await order() === 'Harman,Brisbane,Quairading,Bannockburn,Terrigal,Ballajura,Open,Steady' && await dirOf('trial_end') === 'asc' && await ariaOf('trial_end') === 'ascending', await order())
+  await click('trial_end')
+  ck('a third click is descending again', await order() === 'Ballajura,Terrigal,Bannockburn,Quairading,Brisbane,Harman,Open,Steady' && await dirOf('trial_end') === 'desc', await order())
 
-  await pick('trial_end')
-  const soonest = (await order()).join()
-  ck('Trial ends soonest: running trials by end date, an add-on trial included', soonest.startsWith('Bannockburn,Terrigal,Ballajura,'), soonest)
-  ck('...then ended trials, the most recently ended first (Brisbane ended 3 days ago, Harman 27)',
-     soonest.includes('Quairading,Brisbane,Harman'), soonest)
-  ck('...then clubs with no trial date, open-ended included, last', /Harman,(Open,Steady|Steady,Open)$/.test(soonest) || soonest.endsWith('Open,Steady'), soonest)
-  ck('Brisbane comes BEFORE Harman, whatever order they signed up in',
-     soonest.indexOf('Brisbane') > -1 && soonest.indexOf('Brisbane') < soonest.indexOf('Harman'), soonest)
+  // Club
+  await click('club')
+  ck('Club: first click is A to Z', await order() === 'Ballajura,Bannockburn,Brisbane,Harman,Open,Quairading,Steady,Terrigal' && await dirOf('club') === 'asc', await order())
+  ck('...and Trial ends no longer claims the sort', await dirOf('trial_end') === '' && await ariaOf('trial_end') === 'none')
+  await click('club')
+  ck('Club: second click is Z to A', await order() === 'Terrigal,Steady,Quairading,Open,Harman,Brisbane,Bannockburn,Ballajura' && await dirOf('club') === 'desc', await order())
 
-  ck('there is a strict latest-first option for the Trial ends column', labels.some((l) => /latest first/i.test(l)), labels.join(' | '))
-  await pick('trial_end_latest')
-  const latest = (await order()).join()
-  ck('Trial end date, latest first: one descending run across running and ended trials',
-     latest.startsWith('Ballajura,Terrigal,Bannockburn,Quairading,Brisbane,Harman'), latest)
-  ck('...with clubs that show no date last', /,(Open,Steady|Steady,Open)$/.test(latest), latest)
+  // Signed up
+  await click('signed_up')
+  ck('Signed up: first click is oldest first', await order() === 'Steady,Quairading,Brisbane,Harman,Open,Bannockburn,Terrigal,Ballajura' && await dirOf('signed_up') === 'asc', await order())
+  await click('signed_up')
+  ck('Signed up: second click is newest first', await order() === 'Ballajura,Terrigal,Bannockburn,Open,Harman,Brisbane,Quairading,Steady' && await dirOf('signed_up') === 'desc', await order())
 
-  await pick('activity')
-  const quiet = (await order()).join()
-  ck('Least active first: fewest active days first', quiet.indexOf('Quairading') < quiet.indexOf('Brisbane') && quiet.indexOf('Brisbane') < quiet.indexOf('Harman'), quiet)
-  ck('...and where days are level, fewer page views first (Brisbane 4, Harman 9)', quiet.indexOf('Brisbane') < quiet.indexOf('Harman'), quiet)
+  // Activity (kept from the old dropdown's "Least active first")
+  await click('activity')
+  ck('Activity: first click is least active first, level clubs by page views then name',
+     await order() === 'Ballajura,Bannockburn,Open,Quairading,Steady,Terrigal,Brisbane,Harman', await order())
+  await click('activity')
+  ck('Activity: second click is most active first (Harman 9 views above Brisbane 4)',
+     await order() === 'Harman,Brisbane,Ballajura,Bannockburn,Open,Quairading,Steady,Terrigal', await order())
 
-  await pick('signed_up')
-  ck('Newest sign-up returns to server order', (await order()).join() === 'Ballajura,Terrigal,Bannockburn,Open,Harman,Brisbane,Quairading,Steady', (await order()).join())
+  // The sort survives a filter and a search
+  await click('club')
+  await clickIf(page.locator('[data-testid="trial-chip-trial_ended"]'))
+  ck('the sort holds when a chip narrows the list (ended trials, A to Z)', await order() === 'Brisbane,Harman,Quairading', await order())
+  await page.locator('[data-testid="trial-search"]').fill('an')
+  ck('...and when a search narrows it (Brisbane and Harman contain "an", Quairading does not)', await order() === 'Brisbane,Harman', await order())
+  ck('no page errors', errors.length === 0, errors.join(' | '))
   await ctx.close()
 }
 {
