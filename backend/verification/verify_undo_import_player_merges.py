@@ -1,23 +1,32 @@
 """Verification: `python -m app.scripts.undo_import_player_merges`, against a real Postgres.
 
-Payneham asked for the import-player joins to be reversed so the club can judge them one at a
-time (one, Ashwood, was confirmed). The script finds every live merge `link_import_players`
-made and runs the SHIPPED undo on each. This drives real joins through the shipped
-`import_player_link._merge_one` (merge plus its audit entry), a merge a person made by hand, and
-then the script's `run`:
+Payneham asked for the import-player joins it had reviewed to be reversed (one, Ashwood, was
+confirmed). The script finds the live merges `link_import_players` made and runs the SHIPPED undo on
+each. This drives real joins through the shipped `import_player_link._merge_one` (merge plus its
+audit entry), a merge a person made by hand, and then the script. An import player's games are the
+club's OWN scorecards (manual rows), not synced appearances, so that is what is built here.
 
-  * a dry run lists what it would undo and what it leaves, and changes nothing
-  * --keep leaves the confirmed join merged; every other join is undone and its games move back
-  * two joins into one player (Williams, BL and BM into Williams, B) both come apart, newest first
-  * a merge made by hand in the Merge Players screen is never touched, kept or not
+  * a dry run lists what it would undo and what it leaves, with each merge's real games and date
+    span (the first version counted synced appearances only and printed 0 for every join), and
+    changes nothing
+  * --apply WITHOUT a scope is refused and changes nothing (a club can hold ~1,000 joins from three
+    runs, and Neil reviewed 20)
+  * --from-id/--to-id select one run of merges by log id
+  * --keep leaves the confirmed join merged; every other join in scope is undone and its games and
+    scorecard rows move back
+  * two joins into one player (Williams, BL and BM into Williams, B) come apart, newest first
+  * a merge made by hand is never undone by the script, kept or not, but --find lists it (and marks
+    it "other") so it can be undone with undo_player_merge
   * --only undoes just the names given
   * a second run finds nothing left to undo and writes no second audit entry
   * another club cannot reach this club's merges
   * --report writes one CSV row per merge for the club's review
 
 CONTROLS (each must make the suite FAIL):
-  MUTATE=keep   --keep is ignored: the confirmed join is undone too
-  MUTATE=audit  every live merge is selected, not just the import joins: the hand merge is undone
+  MUTATE=keep    --keep is ignored: the confirmed join is undone too
+  MUTATE=audit   every live merge is selected, not just the import joins: the hand merge is undone
+  MUTATE=games   the games count ignores the club's own scorecard rows: every join reads 0 games
+  MUTATE=scope   the scope guard is bypassed: --apply with no scope undoes everything
 
 Run:  DATABASE_URL=postgresql+asyncpg://... python verification/verify_undo_import_player_merges.py
 """
@@ -68,7 +77,7 @@ async def main():
         await conn.run_sync(Base.metadata.create_all)
         for ddl in mc.EXTRA_DDL:
             await conn.execute(text(ddl))
-        # a merge re-applies the club's match exclusions afterwards, which reads this table
+        # a merge re-applies the club's match exclusions afterwards, which reads these tables
         from app.services.game_exclusion_ddl import STATEMENTS as EXCLUSION_DDL
         from app.services.stat_exclusion_ddl import STATEMENTS as STAT_EXCLUSION_DDL
         for ddl in list(EXCLUSION_DDL) + list(STAT_EXCLUSION_DDL):
@@ -77,22 +86,35 @@ async def main():
     if MUTATE == "keep":
         real_select = script.select
 
-        async def select_ignoring_keep(db, club_id, *, keep, only):
-            return await real_select(db, club_id, keep=set(), only=only)
+        async def select_ignoring_keep(db, club_id, *, keep, only, **kw):
+            return await real_select(db, club_id, keep=set(), only=only, **kw)
         script.select = select_ignoring_keep
     if MUTATE == "audit":
         script._AUDITED = ("SELECT removed_player_id::text FROM merge_logs "
                            "WHERE org_id = CAST(:org AS UUID)")
+    if MUTATE == "games":
+        script._MANUAL_ROWS = ()
+    if MUTATE == "scope":
+        real_run = script.run
+
+        async def run_unscoped(*a, **kw):
+            return await real_run(*a, **{**kw, "everything": True})
+        script.run = run_unscoped
 
     org, other, season, grade = (uuid.uuid4() for _ in range(4))
-    # (name, role) -> id. Keepers are the Cricket Australia records; the others are import players.
+    # Keepers are the Cricket Australia records; the others are the import's initial-only players.
     keepers = {k: uuid.uuid4() for k in ("Ashwood, Malcolm", "Abbasov, Ildar", "Williams, B", "Davidson, Austin", "Hand, Keeper")}
     imports = {k: uuid.uuid4() for k in ("Ashwood, MS", "Abbasov, I", "Williams, BL", "Williams, BM", "Davidson, A", "Hand, Removed")}
+    # (import name, joined to, games) in the order the link merged them
     pairs = [("Ashwood, MS", "Ashwood, Malcolm", 3), ("Abbasov, I", "Abbasov, Ildar", 2),
              ("Williams, BL", "Williams, B", 2), ("Williams, BM", "Williams, B", 1),
              ("Davidson, A", "Davidson, Austin", 2)]
-    games_for: dict[str, list] = {n: [uuid.uuid4() for _ in range(c)] for n, _k, c in pairs}
-    games_for["Hand, Removed"] = [uuid.uuid4()]
+    # the club's own scorecards: each import player batted in `games` of them, on known dates
+    manual_games: dict[str, list] = {}
+    for name, _k, count in pairs:
+        manual_games[name] = [uuid.uuid4() for _ in range(count)]
+    manual_games["Hand, Removed"] = [uuid.uuid4()]
+    day = {}   # manual game id -> date
     own = {k: uuid.uuid4() for k in keepers}
 
     async with async_session_maker() as db:
@@ -109,17 +131,23 @@ async def main():
                 await db.execute(text("INSERT INTO players (id,organisation_id,name,grassroots_id) VALUES (:i,:o,:n,:g)"),
                                  {"i": str(pid), "o": str(org), "n": name, "g": str(pid)})
         n = 0
-        for gid in [g for gs in games_for.values() for g in gs] + list(own.values()):
-            await db.execute(text("INSERT INTO games (id,grade_id,played_at) VALUES (:g,:gr,CAST(:d AS date))"),
-                             {"g": str(gid), "gr": str(grade), "d": date(2014, 1, 1 + n % 28)})
-            n += 1
+        for name, gids in manual_games.items():
+            for gid in gids:
+                day[gid] = date(1990 + n, 3, 1 + n)
+                n += 1
+                await db.execute(text(
+                    "INSERT INTO manual_games (id, organisation_id, season_id, played_at, opposition) "
+                    "VALUES (:g,:o,:s,CAST(:d AS date),'Montmorency')"),
+                    {"g": str(gid), "o": str(org), "s": str(season), "d": day[gid]})
+                await db.execute(text(
+                    "INSERT INTO manual_batting_innings (manual_game_id, player_id, innings_number, batting_position, runs, balls) "
+                    "VALUES (:g,:p,1,3,10,12)"), {"g": str(gid), "p": str(imports[name])})
+        # each keeper has a game of its own (a synced appearance), which must never move
         for k, gid in own.items():
+            await db.execute(text("INSERT INTO games (id,grade_id,played_at) VALUES (:g,:gr,CAST('2014-01-01' AS date))"),
+                             {"g": str(gid), "gr": str(grade)})
             await db.execute(text("INSERT INTO game_appearances (game_id,player_id,team_name) VALUES (:g,:p,'1st XI')"),
                              {"g": str(gid), "p": str(keepers[k])})
-        for name, gs in games_for.items():
-            for gid in gs:
-                await db.execute(text("INSERT INTO game_appearances (game_id,player_id,team_name) VALUES (:g,:p,'1st XI')"),
-                                 {"g": str(gid), "p": str(imports[name])})
         await db.commit()
 
     # The joins the import-player link makes: the shipped merge plus its audit entry.
@@ -132,6 +160,9 @@ async def main():
         await _merge_players_core(db, keepers["Hand, Keeper"], imports["Hand, Removed"], org, mc.FakeUser())
         await db.commit()
 
+    async def log_id(name):
+        return await one("SELECT id FROM merge_logs WHERE org_id=:o AND removed_player_id=:r", o=org, r=imports[name])
+
     async def player_exists(name):
         return await one("SELECT COUNT(*) FROM players WHERE id=:i", i=imports[name]) == 1
 
@@ -139,13 +170,28 @@ async def main():
         return await one("SELECT COUNT(*) FROM merge_logs WHERE org_id=:o AND removed_player_id=:r AND undone_at IS NULL",
                          o=org, r=imports[name])
 
-    print("\n# A. Before: every removed player is gone")
+    async def rows_of(name):
+        return await one("SELECT COUNT(*) FROM manual_batting_innings WHERE player_id=:i", i=imports[name])
+
+    ids = {n: await log_id(n) for n in imports}
+
+    print("\n# A. Before: every removed player is gone, its scorecard rows are on the keeper")
     check("six merges are live", await one("SELECT COUNT(*) FROM merge_logs WHERE org_id=:o AND undone_at IS NULL", o=org), 6)
     check("no import player exists", [await player_exists(n) for n in imports], [False] * 6)
+    check("the club's scorecard rows are carried to the keepers", [await rows_of(n) for n in imports], [0] * 6)
     check("the join's audit entry is written for the five joins, not the hand merge",
           await one("SELECT COUNT(*) FROM audit_logs WHERE org_id=:o AND action='auto_merge_import_player'", o=org), 5)
 
-    print("\n# B. Selection and dry run")
+    print("\n# B. What a merge moved is counted from the club's scorecards")
+    async with async_session_maker() as db:
+        f_ash = await script.footprint(db, ids["Ashwood, MS"])
+        f_abb = await script.footprint(db, ids["Abbasov, I"])
+    check("Ashwood's join moved 3 games", f_ash["games"], 3)
+    check("with their real date span", (f_ash["first"], f_ash["last"]),
+          (str(min(day[g] for g in manual_games["Ashwood, MS"])), str(max(day[g] for g in manual_games["Ashwood, MS"]))))
+    check("Abbasov's join moved 2", f_abb["games"], 2)
+
+    print("\n# C. Selection and dry run")
     async with async_session_maker() as db:
         undo, left = await script.select(db, org, keep={"ashwood, ms"}, only=set())
     check("it selects the four unconfirmed joins", sorted(m["removed_name"] for m in undo),
@@ -154,31 +200,48 @@ async def main():
     check("the hand merge is in neither list", "Hand, Removed" in {m["removed_name"] for m in undo + left}, False)
     check("newest merge first, so two joins into one player come apart in order",
           [m["id"] for m in undo], sorted((m["id"] for m in undo), reverse=True))
+    async with async_session_maker() as db:
+        r_undo, r_left = await script.select(db, org, keep=set(), only=set(), from_id=ids["Williams, BL"])
+    check("--from-id takes one run of merges by log id (Williams, BL onward)",
+          sorted(m["removed_name"] for m in r_undo + r_left), ["Davidson, A", "Williams, BL", "Williams, BM"])
+    async with async_session_maker() as db:
+        r_undo, r_left = await script.select(db, org, keep=set(), only=set(), from_id=ids["Abbasov, I"], to_id=ids["Williams, BL"])
+    check("--to-id closes the range", sorted(m["removed_name"] for m in r_undo + r_left), ["Abbasov, I", "Williams, BL"])
     code = await script.run(str(org), apply=False, keep={"ashwood, ms"}, only=set(), by="test")
     check("a dry run changes nothing", [await live(n) for n in imports], [1, 1, 1, 1, 1, 1])
     check("...and exits clean", code, 0)
     check("...and writes no audit entry",
           await one("SELECT COUNT(*) FROM audit_logs WHERE org_id=:o AND action='undo_import_player_merges'", o=org), 0)
 
-    print("\n# C. --only undoes just the names given")
+    print("\n# D. --apply with no scope is refused")
+    code = await script.run(str(org), apply=True, keep={"ashwood, ms"}, only=set(), by="jack")
+    check("nothing was undone", [await live(n) for n in imports], [1, 1, 1, 1, 1, 1])
+    check("and it exits non-zero, saying so", code, 2)
+
+    print("\n# E. --find lists a merge whoever made it, and changes nothing")
+    code = await script.find(str(org), {"hand", "williams"})
+    check("--find exits clean", code, 0)
+    check("it changes nothing", [await live(n) for n in imports], [1, 1, 1, 1, 1, 1])
+
+    print("\n# F. --only undoes just the names given")
     code = await script.run(str(org), apply=True, keep=set(), only={"abbasov, i"}, by="jack")
-    check("Abbasov comes back with its games",
-          (await player_exists("Abbasov, I"), await one("SELECT COUNT(*) FROM game_appearances WHERE player_id=:i", i=imports["Abbasov, I"])),
-          (True, 2))
+    check("Abbasov comes back with its scorecards",
+          (await player_exists("Abbasov, I"), await rows_of("Abbasov, I")), (True, 2))
     check("nothing else was touched", [await live(n) for n in ("Ashwood, MS", "Williams, BL", "Williams, BM", "Davidson, A", "Hand, Removed")],
           [1, 1, 1, 1, 1])
     check("exits clean", code, 0)
 
-    print("\n# D. Apply, keeping the confirmed join")
+    print("\n# G. Apply to a run of merges, keeping the confirmed join")
     report = os.path.join(tempfile.mkdtemp(), "joins.csv")
-    code = await script.run(str(org), apply=True, keep={"ashwood, ms"}, only=set(), by="jack", report=report)
+    code = await script.run(str(org), apply=True, keep={"ashwood, ms"}, only=set(), by="jack", report=report,
+                            from_id=ids["Ashwood, MS"])
     check("the confirmed join stays merged", (await player_exists("Ashwood, MS"), await live("Ashwood, MS")), (False, 1))
     check("every other import player is back",
           [await player_exists(n) for n in ("Abbasov, I", "Davidson, A", "Williams, BL", "Williams, BM")], [True] * 4)
-    check("each got its own games back",
-          [await one("SELECT COUNT(*) FROM game_appearances WHERE player_id=:i", i=imports[n])
-           for n in ("Davidson, A", "Williams, BL", "Williams, BM")], [2, 2, 1])
-    check("the keeper keeps its own game", await one("SELECT COUNT(*) FROM game_appearances WHERE player_id=:i", i=keepers["Williams, B"]), 1)
+    check("each got its own scorecards back",
+          [await rows_of(n) for n in ("Davidson, A", "Williams, BL", "Williams, BM")], [2, 2, 1])
+    check("the keeper keeps its own game",
+          await one("SELECT COUNT(*) FROM game_appearances WHERE player_id=:i", i=keepers["Williams, B"]), 1)
     check("the import's Cricket Australia id is restored",
           await one("SELECT grassroots_id FROM players WHERE id=:i", i=imports["Davidson, A"]), str(imports["Davidson, A"]))
     check("the hand merge was never touched",
@@ -189,12 +252,13 @@ async def main():
     check("one entry for the run, naming who asked",
           await one("SELECT details->>'by' FROM audit_logs WHERE org_id=:o AND action='undo_import_player_merges'", o=org), "jack")
     rows = list(csv.reader(open(report, encoding="utf-8")))
-    check("the report has a header and a row per merge (one kept, three undone: Abbasov already done)",
-          (rows[0][1], len(rows) - 1), ("Import record (CSFW)", 4))
+    check("the report has a header and a row per merge in scope", (rows[0][1], len(rows) - 1), ("Import record (CSFW)", 4))
     check("...marking the kept one", [r[-1] for r in rows[1:] if r[1] == "Ashwood, MS"], ["kept merged"])
+    check("...with the games each moved (Ashwood 3, Davidson 2)",
+          {r[1]: r[3] for r in rows[1:] if r[1] in ("Ashwood, MS", "Davidson, A")}, {"Ashwood, MS": "3", "Davidson, A": "2"})
 
-    print("\n# E. Run again, and the wrong club")
-    code = await script.run(str(org), apply=True, keep={"ashwood, ms"}, only=set(), by="jack")
+    print("\n# H. Run again, and the wrong club")
+    code = await script.run(str(org), apply=True, keep={"ashwood, ms"}, only=set(), by="jack", from_id=ids["Ashwood, MS"])
     check("nothing is left to undo, so no second run entry",
           await one("SELECT COUNT(*) FROM audit_logs WHERE org_id=:o AND action='undo_import_player_merges'", o=org), 2)
     check("the second run exits clean", code, 0)
