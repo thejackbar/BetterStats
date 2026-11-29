@@ -1,8 +1,8 @@
 export default {
   version: 'v9.167.2',
   date: '2026-11-29',
-  // Above v9.167.1.1's sortKey (2026-11-29T04:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-11-29T05:00:00Z',
+  // Above v9.167.1.2's sortKey (2026-11-29T05:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-11-29T06:00:00Z',
   title: 'Trial Summary: who the club admin is, repeat registrations, history, setup and player contacts',
   items: [
     'The Club column now shows the town and state, the club admin by first and last name, and how many club admin users the club has. If PlayHQ lists the admin on the club’s committee, their role (President, Secretary and so on) is shown. If PlayHQ lists a committee and the admin is not on it, it says Possibly not a committee member. If PlayHQ lists no committee for the club, it says there is nothing to check against.',
