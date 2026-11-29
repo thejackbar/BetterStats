@@ -199,6 +199,87 @@ async function open(path, { width = 1500, fail: failLoad = false, clubs = CLUBS 
   ck('no page errors', errors.length === 0, errors.join(' | '))
   await ctx.close()
 }
+// The Club column (admin, committee role, how many admins, where), Signed up (registered more than once)
+// and Activity (history, setup, player contacts). Reads only what the API now sends; the older fixture above
+// carries none of these keys and must still render, so no field here may be assumed present.
+{
+  const adm = (o) => ({ name: null, email: null, count: 1, role: null, committee_listed: false, on_committee: null, ...o })
+  const NEW = [
+    base({ org_id: 'n1', name: 'Roles CC', status: 'on_trial', trial_ends_at: day(6), days_left: 6, signed_up_at: day(-90), town: 'Applecross', state: 'WA',
+      admin_name: 'Jane Smith', admin_email: 'jane@roles.example', contact_source: 'club_admin',
+      admin: adm({ name: 'Jane Smith', email: 'jane@roles.example', count: 2, role: 'President', committee_listed: true, on_committee: true }),
+      registrations: { count: 2, first_at: day(-90), latest_at: day(-20), at: [day(-90), day(-20)] },
+      history: { seasons: 3, synced: 2, manual: 1 }, setup: { done: 2, total: 14 },
+      data: { players: 4, games: 0, players_with_email: 2, players_with_mobile: 1, emails_imported: 2, last_sync_at: null, last_sync_status: null } }),
+    base({ org_id: 'n2', name: 'Offlist CC', status: 'on_trial', trial_ends_at: day(5), days_left: 5, signed_up_at: day(-30), town: 'Fremantle', state: 'WA',
+      admin_name: 'Sam Lee', admin_email: 'sam@offlist.example', contact_source: 'club_admin',
+      admin: adm({ name: 'Sam Lee', email: 'sam@offlist.example', committee_listed: true, on_committee: false }),
+      registrations: { count: 1, first_at: day(-30), latest_at: day(-30), at: [day(-30)] },
+      history: { seasons: 1, synced: 1, manual: 0 }, setup: { done: 0, total: 8 },
+      data: { players: 10, games: 0, players_with_email: 0, players_with_mobile: 0, emails_imported: 0, last_sync_at: null, last_sync_status: null } }),
+    base({ org_id: 'n3', name: 'Nocommittee CC', status: 'on_trial', trial_ends_at: day(4), days_left: 4, signed_up_at: day(-20), state: 'VIC',
+      admin_name: 'Nina Park', admin_email: 'nina@nc.example', contact_source: 'club_admin',
+      admin: adm({ name: 'Nina Park', email: 'nina@nc.example' }),
+      registrations: { count: 1, first_at: day(-20), latest_at: day(-20), at: [day(-20)] },
+      history: { seasons: 0, synced: 0, manual: 0 }, setup: { done: 0, total: 0 },
+      data: { players: 0, games: 0, players_with_email: 3, players_with_mobile: 0, emails_imported: 0, last_sync_at: null, last_sync_status: null } }),
+    base({ org_id: 'n4', name: 'Noadmin CC', status: 'on_trial', trial_ends_at: day(3), days_left: 3, signed_up_at: day(-10),
+      admin: adm({ count: 0 }), registrations: { count: 0, first_at: null, latest_at: null, at: [] },
+      history: { seasons: 1, synced: 0, manual: 1 }, setup: { done: 1, total: 1 },
+      data: { players: 1, games: 0, players_with_email: 0, players_with_mobile: 0, emails_imported: 0, last_sync_at: null, last_sync_status: null } }),
+  ]
+  const { page, ctx, errors } = await open('/admin/super/trial-summary', { clubs: NEW })
+  const row = (n) => page.locator('[data-testid="trial-row"]').filter({ hasText: n })
+  const t = async (n) => textOf(row(n))
+
+  const roles = await t('Roles CC')
+  ck('Club: the town and state are shown', /Applecross, WA/.test(roles), roles)
+  ck('Club: the admin is shown by first and last name', /Jane Smith/.test(roles), roles)
+  ck('Club: a publicly listed role is shown, in the role colour', /President/.test(await textOf(row('Roles CC').locator('[data-testid="trial-admin-role"]'))) && /emerald/.test(await classOf(row('Roles CC').locator('[data-testid="trial-admin-role"]'))))
+  ck('Club: how many club admin users the club has', /2 club admin users/.test(await textOf(row('Roles CC').locator('[data-testid="trial-admin-count"]'))), roles)
+  ck('Club: the email is still a mailto link', await has(row('Roles CC').locator('a[href="mailto:jane@roles.example"]')))
+  const off = await t('Offlist CC')
+  ck('Club: an admin not on the listed committee is flagged as possibly not a committee member', /possibly not a committee member/i.test(off) && /amber/.test(await classOf(row('Offlist CC').locator('[data-testid="trial-admin-role"]'))), off)
+  ck('Club: ...and there is no role invented for them', !/President|Secretary|Treasurer/.test(off), off)
+  ck('Club: one admin reads "1 club admin user"', /\b1 club admin user\b(?!s)/.test(off), off)
+  const nc = await t('Nocommittee CC')
+  ck('Club: no listed committee says there is nothing to check against, not "not on it"', /no committee listed to check/i.test(nc) && !/possibly not a committee/i.test(nc), nc)
+  ck('Club: a state alone is shown', /\bVIC\b/.test(await textOf(row('Nocommittee CC').locator('[data-testid="trial-place"]'))))
+  const na = await t('Noadmin CC')
+  ck('Club: a club with no admin user says so', /no club admin users yet/i.test(na) && /amber/.test(await classOf(row('Noadmin CC').locator('[data-testid="trial-admin-count"]'))), na)
+  ck('Club: a club with no address shows no place line', (await row('Noadmin CC').locator('[data-testid="trial-place"]').count()) === 0)
+
+  ck('Signed up: a club that registered twice says so', /registered 2 times/i.test(await textOf(row('Roles CC').locator('[data-testid="trial-repeat"]'))))
+  const fmt = (iso) => page.evaluate((v) => new Date(v).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }), iso)
+  const repeatText = await textOf(row('Roles CC').locator('[data-testid="trial-repeat"]'))
+  ck('...with the latest registration date', repeatText.includes(`latest ${await fmt(day(-20))}`), repeatText)
+  const repeatTitle = (await row('Roles CC').locator('[data-testid="trial-repeat"]').getAttribute('title')) || ''
+  ck('...and every date on hover', repeatTitle.includes(await fmt(day(-90))) && repeatTitle.includes(await fmt(day(-20))), repeatTitle)
+  ck('...but a club that registered once shows no flag', (await row('Offlist CC').locator('[data-testid="trial-repeat"]').count()) === 0)
+  ck('...and the amber flag stands out', /amber/.test(await row('Roles CC').locator('[data-testid="trial-repeat"] span').first().getAttribute('class')))
+  ck('the Registered again chip counts the one club', (await textOf(page.locator('[data-testid="trial-chip-count-repeat"]'))).trim() === '1')
+  await clickIf(page.locator('[data-testid="trial-chip-repeat"]'))
+  ck('...and lists only it', (await page.locator('[data-testid="trial-row"]').count()) === 1 && /Roles CC/.test(await textOf(page.locator('[data-testid="trial-row"]'))))
+  await clickIf(page.locator('[data-testid="trial-chip-active"]'))
+
+  ck('Activity: seasons of history, split by where they came from',
+     /3 seasons of history: 2 from PlayHQ, 1 entered or imported/.test(await textOf(row('Roles CC').locator('[data-testid="trial-history"]'))))
+  ck('Activity: one season reads "1 season"', /^1 season of history: 1 from PlayHQ, 0 entered or imported/.test(await textOf(row('Offlist CC').locator('[data-testid="trial-history"]'))))
+  ck('Activity: no history says so', /no season history yet/i.test(await textOf(row('Nocommittee CC').locator('[data-testid="trial-history"]'))))
+  ck('Activity: setup steps done over the total', /Setup: 2 of 14 steps done/.test(await textOf(row('Roles CC').locator('[data-testid="trial-setup"]'))))
+  ck('Activity: one step reads "1 step"', /Setup: 1 of 1 step done/.test(await textOf(row('Noadmin CC').locator('[data-testid="trial-setup"]'))))
+  ck('Activity: a club with no setup steps shows no setup line', (await row('Nocommittee CC').locator('[data-testid="trial-setup"]').count()) === 0)
+  ck('Activity: player emails and mobiles are counted, with the Comms import',
+     /Player contacts: 2 emails · 1 mobile · 2 imported to Comms/.test(await textOf(row('Roles CC').locator('[data-testid="trial-contacts"]'))), await textOf(row('Roles CC').locator('[data-testid="trial-contacts"]')))
+  ck('Activity: none loaded says so', /no player emails or mobiles loaded/i.test(await textOf(row('Offlist CC').locator('[data-testid="trial-contacts"]'))))
+  ck('Activity: emails with no mobiles shows both counts', /3 emails · 0 mobiles/.test(await textOf(row('Nocommittee CC').locator('[data-testid="trial-contacts"]'))))
+  const table = page.locator('[data-testid="trial-table"]')
+  const clipped = await table.count() ? await table.evaluate((el) => el.scrollWidth - el.clientWidth) : -1
+  ck('the wider cells still fit at 1500px without scrolling the table', clipped >= 0 && clipped <= 1, String(clipped))
+  ck('no page errors', errors.length === 0, errors.join(' | '))
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/trial-summary-details-1500.png`, fullPage: false })
+  await ctx.close()
+}
 {
   const { page, ctx } = await open('/admin/super/trial-summary', { width: 390 })
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

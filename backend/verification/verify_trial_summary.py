@@ -23,8 +23,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.auth import modules as mods
-from app.models.db import (Base, ClubMembership, MarketingClubContact, Organisation, OrgModuleSubscription,
-                           Player, SyncRun, User)
+from app.models.db import (Base, ClubMembership, CommsContact, MarketingClubContact, OnboardingWizardState, Organisation,
+                           OrgModuleSubscription, Player, SyncRun, User)
 
 try:
     from app.services import trial_summary as ts
@@ -133,6 +133,98 @@ async def main() -> int:
         for i in range(3):
             db.add(Player(id=uuid.uuid4(), name=f"P{i}", organisation_id=soon.id))
         db.add(SyncRun(id=uuid.uuid4(), org_id=soon.id, kind="full", status="success", completed_at=NOW - 11 * D, stats={}))
+
+        # ── the Club column, Signed up and Activity details ─────────────────────────────────────
+        def person(first, last, email, *, display=None, username=None):
+            u = User(id=uuid.uuid4(), username=username or f"{first}{last}".lower(), email=email, password_hash="x",
+                     display_name=display, first_name=first, last_name=last, failed_login_count=0)
+            db.add(u)
+            return u
+
+        async def directory(o, *contacts, suburb=None, state=None):
+            mcid = uuid.uuid4()
+            await db.execute(text("INSERT INTO marketing_clubs (id, grassroots_guid, name, existing_org_id, suburb, state) "
+                                  "VALUES (:i, :g, :n, :o, :sub, :st)"),
+                             {"i": mcid, "g": f"g-{mcid}", "n": o.name, "o": o.id, "sub": suburb, "st": state})
+            for full, email, role, rank, src, former in contacts:
+                db.add(MarketingClubContact(id=uuid.uuid4(), marketing_club_id=mcid, full_name=full, email=email, role=role,
+                                            role_rank=rank, source=src, former_at=(NOW - 5 * D) if former else None))
+
+        roles = org("Roles CC", signup_source="self_serve_organic", suburb="Applecross", state="WA")
+        offlist = org("Offlist CC")
+        byname = org("Byname CC")
+        nocomm = org("Nocommittee CC")
+        await db.flush()
+        for o in (roles, offlist, byname, nocomm):
+            sub(o, "core", "trial", started=NOW - 20 * D, ends=NOW + 6 * D)
+        sub(roles, "select", "trial", started=NOW - 20 * D, ends=NOW + 6 * D)
+
+        jane = person("Jane", "Smith", "jane@roles.example")
+        bob = person("Bob", "Jones", "bob@roles.example")
+        sel = person("Sel", "Ector", "sel@roles.example")
+        sam = person("Sam", "Lee", "sam@offlist.example")
+        raj = person("Raj", "Patel", "rajp@gmail.example")
+        nina = person("Nina", "Park", "nina@nocommittee.example")
+        await db.flush()
+        member(jane, roles, primary=True)
+        member(bob, roles)
+        member(sel, roles, role="selector")                       # not a club admin: not counted
+        member(sam, offlist, primary=True)
+        member(raj, byname, primary=True)
+        member(nina, nocomm, primary=True)
+
+        # PlayHQ's listed committee (source 'api'). Roles CC: Jane is the President. Bob appears only as
+        # a rep-typed contact, the club mailbox and a former officer must not count either.
+        await directory(roles,
+                        ("Jane Smith", "jane@roles.example", "President", 1, "api", False),
+                        ("Pat Treasurer", "pat@roles.example", "Treasurer", 3, "api", False),
+                        ("Club mailbox", "club@roles.example", "Club Contact", 5, "api", False),
+                        ("Old Officer", "old@roles.example", "Secretary", 2, "api", True),
+                        ("Bob Jones", "bob@roles.example", "Secretary", 99, "manual", False),
+                        suburb="Elsewhere", state="VIC")
+        # Offlist CC: a committee is listed and the admin is not on it (a former listing does not count).
+        await directory(offlist,
+                        ("Other Person", "other@offlist.example", "President", 1, "api", False),
+                        ("Sam Lee", "sam@offlist.example", "Secretary", 2, "api", True),
+                        suburb="Fremantle", state="WA")
+        # Byname CC: the Secretary signed up under a personal address.
+        await directory(byname, ("Raj Patel", "raj@byname.example", "Secretary", 2, "api", False))
+        # Nocommittee CC: the Directory knows the club but PlayHQ lists nobody.
+        await directory(nocomm)
+
+        # Registered twice (a trial, then again); an unfinished attempt must not count.
+        for k, at, st in (("r1", NOW - 90 * D, "completed"), ("r2", NOW - 20 * D, "completed"), ("r3", NOW - 19 * D, "validated")):
+            await db.execute(text("INSERT INTO self_serve_idempotency_keys (idempotency_key, email, status, org_id, created_at) "
+                                  "VALUES (:k, 'x@x.example', :st, :o, :at)"), {"k": k, "o": roles.id, "at": at, "st": st})
+
+        # Seasons: two from CA with data, one by hand with data, and two empty ones that must not count.
+        rp = Player(id=uuid.uuid4(), name="Rp1", organisation_id=roles.id, email="rp1@x.example", phone="0412 345 678")
+        db.add(rp)
+        db.add(Player(id=uuid.uuid4(), name="Rp2", organisation_id=roles.id, email="rp2@x.example"))
+        db.add(Player(id=uuid.uuid4(), name="Rp3", organisation_id=roles.id, email="   ", phone=""))   # blanks are not contacts
+        db.add(Player(id=uuid.uuid4(), name="Rp4", organisation_id=roles.id))
+        await db.flush()
+        seasons = {}
+        for key, gid in (("s1", "ca-1"), ("s2", "ca-2"), ("s3", None), ("s4", "ca-4"), ("s5", None)):
+            sid = uuid.uuid4()
+            seasons[key] = sid
+            await db.execute(text("INSERT INTO seasons (id, organisation_id, grassroots_id, name) VALUES (:i, :o, :g, :n)"),
+                             {"i": sid, "o": roles.id, "g": gid, "n": f"Season {key}"})
+        for key in ("s1", "s2"):
+            await db.execute(text("INSERT INTO player_season_stats (player_id, season_id) VALUES (:p, :s)"),
+                             {"p": rp.id, "s": seasons[key]})
+        await db.execute(text("INSERT INTO manual_games (id, organisation_id, season_id) VALUES (:i, :o, :s)"),
+                         {"i": uuid.uuid4(), "o": roles.id, "s": seasons["s3"]})
+        for em in ("a@import.example", "b@import.example"):
+            db.add(CommsContact(id=uuid.uuid4(), organisation_id=roles.id, email=em, source="import"))
+        db.add(CommsContact(id=uuid.uuid4(), organisation_id=roles.id, email="m@typed.example", source="manual"))
+
+        # Setup progress: two steps done, one not applicable, and a stored key the registry no longer has.
+        from app.routers.onboarding_wizard import _applicable_groups
+        step_keys = [st["key"] for g in _applicable_groups({"select"}) for st in g["steps"]]
+        setup_expect = {"keys": step_keys}
+        db.add(OnboardingWizardState(organisation_id=roles.id, completed_steps=[step_keys[0], step_keys[1], "retired_step"],
+                                     skipped_steps=[], na_steps=[step_keys[2]]))
         await db.commit()
 
     async with Session() as db:
@@ -207,6 +299,64 @@ async def main() -> int:
     check("a club with no member email falls back to the Club Directory, and says so",
           r("Quiet CC").get("admin_email") == "sec@quiet.example" and r("Quiet CC").get("contact_source") == "club_directory",
           str({k: r("Quiet CC").get(k) for k in ("admin_email", "contact_source")}))
+
+
+    print("the Club column: admin, committee role, how many admins, where")
+    ra = r("Roles CC").get("admin") or {}
+    check("the lead admin is shown by first and last name", ra.get("name") == "Jane Smith", str(ra))
+    check("a role PlayHQ lists for them is shown (matched by email)", ra.get("role") == "President" and ra.get("on_committee") is True, str(ra))
+    check("how many club admin users the club has (a selector is not one)", ra.get("count") == 2, str(ra))
+    check("a rep-typed contact, the club mailbox and a former officer are not committee roles",
+          not any(x in str(ra.get("role")) for x in ("Contact", "Secretary")) and ra.get("role") == "President")
+    ol = r("Offlist CC").get("admin") or {}
+    check("an admin not on the listed committee is flagged, not given a role (a former listing does not count)",
+          ol.get("role") is None and ol.get("on_committee") is False and ol.get("committee_listed") is True, str(ol))
+    bn = r("Byname CC").get("admin") or {}
+    check("the Secretary who signed up under another address is found by full name",
+          bn.get("role") == "Secretary" and bn.get("on_committee") is True and bn.get("matched_by") == "name", str(bn))
+    nc = r("Nocommittee CC").get("admin") or {}
+    check("a club with no listed committee says there is nothing to check against, rather than 'not on it'",
+          nc.get("committee_listed") is False and nc.get("on_committee") is None and nc.get("role") is None, str(nc))
+    sa = r("Soon CC").get("admin") or {}
+    check("an admin known only by the name they typed shows that", sa.get("name") == "Soonadmin" and sa.get("count") == 1, str(sa))
+    check("an admin with no name at all falls back to the username", (r("Quiet CC").get("admin") or {}).get("name") == "quietone",
+          str(r("Quiet CC").get("admin")))
+    check("the town and state are the club's own where it has them (not the Directory's)",
+          (r("Roles CC").get("town"), r("Roles CC").get("state")) == ("Applecross", "WA"), str((r("Roles CC").get("town"), r("Roles CC").get("state"))))
+    check("...and the Club Directory's where the club has none",
+          (r("Offlist CC").get("town"), r("Offlist CC").get("state")) == ("Fremantle", "WA"), str((r("Offlist CC").get("town"), r("Offlist CC").get("state"))))
+    check("a club with no address anywhere has none, not a guess", (r("Soon CC").get("town"), r("Soon CC").get("state")) == (None, None))
+    check("the contact is unchanged (the existing fields still read as before)",
+          r("Roles CC").get("admin_email") == "jane@roles.example" and r("Roles CC").get("contact_source") == "club_admin")
+
+    print("signed up: registered more than once")
+    rg = r("Roles CC").get("registrations") or {}
+    check("two completed registrations are counted, an unfinished attempt is not", rg.get("count") == 2, str(rg))
+    check("the first and the latest are dated",
+          (rg.get("first_at") or "")[:10] == (NOW - 90 * D).date().isoformat() and (rg.get("latest_at") or "")[:10] == (NOW - 20 * D).date().isoformat(), str(rg))
+    check("the sign-up date is still the first registration", (r("Roles CC").get("signed_up_at") or "")[:10] == (NOW - 90 * D).date().isoformat())
+    check("one registration is a count of one", (r("Soon CC").get("registrations") or {}).get("count") == 1, str(r("Soon CC").get("registrations")))
+    check("a club we set up has none", (r("Later CC").get("registrations") or {}).get("count") == 0, str(r("Later CC").get("registrations")))
+
+    print("activity: history, setup, player contacts")
+    hh = r("Roles CC").get("history") or {}
+    check("seasons that hold data are counted by origin: 2 from CA, 1 by hand or imported",
+          (hh.get("seasons"), hh.get("synced"), hh.get("manual")) == (3, 2, 1), str(hh))
+    check("empty seasons are not history", hh.get("seasons") == 3)
+    check("a club with no seasons reads zero, not missing", (r("Soon CC").get("history") or {}).get("seasons") == 0)
+    st = r("Roles CC").get("setup") or {}
+    total = len(setup_expect["keys"]) - 1                 # one step marked not applicable
+    check("setup: steps done over the steps for the modules it trialled, less not-applicable ones",
+          st.get("done") == 2 and st.get("total") == total, f"{st} expected 2/{total}")
+    check("...a stored step the registry no longer has is not counted", st.get("done") == 2)
+    sst_ = r("Soon CC").get("setup") or {}
+    check("a club that never opened setup is 0 of its steps, not missing", sst_.get("done") == 0 and (sst_.get("total") or 0) > 0, str(sst_))
+    dd = r("Roles CC").get("data") or {}
+    check("players with an email and with a mobile are counted (blank strings are not)",
+          (dd.get("players_with_email"), dd.get("players_with_mobile"), dd.get("players")) == (2, 1, 4), str(dd))
+    check("imported email contacts are counted apart from typed ones", dd.get("emails_imported") == 2, str(dd))
+    check("a club with no player contacts reads zero",
+          ((r("Soon CC").get("data") or {}).get("players_with_email"), (r("Soon CC").get("data") or {}).get("players_with_mobile")) == (0, 0))
 
     await engine.dispose()
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
