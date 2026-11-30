@@ -23,6 +23,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from stripe import error as stripe_error
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,14 @@ _require = Depends(require_cap(MANAGE_FEES))
 
 # Where the Stripe hosted onboarding and Square's authorise page send the browser back to.
 RETURN_PATH = "/admin/clubhouse/payments"
+
+
+def _stripe_refusal(e: Exception, what: str) -> HTTPException:
+    """Stripe said no. Say what it said (its own message is written for the account holder), and log it, so the
+    club sees the reason and not a bare "Internal Server Error"."""
+    logger.warning("Stripe refused %s: %s", what, e)
+    reason = getattr(e, "user_message", None) or str(e) or "Stripe did not accept the request."
+    return HTTPException(status_code=502, detail=f"Stripe said: {reason}")
 
 
 def _stripe_status(club: Organisation) -> dict:
@@ -142,6 +151,9 @@ async def stripe_connect(club: Organisation = Depends(get_current_club), db: Asy
             return_url=f"{base}{RETURN_PATH}?stripe=return", refresh_url=f"{base}{RETURN_PATH}?stripe=refresh")
     except stripe_connect_client.StripeNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
+    except stripe_error.StripeError as e:
+        await db.rollback()
+        raise _stripe_refusal(e, "connecting the account")
     return {"url": url}
 
 
@@ -155,6 +167,8 @@ async def stripe_refresh(club: Organisation = Depends(get_current_club), db: Asy
         account = await stripe_connect_client.retrieve_account(club.stripe_connect_account_id)
     except stripe_connect_client.StripeNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
+    except stripe_error.StripeError as e:
+        raise _stripe_refusal(e, "reading the account")
     club.stripe_connect_details_submitted = bool(account.details_submitted)
     club.stripe_connect_charges_enabled = bool(account.charges_enabled)
     club.stripe_connect_payouts_enabled = bool(account.payouts_enabled)

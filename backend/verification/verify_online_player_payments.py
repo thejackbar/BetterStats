@@ -667,6 +667,24 @@ async def main():
     check("the callback returns to Payments for that name", psq._back(True, ret="payments").headers["location"].endswith("/admin/clubhouse/payments?connected=1"), True)
     check("and to BetterMerch for the old link", psq._back(True).headers["location"].endswith("/admin/merch/square?connected=1"), True)
     check("an unknown return name is never followed", psq._back(True, ret="https://evil.test").headers["location"].endswith("/admin/merch/square?connected=1"), True)
+    # Stripe refusing the account (Connect not enabled on the platform, a bad email) is a sentence the admin can read.
+    import stripe as _stripe
+    real_create = scc.create_connected_account
+
+    async def refusing(**kw):
+        raise _stripe.error.InvalidRequestError("You can only create new accounts if you've signed up for Connect.", param=None)
+    scc.create_connected_account = refusing
+    async with Session() as db:
+        club = await db.get(Organisation, org)
+        club.stripe_connect_account_id = None
+        try:
+            await cp.stripe_connect(club=club, db=db)
+            refused = None
+        except HTTPException as e:
+            refused = (e.status_code, e.detail)
+    check("Stripe refusing the account shows Stripe's own sentence, not Internal Server Error",
+          (refused or (None, ""))[0] == 502 and "signed up for Connect" in (refused or (None, ""))[1], True)
+    scc.create_connected_account = real_create
     async with Session() as db:
         club = await db.get(Organisation, org)
         club.stripe_connect_account_id = "acct_x"
