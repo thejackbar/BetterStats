@@ -18,6 +18,8 @@ of the money screens. The money paths themselves read the connection through ``s
 """
 from __future__ import annotations
 
+import logging
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,7 +32,9 @@ from app.config.settings import settings
 from app.models.db import Organisation, User, get_db
 from app.routers.auth import get_current_club
 from app.routers.merch import sign_square_state
-from app.services import online_pay, square_client, square_sync, stripe_connect_client
+from app.services import online_pay, payments_report, square_client, square_sync, stripe_connect_client
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/club-admin/payments", tags=["club-admin-payments"])
 _require = Depends(require_cap(MANAGE_FEES))
@@ -87,6 +91,38 @@ async def _full_status(db: AsyncSession, club: Organisation) -> dict:
 @router.get("/status", dependencies=[_require])
 async def status(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
     return await _full_status(db, club)
+
+
+# ── The payments report ─────────────────────────────────────────────────────
+
+@router.get("/report", dependencies=[_require])
+async def report(
+    period: str = "this_month",
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    q: Optional[str] = None,
+    team_id: Optional[str] = None,
+    card_only: bool = False,
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every payment a player made to the club in a period (card checkouts, and the fee and fines payments the
+    club recorded), with the date, reference, membership tier, balance owing now, merchant fee and net. Filter
+    by player name and team. Opening it also reads a few merchant fees the processors had not posted yet."""
+    try:
+        s, e, label = payments_report.resolve_period(
+            period, start, end, payments_report.today_local(), getattr(club, "diary_start_month", None) or 7)
+        try:
+            await online_pay.backfill_fees(db, club)
+        except Exception:
+            logger.exception("payments report: fee read-back failed")
+            await db.rollback()
+        out = await payments_report.build(db, club, start=s, end=e, q=q, team_id=team_id, card_only=card_only)
+    except payments_report.ReportError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    out["period"] = {"key": period if period in payments_report.PERIODS else "this_month",
+                     "start": s.isoformat(), "end": e.isoformat(), "label": label}
+    return out
 
 
 # ── Stripe ──────────────────────────────────────────────────────────────────

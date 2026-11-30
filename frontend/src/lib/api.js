@@ -1098,6 +1098,12 @@ export const api = {
   clubPaymentsSquareSetLocation: (locationId, locationName) =>
     request('/club-admin/payments/square/location', { method: 'POST', body: JSON.stringify({ location_id: locationId, location_name: locationName }) }),
   clubPaymentsSquareDisconnect: () => request('/club-admin/payments/square/disconnect', { method: 'POST' }),
+  // The payments report: every payment a player made, for a period, filterable by player name and team.
+  clubPaymentsReport: (params) => {
+    const q = new URLSearchParams()
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '' && v !== false) q.set(k, String(v)) })
+    return request(`/club-admin/payments/report?${q.toString()}`)
+  },
 
   // Public member self-service portal (unauthenticated — magic-link email
   // sign-in, no shared link/PIN). See services/member_portal_auth.py.

@@ -29,6 +29,8 @@ START_WINDOW = 10 * 60
 class PayIn(BaseModel):
     provider: str
     keys: Optional[list[str]] = None
+    # How much of what is ticked to pay now. Absent is all of it; it can be reduced to $1.00 or more.
+    amount: Optional[float | str] = None
 
 
 @router.post("/{token}/me/pay")
@@ -37,7 +39,7 @@ async def start(token: str, body: PayIn, request: Request, db: AsyncSession = De
     player = await _player_for_session(db, request, club)
     rate_limit.enforce(f"player-pay:{player.id}", START_LIMIT, START_WINDOW)
     try:
-        return await online_pay.start_for_player(db, club, player, provider=body.provider, keys=body.keys)
+        return await online_pay.start_for_player(db, club, player, provider=body.provider, keys=body.keys, amount=body.amount)
     except online_pay.PayError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     except Exception:

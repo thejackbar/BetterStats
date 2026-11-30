@@ -77,7 +77,8 @@ export default function CardPayment({ teamId, player, amount, onPaid, onToast })
       {!pay && (
         <>
           <p className="text-[12.5px] text-pb-dim mb-2">
-            {player.name} scans a code and pays on their phone. It goes to the club's own account and is recorded here by itself.
+            {player.name} scans a code and pays {amount ? money(amount) : 'what they owe'} on their phone. It goes to the club's own account
+            and is recorded here by itself. Change the amount below first to take a different amount, from {money(opts.minimum || 1)}.
           </p>
           <div className="flex flex-wrap gap-2">
             {providers.map((p) => (

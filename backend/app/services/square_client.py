@@ -23,7 +23,9 @@ TIMEOUT = 30.0
 # order. A connection made before then has only the read scopes and must be
 # reconnected before it can take a card payment (`can_take_payments`).
 READ_SCOPES = ["MERCHANT_PROFILE_READ", "ITEMS_READ", "INVENTORY_READ", "ORDERS_READ"]
-PAYMENT_SCOPES = ["ORDERS_WRITE", "PAYMENTS_WRITE"]
+# PAYMENTS_READ (added with the payments report) lets us read a payment's processing fee. A connection made
+# before then still takes payments; its fees simply stay "pending" until the club reconnects.
+PAYMENT_SCOPES = ["ORDERS_WRITE", "PAYMENTS_WRITE", "PAYMENTS_READ"]
 SCOPES = READ_SCOPES + PAYMENT_SCOPES
 
 
@@ -226,3 +228,28 @@ def order_paid_cents(order: dict) -> int:
     if not total:
         total = int(((order.get("total_money") or {}).get("amount")) or 0)
     return total
+
+
+async def retrieve_payment(token: str, payment_id: str) -> dict:
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payments/{payment_id}", headers=_headers(token))
+    return _raise_for(resp).get("payment") or {}
+
+
+def order_payment_ids(order: dict) -> list[str]:
+    """The payment ids behind a completed order's tenders (a tender id is its payment id)."""
+    out = []
+    for t in (order or {}).get("tenders") or []:
+        pid = t.get("payment_id") or t.get("id")
+        if pid and pid not in out:
+            out.append(pid)
+    return out
+
+
+def payment_fee_cents(payment: dict):
+    """The processing fee Square took on a payment, in cents, or None while it has not reported one yet
+    (a payment can complete before its fee is posted). A reported fee of nothing is 0, not None."""
+    fees = (payment or {}).get("processing_fee")
+    if fees is None:
+        return None
+    return sum(int(((f.get("amount_money") or {}).get("amount")) or 0) for f in fees)

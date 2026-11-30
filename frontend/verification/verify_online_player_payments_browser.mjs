@@ -2,8 +2,9 @@
 // club by card through the club's own merchant account.
 //
 //   A. The player's page (/avail/:token), Club admin section
-//      * "Pay online" lists what is owing; unticking a line moves the total; a tap POSTs exactly
-//        {provider, keys} (never an amount) and sends the browser to the payment page
+//      * "Pay online" lists what is owing; unticking a line moves the total; the amount starts at all of it and
+//        can be reduced to $1.00 or more (never over what is owed); a tap POSTs exactly {provider, keys, amount}
+//        (amount only when the player changed it) and sends the browser to the payment page
 //      * under $1 the buttons are off and the page says why; a refused call shows the server's sentence
 //      * no offer from the server, no Pay online block (paired with the case where it shows)
 //      * back from the payment page (?paid=stripe&payment=id): the page reads that payment back, says it
@@ -164,18 +165,40 @@ const run = async () => {
     await block.waitFor()
     const text = norm(await block.innerText())
     check('it lists what is owing, with the amounts', /Membership \$60\.00/.test(text) && /Fines: 1st XI \$20\.00/.test(text), text)
-    check('and the total', /Total \$80\.00/.test(text), text)
+    check('and the total owing', /Total owing \$80\.00/.test(text), text)
+    const amt = page.locator('[data-pay-amount]')
+    check('the amount to pay now starts at the whole of what is owing', (await amt.inputValue()) === '80.00', await amt.inputValue())
     check('with both merchants on, one button each', (await page.locator('[data-pay-provider]').count()) === 2)
     check('the button carries the total', /Pay by card \$80\.00/.test(await page.locator('[data-pay-provider="stripe"]').innerText()), await page.locator('[data-pay-provider="stripe"]').innerText())
     await page.locator('[data-pay-line="fines:t1"] input').uncheck()
-    check('unticking fines moves the total to 60.00', /Total \$60\.00/.test(norm(await page.locator('[data-pay-total]').innerText())), await page.locator('[data-pay-total]').innerText())
+    check('unticking fines moves the total to 60.00 and the amount follows it', /Total owing \$60\.00/.test(norm(await page.locator('[data-pay-total]').innerText())) && (await amt.inputValue()) === '60.00', await amt.inputValue())
+    await amt.fill('0.50')
+    check('under $1.00 the buttons are off and it says why', (await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /start at \$1\.00/.test(await page.locator('[data-pay-problem]').innerText()))
+    await amt.fill('75')
+    check('more than is owed is refused on the page, with the figure', (await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /more than the \$60\.00 you owe/.test(await page.locator('[data-pay-problem]').innerText()), await page.locator('[data-pay-problem]').innerText())
+    await amt.fill('abc')
+    check('letters are not accepted into the box, and an emptied box is not the full amount', (await amt.inputValue()) === '' && (await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /Enter an amount/.test(await page.locator('[data-pay-problem]').innerText()), await amt.inputValue())
+    await amt.fill('25')
+    check('25.00 is accepted and the button says so', !(await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /Pay by card \$25\.00/.test(await page.locator('[data-pay-provider="stripe"]').innerText()), await page.locator('[data-pay-provider="stripe"]').innerText())
+    check('and it says what will still be owing', /still owe \$35\.00/.test(await page.locator('[data-pay-online]').innerText()))
+    await page.locator('[data-pay-full]').click()
+    check('Pay it all puts the full amount back', (await amt.inputValue()) === '60.00')
+    await amt.fill('25')
     check('390px: no sideways overflow', (await overflow(page)) <= 0, String(await overflow(page)))
     await page.screenshot({ path: `${SHOT}/pay-online-390.png`, fullPage: true })
     await page.locator('[data-pay-provider="stripe"]').click()
     await page.waitForURL('**/__stub/pay-page')
-    check('the tap sends the provider and the ticked keys, never an amount', JSON.stringify(wire[0]?.body) === JSON.stringify({ provider: 'stripe', keys: ['membership'] }), JSON.stringify(wire));
+    check('the tap sends the provider, the ticked keys and the amount the player chose', JSON.stringify(wire[0]?.body) === JSON.stringify({ provider: 'stripe', keys: ['membership'], amount: 25 }), JSON.stringify(wire));
     check('and the browser is sent to the payment page', page.url().endsWith('/__stub/pay-page'), page.url())
     check('no script errors', errors.length === 0, errors.join('; '))
+    await ctx.close()
+  })
+
+  await safe('A. untouched amount', async () => {
+    const { ctx, page, wire } = await playerPage(browser, { profile: profileFor() })
+    await page.locator('[data-pay-provider="stripe"]').click()
+    await page.waitForURL('**/__stub/pay-page')
+    check('an amount the player did not touch is never sent, so the server pays what it says is owing', JSON.stringify(wire[0]?.body) === JSON.stringify({ provider: 'stripe', keys: ['membership', 'fines:t1'] }), JSON.stringify(wire))
     await ctx.close()
   })
 

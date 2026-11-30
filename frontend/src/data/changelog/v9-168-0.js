@@ -1,8 +1,8 @@
 export default {
   version: 'v9.168.0',
   date: '2026-11-29',
-  // Above v9.167.1.1's sortKey (2026-11-29T04:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-11-29T05:00:00Z',
+  // Above v9.167.4's sortKey (2026-11-30T09:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-11-30T10:00:00Z',
   title: 'Pay the club by card, a Payments screen in BetterAdmin, and the captain marks next week after the game',
   items: [
     'BetterAdmin has a new Payments screen (sidebar, under Setup) where the club connects its own Stripe or Square account, or both. It shows whether each one is ready to take a payment, what is still missing, and lets the club finish Stripe setup, reconnect an older Square connection, pick a Square location or disconnect. Square is one connection for the club, shared with the BetterMerch till mirror and the fee import, and disconnecting says so first.',

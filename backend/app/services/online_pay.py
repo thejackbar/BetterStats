@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.modules import MODULE_ADMIN, expand_billing_module, org_has_module
 from app.config.settings import settings
 from app.models.db import FeeMember, FeeMemberSeason, FeePayment, MerchSquareConnection, Organisation, Player
+from app.services import fees as fee_service
 from app.services import fines as fines_svc
 from app.services import player_dashboard
 
@@ -218,10 +219,41 @@ async def _open(db: AsyncSession, club: Organisation, *, player: Player, provide
     return {"id": str(payment_id), "url": url, "amount": float(total), "provider": provider, "status": "open"}
 
 
+def parse_pay_amount(value, total: Decimal) -> Decimal:
+    """The amount a player chose to pay: the whole of what is ticked unless they typed less. Never under the
+    card minimum, never more than they owe (a Fines master can take more; a player paying themselves cannot)."""
+    if value in (None, ""):
+        return total
+    try:
+        amt = Decimal(str(value)).quantize(Decimal("0.01"))
+    except Exception:
+        raise PayError("Enter an amount like 25 or 12.50", 422)
+    if amt < MIN_CARD:
+        raise PayError(f"Card payments start at {money(MIN_CARD)}.", 422)
+    if amt > total:
+        raise PayError(f"That is more than the {money(total)} you owe.", 422)
+    return amt
+
+
+def spread(lines: list[dict], amount: Decimal) -> list[dict]:
+    """What each payable line takes of a part payment: lines in their listed order (membership, match fees,
+    then each squad's fines), each filled before the next. A line that takes nothing is left out."""
+    left = amount
+    out = []
+    for l in lines:
+        take = min(_dec(l["amount"]), left)
+        if take > 0:
+            out.append({**l, "amount": float(take)})
+            left -= take
+    return out
+
+
 async def start_for_player(db: AsyncSession, club: Organisation, player: Player, *, provider: str,
-                           keys: Optional[list[str]] = None) -> dict:
+                           keys: Optional[list[str]] = None, amount=None) -> dict:
     """The player's own page: pay some or all of what they owe. The amounts are read again here from the
-    ledgers, never taken from the page, so a stale page cannot pay the wrong figure."""
+    ledgers, never taken from the page, so a stale page cannot pay the wrong figure. ``amount`` is how much
+    of it they chose to pay now: absent means everything ticked, and it can be reduced to any amount from
+    $1.00 up. The ledgers then show exactly that much less owing, because what is owed is derived from them."""
     if not betteradmin(club):
         raise PayError("Online payment isn't available for this club.", 404)
     lines = await current_lines(db, club, player)
@@ -230,6 +262,9 @@ async def start_for_player(db: AsyncSession, club: Organisation, player: Player,
         lines = [l for l in lines if l["key"] in wanted]
     if not lines:
         raise PayError("There is nothing owing to pay.", 409)
+    total = sum((_dec(l["amount"]) for l in lines), Decimal("0"))
+    chosen = parse_pay_amount(amount, total)
+    lines = spread(lines, chosen)
     plan = []
     for l in lines:
         row = {"kind": l["kind"], "amount": l["amount"], "label": l["label"]}
@@ -306,14 +341,16 @@ async def record_paid(db: AsyncSession, club: Organisation, payment_id, *, paid_
     if paid_cents <= 0:
         return False
     claimed = (await db.execute(text(
-        "UPDATE online_payments SET status = 'paid', completed_at = NOW() "
+        "UPDATE online_payments SET status = 'paid', completed_at = NOW(), paid_amount = :pa, merchant_reference = :ref "
         "WHERE id = CAST(:i AS UUID) AND organisation_id = CAST(:o AS UUID) AND status = 'open' "
-        "RETURNING provider, player_id, created_by, lines"), {"i": str(payment_id), "o": str(club.id)})).mappings().first()
+        "RETURNING provider, player_id, created_by, lines"),
+        {"i": str(payment_id), "o": str(club.id), "pa": Decimal(paid_cents) / 100, "ref": ref})).mappings().first()
     if claimed is None:
         return False
     provider = claimed["provider"]
     paid = Decimal(paid_cents) / 100
-    today = date.today()
+    # The club's day, not the server's: the same clock the fee ledger and the payments report use.
+    today = datetime.now(fee_service.FEE_TZ).date()
     plan = claimed["lines"]
     if isinstance(plan, str):  # a raw SQL read hands JSONB back as text
         plan = json.loads(plan)
@@ -339,6 +376,7 @@ async def record_paid(db: AsyncSession, club: Organisation, payment_id, *, paid_
             except IntegrityError:
                 pass  # already recorded under this reference
     await db.commit()
+    await capture_fee(db, club, payment_id)  # best effort, after the money is safely recorded
     return True
 
 
@@ -349,6 +387,71 @@ async def stripe_completed(db: AsyncSession, club: Organisation, data_object: di
         return
     ref = data_object.get("payment_intent") or data_object.get("id")
     await record_paid(db, club, pid, paid_cents=int(data_object.get("amount_total") or 0), ref=str(ref))
+
+
+# ── the merchant's fee ──────────────────────────────────────────────────────
+
+FEE_ATTEMPTS = 12                     # a fee is read this many times, then left as "pending"
+FEE_RETRY_AFTER = timedelta(minutes=30)
+
+
+async def capture_fee(db: AsyncSession, club: Organisation, payment_id) -> Optional[Decimal]:
+    """Read the processing fee the processor took on a paid checkout and store it. Best effort and never
+    raises: the money is already recorded, and a fee that is not posted yet stays NULL (shown as pending) and
+    is tried again later (``backfill_fees``). Zero is a real fee; NULL is "not known"."""
+    try:
+        row = (await db.execute(text(
+            "SELECT id, provider, merchant_reference, provider_order_id FROM online_payments "
+            "WHERE id = CAST(:i AS UUID) AND organisation_id = CAST(:o AS UUID) AND status = 'paid'"),
+            {"i": str(payment_id), "o": str(club.id)})).mappings().first()
+        if row is None:
+            return None
+        cents = None
+        if row["provider"] == "stripe" and club.stripe_connect_account_id and (row["merchant_reference"] or "").startswith("pi_"):
+            from app.services import stripe_connect_client
+            cents = await stripe_connect_client.retrieve_payment_fee(club.stripe_connect_account_id, row["merchant_reference"])
+        elif row["provider"] == "square" and row["provider_order_id"]:
+            from app.services import square_client
+            from app.services.square_sync import ensure_fresh_token
+            conn = await _square_conn(db, club)
+            if conn is not None and conn.access_token:
+                token = await ensure_fresh_token(db, conn)
+                order = await square_client.retrieve_order(token, row["provider_order_id"])
+                total, seen = 0, False
+                for pid in square_client.order_payment_ids(order):
+                    c = square_client.payment_fee_cents(await square_client.retrieve_payment(token, pid))
+                    if c is not None:
+                        total, seen = total + c, True
+                cents = total if seen else None
+        fee = (Decimal(cents) / 100).quantize(Decimal("0.01")) if cents is not None else None
+        await db.execute(text(
+            "UPDATE online_payments SET merchant_fee = COALESCE(:f, merchant_fee), fee_checked_at = NOW(), "
+            "fee_attempts = fee_attempts + 1 WHERE id = CAST(:i AS UUID)"), {"f": fee, "i": str(row["id"])})
+        await db.commit()
+        return fee
+    except Exception:
+        logger.exception("merchant fee read failed for %s", payment_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        return None
+
+
+async def backfill_fees(db: AsyncSession, club: Organisation, *, limit: int = 8) -> int:
+    """Read the fee for card payments that still have none: a few at a time, each at most every half hour
+    and at most ``FEE_ATTEMPTS`` times. Run when the payments report is opened. Returns how many were read."""
+    rows = (await db.execute(text(
+        "SELECT id FROM online_payments WHERE organisation_id = CAST(:o AS UUID) AND status = 'paid' "
+        "AND merchant_fee IS NULL AND fee_attempts < :n "
+        "AND (fee_checked_at IS NULL OR fee_checked_at < NOW() - make_interval(secs => :s)) "
+        "ORDER BY completed_at DESC LIMIT :l"),
+        {"o": str(club.id), "n": FEE_ATTEMPTS, "s": FEE_RETRY_AFTER.total_seconds(), "l": limit})).scalars().all()
+    got = 0
+    for pid in rows:
+        if await capture_fee(db, club, pid) is not None:
+            got += 1
+    return got
 
 
 # ── reading a checkout back ─────────────────────────────────────────────────

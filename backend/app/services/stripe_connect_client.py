@@ -251,6 +251,22 @@ async def create_event_checkout_session(*, connected_account_id: str, registrati
     )
 
 
+async def retrieve_payment_fee(connected_account_id: str, payment_intent_id: str):
+    """The processing fee Stripe took on a payment, in cents, read from the charge's balance transaction on the
+    connected account; None while Stripe has not posted it (or it cannot be read). Never raises."""
+    try:
+        _require_configured()
+        pi = await stripe.PaymentIntent.retrieve_async(
+            payment_intent_id, expand=["latest_charge.balance_transaction"], stripe_account=connected_account_id)
+        charge = getattr(pi, "latest_charge", None)
+        txn = getattr(charge, "balance_transaction", None) if charge is not None and not isinstance(charge, str) else None
+        if txn is None or isinstance(txn, str):
+            return None
+        return int(getattr(txn, "fee", None))
+    except Exception:
+        return None
+
+
 def construct_connect_webhook_event(payload: bytes, sig_header: str):
     """Verifies the Stripe-Signature header against the Connect endpoint's
     OWN signing secret (distinct from the platform-billing webhook's

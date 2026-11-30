@@ -23,22 +23,41 @@ export async function watchPayment(token, paymentId, { tries = 8, wait = 2500 } 
   return last
 }
 
+// What the player typed, as a number of dollars to the cent, or null if it is not an amount.
+const toAmount = (text) => {
+  const t = String(text).trim().replace(/^\$/, '')
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null
+  return Math.round(parseFloat(t) * 100) / 100
+}
+
 export default function PayOnline({ token, offer }) {
   const [skipped, setSkipped] = useState(() => new Set())
+  // null means untouched: the amount is then the whole of what is ticked and follows the ticks and the server's
+  // figure. '' is a player who has cleared the box to type a new amount, which is an edit, not a reset.
+  const [typed, setTyped] = useState(null)
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState('')
   if (!offer || !offer.lines?.length) return null
 
   const picked = offer.lines.filter((l) => !skipped.has(l.key))
-  const total = picked.reduce((a, l) => a + l.amount, 0)
-  const tooSmall = total < (offer.minimum || 1)
+  const owed = Math.round(picked.reduce((a, l) => a + l.amount, 0) * 100) / 100
+  const min = offer.minimum || 1
+  const edited = typed !== null
+  const amount = edited ? toAmount(typed) : owed
+  const problem = picked.length === 0 ? 'Tick what you want to pay.'
+    : amount === null ? 'Enter an amount like 25 or 12.50.'
+      : amount < min ? `Card payments start at ${money(min)}.`
+        : amount > owed ? `That is more than the ${money(owed)} you owe.` : ''
   const providers = ['stripe', 'square'].filter((p) => offer.providers?.[p])
   const toggle = (key) => setSkipped((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
 
   const pay = async (provider) => {
     setBusy(provider); setError('')
     try {
-      const r = await api.availPublicPay(token, { provider, keys: picked.map((l) => l.key) })
+      // The amount goes only when the player changed it, so an untouched page always pays what the server says is owing.
+      const body = { provider, keys: picked.map((l) => l.key) }
+      if (edited) body.amount = amount
+      const r = await api.availPublicPay(token, body)
       if (r.url) window.location.assign(r.url)
       else setError('The payment page did not open. Try again.')
     } catch (e) {
@@ -60,17 +79,32 @@ export default function PayOnline({ token, offer }) {
           ))}
         </div>
         <div className="flex justify-between gap-3 mt-2 pt-2 border-t pb-hairline text-sm font-semibold" data-pay-total>
-          <span>Total</span><span>{money(total)}</span>
+          <span>Total owing</span><span>{money(owed)}</span>
         </div>
-        {tooSmall && picked.length > 0 && <Muted>Card payments start at {money(offer.minimum || 1)}. Pay this one to the club directly.</Muted>}
-        {picked.length === 0 && <Muted>Tick what you want to pay.</Muted>}
+        <label className="block mt-3 text-[12.5px] text-pb-dim" htmlFor="pay-amount">Amount to pay now</label>
+        <div className="flex items-center gap-2 mt-1">
+          <span className="text-sm font-semibold">$</span>
+          <input id="pay-amount" data-pay-amount inputMode="decimal" autoComplete="off"
+            value={edited ? typed : owed.toFixed(2)} onChange={(e) => setTyped(e.target.value.replace(/[^0-9.]/g, ''))}
+            onFocus={(e) => e.target.select()}
+            className="bg-pb-surface2 border pb-hairline rounded-lg px-2.5 py-2 text-[15px] font-semibold w-[8.5rem] min-w-0 focus:outline-none focus:border-pb-accent" />
+          {edited && (
+            <button type="button" data-pay-full onClick={() => setTyped(null)} className="text-[12px] text-pb-faint underline">Pay it all</button>
+          )}
+        </div>
+        <div className="text-[11.5px] text-pb-faint mt-1">
+          {edited && !problem && amount < owed
+            ? `You will still owe ${money(owed - amount)}. It goes to membership first, then match fees, then fines.`
+            : `Pay the lot, or less: any amount from ${money(min)}.`}
+        </div>
+        {problem && <Muted data-pay-problem>{problem}</Muted>}
         <div className="flex flex-wrap gap-2 mt-3">
           {providers.map((p) => (
-            <button key={p} type="button" data-pay-provider={p} disabled={!!busy || tooSmall || picked.length === 0}
+            <button key={p} type="button" data-pay-provider={p} disabled={!!busy || !!problem}
               onClick={() => pay(p)}
               className="rounded-lg px-4 py-2.5 text-[14px] font-semibold disabled:opacity-50"
               style={{ background: 'var(--pb-accent)', color: '#0a0d14' }}>
-              {busy === p ? 'Opening…' : `${providers.length > 1 ? PROVIDER_LABEL[p] : 'Pay by card'} ${money(total)}`}
+              {busy === p ? 'Opening…' : `${providers.length > 1 ? PROVIDER_LABEL[p] : 'Pay by card'}${problem ? '' : ` ${money(amount)}`}`}
             </button>
           ))}
         </div>

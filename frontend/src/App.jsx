@@ -104,6 +104,7 @@ const ClubhouseToday = lazy(() => import('./pages/admin/clubhouse/ClubhouseToday
 const ClubhouseSegments = lazy(() => import('./pages/admin/clubhouse/SegmentsRoute'))
 const ClubhouseIntegrations = lazy(() => import('./pages/admin/clubhouse/ClubhouseIntegrations'))
 const ClubhousePayments = lazy(() => import('./pages/admin/clubhouse/ClubhousePayments'))
+const ClubhousePaymentsReport = lazy(() => import('./pages/admin/clubhouse/ClubhousePaymentsReport'))
 const ClubhouseReports = lazy(() => import('./pages/admin/clubhouse/ClubhouseReports'))
 const ClubhouseSettings = lazy(() => import('./pages/admin/clubhouse/ClubhouseSettings'))
 const SetupWizard = lazy(() => import('./pages/admin/setup/SetupWizard'))
@@ -468,6 +469,7 @@ export default function App() {
           <Route path="/admin/clubhouse/audiences" element={<Navigate to="/admin/comms/segments" replace />} />
           <Route path="/admin/clubhouse/integrations" element={<ProtectedRoute><ClubhouseIntegrations /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/payments" element={<ProtectedRoute><ClubhousePayments /></ProtectedRoute>} />
+          <Route path="/admin/clubhouse/payments/report" element={<ProtectedRoute><ClubhousePaymentsReport /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/reports" element={<ProtectedRoute><ClubhouseReports /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/settings" element={<ProtectedRoute><ClubhouseSettings /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/directory" element={<ProtectedRoute><ClubManagerApp initialScreen="directory" /></ProtectedRoute>} />

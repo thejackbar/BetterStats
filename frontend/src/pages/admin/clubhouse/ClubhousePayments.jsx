@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../../lib/api'
 import { useToast } from '../../../contexts/ToastContext'
 import BetterClubhouseLayout from '../../../components/admin/BetterClubhouseLayout'
 import { Badge, Button, Caption, Note, Select, SectionHeading } from '../../../components/admin/ui'
 
-// Payments: the club's merchant account for taking card payments. Connect Stripe, Square or both. Whatever is
+// Card payments: the club's merchant account for taking card payments. Connect Stripe, Square or both. Whatever is
 // connected here takes what players pay from their own page, what a Fines master takes at the fines session,
 // and anyone else who owes the club money. The money goes straight to the club's own account.
 
@@ -110,7 +111,7 @@ export default function ClubhousePayments() {
     : 'No merchant connected'
 
   return (
-    <BetterClubhouseLayout title="Payments" caption={caption}>
+    <BetterClubhouseLayout title="Card payments" caption={caption}>
       <div className="max-w-[52rem]" data-payments>
         {failed && <Note toneKey="warn" className="mb-3">The payment settings could not be loaded. Reload to try again.</Note>}
         <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[62ch] mb-5">
@@ -170,6 +171,10 @@ export default function ClubhousePayments() {
               )}
             </Panel>
           )}
+        </div>
+
+        <div className="mt-6">
+          <Button as={Link} to="/admin/clubhouse/payments/report" size="inline" variant="soft" data-open-report>See the payments report</Button>
         </div>
 
         <SectionHeading className="mt-8 mb-2">Where it is used</SectionHeading>

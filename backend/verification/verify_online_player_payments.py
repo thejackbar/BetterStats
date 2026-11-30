@@ -10,7 +10,8 @@ Drives the SHIPPED route bodies and services (`services/online_pay`, `routers/pu
 Postgres. Only the two outside services are stubbed (Stripe Checkout and the Square payment link), and the
 stubs record what they were asked for, so "the amount on the wire" is asserted, not assumed.
 
-CONTROL MODE (`--control`): `online_pay.record_paid` is swapped for a naive recorder with no claim and no
+CONTROL MODES: `--control-amount` ignores the typed amount, so the part-payment checks must FAIL.
+`--control`: `online_pay.record_paid` is swapped for a naive recorder with no claim and no
 dedupe reference. The replay and read-back checks must FAIL (a payment recorded twice) and nothing may crash.
 
 Run:  DATABASE_URL=postgresql+asyncpg://... python verification/verify_online_player_payments.py [--control]
@@ -24,8 +25,10 @@ import os
 import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +45,8 @@ from app.models.db import (
 )
 
 CONTROL = "--control" in sys.argv
+# --control-amount: the typed amount is ignored (a player always pays everything), as before this release.
+CONTROL_AMOUNT = "--control-amount" in sys.argv
 engine = create_async_engine(os.environ["DATABASE_URL"], echo=False)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 check = base.check
@@ -49,13 +54,13 @@ check = base.check
 
 async def main():
     await base.build_schema()
-    from app.services import fines_ddl, online_pay_ddl
+    from app.services import fines_ddl, online_pay_ddl, online_pay_report_ddl
     import importlib
     later = [importlib.import_module(f"app.services.{m}") for m in ("fines_note_ddl", "fines_cap_ddl")
              if importlib.util.find_spec(f"app.services.{m}")]
     async with engine.begin() as conn:
         for _ in range(2):  # the lifespan re-runs every list on every boot
-            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS:
+            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS + online_pay_report_ddl.STATEMENTS:
                 await conn.execute(text(stmt))
         for mod in ("selection_lock_ddl", "team_sides_ddl", "fixture_side_ddl", "fixture_pin_ddl", "audit_ddl",
                     "availability_maybe_ddl", "player_dashboard_custom_ddl", "player_registration_ddl", "player_contact_ddl",
@@ -109,6 +114,21 @@ async def main():
     async def fake_token(db, conn):
         return "tok"
 
+    stripe_fees: dict = {}   # payment intent -> cents the processor took (absent: not posted yet)
+    square_fees: dict = {}   # square payment id -> cents
+
+    async def fake_stripe_fee(account, pi):
+        return stripe_fees.get(pi)
+
+    async def fake_square_payment(token, pid):
+        body = {"id": pid}
+        if pid in square_fees:
+            body["processing_fee"] = [{"amount_money": {"amount": square_fees[pid]}}]
+        return body
+
+    scc.retrieve_payment_fee = fake_stripe_fee
+    sqc.retrieve_payment = fake_square_payment
+    stripe_fees["pi_first"] = 59
     scc.create_player_balance_checkout_session = fake_stripe_create
     scc.retrieve_checkout_session = fake_stripe_get
     sqc.create_payment_link = fake_square_link
@@ -116,6 +136,9 @@ async def main():
     sqs.ensure_fresh_token = fake_token
     settings.stripe_secret_key, settings.stripe_publishable_key = "sk_test_x", "pk_test_x"
     settings.square_app_id, settings.square_app_secret = "sq-app", "sq-secret"
+
+    if CONTROL_AMOUNT:
+        op.parse_pay_amount = lambda value, total: total
 
     if CONTROL:
         real_record = op.record_paid
@@ -135,15 +158,17 @@ async def main():
                     db.add(FeePayment(member_season_id=uuid.UUID(ln["member_season_id"]), organisation_id=club.id,
                                       amount=ln["amount"], paid_at=date.today(), kind=ln["kind"], method="Stripe",
                                       source="stripe_connect", external_ref=f"naive:{uuid.uuid4()}"))
-            await db.execute(text("UPDATE online_payments SET status='paid', completed_at=NOW() WHERE id = :i"), {"i": payment_id})
+            await db.execute(text("UPDATE online_payments SET status='paid', completed_at=NOW(), paid_amount = :pa, merchant_reference = :ref WHERE id = :i"),
+                             {"i": payment_id, "pa": Decimal(paid_cents) / 100, "ref": ref})
             await db.commit()
             return True
         op.record_paid = naive_record
 
     org, other_org, uid, season, grade, t1, t_other = (uuid.uuid4() for _ in range(7))
-    ids = {n: uuid.uuid4() for n in ("sam", "ann", "stranger")}
+    ids = {n: uuid.uuid4() for n in ("sam", "ann", "bea", "cal", "stranger")}
     token = "tok-" + uuid.uuid4().hex
-    pin_phones = {"sam": "0400000011", "ann": "0400000022"}
+    pin_phones = {"sam": "0400000011", "ann": "0400000022", "bea": "0400000033", "cal": "0400000044"}
+    today_p = datetime.now(ZoneInfo("Australia/Perth")).date()  # the club's day, as the ledgers and the report read it
 
     async with Session() as db:
         db.add(Organisation(id=org, name="Pay CC", slug=f"pay-{org.hex[:8]}", module_overrides=["select", "fees"],
@@ -159,11 +184,11 @@ async def main():
         db.add(Team(id=t1, organisation_id=org, name="1st XI", sequence=1, grade_id=grade))
         db.add(Team(id=t_other, organisation_id=other_org, name="Their XI", sequence=1))
         await db.flush()
-        for k, nm in (("sam", "Sam Sledge"), ("ann", "Ann Anchor")):
+        for k, nm in (("sam", "Sam Sledge"), ("ann", "Ann Anchor"), ("bea", "Bea Bowler"), ("cal", "Cal Cover")):
             db.add(Player(id=ids[k], organisation_id=org, name=nm, gender="male", is_player=True, status="active", phone=pin_phones[k]))
         db.add(Player(id=ids["stranger"], organisation_id=other_org, name="Sid Elsewhere", gender="male", is_player=True, status="active"))
         await db.flush()
-        for k in ("sam", "ann"):
+        for k in ("sam", "ann", "bea"):
             await db.execute(text("INSERT INTO team_members (team_id, player_id, organisation_id) VALUES (:t, :p, :o)"),
                              {"t": t1, "p": ids[k], "o": org})
         sched = FeeSchedule(id=uuid.uuid4(), organisation_id=org, season_id=season, name="Senior", membership_amount=100, match_day_rate=0)
@@ -176,7 +201,7 @@ async def main():
         await db.flush()
         # The club's own hand-typed payments: money in that no code may touch.
         manual_fee = FeePayment(id=uuid.uuid4(), member_season_id=ms.id, organisation_id=org, amount=40,
-                                paid_at=date.today(), kind="membership", method="Cash")
+                                paid_at=today_p, kind="membership", method="Cash")
         db.add(manual_fee)
         await db.execute(text("INSERT INTO fine_settings (team_id, organisation_id, enabled, payid) VALUES (:t, :o, true, 'pay@x.org')"), {"t": t1, "o": org})
         await db.execute(text("INSERT INTO fine_entries (organisation_id, team_id, player_id, reason, amount, fined_on) VALUES (:o,:t,:p,'Dropped catch',25,:d)"),
@@ -184,7 +209,26 @@ async def main():
         await db.execute(text("INSERT INTO fine_entries (organisation_id, team_id, player_id, reason, amount, fined_on) VALUES (:o,:t,:p,'Late',0.50,:d)"),
                          {"o": org, "t": t1, "p": ids["ann"], "d": date.today() - timedelta(days=7)})
         await db.execute(text("INSERT INTO fine_payments (organisation_id, team_id, player_id, amount, paid_on, method) VALUES (:o,:t,:p,5,:d,'Cash')"),
-                         {"o": org, "t": t1, "p": ids["sam"], "d": date.today()})
+                         {"o": org, "t": t1, "p": ids["sam"], "d": today_p})
+        # Bea: a membership of 100 with 10 paid by bank transfer 40 days ago, and 20 of fines.
+        bm = FeeMember(id=uuid.uuid4(), organisation_id=org, player_id=ids["bea"], full_name="Bea Bowler")
+        db.add(bm)
+        await db.flush()
+        bms = FeeMemberSeason(id=uuid.uuid4(), member_id=bm.id, season_id=season, organisation_id=org, fee_schedule_id=sched.id)
+        db.add(bms)
+        await db.flush()
+        db.add(FeePayment(id=uuid.uuid4(), member_season_id=bms.id, organisation_id=org, amount=10, paid_at=today_p - timedelta(days=40),
+                          kind="membership", method="EFT", bank_ref="CBA 8812"))
+        await db.execute(text("INSERT INTO fine_entries (organisation_id, team_id, player_id, reason, amount, fined_on) VALUES (:o,:t,:p,'Sunnies',20,:d)"),
+                         {"o": org, "t": t1, "p": ids["bea"], "d": today_p - timedelta(days=3)})
+        # Cal is in no squad: a fines payment (counts) and a voided one (does not).
+        await db.execute(text("INSERT INTO fine_payments (organisation_id, team_id, player_id, amount, paid_on, method) VALUES (:o,:t,:p,5,:d,'Cash')"),
+                         {"o": org, "t": t1, "p": ids["cal"], "d": today_p})
+        await db.execute(text("INSERT INTO fine_payments (organisation_id, team_id, player_id, amount, paid_on, method, voided_at) VALUES (:o,:t,:p,9,:d,'Cash',NOW())"),
+                         {"o": org, "t": t1, "p": ids["cal"], "d": today_p})
+        # Another club's payment must never appear.
+        await db.execute(text("INSERT INTO fine_payments (organisation_id, team_id, player_id, amount, paid_on, method) VALUES (:o,:t,:p,50,:d,'Cash')"),
+                         {"o": other_org, "t": t_other, "p": ids["stranger"], "d": today_p})
         await db.commit()
         ms_id = ms.id
         manual_fee_id = manual_fee.id
@@ -219,6 +263,8 @@ async def main():
                 setattr(o, k, v)
             await db.commit()
 
+    fl = lambda v: float(v) if v is not None else None  # noqa: E731  presence-safe, so a control run reports instead of crashing
+
     async def call(coro):
         try:
             return await coro, None
@@ -240,6 +286,8 @@ async def main():
     print("\n# A. The DDL is idempotent and the pieces are there")
     check("online_payments exists with its unique external index", len(await sql(
         "SELECT 1 FROM pg_indexes WHERE indexname = 'uq_online_payments_external'")), 1)
+    check("online_payments gained paid_amount, merchant_reference and merchant_fee", len(await sql(
+        "SELECT 1 FROM information_schema.columns WHERE table_name='online_payments' AND column_name IN ('paid_amount','merchant_reference','merchant_fee','fee_checked_at','fee_attempts')")), 5)
     check("fine_payments gained source and external_ref and the unique reference index",
           (len(await sql("SELECT 1 FROM information_schema.columns WHERE table_name='fine_payments' AND column_name IN ('source','external_ref')")),
            len(await sql("SELECT 1 FROM pg_indexes WHERE indexname = 'uq_fine_payments_external_ref'"))), (2, 1))
@@ -339,7 +387,7 @@ async def main():
 
     kept = await sql("SELECT amount, method, source FROM fee_payments WHERE id = :i", i=manual_fee_id)
     check("the club's hand-typed fee payment is untouched", (float(kept[0][0]), kept[0][1], kept[0][2]), (40.0, "Cash", "manual"))
-    kept = await sql("SELECT count(*), COALESCE(SUM(amount),0) FROM fine_payments WHERE method = 'Cash'")
+    kept = await sql("SELECT count(*), COALESCE(SUM(amount),0) FROM fine_payments WHERE method = 'Cash' AND player_id = :p AND organisation_id = :o", p=ids["sam"], o=org)
     check("and so is the hand-typed fines payment", (kept[0][0], float(kept[0][1])), (1, 5.0))
 
     # The page asks for it back after the redirect.
@@ -350,6 +398,15 @@ async def main():
     async with Session() as db:
         st = await call(ppp.status(token, first_id, req_for(ids["ann"]), db))
     check("another player cannot read it", code(st[1]), 404)
+
+    if CONTROL:
+        # The control exists to show the replay checks fail without the claim and the reference. Everything
+        # after this builds on a ledger the naive recorder has already doubled, so it stops here and reports.
+        print(f"\n{base.PASS} passed, {base.FAIL} failed (control: stopped after section D)")
+        for f in base.FAILURES:
+            print("  FAIL:", f)
+        await engine.dispose()
+        sys.exit(1 if base.FAIL else 0)
 
     # ── E. late webhook: the Fines master's screen reads it back ────────────
     print("\n# E. The Fines master takes a card payment")
@@ -435,6 +492,165 @@ async def main():
     check("one 12.00 Square payment in the pot", [(float(r[0]), r[1]) for r in rows], [(12.0, "Card (Square)")])
 
     # ── G. the BetterAdmin setup screen ─────────────────────────────────────
+    # ── H. paying part of what is owed ──────────────────────────────────────
+    print("\n# H. A player can pay less than they owe, from $1.00, and the balance drops by what they paid")
+    import app.services.payments_report as pr
+    prof_b = await profile(ids["bea"])
+    ob = prof_b["pay_online"] or {}
+    check("Bea owes 90 membership and 20 fines: the offer defaults to the whole 110.00",
+          ([l["key"] for l in ob.get("lines", [])], ob.get("total")), (["membership", f"fines:{t1}"], 110.0))
+
+    async def start_amt(pid, provider, amount=None, keys=None):
+        async with Session() as db:
+            club = await db.get(Organisation, org)
+            return await call(op.start_for_player(db, club, await db.get(Player, pid), provider=provider, keys=keys, amount=amount))
+
+    res, err = await start_amt(ids["bea"], "square")
+    check("no amount typed means everything owing: 110.00", square_calls[-1]["amount_cents"], 11000)
+    _, err = await start_amt(ids["bea"], "square", "0.50")
+    check("under $1.00 is refused", (code(err), "start at" in str(err)), (422, True))
+    _, err = await start_amt(ids["bea"], "square", "111")
+    check("more than they owe is refused with the figure", (code(err), "110.00" in str(err)), (422, True))
+    _, err = await start_amt(ids["bea"], "square", "abc")
+    check("junk is refused", code(err), 422)
+    _, err = await start_amt(ids["bea"], "square", "-5")
+    check("a negative amount is refused", code(err), 422)
+    n_calls = len(square_calls)
+    res, err = await start_amt(ids["bea"], "square", "1")
+    check("exactly $1.00 is allowed", (square_calls[-1]["amount_cents"] if len(square_calls) > n_calls else None), 100)
+    res, err = await start_amt(ids["bea"], "square", "5", keys=[f"fines:{t1}"])
+    plan = (await sql("SELECT lines FROM online_payments WHERE id = :i", i=uuid.UUID(res["id"])))[0][0]
+    plan = json.loads(plan) if isinstance(plan, str) else plan
+    check("ticking only fines with 5.00 plans 5.00 to the squad's pot", [(l["kind"], l["amount"]) for l in plan], [("fines", "5.00")])
+
+    res, err = await start_amt(ids["bea"], "square", "30")
+    bea1 = (res or {}).get("id")
+    plan = (await sql("SELECT lines FROM online_payments WHERE id = :i", i=uuid.UUID(bea1)))[0][0]
+    plan = json.loads(plan) if isinstance(plan, str) else plan
+    check("30.00 off 110.00: the link is for 30.00, all of it to membership (the first line)", (square_calls[-1]["amount_cents"], [(l["kind"], l["amount"]) for l in plan]), (3000, [("membership", "30.00")]))
+    square_order.update(state="COMPLETED", tenders=[{"payment_id": "pay_bea1", "amount_money": {"amount": 3000}}])
+    square_fees["pay_bea1"] = 112
+    async with Session() as db:
+        n = await op.check_square(db, await db.get(Organisation, org), bea1)
+    prof_b = await profile(ids["bea"])
+    check("paid: membership owing falls by exactly 30.00 and the fines are untouched",
+          (n, prof_b["fees"]["membership_outstanding"], prof_b["fines"][0]["owing"]), (1, 60.0, 20.0))
+    check("the offer now totals 80.00", (prof_b["pay_online"] or {}).get("total"), 80.0)
+
+    res, err = await start_amt(ids["bea"], "square", "70")
+    bea2 = (res or {}).get("id")
+    plan = (await sql("SELECT lines FROM online_payments WHERE id = :i", i=uuid.UUID(bea2)))[0][0]
+    plan = json.loads(plan) if isinstance(plan, str) else plan
+    check("70.00 of the remaining 80.00 fills membership (60.00) then takes 10.00 of the fines",
+          [(l["kind"], l["amount"]) for l in plan], [("membership", "60.00"), ("fines", "10.00")])
+    square_order.update(state="COMPLETED", tenders=[{"payment_id": "pay_bea2", "amount_money": {"amount": 7000}}])
+    async with Session() as db:
+        n = await op.check_square(db, await db.get(Organisation, org), bea2)
+    prof_b = await profile(ids["bea"])
+    check("paid: membership is clear and 10.00 of fines remains",
+          (n, prof_b["fees"]["membership_outstanding"], prof_b["fines"][0]["owing"], (prof_b["pay_online"] or {}).get("total")), (1, 0.0, 10.0, 10.0))
+    check("the fee ledger holds 30.00 and 60.00 from Square, and the club's own 10.00 is untouched",
+          sorted(float(r[0]) for r in await sql("SELECT amount FROM fee_payments WHERE member_season_id = (SELECT id FROM fee_member_seasons WHERE member_id = (SELECT id FROM fee_members WHERE player_id = :p))", p=ids["bea"])),
+          [10.0, 30.0, 60.0])
+
+    # ── I. the merchant's fee ───────────────────────────────────────────────
+    print("\n# I. The merchant fee is read from the processor, never guessed")
+    row = (await sql("SELECT paid_amount, merchant_reference, merchant_fee FROM online_payments WHERE id = :i", i=uuid.UUID(first_id)))[0]
+    check("a Stripe payment keeps what was collected, its reference and the 0.59 fee Stripe took", (fl(row[0]), row[1], fl(row[2])), (80.0, "pi_first", 0.59))
+    row = (await sql("SELECT merchant_fee FROM online_payments WHERE id = :i", i=uuid.UUID(bea1)))[0]
+    check("a Square payment's fee comes from Square's payment record (1.12)", fl(row[0]), 1.12)
+    row = (await sql("SELECT merchant_fee, fee_attempts FROM online_payments WHERE id = :i", i=uuid.UUID(bea2)))[0]
+    check("a fee the processor has not posted yet is NULL, not zero", (row[0], row[1]), (None, 1))
+    row = (await sql("SELECT merchant_fee, fee_attempts, merchant_reference FROM online_payments WHERE id = :i", i=uuid.UUID(fines_pay)))[0]
+    check("the Fines master's payment read back late has no fee yet either", (row[0], row[1]), (None, 1))
+    fines_ref = row[2]
+    await set_org(stripe_connect_account_id="acct_test", stripe_connect_charges_enabled=True)
+    stripe_fees[fines_ref] = 41
+    async with Session() as db:
+        got = await op.backfill_fees(db, await db.get(Organisation, org))
+    check("a fee is not asked for again within half an hour", got, 0)
+    async with Session() as db:
+        await db.execute(text("UPDATE online_payments SET fee_checked_at = NOW() - INTERVAL '1 hour'"))
+        await db.commit()
+    async with Session() as db:
+        got = await op.backfill_fees(db, await db.get(Organisation, org))
+    row = (await sql("SELECT merchant_fee FROM online_payments WHERE id = :i", i=uuid.UUID(fines_pay)))[0]
+    check("later, the backfill picks the fee up (0.41)", (got >= 1, fl(row[0])), (True, 0.41))
+    await set_org(stripe_connect_account_id=None, stripe_connect_charges_enabled=False)
+
+    # ── J. the payments report ──────────────────────────────────────────────
+    print("\n# J. BetterAdmin payments report")
+    from datetime import date as _d
+    sun = _d(2026, 11, 29)  # a Sunday
+    check("this week runs Monday to Sunday", pr.resolve_period("this_week", None, None, sun, 7)[:2], (_d(2026, 11, 23), _d(2026, 11, 29)))
+    check("last week is the seven days before", pr.resolve_period("last_week", None, None, sun, 7)[:2], (_d(2026, 11, 16), _d(2026, 11, 22)))
+    check("this month is the whole calendar month", pr.resolve_period("this_month", None, None, sun, 7)[:2], (_d(2026, 11, 1), _d(2026, 11, 30)))
+    check("last month", pr.resolve_period("last_month", None, None, _d(2027, 1, 15), 7)[:2], (_d(2026, 12, 1), _d(2026, 12, 31)))
+    check("this season starts on the club's season month", pr.resolve_period("this_season", None, None, sun, 7)[:2], (_d(2026, 7, 1), sun))
+    check("...and before that month falls in the season that began last year", pr.resolve_period("this_season", None, None, _d(2027, 3, 5), 10)[:2], (_d(2026, 10, 1), _d(2027, 3, 5)))
+    check("a reversed custom range is turned round", pr.resolve_period("custom", _d(2026, 11, 30), _d(2026, 11, 1), sun, 7)[:2], (_d(2026, 11, 1), _d(2026, 11, 30)))
+    try:
+        pr.resolve_period("custom", None, None, sun, 7); missing = False
+    except pr.ReportError:
+        missing = True
+    check("a custom range needs both dates", missing, True)
+    try:
+        pr.resolve_period("custom", _d(2020, 1, 1), _d(2026, 1, 1), sun, 7); long_ = False
+    except pr.ReportError:
+        long_ = True
+    check("a range of more than three years is refused", long_, True)
+
+    async def report(**kw):
+        async with Session() as db:
+            club = await db.get(Organisation, org)
+            try:
+                return await cp.report(club=club, db=db, **kw), None
+            except HTTPException as e:
+                return None, e
+
+    r_today, _ = await report(period="custom", start=today_p, end=today_p)
+    rows = r_today["rows"]
+    check("today: 8 payments, a card checkout once however many ledgers it fed", (r_today["totals"]["count"], sum(1 for x in rows if x["card"])), (8, 5))
+    by = {x["id"].split(":")[0] + ":" + x["player"] + ":" + str(x["amount"]): x for x in rows}
+    sam80 = by["card:Sam Sledge:80.0"]
+    check("a card payment shows its processor reference, what it covered and the method", (sam80["reference"], sam80["description"], sam80["method"]), ("pi_first", "Membership, Fines: 1st XI", "Stripe"))
+    check("...the fee Stripe took and the net the club kept", (sam80["fee"], sam80["net"], sam80["fee_pending"]), (0.59, 79.41, False))
+    check("the membership tier is the player's", (sam80["tier"], by["card:Bea Bowler:30.0"]["tier"]), ("Senior", "Senior"))
+    cash = by["fee:Sam Sledge:40.0"]
+    check("a payment the club recorded by hand has no merchant fee, so net equals the amount", (cash["method"], cash["fee"], cash["net"], cash["card"]), ("Cash", 0.0, 40.0, False))
+    check("a card payment whose fee is not posted is pending, with no net", (by["card:Bea Bowler:70.0"]["fee_pending"], by["card:Bea Bowler:70.0"]["net"]), (True, None))
+    check("the player's teams are listed, and someone in no squad has none", (sam80["teams"], by["fine:Cal Cover:5.0"]["teams"]), (["1st XI"], []))
+    check("balance owing is each player's balance now: Sam clear, Bea 10.00 of fines", (sam80["balance_owing"], by["card:Bea Bowler:30.0"]["balance_owing"]), (0.0, 10.0))
+    t = r_today["totals"]
+    check("totals: received 257.00, fees 2.12, two payments awaiting fees", (t["gross"], round(t["fees"], 2), t["pending_count"], t["pending_amount"]), (257.0, 2.12, 2, 82.0))
+    check("net leaves out the payments whose fee is pending", round(t["net"], 2), 172.88)
+    check("a voided fines payment and another club's payment never appear", sorted(x["amount"] for x in rows if x["player"] in ("Cal Cover", "Sid Elsewhere")), [5.0])
+
+    r_wide, _ = await report(period="custom", start=today_p - timedelta(days=60), end=today_p)
+    check("a wider range also finds the bank transfer from 40 days ago, with its reference",
+          (r_wide["totals"]["count"], [(x["reference"], x["method"]) for x in r_wide["rows"] if x["amount"] == 10.0 and not x["card"]]), (9, [("CBA 8812", "EFT")]))
+    r_old, _ = await report(period="custom", start=today_p - timedelta(days=60), end=today_p - timedelta(days=30))
+    check("a period shows only its own payments", [x["amount"] for x in r_old["rows"]], [10.0])
+    r_month, _ = await report(period="this_month")
+    check("the named period comes back with its dates and label", (r_month["period"]["key"], r_month["period"]["label"], bool(r_month["period"]["start"])), ("this_month", "This month", True))
+
+    r_sam, _ = await report(period="custom", start=today_p, end=today_p, q="sLeDgE")
+    check("filter by player name (any case, part of a name): Sam's five payments", (r_sam["totals"]["count"], {x["player"] for x in r_sam["rows"]}), (5, {"Sam Sledge"}))
+    r_none, _ = await report(period="custom", start=today_p, end=today_p, q="zzz")
+    check("a name nobody has is an empty report, not an error", (r_none["rows"], r_none["totals"]["count"]), ([], 0))
+    r_team, _ = await report(period="custom", start=today_p, end=today_p, team_id=str(t1))
+    check("filter by team: the squad's players only (Cal is in no squad)", (r_team["totals"]["count"], sorted({x["player"] for x in r_team["rows"]})), (7, ["Bea Bowler", "Sam Sledge"]))
+    r_both, _ = await report(period="custom", start=today_p, end=today_p, team_id=str(t1), q="bea")
+    check("team and name together narrow further", r_both["totals"]["count"], 2)
+    r_card, _ = await report(period="custom", start=today_p, end=today_p, card_only=True)
+    check("card payments only", (r_card["totals"]["count"], all(x["card"] for x in r_card["rows"])), (5, True))
+    check("the team list is there for the screen's filter", [t["name"] for t in r_today["teams"]], ["1st XI"])
+    _, err = await report(period="custom")
+    check("a custom range with no dates is a 422 the screen can show", code(err), 422)
+    _, err = await report(period="custom", start=today_p, end=today_p, team_id="not-a-team")
+    check("a junk team id is a 422, not a crash", code(err), 422)
+    check("the report is read only: no payment changed", (await sql("SELECT count(*) FROM online_payments WHERE status = 'paid'"))[0][0], 5)
+
     print("\n# G. BetterAdmin > Payments: connecting the merchant account")
     async with Session() as db:
         club = await db.get(Organisation, org)

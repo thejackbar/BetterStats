@@ -4634,6 +4634,11 @@ async def lifespan(app: FastAPI):
         from app.services.online_pay_ddl import STATEMENTS as _ONLINE_PAY_DDL
         for _stmt in _ONLINE_PAY_DDL:
             await conn.execute(text(_stmt))
+        # Migration 404: the player payments report (paid_amount, merchant_reference, merchant_fee). Same
+        # one-copy rule: this list and alembic's 404 both run services/online_pay_report_ddl.STATEMENTS.
+        from app.services.online_pay_report_ddl import STATEMENTS as _ONLINE_PAY_REPORT_DDL
+        for _stmt in _ONLINE_PAY_REPORT_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.
