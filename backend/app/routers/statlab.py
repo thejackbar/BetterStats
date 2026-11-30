@@ -92,6 +92,8 @@ _CTX_KEYS_INT = {
 }
 _CTX_KEYS_BOOL = {
     "finals_only", "captain_only", "keeper_only", "on_this_day",
+    # Spell list: leave out spells whose figures break a rule of the game (spell_check).
+    "plausible_only",
 }
 # Multi-select ID filters — read as lists from either a repeated query param
 # (?season_ids=a&season_ids=b) or a comma-separated single value

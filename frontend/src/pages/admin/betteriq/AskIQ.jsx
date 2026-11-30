@@ -12,6 +12,7 @@ const SUGGESTIONS = [
   'What first-innings total usually wins us the game?',
   'Are we better at home or away?',
   'Who are our most economical bowlers this season?',
+  'What is the most maidens bowled by a player in a One Day game?',
 ]
 
 // The backend ends a question at 240s (iq_ask.ANSWER_DEADLINE_SEC) with a readable
@@ -99,6 +100,34 @@ function ClarifyChoices({ options, live, onPick }) {
   )
 }
 
+// A StatLab report BetterIQ built for a stats question. Opens in a new tab so
+// the conversation (held only in this page) is still here afterwards. Only a
+// same-site StatLab path is followed; anything else shows no button.
+function safeStatlabUrl(statlab) {
+  const url = typeof statlab?.url === 'string' ? statlab.url : ''
+  return /^\/[^/][^?#]*\/statlab\?/.test(url) ? url : null
+}
+
+function StatLabButton({ statlab }) {
+  const url = safeStatlabUrl(statlab)
+  if (!url) return null
+  const filters = Array.isArray(statlab.summary) ? statlab.summary.filter(Boolean) : []
+  return (
+    <div className="mt-3 pt-3 min-w-0" style={{ borderTop: '1px solid color-mix(in srgb, var(--pb-accent) 25%, transparent)' }}>
+      <div className="text-[12px] font-semibold truncate">{statlab.title || 'StatLab report'}</div>
+      {filters.length > 0 && (
+        <div className="text-[11.5px] text-pb-faint mt-0.5 break-words">{filters.join(' · ')}</div>
+      )}
+      <a href={url} target="_blank" rel="noopener noreferrer" data-testid="send-to-statlab"
+        className="inline-flex items-center gap-1.5 mt-2 text-[13px] font-semibold"
+        style={{ padding: '8px 14px', borderRadius: 10, color: '#0a0814', background: 'var(--pb-accent)' }}>
+        <Icon name="ladders" size={14} />
+        Send to StatLab
+      </a>
+    </div>
+  )
+}
+
 export default function AskIQ() {
   const [q, setQ] = useState('')
   const [thread, setThread] = useState([])   // { question, answer?, error?, loading? }
@@ -123,7 +152,7 @@ export default function AskIQ() {
     const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
     try {
       const r = await api.iqAsk(text, history, controller.signal)
-      if (r?.available) finish({ answer: r.answer, clarify: r.clarify || null })
+      if (r?.available) finish({ answer: r.answer, clarify: r.clarify || null, statlab: r.statlab || null })
       else finish({ error: r?.message || 'Natural-language answers aren\'t available right now.' })
     } catch (e) {
       if (e?.name === 'AbortError') finish({ error: SLOW_MESSAGE })
@@ -163,6 +192,7 @@ export default function AskIQ() {
                   ? <Bubble side="a"><span style={{ color: 'var(--pb-amber)' }}>{x.error}</span></Bubble>
                   : <Bubble side="a">
                       <span className="whitespace-pre-wrap">{renderRich(x.answer)}</span>
+                      {x.statlab && <StatLabButton statlab={x.statlab} />}
                       {x.clarify?.options?.length > 0 && (
                         <ClarifyChoices options={x.clarify.options} live={i === thread.length - 1 && !busy}
                           onPick={o => ask(o.value || o.label, o.label)} />

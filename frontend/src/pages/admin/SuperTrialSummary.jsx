@@ -33,6 +33,7 @@ const CHIPS = [
   { key: 'ending_soon', label: 'Ending soon', test: (c) => c.ending_soon },
   { key: 'on_trial', label: 'On trial', test: (c) => c.status === 'on_trial' },
   { key: 'new', label: 'Signed up this week', test: (c, now) => c.signed_up_at && now - new Date(c.signed_up_at) <= 7 * 86400000 },
+  { key: 'repeat', label: 'Registered again', test: (c) => (c.registrations?.count || 0) > 1 },
   { key: 'trial_ended', label: 'Trial ended', test: (c) => c.status === 'trial_ended' },
   { key: 'paying', label: 'Paying', test: (c) => c.status === 'paying' },
   { key: 'all', label: 'All, including paused and archived', test: () => true },
@@ -127,6 +128,84 @@ function SortHeader({ col, sort, onSort }) {
   )
 }
 
+// Where the club is: town and state, whichever of the two we know.
+const placeOf = (c) => [c.town, c.state].filter(Boolean).join(', ')
+
+// The CLUB cell's admin block: who runs the club here, whether PlayHQ lists them on the committee, and how
+// many club admin users there are. Never guesses: with no listed committee to check against, it says so.
+function ClubAdmin({ c }) {
+  const a = c.admin
+  const email = c.admin_email
+  return (
+    <span className="block mt-1.5 text-[11px]" title={CONTACT_LABEL[c.contact_source] || 'No contact on record'}>
+      {a?.name || c.admin_name
+        ? <span data-testid="trial-admin-name" className="block text-pb-dim">{a?.name || c.admin_name}</span>
+        : null}
+      {a?.name && a.role && (
+        <span data-testid="trial-admin-role" title="A role PlayHQ lists for this club" className="block text-emerald-300">{a.role}</span>
+      )}
+      {a?.name && !a.role && a.on_committee === false && (
+        <span data-testid="trial-admin-role" title="PlayHQ lists a committee for this club and this admin is not on it" className="block text-amber-300">
+          Possibly not a committee member
+        </span>
+      )}
+      {a?.name && !a.role && a.on_committee == null && (
+        <span data-testid="trial-admin-role" title="PlayHQ lists no committee for this club, so there is nothing to check against" className="block text-pb-faint">
+          No committee listed to check
+        </span>
+      )}
+      {email
+        ? <a href={`mailto:${email}`} className="text-pb-faint hover:underline break-all">{email}</a>
+        : <span className="text-pb-faint">No contact on record</span>}
+      {c.contact_source === 'club_directory' && <span className="block text-[10px] text-pb-faint">from the Club Directory</span>}
+      {a && (
+        <span data-testid="trial-admin-count" className={`block ${a.count === 0 ? 'text-amber-300' : 'text-pb-faint'}`}>
+          {a.count === 0 ? 'No club admin users yet' : plural(a.count, 'club admin user')}
+        </span>
+      )}
+    </span>
+  )
+}
+
+// The SIGNED UP cell's repeat flag: a club that registered, let its trial run out and registered again.
+function Repeat({ c }) {
+  const r = c.registrations
+  if (!r || r.count < 2) return null
+  return (
+    <span data-testid="trial-repeat" title={`Registered on ${(r.at || []).map(fmtDate).join(', ')}`}>
+      <span className="mt-1 inline-block rounded border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+        Registered {r.count} times
+      </span>
+      <span className="block text-[11px] text-amber-300/80">latest {fmtDate(r.latest_at)}</span>
+    </span>
+  )
+}
+
+// The ACTIVITY cell's background lines: how much history the club holds and where it came from, how far
+// through setup it is, and whether it has loaded its players' emails and mobiles.
+function Background({ c }) {
+  const h = c.history, st = c.setup, d = c.data || {}
+  const loaded = (d.players_with_email || 0) > 0 || (d.players_with_mobile || 0) > 0
+  return (
+    <span className="block mt-1 text-[11px] text-pb-faint">
+      {h && (
+        <span data-testid="trial-history" className="block">
+          {h.seasons === 0
+            ? 'No season history yet'
+            : `${plural(h.seasons, 'season')} of history: ${h.synced} from PlayHQ, ${h.manual} entered or imported`}
+        </span>
+      )}
+      {st && st.total > 0 && <span data-testid="trial-setup" className="block">Setup: {st.done} of {plural(st.total, 'step')} done</span>}
+      <span data-testid="trial-contacts" className={`block ${loaded ? '' : 'text-pb-faint'}`}>
+        {loaded
+          ? `Player contacts: ${plural(d.players_with_email || 0, 'email')} · ${plural(d.players_with_mobile || 0, 'mobile')}`
+          : 'No player emails or mobiles loaded'}
+        {(d.emails_imported || 0) > 0 ? ` · ${d.emails_imported} imported to Comms` : ''}
+      </span>
+    </span>
+  )
+}
+
 export default function SuperTrialSummary() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -210,17 +289,13 @@ export default function SuperTrialSummary() {
                       <span data-testid="trial-status" className={`mt-1 inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase whitespace-nowrap ${STATUS[c.status]?.cls || ''}`}>
                         {STATUS[c.status]?.label || c.status}
                       </span>
-                      <span className="block mt-1.5 text-[11px]" title={CONTACT_LABEL[c.contact_source] || 'No contact on record'}>
-                        {c.admin_name && <span className="block text-pb-dim">{c.admin_name}</span>}
-                        {c.admin_email
-                          ? <a href={`mailto:${c.admin_email}`} className="text-pb-faint hover:underline break-all">{c.admin_email}</a>
-                          : <span className="text-pb-faint">No contact on record</span>}
-                        {c.contact_source === 'club_directory' && <span className="block text-[10px] text-pb-faint">from the Club Directory</span>}
-                      </span>
+                      {placeOf(c) && <span data-testid="trial-place" className="block mt-1 text-[11px] text-pb-faint">{placeOf(c)}</span>}
+                      <ClubAdmin c={c} />
                     </td>
                     <td className="px-3 py-2.5 min-w-[130px] max-w-[190px]" title={c.signed_up_from ? `Dated from ${FROM_LABEL[c.signed_up_from]}` : 'No sign-up date on record'}>
                       <span className="block text-pb-text whitespace-nowrap">{fmtDate(c.signed_up_at) || 'Unknown'}</span>
                       <span className="block text-[11px] text-pb-faint">{c.signup_channel}{c.origin?.label ? ` · ${c.origin.label}` : ''}</span>
+                      <Repeat c={c} />
                     </td>
                     <td className="px-3 py-2.5 min-w-[150px]"><Modules c={c} /></td>
                     <td className="px-3 py-2.5 whitespace-nowrap"><TrialEnd c={c} now={now} /></td>
@@ -231,6 +306,7 @@ export default function SuperTrialSummary() {
                         {c.data?.last_sync_at ? `synced ${fmtShort(c.data.last_sync_at)}` : 'never synced'}
                         {c.data?.last_sync_status === 'error' ? ' · last sync failed' : ''}
                       </span>
+                      <Background c={c} />
                     </td>
                   </tr>
                 ))}

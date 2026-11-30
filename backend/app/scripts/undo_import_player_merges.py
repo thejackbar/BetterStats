@@ -36,6 +36,14 @@ be undone with `undo_player_merge <org> <log-id>`:
 `--find` lists every live merge whose removed or kept name contains any of the words, whoever made
 it, and changes nothing.
 
+To WRITE THE SPREADSHEET for the club's review, for merges that are already reversed as well as ones still
+live (the copy a run writes sits inside the container and goes when it is redeployed), by merge-log id:
+
+    python -m app.scripts.undo_import_player_merges <org-id-or-slug> --report-ids 9357-9376,9393-9395 --report /tmp/joins.csv
+
+`--report-ids` takes ids and ranges, writes the CSV, and changes nothing. Each row says whether the merge is
+"Still merged" or "Reversed" (with the date), how many games it holds and their first and last date.
+
 Names are the import player's name, case does not matter, `|` separates them. IMPORTANT, afterwards:
 an undone join is a player the club still has to judge, and `link_import_players` would propose the
 same join again if it were run. If it is run again, give it the `--skip` string this script prints.
@@ -83,6 +91,25 @@ def _int_opt(argv: list[str], name: str):
     return int(v)
 
 
+def _id_list(value: str) -> list[int]:
+    """'9357-9376,9393' -> [9357, ..., 9376, 9393]. Anything else stops the run."""
+    out: list[int] = []
+    for part in (value or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        if not lo.isdigit() or (hi and not hi.isdigit()):
+            raise SystemExit(f"{part!r} is not a merge log id or a range like 9357-9376")
+        a, b = int(lo), int(hi or lo)
+        if b < a or b - a > 5000:
+            raise SystemExit(f"{part!r} is not a sensible range")
+        out.extend(range(a, b + 1))
+    if not out:
+        raise SystemExit("--report-ids needs ids or ranges, like 9357-9376,9393")
+    return out
+
+
 _AUDITED = """
     SELECT details->'removed_player'->>'id'
       FROM audit_logs
@@ -95,6 +122,12 @@ _MERGES = """
      WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL
        AND removed_player_id::text = ANY(CAST(:ids AS TEXT[]))
      ORDER BY id DESC
+"""
+_REPORT = """
+    SELECT id, removed_player_name AS removed_name, keep_player_name AS keep_name, undone_at
+      FROM merge_logs
+     WHERE org_id = CAST(:org AS UUID) AND id = ANY(CAST(:ids AS BIGINT[]))
+     ORDER BY id
 """
 _FIND = """
     SELECT id, removed_player_id::text AS removed_id, removed_player_name AS removed_name,
@@ -159,6 +192,26 @@ async def select(db, club_id, *, keep: set[str], only: set[str], from_id=None, t
 
 def _span(f: dict) -> str:
     return f" ({f['first']} to {f['last']})" if f.get("first") else ""
+
+
+async def report_ids(target: str, ids: list[int], path: str) -> int:
+    """Write one CSV row per merge-log id (of this club), reversed or not. Changes nothing."""
+    async with async_session_maker() as db:
+        club_id, club_name = await undo_player_merge._club(db, target)
+        rows = (await db.execute(text(_REPORT), {"org": str(club_id), "ids": ids})).mappings().all()
+        out = [(dict(r), await footprint(db, r["id"])) for r in rows]
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Merge log id", "Import record (CSFW)", "Joined to (Cricket Australia)", "Games moved",
+                    "First game", "Last game", "Status"])
+        for m, f in out:
+            status = "Still merged" if m["undone_at"] is None else f"Reversed {str(m['undone_at'])[:10]}"
+            w.writerow([m["id"], m["removed_name"], m["keep_name"], f["games"], f["first"] or "", f["last"] or "", status])
+    missing = sorted(set(ids) - {m["id"] for m, _ in out})
+    print(f"{club_name}: wrote {len(out)} merge(s) to {path}")
+    if missing:
+        print(f"  not found for this club: {missing[:20]}{' ...' if len(missing) > 20 else ''}")
+    return 0
 
 
 async def find(target: str, words: set[str]) -> int:
@@ -262,6 +315,11 @@ if __name__ == "__main__":
     # option values look like positionals, so the club is the first argument only
     if not argv or argv[0].startswith("--"):
         raise SystemExit(__doc__)
+    if "--report-ids" in argv:
+        out_path = _opt(argv, "--report")
+        if not out_path:
+            raise SystemExit("--report-ids needs --report PATH")
+        sys.exit(asyncio.run(report_ids(argv[0], _id_list(_opt(argv, "--report-ids")), out_path)))
     if "--find" in argv:
         words = _names(_opt(argv, "--find"))
         if not words:
