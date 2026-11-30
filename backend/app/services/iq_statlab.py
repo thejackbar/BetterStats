@@ -491,7 +491,8 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
                     "opposition": r.get("opposition"),
                     "why": spell_check.describe(r["figures_check"], overs=r.get("overs"),
                                                 maidens=r.get("maidens"), runs=r.get("runs"),
-                                                fmt=r.get("match_type")),
+                                                fmt=r.get("match_type"), limit=r.get("bowler_limit"),
+                                                innings_overs=r.get("innings_overs")),
                 })
 
     summary = describe(target=target, derived=derived, sort_by=sort_by, sort_dir=sort_dir,

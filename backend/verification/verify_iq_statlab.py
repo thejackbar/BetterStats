@@ -53,6 +53,8 @@ check = base.check
 T20_GAME = uuid.uuid4()
 ONE_DAY_GAME = uuid.uuid4()
 IMPOSSIBLE: list = []
+GRADE_50 = uuid.uuid4()
+GENUINE_50: list = []
 
 
 async def seed_extra(session) -> None:
@@ -75,16 +77,39 @@ async def seed_extra(session) -> None:
     await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=ONE_DAY_GAME, p=base.RECORD)
     await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
              "VALUES (:g, :p, 8.0, 3, 21, 1, 1)", g=ONE_DAY_GAME, p=base.RECORD)
-    # The reported rows, all in One Day games (a bowler may bowl 8 overs):
-    # 9 maidens off 7 overs, 8 off 8 overs for 42 runs, and a 20-over spell.
-    for pid, overs, mdns, runs in ((base.BAT, 7.0, 9, 17), (base.BAT, 8.0, 8, 42), (base.ZERO, 20.0, 8, 58)):
+    async def full_innings(grade, d, spells):
+        """One game whose first innings is these spells (player, overs, maidens, runs)."""
         g = uuid.uuid4()
-        IMPOSSIBLE.append(g)
         await ex("INSERT INTO games (id, grade_id, played_at, venue, result, match_format) "
-                 "VALUES (:i, :gr, :d, 'Home Oval', 'WIN', 'One Day')", i=g, gr=base.GRADE_OLD, d=date(1998, 12, 5))
-        await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=g, p=pid)
-        await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
-                 "VALUES (:g, :p, :o, :m, :r, 1, 1)", g=g, p=pid, o=overs, m=mdns, r=runs)
+                 "VALUES (:i, :gr, :d, 'Home Oval', 'WIN', 'One Day')", i=g, gr=grade, d=d)
+        for pid in {s[0] for s in spells}:
+            await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=g, p=pid)
+        for pid, overs, mdns, runs in spells:
+            await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
+                     "VALUES (:g, :p, :o, :m, :r, 1, 1)", g=g, p=pid, o=overs, m=mdns, r=runs)
+        return g
+
+    fillers = (base.BAT, base.BOWL, base.ZERO, base.RECORD, base.BOWL)
+
+    # GRADE_OLD plays 40-over one-dayers: four innings run their full 40 (5 x 8), so a
+    # bowler may bowl 8. Nothing stored says so; the games do.
+    for k in range(4):
+        await full_innings(base.GRADE_OLD, date(1998, 11, 7 + k), [(p, 8.0, 0, 30) for p in fillers])
+    # The reported rows, in that grade's One Day games: 9 maidens off 7 overs,
+    # 8 off 8 overs for 42 runs, and a 20-over spell.
+    for pid, overs, mdns, runs in ((base.BAT, 7.0, 9, 17), (base.BAT, 8.0, 8, 42), (base.ZERO, 20.0, 8, 58)):
+        IMPOSSIBLE.append(await full_innings(base.GRADE_OLD, date(1998, 12, 5), [(pid, overs, mdns, runs)]))
+
+    # GRADE_50 plays 50-over one-dayers: four full innings of 5 x 10, so 10 overs is
+    # allowed. A genuine 10-over spell of 5 maidens stands and leads the One Day table;
+    # a 12-over spell there is over the limit.
+    await ex("INSERT INTO grades (id, season_id, name, category) VALUES (:i, :s, 'Premier One Day', 'senior')",
+             i=GRADE_50, s=base.SEASON)
+    GENUINE_50.append(await full_innings(GRADE_50, date(2025, 10, 4),
+                                         [(base.RECORD, 10.0, 5, 30)] + [(p, 10.0, 0, 40) for p in fillers[:4]]))
+    for k in range(3):
+        await full_innings(GRADE_50, date(2025, 10, 11 + k), [(p, 10.0, 0, 40) for p in fillers])
+    IMPOSSIBLE.append(await full_innings(GRADE_50, date(2025, 11, 22), [(base.ZERO, 12.0, 6, 40)]))
     await session.commit()
 
 
@@ -153,10 +178,12 @@ async def main() -> int:
              "sort_dir": "desc", "match_types": ["one_day"]}
     out = await build(asked)
     plain = await build({**asked, "match_types": [], "title": "Most maidens in a game"})
-    check("without a match type the genuine T20 spell of 4 maidens leads (it could be present)",
-          top(plain).get("maidens") == 4, json.dumps(top(plain), default=str))
-    check("with match type One Day the 3-maiden One Day spell leads",
-          top(out).get("maidens") == 3, json.dumps(top(out), default=str))
+    check("without a match type the genuine T20 spell of 4 maidens is on the table (it could be present)",
+          any(r.get("maidens") == 4 for r in plain.get("top_rows") or []), json.dumps(plain.get("top_rows"), default=str))
+    check("with match type One Day the genuine 10-over, 5-maiden spell from the 50-over grade leads",
+          top(out).get("maidens") == 5 and top(out).get("overs") == 10, json.dumps(top(out), default=str))
+    check("its grade's limit is read off its games: 50-over innings, 10 overs a bowler",
+          top(out).get("bowler_limit") == 10 and top(out).get("innings_overs") == 50, json.dumps(top(out), default=str))
     check("and the T20 spell is absent from the One Day report",
           all(r.get("maidens") != 4 for r in out.get("top_rows") or []), json.dumps(out.get("top_rows"), default=str))
     check("no spell that breaks a rule of the game is in the answer's rows",
@@ -164,10 +191,13 @@ async def main() -> int:
               for r in out.get("top_rows") or []), json.dumps(out.get("top_rows"), default=str))
     left = out.get("left_out_figures_that_do_not_add_up") or []
     whys = " | ".join(x.get("why") or "" for x in left)
-    check("the three reported spells are named as left out, each with its reason", len(left) == 3, whys)
+    check("the three reported spells and the 12-over one are named as left out, each with its reason", len(left) == 4, whys)
     check("9 maidens off 7 overs: more maidens than overs", "9 maidens off 7 overs" in whys and "more maidens than completed overs" in whys, whys)
     check("8 maidens off 8 overs for 42: all maidens with runs", "8 maidens off 8 overs for 42 runs" in whys, whys)
-    check("a 20-over One Day spell: more than the 8 a bowler may bowl", "20 overs in a One Day game, where a bowler may bowl 8" in whys, whys)
+    check("a 20-over spell in the 40-over grade: more than the 8 a bowler may bowl",
+          "20 overs in a 40-over One Day game, where a bowler may bowl 8" in whys, whys)
+    check("a 12-over spell in the 50-over grade: more than the 10 a bowler may bowl",
+          "12 overs in a 50-over One Day game, where a bowler may bowl 10" in whys, whys)
     check("the model is told never to present them as records",
           any("Never present one of them" in n for n in out.get("notes") or []), str(out.get("notes")))
     check("the leader is named", "Covered" in json.dumps(top(out)), json.dumps(top(out), default=str))
@@ -187,8 +217,8 @@ async def main() -> int:
         got = await call_route(path, params)
         rows = (got["body"] or {}).get("rows") or []
         check("the shipped /statlab/query answers the link's params", got["status"] == 200, str(got)[:300])
-        check("its top row is the same One Day 3-maiden spell",
-              bool(rows) and rows[0].get("maidens") == 3 and str(rows[0].get("game_id")) == str(ONE_DAY_GAME),
+        check("its top row is the same genuine 10-over spell",
+              bool(rows) and rows[0].get("maidens") == 5 and str(rows[0].get("game_id")) == str(GENUINE_50[0]),
               json.dumps(rows[:2], default=str))
         check("and its rows match the preview's maidens, in order",
               [r.get("maidens") for r in rows] == [r.get("maidens") for r in out.get("top_rows") or []],
@@ -205,10 +235,21 @@ async def main() -> int:
             from app.services import spell_check
         except ImportError:  # the control run: report, do not crash
             spell_check = None
-        agree = spell_check is not None and all(spell_check.spell_check(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("match_type"))
-                    == r.get("figures_check") for r in rows)
-        check("the SQL check and its Python twin agree on every row", agree and len(rows) >= 4,
-              json.dumps([(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("match_type"), r.get("figures_check")) for r in rows], default=str))
+        full = await call_route(path, [(k, "200" if k == "limit" else v) for k, v in raw_params])
+        allrows = (full["body"] or {}).get("rows") or []
+        agree = spell_check is not None and all(
+            spell_check.spell_check(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("bowler_limit"))
+            == r.get("figures_check") for r in allrows)
+        check("the SQL check and its Python twin agree on every row", agree and len(allrows) >= 20,
+              json.dumps([(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("bowler_limit"), r.get("figures_check")) for r in allrows][:12], default=str))
+        old = [r for r in allrows if r.get("grade_name") == "1st Grade" and r.get("season_year") == 1998 and float(r.get("overs") or 0) == 8 and r.get("maidens") == 0]
+        check("the 40-over grade's full spells of 8 stand, with a limit of 8",
+              bool(old) and all(r.get("bowler_limit") == 8 and not r.get("figures_check") for r in old),
+              json.dumps(old[:1], default=str))
+        thin = [r for r in allrows if str(r.get("player_id")) == str(base.BOWL) and float(r.get("overs") or 0) == 10 and r.get("grade_name") == "1st Grade" and r.get("season_year") == 2025]
+        check("a grade whose games cannot tell its innings length has no limit, so a 10-over spell there is not flagged",
+              bool(thin) and all(r.get("bowler_limit") is None and not r.get("figures_check") for r in thin),
+              json.dumps(thin[:1], default=str))
     else:
         check("the shipped /statlab/query answers the link's params", False, "no link")
 
@@ -309,7 +350,7 @@ async def check_loop() -> None:
     check("the answer text is the model's", "3 maidens" in (out.get("answer") or ""), str(out.get("answer")))
     fed = json.loads(calls[1]["messages"][-1]["content"][0]["content"]) if len(calls) > 1 else {}
     check("the model was fed the preview rows to answer from",
-          (fed.get("top_rows") or [{}])[0].get("maidens") == 3, json.dumps(fed, default=str)[:300])
+          (fed.get("top_rows") or [{}])[0].get("maidens") == 5, json.dumps(fed, default=str)[:300])
 
 
 if __name__ == "__main__":

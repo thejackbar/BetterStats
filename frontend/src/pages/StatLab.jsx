@@ -2489,11 +2489,15 @@ const SCORECARD_TARGETS = new Set(['team_innings_list', 'match_list'])
 const FIGURES_CHECK_WORDS = {
   maidens_over_overs: 'More maidens than overs',
   maidens_with_runs: 'All maidens, yet runs conceded',
-  over_limit: 'More overs than this match type allows a bowler',
+  over_limit: 'More overs than a bowler may bowl',
 }
 function FiguresFlag({ row }) {
-  const words = FIGURES_CHECK_WORDS[row?.figures_check]
+  let words = FIGURES_CHECK_WORDS[row?.figures_check]
   if (!words) return null
+  // The limit is read off the grade's own games, so say what it is and why.
+  if (row.figures_check === 'over_limit' && row.bowler_limit) {
+    words = `${words} (${row.bowler_limit} in this grade's ${row.innings_overs ? `${Number(row.innings_overs)}-over ` : ''}games)`
+  }
   return (
     <span data-testid="figures-flag" title="These figures cannot be right. The scorecard needs fixing."
       className="block text-[10.5px] font-normal mt-0.5" style={{ color: 'var(--pb-amber)' }}>

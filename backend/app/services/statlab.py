@@ -41,7 +41,7 @@ from app.services import statlab_rows
 from app.services.dismissal import not_out_sql
 from app.services.season_kind import season_kind_sql
 from app.services.grade_labels import format_sql_case
-from app.services.spell_check import spell_check_for_game_sql
+from app.services.spell_check import bowler_limits_sql, spell_check_sql
 
 # The two retirements that are not dismissals, as a SQL predicate on a
 # stored dismissal_type. One definition, shared with the sync and the
@@ -2595,6 +2595,7 @@ async def query_spell_list(
     universe = _game_universe_sql(mc)
     sql = f"""
         WITH {universe},
+        {bowler_limits_sql()},
         rows AS (
             SELECT
                 bs.id                                       AS spell_row_id,
@@ -2620,11 +2621,18 @@ async def query_spell_list(
                 bs.economy                                  AS economy,
                 bs.innings_number                           AS innings_number,
                 ({format_sql_case('gu')})                   AS match_type,
+                -- The grade's innings length and a bowler's most overs, read off
+                -- its own games (spell_check.bowler_limits_sql); NULL where the
+                -- games cannot tell.
+                sbl.innings_overs                           AS innings_overs,
+                sbl.bowler_limit                            AS bowler_limit,
                 -- Figures that break a rule of the game (spell_check): labelled,
                 -- never changed, and left out only when plausible_only is asked.
-                ({spell_check_for_game_sql(game_alias='gu')}) AS figures_check
+                ({spell_check_sql(overs='bs.overs', maidens='bs.maidens', runs='bs.runs', limit='sbl.bowler_limit')}) AS figures_check
             FROM game_universe gu
             JOIN v_effective_bowling_spells bs ON bs.game_id = gu.game_id
+            LEFT JOIN spell_bowler_limits sbl
+                   ON sbl.grade_id = gu.grade_id AND sbl.fmt = ({format_sql_case('gu')})
             JOIN players p ON p.id = bs.player_id
             LEFT JOIN v_game_roles gap ON gap.game_id = gu.game_id AND gap.player_id = p.id
             WHERE p.organisation_id = :org_id {player_extra}
