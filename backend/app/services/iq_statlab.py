@@ -38,6 +38,7 @@ from app.services import grade_scope
 from app.services import statlab as svc
 from app.services.grade_labels import GRADE_CATEGORIES, MATCH_FORMATS
 from app.services.llm_text import strip_em_dashes
+from app.services import spell_check
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +446,13 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
     if target in ("family_career", "family_season") and ctx.get("formats"):
         notes.append("family career and season totals come from season aggregates, which cannot be split by match type")
 
+    # A spell whose figures break a rule of the game (9 maidens off 7 overs, a
+    # 20-over spell in a One Day game) is never the answer to a records question.
+    # The link asks StatLab to leave those out too, so the table the button opens
+    # leads with the same row the answer names.
+    if target == "spell_list":
+        ctx["plausible_only"] = True
+
     title = strip_em_dashes(str(args.get("title") or "").strip())[:90] or (
         svc.DERIVED_QUERIES[derived]["label"] if derived else "StatLab report")
 
@@ -455,6 +463,36 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
     keep = tuple(leaf["field"] for leaf in (filter_tree or {}).get("clauses", []))
     preview = await _preview(session, org_id, target=target, sort_by=sort_by, sort_dir=sort_dir,
                              derived=derived, filter_tree=filter_tree, context=ctx, keep=keep)
+
+    impossible: list[dict] = []
+    if ctx.get("plausible_only") and preview.get("rows") is not None:
+        # What the plain table would have put first and why it was left out, so the
+        # answer can say so instead of the user finding it themselves.
+        raw = await _preview(session, org_id, target=target, sort_by=sort_by, sort_dir=sort_dir,
+                             derived=derived, filter_tree=filter_tree,
+                             context={k: v for k, v in ctx.items() if k != "plausible_only"},
+                             keep=keep, limit=20)
+        # Only those that would have ranked among the rows shown, judged on the sort
+        # figure: a flagged spell that merely ties the last row (0 maidens) is noise.
+        last = (preview["rows"][-1].get(sort_by) if preview["rows"] else None)
+
+        def _ahead(v) -> bool:
+            if v is None:
+                return False
+            if last is None:
+                return True
+            return v < last if sort_dir == "asc" else v > last
+
+        for r in raw.get("rows") or []:
+            if r.get("figures_check") and _ahead(r.get(sort_by)):
+                impossible.append({
+                    "player_name": r.get("player_name"), "played_at": r.get("played_at"),
+                    "season_name": r.get("season_name"), "grade_name": r.get("grade_name"),
+                    "opposition": r.get("opposition"),
+                    "why": spell_check.describe(r["figures_check"], overs=r.get("overs"),
+                                                maidens=r.get("maidens"), runs=r.get("runs"),
+                                                fmt=r.get("match_type")),
+                })
 
     summary = describe(target=target, derived=derived, sort_by=sort_by, sort_dir=sort_dir,
                        filter_tree=filter_tree, context=ctx, seasons=season_words)
@@ -469,6 +507,13 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
             notes.append("the report found no rows under these filters")
     else:
         out["preview"] = preview.get("error") or "the preview did not run"
+    if impossible:
+        out["left_out_figures_that_do_not_add_up"] = impossible[:8]
+        notes.append(
+            "spells whose figures break a rule of the game were left out of top_rows and the StatLab "
+            "link (left_out_figures_that_do_not_add_up says which and why). Name the leader from "
+            "top_rows, then say briefly that those entries look like scorecard errors worth fixing. "
+            "Never present one of them as a record or as legitimate")
     if problems:
         out["left_off"] = problems
     if notes:
@@ -483,7 +528,8 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
     return out
 
 
-async def _preview(session, org_id, *, target, sort_by, sort_dir, derived, filter_tree, context, keep=()) -> dict:
+async def _preview(session, org_id, *, target, sort_by, sort_dir, derived, filter_tree, context, keep=(),
+                   limit=PREVIEW_ROWS) -> dict:
     """Run the report as the StatLab route would, top rows only."""
     run_ctx = {k: v for k, v in context.items() if k not in ("categories", "formats", "player_name")}
     try:
@@ -491,10 +537,10 @@ async def _preview(session, org_id, *, target, sort_by, sort_dir, derived, filte
             session, org_id, context.get("categories"), formats=context.get("formats"))
         run_ctx[svc._SCOPE_KEY] = scope
         if derived:
-            coro = svc.run_derived(session, name=derived, org_id=org_id, limit=PREVIEW_ROWS, page=1, context=run_ctx)
+            coro = svc.run_derived(session, name=derived, org_id=org_id, limit=limit, page=1, context=run_ctx)
         else:
             coro = svc.run_query(session, org_id=org_id, target=target, sort_by=sort_by, sort_dir=sort_dir,
-                                 limit=PREVIEW_ROWS, page=1, metric_filters=None, filter_tree=filter_tree,
+                                 limit=limit, page=1, metric_filters=None, filter_tree=filter_tree,
                                  context=run_ctx)
         result = await asyncio.wait_for(coro, timeout=PREVIEW_TIMEOUT_SEC)
     except asyncio.TimeoutError:
@@ -580,6 +626,8 @@ def describe(*, target, derived, sort_by, sort_dir, filter_tree, context, season
         out.append("dismissal: " + ", ".join(context["dismissals"]))
     if context.get("position_min") or context.get("position_max"):
         out.append(f"batting position {context.get('position_min') or 1} to {context.get('position_max') or 11}")
+    if context.get("plausible_only"):
+        out.append("figures that add up only")
     if context.get("first_n_matches"):
         out.append(f"first {context['first_n_matches']} matches")
     if context.get("milestone_runs"):

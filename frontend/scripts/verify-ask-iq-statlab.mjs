@@ -30,7 +30,7 @@ const check = (label, got, want) => {
 }
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 
-const SPELL_LINK = '/our-club/statlab?target=spell_list&sort=maidens&dir=desc&ft=%7B%22type%22%3A%22group%22%2C%22op%22%3A%22AND%22%2C%22clauses%22%3A%5B%7B%22type%22%3A%22leaf%22%2C%22field%22%3A%22overs%22%2C%22op%22%3A%22gte%22%2C%22value%22%3A%223%22%7D%5D%7D&c_formats=one_day&c_grade_names=1st+Grade&run=1&title=Most+maidens+in+a+One+Day+game'
+const SPELL_LINK = '/our-club/statlab?target=spell_list&sort=maidens&dir=desc&ft=%7B%22type%22%3A%22group%22%2C%22op%22%3A%22AND%22%2C%22clauses%22%3A%5B%7B%22type%22%3A%22leaf%22%2C%22field%22%3A%22overs%22%2C%22op%22%3A%22gte%22%2C%22value%22%3A%223%22%7D%5D%7D&c_formats=one_day&c_grade_names=1st+Grade&c_plausible_only=1&run=1&title=Most+maidens+in+a+One+Day+game'
 const DERIVED_LINK = '/our-club/statlab?target=player_career&dir=desc&c_formats=one_day&derived=most_wickets_in_match&run=1&title=Most+wickets+in+a+One+Day+match'
 
 const asks = []
@@ -58,8 +58,10 @@ await context.route('**/api/**', async route => {
   if (path === '/statlab/reports') return json(route, [])
   if (path === '/statlab/query' || path.startsWith('/statlab/derived/')) {
     statlabCalls.push({ path, params: [...url.searchParams.entries()] })
+    // Without "figures that add up only" the table also lists a reported impossible spell.
+    const flagged = url.searchParams.get('plausible_only') ? [] : [{ player_id: 'p2', player_name: 'Baetsen, Burt', game_id: 'g9', played_at: '2001-12-01', opposition: 'Curtin Victoria Park', overs: 7, maidens: 9, runs: 17, wickets: 1, economy: 2.43, figures_check: 'maidens_over_overs' }]
     const rows = path === '/statlab/query'
-      ? [{ player_id: 'p1', player_name: 'Covered, Fully', game_id: 'g1', played_at: '2025-12-13', opposition: 'Rivals CC', overs: 10, maidens: 3, runs: 21, wickets: 1, economy: 2.1 }]
+      ? [...flagged, { player_id: 'p1', player_name: 'Covered, Fully', game_id: 'g1', played_at: '2025-12-13', opposition: 'Rivals CC', overs: 8, maidens: 3, runs: 21, wickets: 1, economy: 2.6 }]
       : [{ player_id: 'p1', player_name: 'Covered, Fully', game_id: 'g1', wickets: 7 }]
     return json(route, { rows, has_more: false, page: 1, scope: { categories: ['senior'], excluded_categories: [], formats: ['one_day'] } })
   }
@@ -119,12 +121,24 @@ check('the request is the spell table sorted by maidens, highest first',
 check('with the One Day match type and the grade', [p.formats, p.grade_names], ['one_day', '1st Grade'])
 check('and the overs floor as the filter tree', JSON.parse(p.filter_tree || 'null'),
   { type: 'group', op: 'AND', clauses: [{ type: 'leaf', field: 'overs', op: 'gte', value: '3' }] })
+check('and only figures that add up', p.plausible_only, 'true')
+check('which the page says as a chip', await lab.getByText('Figures that add up only').first().isVisible().catch(() => false), true)
+check('no row on it carries a warning', (await lab.$$('[data-testid="figures-flag"]')).length, 0)
 check('it ran once', statlabCalls.filter(c => c.path === '/statlab/query').length, 1)
 check('the row is on screen', await lab.isVisible('text=Covered'), true)
 check('the arrival keys are cleared from the address bar', /[?&](run|title)=/.test(lab.url()), false)
 const labOverflow = await lab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 check('StatLab has no horizontal overflow at 390px', labOverflow <= 0, true)
 await lab.screenshot({ path: `${SHOTS}/statlab-from-iq-390.png`, fullPage: false })
+
+// The same table with the switch off lists the impossible spell, labelled.
+const labRaw = await context.newPage()
+labRaw.on('pageerror', e => errors.push(String(e)))
+await labRaw.goto(`${BASE}${SPELL_LINK.split('&c_plausible_only=1').join('')}`)
+await labRaw.waitForFunction(() => document.body.innerText.includes('Baetsen'), null, { timeout: 15000 }).catch(() => {})
+const flagText = await labRaw.$eval('[data-testid="figures-flag"]', el => el.textContent.trim()).catch(() => null)
+check('with it off, the impossible spell shows with what is wrong', flagText, "Doesn't add up: more maidens than overs")
+await labRaw.screenshot({ path: `${SHOTS}/statlab-flagged-390.png`, fullPage: false })
 
 const lab2 = await context.newPage()
 lab2.on('pageerror', e => errors.push(String(e)))

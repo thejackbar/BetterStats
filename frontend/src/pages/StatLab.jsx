@@ -50,7 +50,7 @@ const TARGET_GUIDE = {
   family_season:     { blurb: 'One row per family per season.', player: false, attrs: false, innings: false, match: 'season_scope' },
   family_grade:      { blurb: 'One row per family per grade.', player: false, attrs: true,  innings: true,  match: 'all' },
   innings_list:      { blurb: 'Every individual batting innings, one row each.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all' },
+  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all', spells: true },
   match_list:        { blurb: 'Every club match, with both teams\' totals and the margin.', player: true,  attrs: false, innings: false, match: 'all' },
   team_innings_list: { blurb: 'Every team innings, ours and the opposition\'s.', player: false, attrs: false, innings: false, match: 'all' },
   partnership_list:  { blurb: 'Every partnership, one row per stand.', player: true,  attrs: false, innings: false, match: 'all' },
@@ -78,6 +78,7 @@ function pruneContext(ctx, guide, derived = null) {
   if (derived !== 'bowler_fielder_dismissals') drop(['fielder_role'])
   if (derived !== 'win_rate_together') drop(['min_games'])
   if (!guide.player) drop(PLAYER_KEYS)
+  if (!guide.spells) drop(['plausible_only'])
   if (!guide.attrs) drop(ATTR_KEYS)
   if (!guide.innings) drop(INNINGS_KEYS)
   if (guide.match !== 'all') {
@@ -479,12 +480,13 @@ const CONTEXT_KEYS = [
   // player_name rides along only so a shared link can say who it is; the
   // backend reads player_id and ignores the name.
   'player_id','player_name',
+  'plausible_only',
 ]
 // Context keys whose value is a list. Carried through the URL as a repeated
 // param (?c_grade_names=1st+Grade&c_grade_names=3rd+Grade) rather than a
 // comma-joined string — a grade name can contain a comma.
 const CONTEXT_ARRAY_KEYS = new Set(['season_ids', 'grade_names', 'results', 'dismissals'])
-const CONTEXT_BOOL_KEYS = new Set(['finals_only', 'captain_only', 'keeper_only', 'on_this_day'])
+const CONTEXT_BOOL_KEYS = new Set(['finals_only', 'captain_only', 'keeper_only', 'on_this_day', 'plausible_only'])
 
 // Every filter whose values come from a known list is multi-select: the list
 // key is what the picker writes, the single key is what it used to write and
@@ -666,6 +668,7 @@ function summarizeContextChips(ctx, seasons, grades) {
   if (ctx.min_year)   push('min_year', `Min year: ${ctx.min_year}`)
   if (ctx.max_year)   push('max_year', `Max year: ${ctx.max_year}`)
   if (ctx.finals_only)  push('finals_only', 'Finals only')
+  if (ctx.plausible_only) push('plausible_only', 'Figures that add up only')
   if (ctx.captain_only) push('captain_only', 'As captain')
   if (ctx.keeper_only)  push('keeper_only', 'As keeper')
   if (ctx.on_this_day)  push('on_this_day', 'On this day')
@@ -1170,7 +1173,8 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
           { k: 'captain_only', label: 'As captain', attr: true },
           { k: 'keeper_only',  label: 'As keeper', attr: true },
           { k: 'on_this_day',  label: 'On this day' },
-        ].filter(f => !f.attr || guide.attrs).map(({ k, label }) => (
+          { k: 'plausible_only', label: 'Figures that add up only', spells: true },
+        ].filter(f => (!f.attr || guide.attrs) && (!f.spells || guide.spells)).map(({ k, label }) => (
           <label
             key={k}
             className={`flex items-center gap-1 text-xs px-2 py-1 rounded border transition cursor-pointer ${ctx[k] ? 'text-pb-accent border-pb-accent/60 bg-pb-accent/10' : 'text-pb-dim border-transparent'}`}
@@ -2479,6 +2483,26 @@ function entityHeader(target, activeDerived) {
 // Enter opens it from the keyboard. Same behaviour as a partnership row on Records.
 const SCORECARD_TARGETS = new Set(['team_innings_list', 'match_list'])
 
+// A spell whose figures break a rule of the game (services/spell_check.py):
+// shown, never hidden unasked, with what is wrong. "Figures that add up only"
+// leaves these out of the table.
+const FIGURES_CHECK_WORDS = {
+  maidens_over_overs: 'More maidens than overs',
+  maidens_with_runs: 'All maidens, yet runs conceded',
+  over_limit: 'More overs than this match type allows a bowler',
+}
+function FiguresFlag({ row }) {
+  const words = FIGURES_CHECK_WORDS[row?.figures_check]
+  if (!words) return null
+  return (
+    <span data-testid="figures-flag" title="These figures cannot be right. The scorecard needs fixing."
+      className="block text-[10.5px] font-normal mt-0.5" style={{ color: 'var(--pb-amber)' }}>
+      Doesn't add up: {words.toLowerCase()}
+    </span>
+  )
+}
+FiguresFlag.displayName = 'FiguresFlag'
+
 function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort, sortBy, clubSlug, rowOffset = 0 }) {
   const navigate = useNavigate()
   const opensScorecard = !activeDerived && SCORECARD_TARGETS.has(target)
@@ -2522,9 +2546,10 @@ function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort
                 onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open() },
               } : {})}>
               <td className="py-2.5 pl-5 font-mono text-pb-faintest">{rowOffset + i + 1}</td>
-              {dimCols.map(dc => (
+              {dimCols.map((dc, di) => (
                 <td key={dc.key} className="py-2.5 pr-3 font-medium text-pb-text">
                   {renderDimCell(dc.key, row, clubSlug)}
+                  {di === 0 && <FiguresFlag row={row} />}
                 </td>
               ))}
               {columns.map(col => (

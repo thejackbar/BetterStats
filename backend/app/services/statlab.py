@@ -40,6 +40,8 @@ from app.services import rate_coverage as rc
 from app.services import statlab_rows
 from app.services.dismissal import not_out_sql
 from app.services.season_kind import season_kind_sql
+from app.services.grade_labels import format_sql_case
+from app.services.spell_check import spell_check_for_game_sql
 
 # The two retirements that are not dismissals, as a SQL predicate on a
 # stored dismissal_type. One definition, shared with the sync and the
@@ -1309,7 +1311,10 @@ def _game_universe_sql(ctx_clauses: list[str]) -> str:
                 g.is_final                                    AS is_final,
                 g.home_team                                   AS home_team,
                 g.away_team                                   AS away_team,
-                g.winning_team                                AS winning_team
+                g.winning_team                                AS winning_team,
+                -- The game's own match type text, for per-spell checks
+                -- (spell_check: a 20-over spell in a One Day game).
+                g.match_format                                AS match_format
             FROM v_effective_games g
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s  ON s.id  = gr.season_id
@@ -2582,6 +2587,9 @@ async def query_spell_list(
     params = {"org_id": org_id, "limit": limit, **mp, **pp, **metric_params}
     where_sql = (f"WHERE {metric_clause_sql}" if metric_clause_sql else "")
     where_sql = _with_player_filter(where_sql, context, params, _PLAYER_ROW_CLAUSE)
+    if (context or {}).get("plausible_only"):
+        where_sql = (f"{where_sql} AND figures_check IS NULL" if where_sql
+                     else "WHERE figures_check IS NULL")
     player_extra = (" AND " + " AND ".join(pc)) if pc else ""
 
     universe = _game_universe_sql(mc)
@@ -2610,7 +2618,11 @@ async def query_spell_list(
                 bs.wides                                    AS wides,
                 bs.no_balls                                 AS no_balls,
                 bs.economy                                  AS economy,
-                bs.innings_number                           AS innings_number
+                bs.innings_number                           AS innings_number,
+                ({format_sql_case('gu')})                   AS match_type,
+                -- Figures that break a rule of the game (spell_check): labelled,
+                -- never changed, and left out only when plausible_only is asked.
+                ({spell_check_for_game_sql(game_alias='gu')}) AS figures_check
             FROM game_universe gu
             JOIN v_effective_bowling_spells bs ON bs.game_id = gu.game_id
             JOIN players p ON p.id = bs.player_id

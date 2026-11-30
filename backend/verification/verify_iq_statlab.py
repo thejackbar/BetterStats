@@ -52,6 +52,7 @@ check = base.check
 
 T20_GAME = uuid.uuid4()
 ONE_DAY_GAME = uuid.uuid4()
+IMPOSSIBLE: list = []
 
 
 async def seed_extra(session) -> None:
@@ -61,18 +62,29 @@ async def seed_extra(session) -> None:
     await ex("UPDATE organisations SET slug = 'our-club' WHERE id = :o", o=base.ORG)
     # Migration 023's server default; the shared seed inserts players by raw SQL without it.
     await ex("UPDATE players SET is_player = TRUE WHERE organisation_id = :o", o=base.ORG)
-    # BOWL bowls 5 maidens in a T20 (the biggest spell on the unfiltered table),
-    # RECORD bowls 3 in a One Day game. "Most maidens in a One Day game" is RECORD's 3.
+    # BOWL bowls 4 maidens in a T20, all four overs (the biggest genuine spell on the
+    # unfiltered table), RECORD bowls 3 in a One Day game. "Most maidens in a One Day
+    # game" is RECORD's 3 once the reported impossible spells are left out.
     await ex("INSERT INTO games (id, grade_id, played_at, venue, result, match_format) "
              "VALUES (:i, :g, :d, 'Away Oval', 'WIN', 'T20')", i=T20_GAME, g=base.GRADE, d=date(2025, 12, 6))
     await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=T20_GAME, p=base.BOWL)
     await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
-             "VALUES (:g, :p, 4.0, 5, 3, 2, 1)", g=T20_GAME, p=base.BOWL)
+             "VALUES (:g, :p, 4.0, 4, 0, 2, 1)", g=T20_GAME, p=base.BOWL)
     await ex("INSERT INTO games (id, grade_id, played_at, venue, result, match_format) "
              "VALUES (:i, :g, :d, 'Home Oval', 'WIN', 'One Day')", i=ONE_DAY_GAME, g=base.GRADE, d=date(2025, 12, 13))
     await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=ONE_DAY_GAME, p=base.RECORD)
     await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
-             "VALUES (:g, :p, 10.0, 3, 21, 1, 1)", g=ONE_DAY_GAME, p=base.RECORD)
+             "VALUES (:g, :p, 8.0, 3, 21, 1, 1)", g=ONE_DAY_GAME, p=base.RECORD)
+    # The reported rows, all in One Day games (a bowler may bowl 8 overs):
+    # 9 maidens off 7 overs, 8 off 8 overs for 42 runs, and a 20-over spell.
+    for pid, overs, mdns, runs in ((base.BAT, 7.0, 9, 17), (base.BAT, 8.0, 8, 42), (base.ZERO, 20.0, 8, 58)):
+        g = uuid.uuid4()
+        IMPOSSIBLE.append(g)
+        await ex("INSERT INTO games (id, grade_id, played_at, venue, result, match_format) "
+                 "VALUES (:i, :gr, :d, 'Home Oval', 'WIN', 'One Day')", i=g, gr=base.GRADE_OLD, d=date(1998, 12, 5))
+        await ex("INSERT INTO game_appearances (game_id, player_id) VALUES (:g, :p)", g=g, p=pid)
+        await ex("INSERT INTO bowling_spells (game_id, player_id, overs, maidens, runs, wickets, innings_number) "
+                 "VALUES (:g, :p, :o, :m, :r, 1, 1)", g=g, p=pid, o=overs, m=mdns, r=runs)
     await session.commit()
 
 
@@ -141,12 +153,23 @@ async def main() -> int:
              "sort_dir": "desc", "match_types": ["one_day"]}
     out = await build(asked)
     plain = await build({**asked, "match_types": [], "title": "Most maidens in a game"})
-    check("without a match type the T20 spell of 5 maidens leads (it could be present)",
-          top(plain).get("maidens") == 5, json.dumps(top(plain), default=str))
+    check("without a match type the genuine T20 spell of 4 maidens leads (it could be present)",
+          top(plain).get("maidens") == 4, json.dumps(top(plain), default=str))
     check("with match type One Day the 3-maiden One Day spell leads",
           top(out).get("maidens") == 3, json.dumps(top(out), default=str))
     check("and the T20 spell is absent from the One Day report",
-          all(r.get("maidens") != 5 for r in out.get("top_rows") or []), json.dumps(out.get("top_rows"), default=str))
+          all(r.get("maidens") != 4 for r in out.get("top_rows") or []), json.dumps(out.get("top_rows"), default=str))
+    check("no spell that breaks a rule of the game is in the answer's rows",
+          all(not r.get("figures_check") and str(r.get("game_id")) not in map(str, IMPOSSIBLE)
+              for r in out.get("top_rows") or []), json.dumps(out.get("top_rows"), default=str))
+    left = out.get("left_out_figures_that_do_not_add_up") or []
+    whys = " | ".join(x.get("why") or "" for x in left)
+    check("the three reported spells are named as left out, each with its reason", len(left) == 3, whys)
+    check("9 maidens off 7 overs: more maidens than overs", "9 maidens off 7 overs" in whys and "more maidens than completed overs" in whys, whys)
+    check("8 maidens off 8 overs for 42: all maidens with runs", "8 maidens off 8 overs for 42 runs" in whys, whys)
+    check("a 20-over One Day spell: more than the 8 a bowler may bowl", "20 overs in a One Day game, where a bowler may bowl 8" in whys, whys)
+    check("the model is told never to present them as records",
+          any("Never present one of them" in n for n in out.get("notes") or []), str(out.get("notes")))
     check("the leader is named", "Covered" in json.dumps(top(out)), json.dumps(top(out), default=str))
     link = (out.get("statlab") or {}).get("url") or ""
     q = dict(parse_qsl(urlsplit(link).query))
@@ -154,7 +177,7 @@ async def main() -> int:
     check("the link carries the table, sort, match type, run and title",
           q.get("target") == "spell_list" and q.get("sort") == "maidens" and q.get("dir") == "desc"
           and q.get("c_formats") == "one_day" and q.get("run") == "1"
-          and q.get("title") == "Most maidens in a One Day game", str(q))
+          and q.get("title") == "Most maidens in a One Day game" and q.get("c_plausible_only") == "1", str(q))
     check("the filters are described in plain words",
           "match type: One Day" in ((out.get("statlab") or {}).get("summary") or []), str(out.get("statlab")))
 
@@ -170,6 +193,22 @@ async def main() -> int:
         check("and its rows match the preview's maidens, in order",
               [r.get("maidens") for r in rows] == [r.get("maidens") for r in out.get("top_rows") or []],
               f"{[r.get('maidens') for r in rows]} vs {[r.get('maidens') for r in out.get('top_rows') or []]}")
+        # The same table without the switch still lists them, labelled (rule 1: shown, not removed).
+        raw_params = [(k, v) for k, v in params if k != "plausible_only"]
+        got = await call_route(path, raw_params)
+        rows = (got["body"] or {}).get("rows") or []
+        check("without 'figures that add up only' the 9-maiden spell is still listed (it could be present)",
+              bool(rows) and rows[0].get("maidens") == 9, json.dumps(rows[:1], default=str))
+        check("and labelled with what is wrong", bool(rows) and rows[0].get("figures_check") == "maidens_over_overs",
+              json.dumps(rows[:1], default=str))
+        try:
+            from app.services import spell_check
+        except ImportError:  # the control run: report, do not crash
+            spell_check = None
+        agree = spell_check is not None and all(spell_check.spell_check(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("match_type"))
+                    == r.get("figures_check") for r in rows)
+        check("the SQL check and its Python twin agree on every row", agree and len(rows) >= 4,
+              json.dumps([(r.get("overs"), r.get("maidens"), r.get("runs"), r.get("match_type"), r.get("figures_check")) for r in rows], default=str))
     else:
         check("the shipped /statlab/query answers the link's params", False, "no link")
 
