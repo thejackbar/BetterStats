@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
 from app.models.db import async_session_maker
-from app.services import iq_lineup, iq_opponent, iq_players, iq_review, iq_team, iq_trends, iq_vs_us
+from app.services import iq_lineup, iq_opponent, iq_players, iq_review, iq_statlab, iq_team, iq_trends, iq_vs_us
 from app.services import iq as iq_service
 from app.services.aggregations import get_player_by_opposition
 from app.services.bowling_style import bowling_class, bowling_label
@@ -170,6 +170,20 @@ _SYSTEM = (
     "scorecard only (no ball-by-ball), that only our players are scored, and use the "
     "scores the tool gives; if the tool says they are approximate, say so. Never "
     "invent a player or a figure.\n"
+    "Records and stats tables (StatLab):\n"
+    "- For a records or league-table question about the club's own figures ('most maidens "
+    "by a player in a One Day game', 'highest score in a T20', 'most wickets in a season', "
+    "'best average with at least 20 innings', 'biggest chase', 'most ducks', 'longest "
+    "fifty streak'), call statlab_report. Work out the filters from the question: the "
+    "table at the right grain (one game or innings, a match, a season, a career), what to "
+    "sort by and which way, the match type ('One Day game' is one_day, 'T20' is t20, "
+    "'two-day' is two_day), and any grade, season, opponent, result, finals or captain "
+    "filter the user named. Call grades first if they named a grade. Add a sensible "
+    "minimum for any average, strike rate or economy question and say what it is.\n"
+    "- Answer from its top_rows (the leader, their figure, and the game or season), say "
+    "the filters it used and anything in notes or left_off, and tell the user the Send "
+    "to StatLab button below opens the full table. If no club default was overridden, "
+    "say figures are for the club's usual grades (scope shows which). Never invent a row.\n"
     "Clarifying questions:\n"
     "- You have an ask_user tool that puts a question to the user as buttons. Use it "
     "ONLY when the answer would materially change with the choice and you can't "
@@ -377,6 +391,9 @@ TOOLS = [
         },
     },
 ]
+
+
+TOOLS.append(iq_statlab.TOOL)
 
 
 def _round(v, nd=2):
@@ -1146,6 +1163,10 @@ async def _tool_opposition_player_vs_us(session, org_id, *, name=None, opponent=
     }
 
 
+async def _tool_statlab_report(session, org_id, **args):
+    return await iq_statlab.build(session, org_id, args, resolve_player=_resolve_pid)
+
+
 _DISPATCH = {
     "find_players": _tool_find_players,
     "player_detail": _tool_player_detail,
@@ -1163,6 +1184,7 @@ _DISPATCH = {
     "recent_games": _tool_recent_games,
     "match_performances": _tool_match_performances,
     "opposition_player_vs_us": _tool_opposition_player_vs_us,
+    "statlab_report": _tool_statlab_report,
 }
 
 
@@ -1318,6 +1340,16 @@ async def _answer(
     messages.append({"role": "user", "content": f"Club: {club_name}\nQuestion: {question.strip()[:600]}"})
 
     tools = [t for t in TOOLS if t["name"] != "ask_user"] if last_clarified else TOOLS
+    # The last StatLab report built this turn rides on the answer as the Send to
+    # StatLab button. The model sees the link too, but the page builds the button
+    # from this, never from text in the answer.
+    statlab: dict | None = None
+
+    def _with_statlab(payload: dict) -> dict:
+        if statlab and payload.get("available"):
+            payload["statlab"] = statlab
+        return payload
+
     try:
         for step in range(MAX_STEPS):
             if trace is not None:
@@ -1332,7 +1364,7 @@ async def _answer(
             )
             _note_step(trace, f"model call {step + 1}", call_started)
             if resp.stop_reason != "tool_use":
-                return _answer_from(resp, empty_msg="I couldn't put an answer together, try rephrasing.")
+                return _with_statlab(_answer_from(resp, empty_msg="I couldn't put an answer together, try rephrasing."))
 
             # The model wants to ask rather than answer: end the turn with the
             # question and its buttons. Nothing else it called this step runs.
@@ -1355,6 +1387,8 @@ async def _answer(
                         tool_started = time.monotonic()
                         out = await _run_tool(org_id, block.name, block.input)
                         _note_step(trace, f"tool {block.name}", tool_started)
+                        if block.name == "statlab_report" and isinstance(out, dict) and out.get("statlab"):
+                            statlab = out["statlab"]
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(out, default=str)})
             messages.append({"role": "user", "content": results})
 
@@ -1366,7 +1400,7 @@ async def _answer(
             model=MODEL, max_tokens=MAX_TOKENS, system=_SYSTEM_BLOCKS, messages=messages,
         )
         _note_step(trace, "final model call", call_started)
-        return _answer_from(final, empty_msg="That one took too many steps, try a more specific question.")
+        return _with_statlab(_answer_from(final, empty_msg="That one took too many steps, try a more specific question."))
     except Exception as e:
         logger.exception("iq_ask: model call failed")
         return {"available": False, "message": f"Couldn't get an answer just now ({str(e)[:120]}). Try again shortly."}

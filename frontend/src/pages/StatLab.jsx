@@ -1618,6 +1618,21 @@ export default function StatLab() {
   // Forward ref to runQuery so effects declared before it can call it.
   const runQueryRef = useRef(null)
 
+  // Arrival from Ask BetterIQ's "Send to StatLab" (services/iq_statlab.py). The
+  // link is this page's own URL plus three keys read once here: `derived` (a
+  // derived report to open), `run=1` (run it straight away instead of landing
+  // on "Pick a report") and `title` (what the report was asked as). Captured on
+  // the first render, because the URL sync below rewrites the address bar.
+  const arrivalRef = useRef(null)
+  if (arrivalRef.current === null) {
+    arrivalRef.current = {
+      run: searchParams.get('run') === '1',
+      derived: searchParams.get('derived') || null,
+      title: (searchParams.get('title') || '').slice(0, 90) || null,
+      done: false,
+    }
+  }
+
   // Load schema once
   useEffect(() => {
     let cancelled = false
@@ -1731,6 +1746,21 @@ export default function StatLab() {
     } finally { setLoading(false) }
   }, [orgId])
   runQueryRef.current = runQuery
+
+  // Run the report an Ask BetterIQ link carried in, once the club and the
+  // schema are known (the schema says whether the derived report exists; an
+  // unknown one falls back to the table in the URL rather than a 400).
+  useEffect(() => {
+    const a = arrivalRef.current
+    if (!a?.run || a.done || !orgId || !schema || reportSlug) return
+    a.done = true
+    const derived = a.derived && schema.derived?.[a.derived] ? a.derived : null
+    const q = queryRef.current
+    const next = derived ? { ...q, filterTree: emptyTree() } : q
+    if (derived) setQuery(next)
+    setActivePreset(derived ? null : a.title)
+    runQuery(next, derived)
+  }, [orgId, schema, reportSlug, runQuery])
 
   const applyPreset = useCallback(async (preset) => {
     const next = {
