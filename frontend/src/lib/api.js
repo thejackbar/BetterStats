@@ -2276,6 +2276,10 @@ export const api = {
   },
   cardReviewFindOptions: () => request('/club-admin/card-review/find/options'),
   cardReviewExportUrl: () => `${BASE}/club-admin/card-review/export.csv`,
+  playerGames: (playerId, season) =>
+    request(`/club-admin/player-games/${playerId}${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  playerGamesExportUrl: (playerId, season) =>
+    `${BASE}/club-admin/player-games/${playerId}/export.csv${season ? `?season=${encodeURIComponent(season)}` : ''}`,
   adminListSeasonAdjustments: () => request('/club-admin/manual-entries/season-adjustments'),
   adminCreateSeasonAdjustment: (data) =>
     request('/club-admin/manual-entries/season-adjustments', { method: 'POST', body: JSON.stringify(data) }),
