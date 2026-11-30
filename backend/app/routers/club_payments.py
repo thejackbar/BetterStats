@@ -10,8 +10,8 @@ A club connects ONE or BOTH of:
   ``merch_square_connections``, which is ONE row per club shared with the BetterMerch till mirror and
   BetterFees' Square import, so connecting here is connecting there.
 
-What is taken through it: a player paying what they owe from their own page, a Fines master taking a
-card payment at the fines session, teamwear orders, merch storefront orders and event registrations. Anyone
+What is taken through it: a player paying what they owe from their own page, teamwear orders, merch
+storefront orders and event registrations. Anyone
 who owes the club money is paid the same way, into the same account.
 
 This router is the club's setup screen only. It is not behind the member portal flag the older Stripe Connect

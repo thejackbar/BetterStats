@@ -218,7 +218,7 @@ async def create_player_balance_checkout_session(*, connected_account_id: str, p
 
 async def retrieve_checkout_session(connected_account_id: str, session_id: str):
     """Reads a Checkout Session back from the connected account: the fallback for a webhook that is late,
-    used when a player returns to their page or a Fines master's screen polls."""
+    used when a player returns to their page."""
     _require_configured()
     return await stripe.checkout.Session.retrieve_async(session_id, stripe_account=connected_account_id)
 

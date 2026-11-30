@@ -3724,11 +3724,6 @@ export const api = {
   bsFinesVoidPayment: (id) => request(`/fines/payments/${id}/void`, { method: 'POST' }),
   bsFinesRestorePayment: (id) => request(`/fines/payments/${id}/restore`, { method: 'POST' }),
   bsFinesLedger: (teamId, playerId) => request(`/fines/squads/${teamId}/players/${playerId}/ledger`),
-  // Card payments through the club's merchant account (BetterAdmin > Payments).
-  bsFinesOnlineOptions: () => request('/fines/online/options'),
-  bsFinesStartOnline: (teamId, data) =>
-    request(`/fines/squads/${teamId}/online`, { method: 'POST', body: JSON.stringify(data) }),
-  bsFinesOnlineStatus: (id) => request(`/fines/online/${id}`),
   // The side picked in the squad's week (who to fine), and the report behind the PDF.
   bsFinesSession: (teamId, date) => request(`/fines/squads/${teamId}/session${date ? `?date=${date}` : ''}`),
   bsFinesReport: (teamId, { from, to } = {}) => {

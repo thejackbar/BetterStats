@@ -94,7 +94,7 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
 
     # ── card checkouts ──
     for r in (await db.execute(text(
-        "SELECT id, player_id, provider, source, merchant_reference, provider_order_id, amount, paid_amount, "
+        "SELECT id, player_id, provider, merchant_reference, provider_order_id, amount, paid_amount, "
         "merchant_fee, completed_at, lines FROM online_payments "
         "WHERE organisation_id = :o AND status = 'paid' "
         "AND (completed_at AT TIME ZONE :tz)::date BETWEEN :s AND :e"),
@@ -108,7 +108,7 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "fee": _dec(r["merchant_fee"]) if r["merchant_fee"] is not None else None,
             "method": "Stripe" if r["provider"] == "stripe" else "Square",
             "reference": r["merchant_reference"] or r["provider_order_id"] or "",
-            "description": what + (" (taken by the Fines master)" if r["source"] == "fines" else ""),
+            "description": what,
             "tier": None,
         })
 

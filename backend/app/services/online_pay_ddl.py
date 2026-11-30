@@ -4,8 +4,8 @@ Alembic's 403 and the ``main.py`` lifespan both run ``STATEMENTS``, so every sta
 idempotent (``IF NOT EXISTS``, no bare inserts).
 
 A player pays what they owe the club (membership, match fees, a squad's fines) through the club's
-OWN merchant account: Stripe Connect or Square. Two doors lead to the same place: the player's own
-page, and a Fines master taking a card payment at the fines session.
+OWN merchant account: Stripe or Square. The player's own page is the one door (the Fines master takes no
+card payment).
 
 ``online_payments``  one row per card checkout opened. ``lines`` is the plan fixed at the moment the
                      link was made (what each ledger gets), never a balance: what a player owes is

@@ -1,12 +1,12 @@
 """Verification: paying what you owe the club by card, through the club's own merchant account.
 
 Asked for: (1) a player who owes money can settle it online from the Club admin section of their page, only
-when the club holds BetterAdmin and has a Stripe or Square merchant connected; (2) the Fines master can take
-a card payment for a player at the fines session, only when a merchant is connected; (3) BetterAdmin has a
+when the club holds BetterAdmin and has a Stripe or Square merchant connected (the Fines master takes no card
+payment); (2) BetterAdmin has a
 screen to connect Stripe or Square as that merchant.
 
 Drives the SHIPPED route bodies and services (`services/online_pay`, `routers/public_player_pay`,
-`routers/fines`, `routers/club_payments`, `routers/public_availability.get_my_profile`) against a real
+`routers/club_payments`, `routers/public_availability.get_my_profile`) against a real
 Postgres. Only the two outside services are stubbed (Stripe Checkout and the Square payment link), and the
 stubs record what they were asked for, so "the amount on the wire" is asserted, not assumed.
 
@@ -408,53 +408,42 @@ async def main():
         await engine.dispose()
         sys.exit(1 if base.FAIL else 0)
 
-    # ── E. late webhook: the Fines master's screen reads it back ────────────
-    print("\n# E. The Fines master takes a card payment")
+    # ── E. late webhook: the player's page reads it back ────────────────────
+    print("\n# E. A late webhook: reading the Stripe session back records it once")
     await set_org(module_overrides=["select", "fees"])
     async with Session() as db:
         await db.execute(text("INSERT INTO fine_entries (organisation_id, team_id, player_id, reason, amount, fined_on) VALUES (:o,:t,:p,'Sunnies',15,:d)"),
                          {"o": org, "t": t1, "p": ids["sam"], "d": date.today()})
         await db.commit()
-    opts, _ = await admin(fr.online_options)
-    check("options: Stripe on, Square off, available", (opts["stripe"], opts["square"], opts["available"]), (True, False, True))
-    res, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe"))
+    res, err = await start(ids["sam"], "stripe", keys=[f"fines:{t1}"])
     fines_pay = (res or {}).get("id")
-    check("defaults to what they owe: 15.00 on the club's account", (stripe_calls[-1]["amount_cents"], stripe_calls[-1]["connected_account_id"]), (1500, "acct_test"))
-    check("it returns the link for the QR code", (res or {}).get("url", "").startswith("https://stripe.test/"), True)
-    check("it goes back to the club's site, not a player's page",
-          (f"/pay-{org.hex[:8]}?paid=1" in stripe_calls[-1]["success_url"], "/playerdash/" in stripe_calls[-1]["success_url"]), (True, False))
+    check("Sam ticks only his fines: 15.00 on the club's account", (stripe_calls[-1]["amount_cents"], stripe_calls[-1]["connected_account_id"]), (1500, "acct_test"))
     async with Session() as db:
-        st = await call(op.refresh(db, await db.get(Organisation, org), fines_pay, source="fines"))
-    check("while unpaid, the screen reads 'open'", (st[0] or {}).get("status"), "open")
+        st = await call(op.refresh(db, await db.get(Organisation, org), fines_pay, player_id=ids["sam"]))
+    check("while unpaid, the page reads 'open'", (st[0] or {}).get("status"), "open")
     stripe_paid.update(on=True, amount=1500)
     async with Session() as db:
-        st = await call(op.refresh(db, await db.get(Organisation, org), fines_pay, source="fines"))
+        st = await call(op.refresh(db, await db.get(Organisation, org), fines_pay, player_id=ids["sam"]))
     check("the webhook was late; reading the session back records it", (st[0] or {}).get("status"), "paid")
-    rows = await sql("SELECT amount, method, recorded_by FROM fine_payments WHERE source IS NOT NULL AND amount = 15")
-    check("recorded as 15.00, by the Fines master who took it", [(float(r[0]), r[1], r[2]) for r in rows], [(15.0, "Card (Stripe)", uid)])
+    rows = await sql("SELECT amount, method FROM fine_payments WHERE source IS NOT NULL AND amount = 15")
+    check("recorded as 15.00 in the squad's fines", [(float(r[0]), r[1]) for r in rows], [(15.0, "Card (Stripe)")])
     async with Session() as db:
-        await call(op.refresh(db, await db.get(Organisation, org), fines_pay, source="fines"))
+        await call(op.refresh(db, await db.get(Organisation, org), fines_pay, player_id=ids["sam"]))
     check("reading it back again records nothing more", (await sql("SELECT count(*) FROM fine_payments WHERE amount = 15 AND source IS NOT NULL"))[0][0], 1)
     async with Session() as db:
-        st = await call(op.refresh(db, await db.get(Organisation, org), first_id, source="fines"))
-    check("a screen cannot read a player's own-page payment", code(st[1]), 404)
-    _, err = await admin(fr.start_online, str(t_other), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe"))
-    check("another club's squad is a 404", code(err), 404)
-    _, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["stranger"]), provider="stripe"))
-    check("another club's player is a 404", code(err), 404)
-    _, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe"))
-    check("a player who owes nothing needs a typed amount", code(err), 422)
-    res, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe", amount="7.5"))
-    check("a typed amount is taken as typed", stripe_calls[-1]["amount_cents"], 750)
-    _, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe", amount="0.5"))
-    check("under $1 is refused", code(err), 422)
-    _, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe", amount="-3"))
-    check("a negative amount is refused", code(err), 422)
+        st = await call(op.refresh(db, await db.get(Organisation, org), fines_pay, player_id=ids["ann"]))
+    check("another player cannot read it", code(st[1]), 404)
     await set_org(stripe_connect_account_id=None, stripe_connect_charges_enabled=False)
-    opts, _ = await admin(fr.online_options)
-    check("with no merchant the Fines screen is offered nothing", opts["available"], False)
-    _, err = await admin(fr.start_online, str(t1), fr.OnlineIn(player_id=str(ids["sam"]), provider="stripe", amount="9"))
-    check("and the server refuses it too", code(err), 409)
+    check("with no merchant connected there is no offer on the page", (await profile(ids["sam"]))["pay_online"], None)
+    res, err = await start(ids["sam"], "stripe")
+    check("and the server refuses a card payment", code(err), 409)
+
+    print("\n# E2. The Fines master takes no card payment: that route and screen are gone")
+    import app.main as _main
+    paths = {getattr(r, "path", "") for r in _main.app.routes}
+    check("no /fines/online route exists", [p_ for p_ in paths if p_.startswith("/fines/online") or p_.endswith("/online")], [])
+    check("the router and the service have no Fines master card payment", (hasattr(fr, "start_online"), hasattr(op, "start_for_fines"), op.SOURCES), (False, False, ("dashboard",)))
+    check("no Fines screen module for it ships", not Path(__file__).resolve().parent.parent.parent.joinpath("frontend/src/pages/admin/betterselect/CardPayment.jsx").exists(), True)
 
     # ── F. Square ───────────────────────────────────────────────────────────
     print("\n# F. Square payment links")
@@ -562,7 +551,7 @@ async def main():
     row = (await sql("SELECT merchant_fee, fee_attempts FROM online_payments WHERE id = :i", i=uuid.UUID(bea2)))[0]
     check("a fee the processor has not posted yet is NULL, not zero", (row[0], row[1]), (None, 1))
     row = (await sql("SELECT merchant_fee, fee_attempts, merchant_reference FROM online_payments WHERE id = :i", i=uuid.UUID(fines_pay)))[0]
-    check("the Fines master's payment read back late has no fee yet either", (row[0], row[1]), (None, 1))
+    check("a payment read back late has no fee yet either", (row[0], row[1]), (None, 1))
     fines_ref = row[2]
     await set_org(stripe_connect_account_id="acct_test", stripe_connect_charges_enabled=True)
     stripe_fees[fines_ref] = 41

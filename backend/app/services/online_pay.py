@@ -1,11 +1,8 @@
 """Paying what you owe the club by card, through the club's own merchant account.
 
-Two doors, one engine:
-
-* the player's own page (``routers/public_player_pay``): the "Club admin" section offers what the player
-  owes (membership, match fees, each squad's fines) and a button per merchant the club has connected;
-* the Fines master (``routers/fines``): at the fines session they open a card payment for one player, show
-  its QR code or link, and the screen waits for it to land.
+The player's own page (``routers/public_player_pay``) is the one door: the "Club admin" section offers what the
+player owes (membership, match fees, each squad's fines) and a button per merchant the club has connected. The
+Fines master takes no card payment: that was built once and removed on purpose, so do not add it back.
 
 The merchant is whatever the club connected in BetterAdmin > Payments: Stripe Connect
 (``organisations.stripe_connect_*``) or Square (``merch_square_connections``). The money goes straight to the
@@ -47,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 # Card processors reject very small charges. Under this the player pays the club directly.
 MIN_CARD = Decimal("1.00")
-SOURCES = ("dashboard", "fines")
+SOURCES = ("dashboard",)
 # A link nobody paid is read for a week at most (Stripe's own session lapses after a day).
 SQUARE_READ_DAYS = 7
 STRIPE_LIFE = timedelta(days=1)
@@ -169,7 +166,7 @@ async def _fee_member_season_id(db: AsyncSession, club, player) -> Optional[uuid
 
 
 async def _open(db: AsyncSession, club: Organisation, *, player: Player, provider: str, plan: list[dict],
-                source: str, created_by, ok_url: str, cancel_url: str, label: str) -> dict:
+                source: str, ok_url: str, cancel_url: str, label: str) -> dict:
     if provider not in METHOD_NAME:
         raise PayError("Unknown payment method", 404)
     if source not in SOURCES:
@@ -210,10 +207,10 @@ async def _open(db: AsyncSession, club: Organisation, *, player: Player, provide
 
     await db.execute(text(
         "INSERT INTO online_payments (id, organisation_id, player_id, source, provider, external_id, "
-        "provider_order_id, url, amount, lines, created_by) VALUES (CAST(:id AS UUID), CAST(:o AS UUID), "
-        "CAST(:p AS UUID), :s, :pr, :x, :po, :u, :a, CAST(:l AS JSONB), CAST(:by AS UUID))"),
+        "provider_order_id, url, amount, lines) VALUES (CAST(:id AS UUID), CAST(:o AS UUID), "
+        "CAST(:p AS UUID), :s, :pr, :x, :po, :u, :a, CAST(:l AS JSONB))"),
         {"id": str(payment_id), "o": str(club.id), "p": str(player.id), "s": source, "pr": provider, "x": ext_id,
-         "po": provider_order, "u": url, "a": total, "by": str(created_by) if created_by else None,
+         "po": provider_order, "u": url, "a": total,
          "l": json.dumps([{**l, "amount": str(_dec(l["amount"]))} for l in plan])})
     await db.commit()
     return {"id": str(payment_id), "url": url, "amount": float(total), "provider": provider, "status": "open"}
@@ -221,7 +218,7 @@ async def _open(db: AsyncSession, club: Organisation, *, player: Player, provide
 
 def parse_pay_amount(value, total: Decimal) -> Decimal:
     """The amount a player chose to pay: the whole of what is ticked unless they typed less. Never under the
-    card minimum, never more than they owe (a Fines master can take more; a player paying themselves cannot)."""
+    card minimum, never more than they owe."""
     if value in (None, ""):
         return total
     try:
@@ -280,40 +277,8 @@ async def start_for_player(db: AsyncSession, club: Organisation, player: Player,
     label = ", ".join(l["label"] for l in lines)
     # {id} is filled in by _open once the checkout has one, so the page can read this exact payment back.
     return await _open(
-        db, club, player=player, provider=provider, plan=plan, source="dashboard", created_by=None,
+        db, club, player=player, provider=provider, plan=plan, source="dashboard",
         ok_url=f"{back}?paid={provider}&payment={{id}}", cancel_url=back, label=f"{label} ({player.display_name})")
-
-
-async def start_for_fines(db: AsyncSession, club: Organisation, user, *, team_id, player_id, provider: str,
-                          amount=None) -> dict:
-    """The Fines master takes a card payment for one player into one squad's pot. ``amount`` defaults to what
-    the player owes; a typed amount is allowed (more than they owe becomes credit, as for any payment)."""
-    row = (await db.execute(text(
-        "SELECT t.id, COALESCE(NULLIF(t.short_name, ''), t.name) AS name FROM teams t "
-        "WHERE t.id = :t AND t.organisation_id = :org"), {"t": team_id, "org": club.id})).mappings().first()
-    if row is None:
-        raise PayError("Squad not found", 404)
-    player = (await db.execute(select(Player).where(
-        Player.id == player_id, Player.organisation_id == club.id))).scalar_one_or_none()
-    if player is None:
-        raise PayError("That player isn't in this club", 404)
-    if amount in (None, ""):
-        mine = (await fines_svc.squad_totals(db, club.id, row["id"])).get(player.id, {"fined": 0.0, "paid": 0.0})
-        owing = _dec(mine["fined"]) - _dec(mine["paid"])
-        if owing <= 0:
-            raise PayError("They owe nothing in this squad. Enter an amount to take.", 422)
-        amt = owing
-    else:
-        try:
-            amt = fines_svc.parse_amount(amount)
-        except ValueError as e:
-            raise PayError(str(e), 422)
-    plan = [{"kind": "fines", "team_id": str(row["id"]), "amount": str(amt), "label": f"Fines: {row['name']}"}]
-    site = _site(club)
-    return await _open(
-        db, club, player=player, provider=provider, plan=plan, source="fines",
-        created_by=getattr(user, "id", None), ok_url=f"{site}?paid=1", cancel_url=site,
-        label=f"Fines: {row['name']} ({player.display_name})")
 
 
 # ── recording a paid checkout ───────────────────────────────────────────────
@@ -343,7 +308,7 @@ async def record_paid(db: AsyncSession, club: Organisation, payment_id, *, paid_
     claimed = (await db.execute(text(
         "UPDATE online_payments SET status = 'paid', completed_at = NOW(), paid_amount = :pa, merchant_reference = :ref "
         "WHERE id = CAST(:i AS UUID) AND organisation_id = CAST(:o AS UUID) AND status = 'open' "
-        "RETURNING provider, player_id, created_by, lines"),
+        "RETURNING provider, player_id, lines"),
         {"i": str(payment_id), "o": str(club.id), "pa": Decimal(paid_cents) / 100, "ref": ref})).mappings().first()
     if claimed is None:
         return False
@@ -359,12 +324,11 @@ async def record_paid(db: AsyncSession, club: Organisation, payment_id, *, paid_
         if ln["kind"] == "fines":
             await db.execute(text(
                 "INSERT INTO fine_payments (organisation_id, team_id, player_id, amount, paid_on, method, note, "
-                "recorded_by, source, external_ref) VALUES (CAST(:o AS UUID), CAST(:t AS UUID), CAST(:p AS UUID), "
-                ":a, :d, :m, :n, CAST(:by AS UUID), :s, :x) "
+                "source, external_ref) VALUES (CAST(:o AS UUID), CAST(:t AS UUID), CAST(:p AS UUID), "
+                ":a, :d, :m, :n, :s, :x) "
                 "ON CONFLICT (organisation_id, external_ref) WHERE external_ref IS NOT NULL DO NOTHING"),
                 {"o": str(club.id), "t": ln["team_id"], "p": str(claimed["player_id"]), "a": amount, "d": today,
                  "m": f"Card ({METHOD_NAME[provider]})", "n": "Paid online",
-                 "by": str(claimed["created_by"]) if claimed["created_by"] else None,
                  "s": FEE_SOURCE[provider], "x": eref})
         else:
             try:
@@ -466,7 +430,7 @@ def _view(row) -> dict:
             "url": row["url"] if status == "open" else None}
 
 
-async def _row(db: AsyncSession, club, payment_id, player_id=None, source=None):
+async def _row(db: AsyncSession, club, payment_id, player_id=None):
     try:
         pid = uuid.UUID(str(payment_id))
     except ValueError:
@@ -476,19 +440,16 @@ async def _row(db: AsyncSession, club, payment_id, player_id=None, source=None):
     if player_id is not None:
         q += " AND player_id = :p"
         params["p"] = player_id
-    if source is not None:
-        q += " AND source = :src"
-        params["src"] = source
     row = (await db.execute(text(q), params)).mappings().first()
     if row is None:
         raise PayError("Payment not found", 404)
     return row
 
 
-async def refresh(db: AsyncSession, club: Organisation, payment_id, *, player_id=None, source=None) -> dict:
+async def refresh(db: AsyncSession, club: Organisation, payment_id, *, player_id=None) -> dict:
     """The status of one checkout, reading it back from the provider first if it is still open. Never raises
     for a provider hiccup: it answers with what it knows (still open)."""
-    row = await _row(db, club, payment_id, player_id, source)
+    row = await _row(db, club, payment_id, player_id)
     if row["status"] == "open" and row["external_id"]:
         try:
             if row["provider"] == "stripe" and club.stripe_connect_account_id:
@@ -502,7 +463,7 @@ async def refresh(db: AsyncSession, club: Organisation, payment_id, *, player_id
         except Exception:
             logger.exception("online payment read-back failed for %s", row["id"])
             await db.rollback()
-        row = await _row(db, club, payment_id, player_id, source)
+        row = await _row(db, club, payment_id, player_id)
     return _view(row)
 
 

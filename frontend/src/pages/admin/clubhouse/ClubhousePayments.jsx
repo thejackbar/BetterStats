@@ -7,8 +7,7 @@ import { Badge, Button, Caption, Note, Select, SectionHeading } from '../../../c
 
 // Card payments: the club's merchant account for taking card payments. Link the club's own Stripe account (it logs
 // in at Stripe and approves), Square, or both. Whatever is
-// connected here takes what players pay from their own page, what a Fines master takes at the fines session,
-// and anyone else who owes the club money. The money goes straight to the club's own account.
+// connected here takes what players pay from their own page. The money goes straight to the club's own account.
 
 function Panel({ name, badge, tone, children, detail }) {
   return (
@@ -93,7 +92,7 @@ export default function ClubhousePayments() {
   const disconnectStripe = () => {
     const open = st?.open_links?.stripe || 0
     const warn = open ? `\n\n${open} card payment link${open === 1 ? ' is' : 's are'} still waiting to be paid and will stop working.` : ''
-    if (window.confirm(`Disconnect Stripe? Players and the Fines master can no longer take card payments through it. Your Stripe account itself is not touched.${warn}`)) {
+    if (window.confirm(`Disconnect Stripe? Players can no longer pay by card through it. Your Stripe account itself is not touched.${warn}`)) {
       run('stripe-off', api.clubPaymentsStripeDisconnect, 'Stripe disconnected')
     }
   }
@@ -118,8 +117,8 @@ export default function ClubhousePayments() {
       <div className="max-w-[52rem]" data-payments>
         {failed && <Note toneKey="warn" className="mb-3">The payment settings could not be loaded. Reload to try again.</Note>}
         <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[62ch] mb-5">
-          Connect the club's own merchant account and anyone who owes the club money can pay it by card: players from
-          their own page, and at the fines session. The money goes straight to the club.
+          Connect the club's own merchant account and anyone who owes the club money can pay it by card from their own
+          player page. The money goes straight to the club.
           You can connect Stripe, Square or both. When both are on, the person paying picks.
         </p>
 
@@ -178,11 +177,10 @@ export default function ClubhousePayments() {
         <SectionHeading className="mt-8 mb-2">Where it is used</SectionHeading>
         <ul className="text-[13px] text-pb-dim leading-[1.8] list-disc pl-5 max-w-[62ch]" data-payments-uses>
           <li>A player's own page: a Pay online button under Club admin when they owe fees or fines.</li>
-          <li>BetterSelect Fines: the Fines master can take a card payment from a player at the session.</li>
           <li>Teamwear orders, the merch shop and event registrations, as before.</li>
         </ul>
         <Note toneKey="calm" className="max-w-[56ch] mt-5">
-          Payments are recorded for you. A card payment lands in the player's fees or the squad's fines pot by
+          Payments are recorded for you. A card payment lands in the player's fees or fines by
           itself, so there is nothing to key in. It shows as a payment you can see and void in the usual place.
           Square is one connection for the club, shared with the BetterMerch till mirror and the fee import.
         </Note>

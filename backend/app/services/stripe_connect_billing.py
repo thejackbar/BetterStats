@@ -94,7 +94,7 @@ async def _handle_event_checkout_completed(db: AsyncSession, data_object, accoun
 
 
 async def _handle_player_balance_completed(db: AsyncSession, data_object, account_id: str) -> None:
-    """A player (or a Fines master, for them) paid fees and/or fines by card: record it into the ledgers once."""
+    """A player paid fees and/or fines by card: record it into the ledgers once."""
     metadata = data_object.get("metadata") or {}
     org_id = metadata.get("org_id")
     org = await _load_org_by_account(db, account_id)

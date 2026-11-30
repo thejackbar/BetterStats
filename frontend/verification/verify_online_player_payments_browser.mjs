@@ -10,8 +10,8 @@
 //      * back from the payment page (?paid=stripe&payment=id): the page reads that payment back, says it
 //        was received, reads what is owing again and cleans the address bar
 //      * 390px: no sideways overflow
-//   B. BetterSelect > Fines: Paid opens "Take a card payment" only while a merchant is connected;
-//      starting it POSTs the player and amount, shows a QR code and link, waits, and closes when paid
+//   B. BetterSelect > Fines: the Fines master has NO card payment. The Paid modal is the manual one only,
+//      whether or not the club has a merchant connected, and no card payment request is ever made
 //   C. BetterAdmin > Payments: connect, finish setup, reconnect and location for the two merchants;
 //      the exact request for each button; disconnect asks first; 390px
 //
@@ -90,7 +90,7 @@ const squadPayload = () => ({
   candidates: [], totals: { fined: 17, paid: 10, owing: 7 },
 })
 
-async function finesPage(browser, { options, width = 1280 }) {
+async function finesPage(browser, { width = 1280 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 500, hasTouch: width < 500 })
   const page = await ctx.newPage()
   page.setDefaultTimeout(8000)
@@ -107,16 +107,8 @@ async function finesPage(browser, { options, width = 1280 }) {
     squad: { id: 't1', name: '1st XI' }, from: null, to: null,
     summary: [{ player_id: 'p1', name: 'Sam Sledge', count: 2, fined: 17, paid: 10, owing_now: 7 }], sessions: [], payments: [],
     totals: { count: 2, fined: 17, paid: 10, owing_now: 7 }, truncated: false }))
-  await page.route(/\/api\/fines\/online\/options$/, (r) => json(r, options))
-  await page.route(/\/api\/fines\/squads\/t1\/online$/, (r) => {
-    wire.push({ path: '/fines/squads/t1/online', body: JSON.parse(r.request().postData() || '{}') })
-    return json(r, { id: 'fp-1', url: 'https://stripe.test/pay/cs_1', amount: 7, provider: 'stripe', status: 'open' })
-  })
-  await page.route(/\/api\/fines\/online\/fp-1$/, (r) => {
-    hits.status++
-    const s = state.statuses.length ? state.statuses.shift() : 'paid'
-    return json(r, { id: 'fp-1', status: s, amount: 7, provider: 'stripe', url: null })
-  })
+  // Any call to a /fines/online route would be a card payment for the Fines master. It must never happen.
+  await page.route(/\/api\/fines\/(online|squads\/t1\/online)/, (r) => { wire.push({ path: 'fines-online' }); return json(r, {}, 404) })
   await page.goto(`${BASE}/admin/betterselect/fines`, { waitUntil: 'domcontentloaded' })
   return { ctx, page, wire, hits, errors, state }
 }
@@ -237,41 +229,19 @@ const run = async () => {
   })
 
   // ── B. the Fines screen ──
-  await safe('B. fines card payment', async () => {
-    console.log('\n── B. BetterSelect > Fines: take a card payment ──')
-    const { ctx, page, wire, hits, errors } = await finesPage(browser, { options: { stripe: true, square: false, available: true, minimum: 1 } })
+  await safe('B. fines has no card payment', async () => {
+    console.log('\n── B. BetterSelect > Fines: no card payment for the Fines master ──')
+    const { ctx, page, wire, errors } = await finesPage(browser, {})
     await page.locator('[data-fines-tab="tracker"]').click()
     await page.locator('[data-fines-player="p1"]').getByRole('button', { name: 'Paid' }).locator('visible=true').click()
-    await page.locator('[data-card-payment]').waitFor()
-    check('with a merchant connected the modal offers a card payment', true)
-    await page.locator('[data-card-start="stripe"]').click()
-    await page.locator('[data-card-qr]').waitFor()
-    check('starting it POSTs the player, the provider and the amount shown', JSON.stringify(wire[0]?.body) === JSON.stringify({ player_id: 'p1', provider: 'stripe', amount: '7' }), JSON.stringify(wire));
-    check('it shows a QR code and the link', (await page.locator('[data-card-link]').getAttribute('href')) === 'https://stripe.test/pay/cs_1' && (await page.locator('[data-card-qr]').getAttribute('src')).startsWith('data:image/png'))
-    check('and says it is waiting', /Waiting/.test(await page.locator('[data-card-waiting]').innerText()))
-    await page.locator('[data-card-paid]').waitFor({ timeout: 15000 })
-    check('it waited, then saw the payment land', hits.status >= 3 && /Paid/.test(await page.locator('[data-card-paid]').innerText()), String(hits.status))
-    await page.waitForTimeout(2200)
-    check('the modal closes and the tracker reloads', (await page.locator('[data-card-payment]').count()) === 0 && hits.squad >= 2, String(hits.squad))
+    await page.getByRole('dialog').waitFor()
+    await page.waitForTimeout(500)
+    check('the Paid modal is the manual one: amount, date, how, note, Record payment', (await page.getByRole('button', { name: 'Record payment' }).count()) === 1 && (await page.getByLabel('Amount').count()) >= 1)
+    const text = norm(await page.getByRole('dialog').innerText())
+    check('there is no card payment, QR code, Stripe or Square in it', !/card payment|take payment|stripe|square|qr/i.test(text) && (await page.locator('[data-card-payment], [data-card-qr]').count()) === 0, text)
+    check('and no card payment request was made', wire.length === 0)
     check('no script errors', errors.length === 0, errors.join('; '))
-    await page.screenshot({ path: `${SHOT}/fines-card-payment.png` })
     await ctx.close()
-
-    const none = await finesPage(browser, { options: { stripe: false, square: false, available: false, minimum: 1 } })
-    await none.page.locator('[data-fines-tab="tracker"]').click()
-    await none.page.locator('[data-fines-player="p1"]').getByRole('button', { name: 'Paid' }).locator('visible=true').click()
-    await none.page.getByRole('dialog').waitFor()
-    await none.page.waitForTimeout(400)
-    check('with no merchant the modal is the old one: no card payment (the manual form is there)', (await none.page.locator('[data-card-payment]').count()) === 0 && (await none.page.getByRole('button', { name: 'Record payment' }).count()) === 1)
-    await none.ctx.close()
-
-    const phone = await finesPage(browser, { options: { stripe: true, square: true, available: true, minimum: 1 }, width: 390 })
-    await phone.page.locator('[data-fines-tab="tracker"]').click()
-    await phone.page.locator('[data-fines-player="p1"]').getByRole('button', { name: 'Paid' }).locator('visible=true').click()
-    await phone.page.locator('[data-card-payment]').waitFor()
-    check('two merchants: a button each', (await phone.page.locator('[data-card-start]').count()) === 2)
-    check('390px: no sideways overflow', (await overflow(phone.page)) <= 0, String(await overflow(phone.page)))
-    await phone.ctx.close()
   })
 
   // ── C. BetterAdmin > Payments ──
