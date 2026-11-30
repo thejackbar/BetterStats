@@ -21,12 +21,15 @@ club's OWN scorecards (manual rows), not synced appearances, so that is what is 
   * a second run finds nothing left to undo and writes no second audit entry
   * another club cannot reach this club's merges
   * --report writes one CSV row per merge for the club's review
+  * --report-ids rebuilds that spreadsheet from merge-log ids, reversed merges as well as live ones, and
+    changes nothing (the copy a run writes sits in the container and goes when it is redeployed)
 
 CONTROLS (each must make the suite FAIL):
   MUTATE=keep    --keep is ignored: the confirmed join is undone too
   MUTATE=audit   every live merge is selected, not just the import joins: the hand merge is undone
   MUTATE=games   the games count ignores the club's own scorecard rows: every join reads 0 games
   MUTATE=scope   the scope guard is bypassed: --apply with no scope undoes everything
+  MUTATE=report  --report-ids only lists merges still live, so the reversed ones vanish from the spreadsheet
 
 Run:  DATABASE_URL=postgresql+asyncpg://... python verification/verify_undo_import_player_merges.py
 """
@@ -94,6 +97,8 @@ async def main():
                            "WHERE org_id = CAST(:org AS UUID)")
     if MUTATE == "games":
         script._MANUAL_ROWS = ()
+    if MUTATE == "report":
+        script._REPORT = script._REPORT.replace("ORDER BY", "AND undone_at IS NULL ORDER BY")
     if MUTATE == "scope":
         real_run = script.run
 
@@ -265,6 +270,33 @@ async def main():
     async with async_session_maker() as db:
         undo_o, left_o = await script.select(db, other, keep=set(), only=set())
     check("another club sees none of this club's merges", (undo_o, left_o), ([], []))
+
+    print("\n# I. --report-ids rebuilds the spreadsheet from ids, reversed merges as well as live ones")
+    check("ranges and lists are read as ids", script._id_list("5-7,9"), [5, 6, 7, 9])
+    for bad in ("abc", "7-5", "5-x", ""):
+        try:
+            script._id_list(bad)
+            ok = False
+        except SystemExit:
+            ok = True
+        check(f"{bad!r} stops the run rather than being guessed at", ok, True)
+    every = ",".join(str(ids[n]) for n in ("Ashwood, MS", "Abbasov, I", "Williams, BL", "Williams, BM", "Davidson, A", "Hand, Removed"))
+    out_csv = os.path.join(tempfile.mkdtemp(), "ids.csv")
+    before = [await live(n) for n in imports]
+    code = await script.report_ids(str(org), script._id_list(every), out_csv)
+    rows_i = {r[1]: r for r in list(csv.reader(open(out_csv, encoding="utf-8")))[1:]}
+    check("it writes a row for every id asked for", sorted(rows_i), sorted(imports))
+    check("a merge still live reads 'Still merged'", rows_i["Ashwood, MS"][6], "Still merged")
+    check("a merge that was reversed says so, with the date", rows_i["Abbasov, I"][6].startswith("Reversed 20"), True)
+    check("a reversed merge still shows the games it moved (Abbasov 2, Williams, BL 2)",
+          (rows_i["Abbasov, I"][3], rows_i["Williams, BL"][3]), ("2", "2"))
+    check("...and their date span", rows_i["Williams, BL"][4] != "" and rows_i["Williams, BL"][5] != "", True)
+    check("the merge a person made by hand is listed when asked for by id", rows_i["Hand, Removed"][6], "Still merged")
+    check("it changes nothing", [await live(n) for n in imports], before)
+    check("exits clean", code, 0)
+    wrong = os.path.join(tempfile.mkdtemp(), "wrong.csv")
+    await script.report_ids(str(other), script._id_list(every), wrong)
+    check("another club's ids give a header and no rows", len(list(csv.reader(open(wrong, encoding="utf-8")))), 1)
 
     print(f"\n{PASS} passed, {FAIL} failed")
     await engine.dispose()

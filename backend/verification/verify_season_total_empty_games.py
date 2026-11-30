@@ -22,6 +22,8 @@ season, seven synced games the club's import does not hold:
 
 The season total must equal the games we hold (the invariant the profile and the filtered header share).
 
+MUTATE=list makes the club's list ignore whether the card is empty; its checks must fail.
+
 CONTROL: run against the commit before the fix, the total reads 6 not 3 and the invariant fails, which is
 exactly the reported 12 against 10. A season that is NOT re-sourced keeps Cricket Australia's own total.
 
@@ -105,6 +107,7 @@ async def main():
             await conn.execute(text(stmt))
 
     ORG, SEASON, SEASON2, GRADE, GRADE2, P = u(), u(), u(), u(), u(), u()
+    H_ID: list = []
     games = {k: u() for k in "ABCDEFG"}
     async with async_session_maker() as s:
         await s.execute(text("INSERT INTO organisations (id, name, slug, is_active) VALUES (:o, 'Payneham T', 'pay-t', true)"),
@@ -129,6 +132,13 @@ async def main():
             # the player is on every team sheet; the club's import holds none of these games
             await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, 'LO Division 4')"),
                             {"g": str(gid), "p": str(P)})
+        # an empty game in a season the club did not re-source (listed, but never in a rollup)
+        H = u()
+        H_ID.append(H)
+        await s.execute(text("INSERT INTO games (id, grade_id, played_at, status) VALUES (:g, :gr, :d, NULL)"),
+                        {"g": str(H), "gr": str(GRADE2), "d": date(2015, 11, 7)})
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, 'LO Division 4')"),
+                        {"g": str(H), "p": str(P)})
         await s.execute(text("INSERT INTO bowling_spells (game_id, player_id, innings_number, overs, runs, wickets) "
                              "VALUES (:g, :p, 1, 4, 20, 1)"), {"g": str(games["D"]), "p": str(P)})
         await s.execute(text("INSERT INTO batting_innings (game_id, player_id, innings_number, batting_position, runs, balls, "
@@ -186,6 +196,27 @@ async def main():
         await s.commit()
     check("a season the club did not re-source has no rollup at all (it keeps Cricket Australia's own total)",
           await season_total(SEASON2, "api_scorecard"), 0)
+
+    print("\n# The list a club can show when someone asks why a total dropped")
+    from app.scripts import list_empty_games
+    if os.environ.get("MUTATE") == "list":     # control: the list ignores whether the card is empty
+        from app.services.game_status import looks_unplayed_sql
+        list_empty_games._SQL = list_empty_games._SQL.replace(looks_unplayed_sql("g"), "TRUE")
+    async with async_session_maker() as s:
+        listed = await list_empty_games.find(s, str(ORG))
+    by_game = {r["game_id"]: r for r in listed}
+    check("it lists the empty games a player is named in: B, C, G and the one in the other season",
+          sorted(by_game), sorted(str(x) for x in (games["B"], games["C"], games["G"], H_ID[0])))
+    check("a game that was played, or has a line for the player, is not listed",
+          {str(games["A"]), str(games["D"]), str(games["E"])} & set(by_game), set())
+    check("an abandoned game is not listed (it was never in this rule)", str(games["F"]) in by_game, False)
+    check("each says how many of the club's players are named", {r["named"] for r in listed}, {1})
+    check("the ones in the club's own season say so, and the other season does not",
+          {k: v["own_season"] for k, v in by_game.items()},
+          {str(games["B"]): True, str(games["C"]): True, str(games["G"]): True, str(H_ID[0]): False})
+    async with async_session_maker() as s:
+        other = await list_empty_games.find(s, str(u()))
+    check("another club sees none of them", other, [])
 
     print(f"\n{PASS} passed, {FAIL} failed")
     await engine.dispose()
