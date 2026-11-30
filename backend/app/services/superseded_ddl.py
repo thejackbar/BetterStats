@@ -954,8 +954,13 @@ STATEMENTS: tuple[str, ...] = (
         -- ON the game keeps the "exactly one of ours" rule — a year with two
         -- season rows cannot count a game twice — CA season guid first.
         WITH auth_games AS MATERIALIZED (
+            -- `empty_card`: CA calls the game COMPLETED, UPCOMING or nothing at all and no innings
+            -- scored, nobody has a real batting line, nobody bowled (`game_status.looks_unplayed_sql`).
+            -- Worked out HERE, once per game, because a per-row copy of those probes would run for every
+            -- team-sheet row of every re-sourced season on each read.
             SELECT g.id AS game_id, s.id AS season_id, g.grade_id,
-                   s.organisation_id, g.status, g.ca_called_off
+                   s.organisation_id, g.status, g.ca_called_off,
+                   __EMPTY_g__ AS empty_card
             FROM seasons s
             JOIN v_club_sourced_seasons cs ON cs.season_id = s.id
             JOIN grades gr ON gr.season_id = s.id
@@ -966,11 +971,12 @@ STATEMENTS: tuple[str, ...] = (
               -- A match the club left out of its figures (migration 401).
               AND """ + _sx_kept_org("g.id", "s.organisation_id") + """
             UNION
-            SELECT game_id, season_id, grade_id, organisation_id, status, ca_called_off
+            SELECT game_id, season_id, grade_id, organisation_id, status, ca_called_off, empty_card
             FROM (
                 SELECT DISTINCT ON (g.id)
                        g.id AS game_id, s.id AS season_id, g.grade_id,
-                       s.organisation_id, g.status, g.ca_called_off
+                       s.organisation_id, g.status, g.ca_called_off,
+                       __EMPTY_g__ AS empty_card
                 FROM seasons s
                 JOIN v_club_sourced_seasons cs ON cs.season_id = s.id
                 JOIN games g ON (g.home_org_id = s.organisation_id
@@ -1013,6 +1019,10 @@ STATEMENTS: tuple[str, ...] = (
             FROM auth_games ag JOIN game_appearances ga ON ga.game_id = ag.game_id
             WHERE NOT __OFF_ag__
               AND ag.ca_called_off IS NOT TRUE
+              -- A fixture with nothing recorded is not a match played, as every other reader says
+              -- (`appearance_counts_as_match`). Payneham: a no-status no-result game counted for each
+              -- player named in it, 6 games over four seasons for one player.
+              AND NOT ag.empty_card
               AND ga.is_reserve IS NOT TRUE
         ),
         -- OUR OWN PLAYERS ONLY. A shared fixture carries both clubs' rows on
@@ -1330,9 +1340,11 @@ STATEMENTS = STATEMENTS + PER_INNINGS_VIEWS + CARD_VIEWS
 # (an ABANDONED game with play in it still counts) and dropped into the views here. Only the
 # live definitions carry these placeholders; DOWNGRADE keeps the older text on purpose.
 from app.services.game_status import abandoned_without_play_sql as _awp  # noqa: E402
+from app.services.game_status import looks_unplayed_sql as _lus  # noqa: E402
 
 STATEMENTS = tuple(
-    st.replace("__OFF_g__", _awp("g.status", "g.id"))
+    st.replace("__EMPTY_g__", _lus("g"))
+      .replace("__OFF_g__", _awp("g.status", "g.id"))
       .replace("__OFF_xg__", _awp("xg.status", "xg.id"))
       .replace("__OFF_ag__", _awp("ag.status", "ag.game_id"))
     for st in STATEMENTS
