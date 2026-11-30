@@ -667,24 +667,95 @@ async def main():
     check("the callback returns to Payments for that name", psq._back(True, ret="payments").headers["location"].endswith("/admin/clubhouse/payments?connected=1"), True)
     check("and to BetterMerch for the old link", psq._back(True).headers["location"].endswith("/admin/merch/square?connected=1"), True)
     check("an unknown return name is never followed", psq._back(True, ret="https://evil.test").headers["location"].endswith("/admin/merch/square?connected=1"), True)
-    # Stripe refusing the account (Connect not enabled on the platform, a bad email) is a sentence the admin can read.
+    # Linking the club's OWN Stripe account: it logs in at Stripe (OAuth); nothing is created under the platform.
     import stripe as _stripe
-    real_create = scc.create_connected_account
-
-    async def refusing(**kw):
-        raise _stripe.error.InvalidRequestError("You can only create new accounts if you've signed up for Connect.", param=None)
-    scc.create_connected_account = refusing
+    import app.routers.public_stripe_connect as psc
+    from urllib.parse import urlparse, parse_qs
+    settings.stripe_connect_client_id = ""
     async with Session() as db:
         club = await db.get(Organisation, org)
-        club.stripe_connect_account_id = None
         try:
-            await cp.stripe_connect(club=club, db=db)
-            refused = None
+            await cp.stripe_connect(current_user=await db.get(User, uid), club=club)
+            off = None
         except HTTPException as e:
-            refused = (e.status_code, e.detail)
-    check("Stripe refusing the account shows Stripe's own sentence, not Internal Server Error",
-          (refused or (None, ""))[0] == 502 and "signed up for Connect" in (refused or (None, ""))[1], True)
+            off = e.status_code
+    check("with no Connect client id the platform says Stripe login is unavailable (and the panel does too)", off, 503)
+    async with Session() as db:
+        s_ = await cp.status(club=await db.get(Organisation, org), db=db)
+    check("...the Stripe panel reads unavailable", s_["stripe"]["configured"], False)
+    settings.stripe_connect_client_id = "ca_test_client"
+    created = []
+
+    async def never_create(**kw):
+        created.append(kw)
+    real_create = scc.create_connected_account
+    scc.create_connected_account = never_create
+    async with Session() as db:
+        club = await db.get(Organisation, org)
+        r = await cp.stripe_connect(current_user=await db.get(User, uid), club=club)
+    q = parse_qs(urlparse(r["url"]).query)
+    check("Connect Stripe sends the admin to Stripe's login-and-approve page for this platform",
+          (r["url"].startswith("https://connect.stripe.com/oauth/authorize?"), q["client_id"], q["response_type"], q["scope"]),
+          (True, ["ca_test_client"], ["code"], ["read_write"]))
+    check("...coming back to our public callback", q["redirect_uri"][0].endswith("/api/public/stripe-connect/oauth/callback"), True)
+    check("...and NO Stripe account is created under the platform", created, [])
+    state = q["state"][0]
+    check("the state names this club and expires", scc.read_oauth_state(state)[0], str(org))
     scc.create_connected_account = real_create
+
+    async def callback(**kw):
+        async with Session() as db:
+            resp = await psc.stripe_oauth_callback(db=db, **kw)
+        return resp.headers["location"]
+
+    exchanged, revoked = [], []
+
+    async def fake_exchange(code):
+        exchanged.append(code)
+        if code == "bad":
+            raise _stripe.error.InvalidRequestError("Authorization code expired", param=None)
+        return "acct_clubown"
+
+    async def fake_account(account_id):
+        return SimpleNamespace(details_submitted=True, charges_enabled=True, payouts_enabled=True)
+
+    async def fake_deauth(account_id):
+        revoked.append(account_id)
+
+    scc.oauth_exchange, scc.retrieve_account, scc.oauth_deauthorize = fake_exchange, fake_account, fake_deauth
+    loc = await callback(code="good", state=state)
+    async with Session() as db:
+        o = await db.get(Organisation, org)
+        linked = (o.stripe_connect_account_id, o.stripe_connect_charges_enabled)
+    check("approving at Stripe links the club's own account and returns to Card payments", (loc.endswith("/admin/clubhouse/payments?stripe=return"), linked), (True, ("acct_clubown", True)))
+    async with Session() as db:
+        m = await op.merchant(db, await db.get(Organisation, org))
+    check("...and Stripe is then ready to take player payments", m["stripe"], True)
+    async with Session() as db:
+        club = await db.get(Organisation, org)
+        st_ = await cp.stripe_disconnect(club=club, db=db)
+    check("disconnecting withdraws our access to the club's account and unlinks it", (revoked, st_["stripe"]["connected"]), (["acct_clubown"], False))
+    before = len(exchanged)
+    loc = await callback(code="good", state="garbage")
+    check("a forged or expired state is refused without touching Stripe", ("stripe_error=" in loc, len(exchanged)), (True, before))
+    loc = await callback(code="bad", state=state)
+    async with Session() as db:
+        o = await db.get(Organisation, org)
+    check("Stripe refusing the code shows its sentence and links nothing", ("stripe_error=Authorization" in loc, o.stripe_connect_account_id), (True, None))
+    loc = await callback(error="access_denied", error_description="The user denied the request", state=state)
+    check("the admin cancelling at Stripe comes back with a message, not an error page", "stripe_error=The%20user%20denied" in loc, True)
+    async with Session() as db:
+        other = await db.get(Organisation, other_org)
+        other.stripe_connect_account_id = "acct_clubown"
+        await db.commit()
+    loc = await callback(code="good", state=state)
+    async with Session() as db:
+        o = await db.get(Organisation, org)
+    check("one Stripe account cannot be linked to two clubs", ("already%20linked" in loc, o.stripe_connect_account_id), (True, None))
+    async with Session() as db:
+        other = await db.get(Organisation, other_org)
+        other.stripe_connect_account_id = None
+        await db.commit()
     async with Session() as db:
         club = await db.get(Organisation, org)
         club.stripe_connect_account_id = "acct_x"

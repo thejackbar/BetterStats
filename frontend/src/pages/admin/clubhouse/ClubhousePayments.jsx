@@ -5,7 +5,8 @@ import { useToast } from '../../../contexts/ToastContext'
 import BetterClubhouseLayout from '../../../components/admin/BetterClubhouseLayout'
 import { Badge, Button, Caption, Note, Select, SectionHeading } from '../../../components/admin/ui'
 
-// Card payments: the club's merchant account for taking card payments. Connect Stripe, Square or both. Whatever is
+// Card payments: the club's merchant account for taking card payments. Link the club's own Stripe account (it logs
+// in at Stripe and approves), Square, or both. Whatever is
 // connected here takes what players pay from their own page, what a Fines master takes at the fines session,
 // and anyone else who owes the club money. The money goes straight to the club's own account.
 
@@ -23,11 +24,11 @@ function Panel({ name, badge, tone, children, detail }) {
 }
 
 function stripeView(s) {
-  if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Stripe is not set up on this platform yet. Ask BetterSports support.' }
-  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s own Stripe account. Card payments land in its bank account, with Stripe\'s fee taken by Stripe.' }
-  if (!s.details_submitted) return { tone: 'warn', badge: 'Finish setup', detail: 'Stripe still needs the club\'s bank and identity details before it can take a payment.' }
-  if (!s.charges_enabled) return { tone: 'warn', badge: 'Under review', detail: 'Stripe has the details and is checking them. This clears by itself, usually within a day. Check status to update.' }
-  return { tone: 'ok', badge: 'Ready', detail: s.payouts_enabled ? 'Taking card payments. Payouts are on.' : 'Taking card payments. Stripe has not turned payouts on yet.' }
+  if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Logging in to Stripe is not set up on this platform yet. Ask BetterSports support.' }
+  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Link the club\'s own Stripe account. You log in to Stripe and approve it. Card payments go straight to the club\'s Stripe balance and bank account, and Stripe charges its fee to the club as usual.' }
+  if (!s.details_submitted) return { tone: 'warn', badge: 'Finish setup', detail: 'Linked, but Stripe says the account still needs details before it can take payments. Open your Stripe dashboard to finish, then check status here.' }
+  if (!s.charges_enabled) return { tone: 'warn', badge: 'Under review', detail: 'Stripe has not turned card payments on for this account yet. Check your Stripe dashboard for anything it is waiting on, then check status here.' }
+  return { tone: 'ok', badge: 'Ready', detail: s.payouts_enabled ? 'Taking card payments into the club\'s own Stripe account. Payouts are on.' : 'Taking card payments. Stripe has not turned payouts on for the account yet.' }
 }
 
 function squareView(s) {
@@ -57,12 +58,14 @@ export default function ClubhousePayments() {
       try { q = new URLSearchParams(window.location.search) } catch { q = new URLSearchParams() }
       const stripeBack = q.get('stripe')
       const squareErr = q.get('error')
+      const stripeErr = q.get('stripe_error')
       if (stripeBack) {
         try { const s = await api.clubPaymentsStripeRefresh(); if (!cancelled) setSt(s) } catch { /* status below */ }
       }
       if (q.get('connected')) toast.success('Square connected')
       if (squareErr) toast.error(`Square did not connect (${squareErr.replace(/_/g, ' ')}). Try again.`)
-      if (stripeBack || q.get('connected') || squareErr) {
+      if (stripeErr) toast.error(`Stripe did not link the account: ${stripeErr}`)
+      if (stripeBack || q.get('connected') || squareErr || stripeErr) {
         try { window.history.replaceState(null, '', window.location.pathname) } catch { /* cosmetic */ }
       }
       if (!stripeBack && !cancelled) await load()
@@ -90,7 +93,7 @@ export default function ClubhousePayments() {
   const disconnectStripe = () => {
     const open = st?.open_links?.stripe || 0
     const warn = open ? `\n\n${open} card payment link${open === 1 ? ' is' : 's are'} still waiting to be paid and will stop working.` : ''
-    if (window.confirm(`Disconnect Stripe? Players and the Fines master can no longer take card payments through it.${warn}`)) {
+    if (window.confirm(`Disconnect Stripe? Players and the Fines master can no longer take card payments through it. Your Stripe account itself is not touched.${warn}`)) {
       run('stripe-off', api.clubPaymentsStripeDisconnect, 'Stripe disconnected')
     }
   }
@@ -126,18 +129,13 @@ export default function ClubhousePayments() {
             <Panel name="Stripe" badge={stripe.badge} tone={stripe.tone} detail={stripe.detail}>
               {st.stripe.configured && !st.stripe.connected && (
                 <Button variant="primary" size="inline" disabled={!!busy} onClick={() => run('stripe-on', api.clubPaymentsStripeConnect)}>
-                  {busy === 'stripe-on' ? 'Opening…' : 'Connect Stripe'}
-                </Button>
-              )}
-              {st.stripe.connected && !st.stripe.charges_enabled && (
-                <Button variant="primary" size="inline" disabled={!!busy} onClick={() => run('stripe-on', api.clubPaymentsStripeConnect)}>
-                  {busy === 'stripe-on' ? 'Opening…' : st.stripe.details_submitted ? 'Open Stripe setup' : 'Continue setup'}
+                  {busy === 'stripe-on' ? 'Opening Stripe…' : 'Connect Stripe'}
                 </Button>
               )}
               {st.stripe.connected && (
                 <Button size="inline" disabled={!!busy} onClick={() => run('stripe-refresh', api.clubPaymentsStripeRefresh, 'Status updated')}>Check status</Button>
               )}
-              {st.stripe.connected && st.stripe.details_submitted && (
+              {st.stripe.connected && (
                 <Button size="inline" disabled={!!busy} onClick={() => run('stripe-dash', api.clubPaymentsStripeDashboard)}>Open Stripe dashboard</Button>
               )}
               {st.stripe.connected && (

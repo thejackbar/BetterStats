@@ -251,6 +251,65 @@ async def create_event_checkout_session(*, connected_account_id: str, registrati
     )
 
 
+# ── Linking a club's OWN Stripe account (OAuth) ─────────────────────────────
+# The club logs in to the Stripe account it already has and approves BetterCricket. The account stays the
+# club's own (its dashboard, its bank, its fees); we only keep its id and may create payment pages on it.
+
+OAUTH_STATE_TYP = "stripe_oauth"
+
+
+def sign_oauth_state(org_id, user_id) -> str:
+    from datetime import datetime, timedelta, timezone
+    from jose import jwt
+    return jwt.encode(
+        {"org": str(org_id), "uid": str(user_id), "typ": OAUTH_STATE_TYP,
+         "exp": datetime.now(timezone.utc) + timedelta(minutes=20)},
+        settings.secret_key, algorithm=settings.algorithm)
+
+
+def read_oauth_state(state: str) -> tuple[str, str]:
+    """(org id, user id) from a state we signed, or ValueError."""
+    from jose import JWTError, jwt
+    try:
+        payload = jwt.decode(state, settings.secret_key, algorithms=[settings.algorithm])
+    except JWTError:
+        raise ValueError("bad_state")
+    if payload.get("typ") != OAUTH_STATE_TYP or not payload.get("org"):
+        raise ValueError("bad_state")
+    return payload["org"], payload.get("uid") or ""
+
+
+def oauth_authorize_url(state: str) -> str:
+    """Stripe's own login-and-approve page for an existing account."""
+    from urllib.parse import urlencode
+    if not settings.stripe_oauth_configured:
+        raise StripeNotConfigured("Stripe login is not set up on this platform (STRIPE_CONNECT_CLIENT_ID unset)")
+    params = {
+        "response_type": "code", "client_id": settings.stripe_connect_client_id, "scope": "read_write",
+        "state": state, "redirect_uri": settings.stripe_connect_oauth_redirect,
+        "stripe_user[country]": "AU",
+    }
+    return f"https://connect.stripe.com/oauth/authorize?{urlencode(params)}"
+
+
+async def oauth_exchange(code: str) -> str:
+    """Trade the code Stripe handed back for the club's account id (acct_...)."""
+    import asyncio
+    _require_configured()
+    resp = await asyncio.to_thread(stripe.OAuth.token, grant_type="authorization_code", code=code)
+    account_id = resp.get("stripe_user_id") if hasattr(resp, "get") else getattr(resp, "stripe_user_id", None)
+    if not account_id:
+        raise ValueError("Stripe did not return an account")
+    return account_id
+
+
+async def oauth_deauthorize(account_id: str) -> None:
+    """Withdraw our access, so the platform no longer shows in the club's own Stripe settings. Best effort."""
+    import asyncio
+    _require_configured()
+    await asyncio.to_thread(stripe.OAuth.deauthorize, client_id=settings.stripe_connect_client_id, stripe_user_id=account_id)
+
+
 async def retrieve_payment_fee(connected_account_id: str, payment_intent_id: str):
     """The processing fee Stripe took on a payment, in cents, read from the charge's balance transaction on the
     connected account; None while Stripe has not posted it (or it cannot be read). Never raises."""

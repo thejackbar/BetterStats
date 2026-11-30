@@ -1421,3 +1421,14 @@ Proof: `verify_online_player_payments.py` 117 checks on real Postgres (sections 
 ## Connect Stripe returned Internal Server Error (v9.168.2)
 
 First real click of Connect Stripe on betterat.cricket (Applecross) answered a bare Internal Server Error. `routers/club_payments.py` caught only `StripeNotConfigured`, so any error Stripe itself returned (Connect not enabled on the platform account, an invalid club contact email, a restricted key) became an unhandled 500. Stripe errors on connect and refresh now come back as a 502 with Stripe's own sentence ("Stripe said: ...") and a log line, and the check in `verify_online_player_payments.py` section G covers it. The first account may already exist by then (it is saved before the onboarding link is requested), so a retry reuses it.
+
+
+## Stripe: link the club's own account, not an Express account under ours (v9.168.3)
+
+The first live click of Connect Stripe failed because the platform's Stripe account had not registered for Connect (log: "You can only create new accounts if you've signed up for Connect"). The deeper problem was the design: v9.168.0 reused the member-portal flow, which creates a Stripe Express account for the club UNDER BetterCricket's Stripe account. The owner's intent is that a club already has its own Stripe merchant account and simply links it. Chosen: Stripe Connect OAuth (club logs in to its own account and approves), so the account stays the club's (own dashboard, bank, fees, login). The platform still has to register for Connect once, because that is how Stripe issues the login link and the client id; no account is created under it. The charge path is unchanged (Checkout Sessions with `stripe_account=<acct>`), as is the Connect webhook.
+
+Built: `STRIPE_CONNECT_CLIENT_ID` setting, signed state (20 minutes), public callback that exchanges the code, reads the account and refuses an account already linked to another club, Disconnect that deauthorizes (best effort) and unlinks, dashboard button that falls back to dashboard.stripe.com because a club's own account has no login link, errors from Stripe shown as a sentence (v9.168.2).
+
+Operator steps (Stripe dashboard, platform account): register for Connect; Settings > Connect > OAuth settings: turn OAuth on, copy the live client id (`ca_...`) into `STRIPE_CONNECT_CLIENT_ID`, add the redirect `https://betterat.cricket/api/public/stripe-connect/oauth/callback`; Connect > Webhooks: endpoint `https://betterat.cricket/api/public/stripe-connect/webhook` listening to connected accounts for `account.updated` and `checkout.session.completed`, its secret in `STRIPE_CONNECT_WEBHOOK_SECRET`; redeploy.
+
+Proof: `verify_online_player_payments.py` 130 checks (no client id is unavailable, authorize URL parameters, no account created, callback links and is ready, forged state, Stripe refusal, cancel, one account for one club, disconnect deauthorizes); browser 50 checks.

@@ -2,8 +2,10 @@
 
 A club connects ONE or BOTH of:
 
-* **Stripe** (Stripe Connect, Express): the club's own Stripe account, so what members pay lands in the club's own
-  bank account. The connection lives on ``organisations.stripe_connect_*``.
+* **Stripe**: the club's OWN, existing Stripe account. The admin logs in to Stripe and approves BetterCricket
+  (Stripe Connect OAuth), so card payments land in the club's own Stripe balance and bank account and the club keeps
+  its own Stripe dashboard and fees. Nothing is created under the platform's Stripe account. The link lives on
+  ``organisations.stripe_connect_*`` and is made at ``public_stripe_connect.stripe_oauth_callback``.
 * **Square**: the club's Square account (OAuth), plus the location sales are taken at. The connection is
   ``merch_square_connections``, which is ONE row per club shared with the BetterMerch till mirror and
   BetterFees' Square import, so connecting here is connecting there.
@@ -54,7 +56,7 @@ def _stripe_refusal(e: Exception, what: str) -> HTTPException:
 
 def _stripe_status(club: Organisation) -> dict:
     return {
-        "configured": settings.stripe_configured,
+        "configured": bool(settings.stripe_configured and settings.stripe_oauth_configured),
         "connected": bool(club.stripe_connect_account_id),
         "details_submitted": bool(club.stripe_connect_details_submitted),
         "charges_enabled": bool(club.stripe_connect_charges_enabled),
@@ -136,24 +138,16 @@ async def report(
 
 # ── Stripe ──────────────────────────────────────────────────────────────────
 
-@router.post("/stripe/connect", dependencies=[_require])
-async def stripe_connect(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
-    """Creates the club's connected account on the first call (re-uses it after), then returns a fresh hosted
-    onboarding link. Stripe's links expire quickly, so one is minted per click and never cached."""
-    base = settings.public_base_url.rstrip("/")
+@router.post("/stripe/connect")
+async def stripe_connect(current_user: User = Depends(require_cap(MANAGE_FEES)),
+                         club: Organisation = Depends(get_current_club)):
+    """Where to send the admin to log in to the club's OWN Stripe account and approve BetterCricket. Nothing is
+    created under the platform's Stripe account: the account stays the club's. Stripe sends the browser back to
+    the public callback (routers/public_stripe_connect), which keeps the account id."""
     try:
-        if not club.stripe_connect_account_id:
-            club.stripe_connect_account_id = await stripe_connect_client.create_connected_account(
-                club_name=club.name, club_email=club.contact_email)
-            await db.commit()
-        url = await stripe_connect_client.create_account_link(
-            club.stripe_connect_account_id,
-            return_url=f"{base}{RETURN_PATH}?stripe=return", refresh_url=f"{base}{RETURN_PATH}?stripe=refresh")
-    except stripe_connect_client.StripeNotConfigured as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    except stripe_error.StripeError as e:
-        await db.rollback()
-        raise _stripe_refusal(e, "connecting the account")
+        url = stripe_connect_client.oauth_authorize_url(stripe_connect_client.sign_oauth_state(club.id, current_user.id))
+    except stripe_connect_client.StripeNotConfigured:
+        raise HTTPException(status_code=503, detail="Stripe login isn't set up on this platform yet. Ask BetterSports support.")
     return {"url": url}
 
 
@@ -178,20 +172,26 @@ async def stripe_refresh(club: Organisation = Depends(get_current_club), db: Asy
 
 @router.post("/stripe/dashboard-link", dependencies=[_require])
 async def stripe_dashboard_link(club: Organisation = Depends(get_current_club)):
-    if not club.stripe_connect_account_id or not club.stripe_connect_details_submitted:
-        raise HTTPException(status_code=422, detail="Finish connecting Stripe first")
+    if not club.stripe_connect_account_id:
+        raise HTTPException(status_code=422, detail="Connect Stripe first")
     try:
         return {"url": await stripe_connect_client.create_login_link(club.stripe_connect_account_id)}
     except stripe_connect_client.StripeNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
     except Exception:
-        raise HTTPException(status_code=422, detail="Finish connecting Stripe first")
+        # A club's own (standard) Stripe account has no login link: it signs in at Stripe as it always does.
+        return {"url": "https://dashboard.stripe.com/"}
 
 
 @router.post("/stripe/disconnect", dependencies=[_require])
 async def stripe_disconnect(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
-    """Unlinks the account from this club. The Stripe account itself is left alone (it may hold real payout
-    history); connecting again makes a new one."""
+    """Unlinks the account from this club and withdraws BetterCricket's access to it. The Stripe account is the
+    club's own and is left exactly as it was."""
+    if club.stripe_connect_account_id:
+        try:
+            await stripe_connect_client.oauth_deauthorize(club.stripe_connect_account_id)
+        except Exception as e:
+            logger.info("Stripe deauthorize skipped for %s: %s", club.id, e)  # not an OAuth link, or already revoked
     club.stripe_connect_account_id = None
     club.stripe_connect_details_submitted = False
     club.stripe_connect_charges_enabled = False
