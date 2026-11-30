@@ -16,6 +16,20 @@ Rules this module keeps:
 * Organisations carry no created_at. The sign-up date is the registration's own timestamp
   (the earliest ``self_serve_idempotency_keys`` row), else the first trial start, else the first
   module row, and the row says which one it used. None of those: no date, never a guess.
+* The club admin shown is the club's lead ``club_admin`` user (primary first). Their committee role is
+  read ONLY from a role PlayHQ publicly lists for the club (a Club Directory contact stored from the
+  crawl, ``source = 'api'``, still listed, not the club mailbox): the same person by email, or by full
+  name under another address (``admin_directory_contacts.ContactIndex``, the one "already a contact"
+  rule). A role a rep typed, or "Club Admin" written by a registration, is not a committee role.
+* A club that registered for a trial more than once (a lapsed trial, then again) is counted from its
+  completed ``self_serve_idempotency_keys`` rows, the only record of it: starting a trial again
+  overwrites the module's trial dates.
+* Season history counts a club's own seasons that hold data, split by origin: ``grassroots_id`` set is
+  synced from Cricket Australia (PlayHQ), NULL is entered by hand or imported. Player contact details
+  are counts of players with an email or a mobile; the CA sync writes neither, so any on file were
+  loaded by the club.
+* Setup progress is the club's own wizard figure (stored ``completed_steps`` over the steps for the
+  modules it trialled or pays for); steps detected done persist when the wizard is opened.
 * Activity counts only the club's own people: page views signed in by a member of that club
   who is not one of our super admins. A super admin looking at a club is not the club using it.
 """
@@ -180,12 +194,146 @@ async def _data(db: AsyncSession, ids: list) -> dict:
     rows = (await db.execute(text("""
         SELECT o::text AS org_id,
                (SELECT COUNT(*) FROM players p WHERE p.organisation_id = o) AS players,
+               (SELECT COUNT(*) FROM players p WHERE p.organisation_id = o AND NULLIF(TRIM(p.email), '') IS NOT NULL) AS players_with_email,
+               (SELECT COUNT(*) FROM players p WHERE p.organisation_id = o AND NULLIF(TRIM(p.phone), '') IS NOT NULL) AS players_with_mobile,
+               (SELECT COUNT(*) FROM comms_contacts cc WHERE cc.organisation_id = o AND cc.source = 'import') AS emails_imported,
                (SELECT COUNT(*) FROM games g WHERE g.home_org_id = o OR g.away_org_id = o) AS games,
                (SELECT MAX(r.completed_at) FROM sync_runs r WHERE r.org_id = o AND r.status = 'success') AS last_sync_at,
                (SELECT r.status FROM sync_runs r WHERE r.org_id = o ORDER BY r.started_at DESC LIMIT 1) AS last_sync_status
         FROM unnest(CAST(:ids AS uuid[])) AS o
     """), {"ids": ids})).mappings().all()
     return {r["org_id"]: r for r in rows}
+
+
+def _clean(v) -> str:
+    return " ".join(str(v or "").split())
+
+
+def admin_full_name(a: dict) -> str | None:
+    """First and last name where the account has both; else the name as typed (display name), the
+    first name, then the username. A two-field trial sign-up often holds only a first name."""
+    first, last = _clean(a.get("first_name")), _clean(a.get("last_name"))
+    if first and last:
+        return f"{first} {last}"
+    return _clean(a.get("display_name")) or first or last or _clean(a.get("username")) or None
+
+
+async def _admins(db: AsyncSession, ids: list) -> dict:
+    """org_id -> every club_admin user (never a super admin), the primary admin first."""
+    rows = (await db.execute(text("""
+        SELECT cm.club_id::text AS org_id, u.first_name, u.last_name, u.display_name, u.username, u.email,
+               cm.is_primary_admin
+        FROM club_memberships cm JOIN users u ON u.id = cm.user_id
+        WHERE cm.club_id = ANY(CAST(:ids AS uuid[])) AND cm.role = 'club_admin'
+          AND NOT EXISTS (SELECT 1 FROM club_memberships sa WHERE sa.user_id = cm.user_id AND sa.role = 'super_admin')
+        ORDER BY cm.club_id, cm.is_primary_admin DESC, cm.created_at
+    """), {"ids": ids})).mappings().all()
+    out: dict = {}
+    for r in rows:
+        out.setdefault(r["org_id"], []).append(dict(r))
+    return out
+
+
+async def _committee(db: AsyncSession, ids: list) -> dict:
+    """org_id -> the roles PlayHQ publicly lists for the club, as stored in the Club Directory: crawled
+    (``source = 'api'``), still listed (not ``former_at``), with a role, and neither the club's generic
+    mailbox nor a hand-added rank."""
+    from app.services.club_directory import _CLUB_CONTACT_RANK, _HAND_ADDED_RANK
+    rows = (await db.execute(text("""
+        SELECT mc.existing_org_id::text AS org_id, c.full_name, c.email, c.role
+        FROM marketing_clubs mc JOIN marketing_club_contacts c ON c.marketing_club_id = mc.id
+        WHERE mc.existing_org_id = ANY(CAST(:ids AS uuid[]))
+          AND c.source = 'api' AND c.former_at IS NULL AND NULLIF(TRIM(c.role), '') IS NOT NULL
+          AND c.role_rank <> :mailbox AND c.role_rank <> :hand
+        ORDER BY mc.existing_org_id, c.role_rank ASC, c.created_at
+    """), {"ids": ids, "mailbox": _CLUB_CONTACT_RANK, "hand": _HAND_ADDED_RANK})).mappings().all()
+    out: dict = {}
+    for r in rows:
+        out.setdefault(r["org_id"], []).append(r)
+    return out
+
+
+def admin_committee_role(admin: dict | None, listed: list) -> dict:
+    """Whether the lead admin is one of the publicly listed committee, and in what role.
+    ``listed`` is False when the club has no listed committee to check against (say so, do not guess)."""
+    from types import SimpleNamespace
+    from app.services.admin_directory_contacts import ContactIndex, _name_keys
+    if not admin:
+        return {"role": None, "committee_listed": bool(listed), "on_committee": None}
+    index = ContactIndex([SimpleNamespace(email=c["email"], full_name=c["full_name"], role=c["role"], former_at=None)
+                          for c in listed])
+    email = _clean(admin.get("email")).lower() or None
+    hit, via = index.find(email=email, name=admin_full_name(admin) or "", name_keys=_name_keys(SimpleNamespace(**{
+        k: admin.get(k) for k in ("display_name", "first_name", "last_name")})))
+    return {"role": hit.role if hit is not None else None, "committee_listed": bool(listed),
+            "on_committee": (hit is not None) if listed else None, "matched_by": via}
+
+
+async def _places(db: AsyncSession, ids: list) -> dict:
+    """org_id -> the Club Directory's suburb and state, for a club whose own address is blank."""
+    rows = (await db.execute(text("""
+        SELECT DISTINCT ON (mc.existing_org_id) mc.existing_org_id::text AS org_id, mc.suburb, mc.state
+        FROM marketing_clubs mc
+        WHERE mc.existing_org_id = ANY(CAST(:ids AS uuid[]))
+        ORDER BY mc.existing_org_id, (NULLIF(TRIM(mc.suburb), '') IS NULL), mc.id
+    """), {"ids": ids})).mappings().all()
+    return {r["org_id"]: r for r in rows}
+
+
+async def _registrations(db: AsyncSession, ids: list) -> dict:
+    """org_id -> when each completed self-serve registration for the club happened, oldest first. More
+    than one means the club registered, its trial ran out, and it registered again."""
+    rows = (await db.execute(text("""
+        SELECT k.org_id::text AS org_id, array_agg(k.created_at ORDER BY k.created_at) AS at
+        FROM self_serve_idempotency_keys k
+        WHERE k.org_id = ANY(CAST(:ids AS uuid[])) AND k.status = 'completed'
+        GROUP BY k.org_id
+    """), {"ids": ids})).mappings().all()
+    return {r["org_id"]: list(r["at"]) for r in rows}
+
+
+async def _history(db: AsyncSession, ids: list) -> dict:
+    """org_id -> seasons holding data, split by where they came from."""
+    rows = (await db.execute(text("""
+        SELECT s.organisation_id::text AS org_id,
+               COUNT(*) FILTER (WHERE s.grassroots_id IS NOT NULL) AS synced,
+               COUNT(*) FILTER (WHERE s.grassroots_id IS NULL) AS manual
+        FROM seasons s
+        WHERE s.organisation_id = ANY(CAST(:ids AS uuid[]))
+          AND (EXISTS (SELECT 1 FROM games g JOIN grades gr ON gr.id = g.grade_id WHERE gr.season_id = s.id)
+               OR EXISTS (SELECT 1 FROM manual_games mg WHERE mg.season_id = s.id)
+               OR EXISTS (SELECT 1 FROM manual_season_adjustments a WHERE a.season_id = s.id)
+               OR EXISTS (SELECT 1 FROM player_season_stats ps WHERE ps.season_id = s.id)
+               OR EXISTS (SELECT 1 FROM imported_stats i WHERE i.season_id = s.id))
+        GROUP BY s.organisation_id
+    """), {"ids": ids})).mappings().all()
+    return {r["org_id"]: r for r in rows}
+
+
+async def _setup(db: AsyncSession, orgs: list, plans: dict) -> dict:
+    """org_id -> {done, total}: the club's own Setup wizard figure. Total is the steps for the modules the
+    club trialled or pays for (a lapsed club is still measured against what it was trialling), less any
+    marked not applicable; done is the stored completed steps."""
+    from app.models.db import OnboardingWizardState
+    from app.routers.onboarding_wizard import _applicable_groups
+    states = {str(r.organisation_id): r for r in (await db.execute(
+        select(OnboardingWizardState).where(OnboardingWizardState.organisation_id.in_([o.id for o in orgs]))
+    )).scalars().all()}
+    out = {}
+    for o in orgs:
+        oid = str(o.id)
+        entitled: set = set()
+        for m in plans.get(oid, []):
+            if m["status"] in (mods.STATUS_TRIAL, mods.STATUS_SUBSCRIBED, mods.STATUS_TRIAL_EXPIRED):
+                entitled |= set(mods.MODULE_GROUPS.get(m["module"], (m["module"],)))
+        entitled -= {mods.MODULE_CORE}
+        st = states.get(oid)
+        completed = set((st.completed_steps or []) if st else [])
+        na = set((st.na_steps or []) if st else [])
+        keys = [s["key"] for g in _applicable_groups(entitled) for s in g["steps"]
+                if s["key"] in completed or s["key"] not in na]
+        out[oid] = {"done": sum(1 for k in keys if k in completed), "total": len(keys)}
+    return out
 
 
 def _contact(member: dict, directory: dict | None, org) -> dict:
@@ -221,17 +369,31 @@ async def build_summary(db: AsyncSession, now: datetime | None = None) -> dict:
     activity = await _activity(db, ids, now - timedelta(days=RECENT_DAYS))
     data = await _data(db, ids)
     directory = await _directory_contacts(db, ids)
+    admins = await _admins(db, ids)
+    committee = await _committee(db, ids)
+    places = await _places(db, ids)
+    registrations = await _registrations(db, ids)
+    history = await _history(db, ids)
+    plans = {str(o.id): mods.account_plan_status(o, now) for o in orgs}
+    setup = await _setup(db, orgs, plans)
 
     clubs = []
     for o in orgs:
         oid = str(o.id)
-        plan = mods.account_plan_status(o, now)
+        plan = plans[oid]
         status = club_status(o, plan, now)
         signed_up = signups.get(oid)
         p = people.get(oid) or {}
         a = activity.get(oid) or {}
         d = data.get(oid) or {}
         attribution = o.signup_attribution if isinstance(o.signup_attribution, dict) else None
+        club_admins = admins.get(oid) or []
+        lead = club_admins[0] if club_admins else None
+        place = places.get(oid) or {}
+        town = _clean(o.suburb) or _clean(place.get("suburb")) or None
+        state = _clean(o.state) or _clean(place.get("state")) or None
+        regs = registrations.get(oid) or []
+        h = history.get(oid) or {}
         clubs.append({
             "org_id": oid,
             "name": o.name,
@@ -246,6 +408,26 @@ async def build_summary(db: AsyncSession, now: datetime | None = None) -> dict:
                 for m in plan if m["status"] in (mods.STATUS_TRIAL, mods.STATUS_SUBSCRIBED, mods.STATUS_TRIAL_EXPIRED)
             ],
             **_contact(p, directory.get(oid), o),
+            "town": town,
+            "state": state,
+            "admin": {
+                "name": admin_full_name(lead) if lead else None,
+                "email": (lead.get("email") or None) if lead else None,
+                "count": len(club_admins),
+                **admin_committee_role(lead, committee.get(oid) or []),
+            },
+            "registrations": {
+                "count": len(regs),
+                "first_at": _iso(regs[0]) if regs else None,
+                "latest_at": _iso(regs[-1]) if regs else None,
+                "at": [_iso(x) for x in regs],
+            },
+            "history": {
+                "seasons": int(h.get("synced") or 0) + int(h.get("manual") or 0),
+                "synced": int(h.get("synced") or 0),
+                "manual": int(h.get("manual") or 0),
+            },
+            "setup": setup.get(oid) or {"done": 0, "total": 0},
             "members": int(p.get("members") or 0),
             "last_login_at": _iso(p.get("last_login_at")),
             "activity": {
@@ -260,6 +442,9 @@ async def build_summary(db: AsyncSession, now: datetime | None = None) -> dict:
             "data": {
                 "players": int(d.get("players") or 0),
                 "games": int(d.get("games") or 0),
+                "players_with_email": int(d.get("players_with_email") or 0),
+                "players_with_mobile": int(d.get("players_with_mobile") or 0),
+                "emails_imported": int(d.get("emails_imported") or 0),
                 "last_sync_at": _iso(d.get("last_sync_at")),
                 "last_sync_status": d.get("last_sync_status"),
             },

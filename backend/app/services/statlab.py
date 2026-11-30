@@ -40,6 +40,8 @@ from app.services import rate_coverage as rc
 from app.services import statlab_rows
 from app.services.dismissal import not_out_sql
 from app.services.season_kind import season_kind_sql
+from app.services.grade_labels import format_sql_case
+from app.services.spell_check import bowler_limits_sql, spell_check_sql
 
 # The two retirements that are not dismissals, as a SQL predicate on a
 # stored dismissal_type. One definition, shared with the sync and the
@@ -1309,7 +1311,10 @@ def _game_universe_sql(ctx_clauses: list[str]) -> str:
                 g.is_final                                    AS is_final,
                 g.home_team                                   AS home_team,
                 g.away_team                                   AS away_team,
-                g.winning_team                                AS winning_team
+                g.winning_team                                AS winning_team,
+                -- The game's own match type text, for per-spell checks
+                -- (spell_check: a 20-over spell in a One Day game).
+                g.match_format                                AS match_format
             FROM v_effective_games g
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s  ON s.id  = gr.season_id
@@ -2582,11 +2587,15 @@ async def query_spell_list(
     params = {"org_id": org_id, "limit": limit, **mp, **pp, **metric_params}
     where_sql = (f"WHERE {metric_clause_sql}" if metric_clause_sql else "")
     where_sql = _with_player_filter(where_sql, context, params, _PLAYER_ROW_CLAUSE)
+    if (context or {}).get("plausible_only"):
+        where_sql = (f"{where_sql} AND figures_check IS NULL" if where_sql
+                     else "WHERE figures_check IS NULL")
     player_extra = (" AND " + " AND ".join(pc)) if pc else ""
 
     universe = _game_universe_sql(mc)
     sql = f"""
         WITH {universe},
+        {bowler_limits_sql()},
         rows AS (
             SELECT
                 bs.id                                       AS spell_row_id,
@@ -2610,9 +2619,20 @@ async def query_spell_list(
                 bs.wides                                    AS wides,
                 bs.no_balls                                 AS no_balls,
                 bs.economy                                  AS economy,
-                bs.innings_number                           AS innings_number
+                bs.innings_number                           AS innings_number,
+                ({format_sql_case('gu')})                   AS match_type,
+                -- The grade's innings length and a bowler's most overs, read off
+                -- its own games (spell_check.bowler_limits_sql); NULL where the
+                -- games cannot tell.
+                sbl.innings_overs                           AS innings_overs,
+                sbl.bowler_limit                            AS bowler_limit,
+                -- Figures that break a rule of the game (spell_check): labelled,
+                -- never changed, and left out only when plausible_only is asked.
+                ({spell_check_sql(overs='bs.overs', maidens='bs.maidens', runs='bs.runs', limit='sbl.bowler_limit')}) AS figures_check
             FROM game_universe gu
             JOIN v_effective_bowling_spells bs ON bs.game_id = gu.game_id
+            LEFT JOIN spell_bowler_limits sbl
+                   ON sbl.grade_id = gu.grade_id AND sbl.fmt = ({format_sql_case('gu')})
             JOIN players p ON p.id = bs.player_id
             LEFT JOIN v_game_roles gap ON gap.game_id = gu.game_id AND gap.player_id = p.id
             WHERE p.organisation_id = :org_id {player_extra}

@@ -1,7 +1,7 @@
 # Guide: BetterIQ (opposition, selection, trends, team analysis, scouting cards)
 
 **Read this before**:
-- Touching `backend/app/services/iq*.py` (`iq`, `iq_opponent`, `iq_scout`, `iq_team`, `iq_trends`, `iq_selection`, `iq_review`, `iq_filters`, `iq_ask`, `iq_prewarm`), `services/scouting_intel.py` or the `/iq/*` routers.
+- Touching `backend/app/services/iq*.py` (`iq`, `iq_opponent`, `iq_scout`, `iq_team`, `iq_trends`, `iq_selection`, `iq_review`, `iq_filters`, `iq_ask`, `iq_statlab`, `iq_prewarm`), `services/scouting_intel.py` or the `/iq/*` routers.
 - Touching the frontend under `/admin/betteriq` (`IQLayout`, `OppositionScout`, `OppPlayerProfile`, `KeyPlayersCard`, `TeamAnalysis`, `PlayerTrends`, `PlayerDeepDive`, `MatchPreview`, `MatchReview`, `CheatSheet`, `SelectionAnalysis`, `ScoutingCard`, `scoutDna.js`, `PlayerLink`, `viz`).
 - Adding any per-game read that attributes rows to "our side", or any grade/season filter in IQ.
 - Changing the dossier or deep-scan payload shape.
@@ -89,6 +89,8 @@
 42a. Ask IQ can ask back. `ask_user` (options 2 to 5, cleaned by `_clarify_from`) ends the turn with `{answer, clarify:{question, options[{label, value}]}}`; the page shows buttons and sends the pick's `value` as the next message. History turns carry `clarified`; the turn after one is not offered `ask_user`, so a thread asks at most once. The prompt limits it to choices that change the answer (grade, season, format, which club), using real options from the tools. Each pick is a normal ask against the 20 an hour limit.
 
 42h. An opposition player's record against us (`services/iq_vs_us.py`, `GET /iq/opposition/player-vs-us`, the Against us tab in `OppPlayerProfile.jsx`) reads the CA scorecard of each of our games against their club (`_our_games_vs`, newest first, capped at `MAX_VS_US_GAMES`), finds the player by GUID or else by a unique full name on their sheet, and resolves names in `dismissalText` through that innings' bowling and fielding rows, then the team sheet. Our CA GUIDs map to our own player ids through `players` scoped to our club. Cached under `pvsus::` keys with the scope signature; bump `VS_US_VERSION` on any shape change. Ask IQ reaches the same record through `opposition_player_vs_us` (`iq_vs_us.find_and_read`): a name with no club is looked up in the cached dossiers, careers and scans, then `bowler_wickets`, then the team sheets of our last 80 games (two years); a name that fits players at several clubs returns each. `name_matches` takes surname plus first name or initial, and a sheet match must be unique. Proof: `verify_iq_player_vs_us.py`, `verify-opp-player-vs-us.mjs`. Archive: grep `Against us tab`, `opposition player by name`.
+42i. Ask IQ's `statlab_report` (`services/iq_statlab.py`) builds a StatLab link from a stats question, runs it for a preview through `statlab.run_query`/`run_derived` and returns `statlab {url, title, summary}`, which `iq_ask` lifts onto the response for the Send to StatLab button. `prune_context` mirrors `TARGET_GUIDE`/`pruneContext` in `StatLab.jsx`: change one, change the other. StatLab reads `derived`, `run`, `title` once on arrival. Proof: `verify_iq_statlab.py`, `verify-ask-iq-statlab.mjs`. Archive: grep `sends stats questions to StatLab`.
+
 
 ## Traps and failure signatures
 
