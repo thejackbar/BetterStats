@@ -126,6 +126,7 @@ const AdminManualEntries = lazy(() => import('./pages/admin/AdminManualEntries')
 const AdminCardReview = lazy(() => import('./pages/admin/AdminCardReview'))
 const AdminCardReviewList = lazy(() => import('./pages/admin/AdminCardReviewList'))
 const AdminCardReviewMatch = lazy(() => import('./pages/admin/AdminCardReviewMatch'))
+const AdminPlayerGames = lazy(() => import('./pages/admin/AdminPlayerGames'))
 const AdminCardReviewDoubles = lazy(() => import('./pages/admin/AdminCardReviewDoubles'))
 const AdminCardReviewFind = lazy(() => import('./pages/admin/AdminCardReviewFind'))
 const AdminCardReviewHistory = lazy(() => import('./pages/admin/AdminCardReviewHistory'))
@@ -528,6 +529,8 @@ export default function App() {
           <Route path="/admin/partnerships" element={<ProtectedRoute requireCore><AdminPartnershipRecords /></ProtectedRoute>} />
           <Route path="/admin/premierships" element={<ProtectedRoute requireCore><AdminPremierships /></ProtectedRoute>} />
           <Route path="/admin/manual-entries" element={<ProtectedRoute requireCore><AdminManualEntries /></ProtectedRoute>} />
+          <Route path="/admin/player-games" element={<ProtectedRoute requireCore><AdminPlayerGames /></ProtectedRoute>} />
+          <Route path="/admin/player-games/:playerId" element={<ProtectedRoute requireCore><AdminPlayerGames /></ProtectedRoute>} />
           <Route path="/admin/card-review" element={<ProtectedRoute requireCore><AdminCardReview /></ProtectedRoute>} />
           <Route path="/admin/card-review/match/:matchId" element={<ProtectedRoute requireCore><AdminCardReviewMatch /></ProtectedRoute>} />
           <Route path="/admin/card-review/doubles" element={<ProtectedRoute requireCore><AdminCardReviewDoubles /></ProtectedRoute>} />
