@@ -391,12 +391,29 @@ STATEMENTS: tuple[str, ...] = (
                ) z) AS held_games
         FROM (
             SELECT COUNT(DISTINCT ga.game_id)::integer AS reserve_games
-            FROM game_appearances ga
+            -- The candidates, as two arms that each start from something rare: the player's own
+            -- reserve rows (partial index `ix_game_appearances_reserve`) and the season's called-off
+            -- games. One `(ga.is_reserve IS TRUE OR g.ca_called_off IS TRUE)` over a join made the
+            -- planner walk every game of the season and probe the team sheet for each, 134,000
+            -- probes and 3.2s for one club's 5,600 season rows, almost always to find nothing.
+            -- OFFSET 0 plans the called-off list on its own, so no sheet is read before it is known.
+            FROM (
+                SELECT ga1.game_id, ga1.player_id
+                FROM game_appearances ga1
+                WHERE ga1.player_id = pss.player_id AND ga1.is_reserve IS TRUE
+                UNION
+                SELECT ga2.game_id, ga2.player_id
+                FROM (SELECT cg.id
+                      FROM grades cgr
+                      JOIN games cg ON cg.grade_id = cgr.id
+                      WHERE cgr.season_id = pss.season_id AND cg.ca_called_off IS TRUE
+                      OFFSET 0) called_off
+                JOIN game_appearances ga2 ON ga2.game_id = called_off.id
+                                         AND ga2.player_id = pss.player_id
+            ) ga
             JOIN games g ON g.id = ga.game_id
             JOIN grades gr ON gr.id = g.grade_id
-            WHERE ga.player_id = pss.player_id
-              AND (ga.is_reserve IS TRUE OR g.ca_called_off IS TRUE)
-              AND gr.season_id = pss.season_id
+            WHERE gr.season_id = pss.season_id
               AND NOT __OFF_g__
               AND NOT EXISTS (
                   SELECT 1 FROM batting_innings bi
@@ -431,12 +448,19 @@ STATEMENTS: tuple[str, ...] = (
                         - COALESCE(xw.x_balls, 0), 0) AS balls_left,
                xf.x_ct, xf.x_ctwk, xf.x_ro, xf.x_st
         FROM (
+            -- The season's excluded matches, read ONCE per row. Every lateral below used to ask
+            -- `v_stat_excluded_seasons` again (six reads of a DISTINCT ON view per season row).
+            -- OFFSET 0 keeps it a subquery, so the array is built once and not copied into each use.
+            SELECT ARRAY(SELECT xs.game_id FROM v_stat_excluded_seasons xs
+                          WHERE xs.season_id = pss.season_id) AS game_ids
+            OFFSET 0
+        ) ex
+        CROSS JOIN LATERAL (
             -- A match counts for the player as it would anywhere: a line of their own, or named in the
             -- side for a fixture that went ahead and not as a reserve.
             SELECT COUNT(*)::integer AS x_matches
-            FROM v_stat_excluded_seasons xs
-            WHERE xs.season_id = pss.season_id
-              AND (EXISTS (SELECT 1 FROM batting_innings bi
+            FROM unnest(ex.game_ids) AS xs(game_id)
+            WHERE (EXISTS (SELECT 1 FROM batting_innings bi
                             WHERE bi.game_id = xs.game_id AND bi.player_id = pss.player_id)
                    OR EXISTS (SELECT 1 FROM bowling_spells bs
                                WHERE bs.game_id = xs.game_id AND bs.player_id = pss.player_id)
@@ -464,8 +488,7 @@ STATEMENTS: tuple[str, ...] = (
                    MAX(bi.runs) FILTER (WHERE NOT COALESCE(bi.did_not_bat, FALSE)) AS x_hs
             FROM batting_innings bi
             WHERE bi.player_id = pss.player_id
-              AND bi.game_id IN (SELECT xs.game_id FROM v_stat_excluded_seasons xs
-                                  WHERE xs.season_id = pss.season_id)
+              AND bi.game_id = ANY(ex.game_ids)
         ) xb
         CROSS JOIN LATERAL (
             SELECT COUNT(*)::integer AS x_binn,
@@ -480,8 +503,7 @@ STATEMENTS: tuple[str, ...] = (
                    MAX(bs.wickets) AS x_bbw
             FROM bowling_spells bs
             WHERE bs.player_id = pss.player_id
-              AND bs.game_id IN (SELECT xs.game_id FROM v_stat_excluded_seasons xs
-                                  WHERE xs.season_id = pss.season_id)
+              AND bs.game_id = ANY(ex.game_ids)
         ) xw
         CROSS JOIN LATERAL (
             SELECT COALESCE(SUM(fs.catches), 0)::integer AS x_ct,
@@ -491,8 +513,7 @@ STATEMENTS: tuple[str, ...] = (
             FROM fielding_stats fs
             WHERE fs.player_id = pss.player_id
               AND """ + _NOT_A_SUB.format(t="fs") + """
-              AND fs.game_id IN (SELECT xs.game_id FROM v_stat_excluded_seasons xs
-                                  WHERE xs.season_id = pss.season_id)
+              AND fs.game_id = ANY(ex.game_ids)
         ) xf
         -- A SEASON BEST THAT CAME IN AN EXCLUDED MATCH: the best of the season's other scorecards.
         -- Only read when the excluded match held it (the CASEs above); a game we hold no card for
@@ -510,8 +531,12 @@ STATEMENTS: tuple[str, ...] = (
               AND NOT COALESCE(bi.did_not_bat, FALSE)
               AND (gs.id = ps.id OR (ps.grassroots_id IS NOT NULL AND gs.grassroots_id = ps.grassroots_id)
                    OR (ps.year IS NOT NULL AND gs.year = ps.year))
-              AND bi.game_id NOT IN (SELECT xs.game_id FROM v_stat_excluded_seasons xs
-                                      WHERE xs.season_id = pss.season_id)
+              AND bi.game_id <> ALL(ex.game_ids)
+              -- Read only when the CASE above will use it: the excluded match held the season best.
+              -- This refers to nothing in this subquery, so it is a one-time filter and the history
+              -- scan is skipped otherwise (it cost ~0.8ms for each season row of a club with any
+              -- exclusion, almost always to be thrown away).
+              AND xb.x_hs IS NOT NULL AND xb.x_hs >= COALESCE(pss.high_score, -1)
         ) hs
         CROSS JOIN LATERAL (
             SELECT MAX(bs.wickets) AS r_bbw,
@@ -525,10 +550,28 @@ STATEMENTS: tuple[str, ...] = (
             WHERE bs.player_id = pss.player_id
               AND (gs.id = ps.id OR (ps.grassroots_id IS NOT NULL AND gs.grassroots_id = ps.grassroots_id)
                    OR (ps.year IS NOT NULL AND gs.year = ps.year))
-              AND bs.game_id NOT IN (SELECT xs.game_id FROM v_stat_excluded_seasons xs
-                                      WHERE xs.season_id = pss.season_id)
+              AND bs.game_id <> ALL(ex.game_ids)
+              -- As for `hs`: only when the excluded match held the season's best figures.
+              AND xw.x_bbw > 0 AND xw.x_bbw >= COALESCE(pss.best_bowling_wickets, 0)
         ) bb
-        WHERE EXISTS (SELECT 1 FROM v_stat_excluded_seasons xs WHERE xs.season_id = pss.season_id)
+        -- THE GATE, and it must stay a CASE. A bare `WHERE EXISTS (...)` here is pulled up into a
+        -- semi-join, planned beside the laterals above, and every one of them (two of which read the
+        -- player's whole batting and bowling history) ran for every season row before the filter
+        -- threw the result away: 1.8ms a row, a club's record book from 3.7s to 12s on a platform
+        -- with no exclusion at all. A CASE is not pulled up; it refers only to `pss`, so (with the
+        -- OFFSET 0 below) Postgres makes it a one-time filter that runs FIRST and leaves the laterals
+        -- unexecuted. The first arm asks only whether the season's own club has an exclusion in
+        -- force (two index probes); `v_stat_excluded_seasons` is read only when it does.
+        WHERE CASE WHEN EXISTS (SELECT 1 FROM seasons _xs0
+                                  JOIN game_stat_exclusions _xx0
+                                    ON _xx0.organisation_id = _xs0.organisation_id
+                                   AND _xx0.restored_at IS NULL
+                                 WHERE _xs0.id = pss.season_id)
+                   THEN EXISTS (SELECT 1 FROM v_stat_excluded_seasons xs WHERE xs.season_id = pss.season_id)
+                   ELSE FALSE END
+        -- OFFSET 0 keeps this subquery whole. Without it Postgres flattens it into the outer query
+        -- and the gate becomes a join filter on the LEFT JOIN, tested after the laterals have run.
+        OFFSET 0
     ) sx ON TRUE
     -- Only surface a season-stats row when its season belongs to the same
     -- organisation as the player. Filters out cross-club rows that CA's shared
