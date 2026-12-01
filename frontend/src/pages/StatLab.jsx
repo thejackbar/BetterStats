@@ -42,15 +42,17 @@ const TARGETS = [
 //   innings — dismissal and batting position (per-innings)
 //   match   — 'all' match filters, 'season_scope' (season + grade/match type),
 //             or 'scope' (grade/match type only — a family career has no games)
+//   perPlayer — the "Per player" cap (context.per_player): at most N rows per
+//             player, taken in the sort order (statlab.PER_PLAYER_TARGETS)
 const TARGET_GUIDE = {
   player_career:     { blurb: 'One row per player, totalled across their whole career.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  player_season:     { blurb: 'One row per player per season, so you can find the best single seasons.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  player_grade:      { blurb: 'One row per player per grade, to compare how someone went in each grade.', player: true,  attrs: true,  innings: true,  match: 'all' },
+  player_season:     { blurb: 'One row per player per season, so you can find the best single seasons.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
+  player_grade:      { blurb: 'One row per player per grade, to compare how someone went in each grade.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
   family_career:     { blurb: 'One row per family, adding up every member\'s career.', player: false, attrs: false, innings: false, match: 'scope' },
   family_season:     { blurb: 'One row per family per season.', player: false, attrs: false, innings: false, match: 'season_scope' },
   family_grade:      { blurb: 'One row per family per grade.', player: false, attrs: true,  innings: true,  match: 'all' },
-  innings_list:      { blurb: 'Every individual batting innings, one row each.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all', spells: true },
+  innings_list:      { blurb: 'Every individual batting innings, one row each.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
+  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all', perPlayer: true, spells: true },
   match_list:        { blurb: 'Every club match, with both teams\' totals and the margin.', player: true,  attrs: false, innings: false, match: 'all' },
   team_innings_list: { blurb: 'Every team innings, ours and the opposition\'s.', player: false, attrs: false, innings: false, match: 'all' },
   partnership_list:  { blurb: 'Every partnership, one row per stand.', player: true,  attrs: false, innings: false, match: 'all' },
@@ -77,6 +79,7 @@ function pruneContext(ctx, guide, derived = null) {
   const drop = (keys) => keys.forEach(k => { delete out[k] })
   if (derived !== 'bowler_fielder_dismissals') drop(['fielder_role'])
   if (derived !== 'win_rate_together') drop(['min_games'])
+  if (derived || !guide.perPlayer) drop(['per_player'])
   if (!guide.player) drop(PLAYER_KEYS)
   if (!guide.spells) drop(['plausible_only'])
   if (!guide.attrs) drop(ATTR_KEYS)
@@ -248,6 +251,8 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Most hundreds in a season',    target: 'player_season', sortBy: 'hundreds',            sortDir: 'desc', filters: [{ field: 'hundreds', op: 'gte', value: '1' }], context: {} },
       { type: 'derived', key: 'consecutive_hundreds',          label: 'Most consecutive hundreds',  description: 'Longest run of innings scoring 100+.' },
       { type: 'preset', label: 'Centurions',                   target: 'player_career', sortBy: 'hundreds',            sortDir: 'desc', filters: [{ field: 'hundreds', op: 'gte', value: '1' }], context: {} },
+      { type: 'preset', label: 'First hundred for each player', target: 'innings_list', sortBy: 'played_at',           sortDir: 'asc',  filters: [{ field: 'runs', op: 'gte', value: '100' }], context: { per_player: '1' } },
+      { type: 'preset', label: 'Highest score for each player', target: 'innings_list', sortBy: 'runs',                sortDir: 'desc', filters: [], context: { per_player: '1' } },
       { type: 'derived', key: 'century_each_innings',          label: 'A century in each innings',  description: 'Players who scored 100+ in both innings of a match.' },
       { type: 'derived', key: 'century_and_duck',              label: 'Century and duck in same match', description: 'A 100 and a 0 in the same match.' },
       { type: 'derived', key: 'innings_without_century',       label: 'Most innings without a century', description: 'Players with most innings and no 100.' },
@@ -330,6 +335,7 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Most five-wicket innings',         target: 'player_career', sortBy: 'five_wicket_innings', sortDir: 'desc', filters: [{ field: 'five_wicket_innings', op: 'gte', value: '1' }], context: {} },
       { type: 'preset', label: 'Most 5WI in a season',             target: 'player_season', sortBy: 'five_wicket_innings', sortDir: 'desc', filters: [], context: {} },
       { type: 'derived', key: 'consecutive_5wi',                   label: 'Most consecutive 5-wicket innings', description: 'Longest run of bowling spells with 5+ wickets.' },
+      { type: 'preset', label: 'First five-for for each player',   target: 'spell_list',    sortBy: 'played_at',           sortDir: 'asc',  filters: [{ field: 'wickets', op: 'gte', value: '5' }], context: { per_player: '1' } },
       { type: 'derived', key: 'consecutive_innings_with_wicket',   label: 'Most consecutive innings taking a wicket', description: 'Longest bowling streak with 1+ wicket.' },
       // Debut
       { type: 'derived', key: 'bowling_on_debut',                  label: 'Best bowling on debut',     description: 'Best figures in a player\'s first spell.' },
@@ -474,7 +480,7 @@ const CONTEXT_KEYS = [
   'season_id','season_ids','grade_id','grade_name','grade_names','opposition','date_from','date_to',
   'min_year','max_year','finals_only','captain_only','keeper_only','result','results',
   'dismissal','dismissals','position_min','position_max',
-  'first_n_matches','milestone_runs','on_this_day',
+  'first_n_matches','milestone_runs','on_this_day','per_player',
   'gender','overseas','player_role','award_category','award_subcategory','award_name','office_bearer',
   'family_id','categories','formats',
   // player_name rides along only so a shared link can say who it is; the
@@ -600,6 +606,17 @@ const FIELDER_ROLE_OPTIONS = [
 ]
 const FIELDER_ROLE_CHIP = { keeper: 'Fielder: wicketkeeper', fielder: 'Fielder: not keeping' }
 const MIN_GAMES_OPTIONS = [3, 5, 10, 20, 30, 50]
+// The per-player cap: each player's first N rows under the report's own sort,
+// after the filters. Sorted by date oldest first with runs >= 100 and "1", it
+// is every player's first hundred.
+const PER_PLAYER_OPTIONS = [
+  { value: '', label: 'All rows' },
+  { value: '1', label: '1 each' },
+  { value: '2', label: '2 each' },
+  { value: '3', label: '3 each' },
+  { value: '5', label: '5 each' },
+  { value: '10', label: '10 each' },
+]
 
 let _treeIdCounter = 1000
 const newTreeId = () => ++_treeIdCounter
@@ -690,6 +707,7 @@ function summarizeContextChips(ctx, seasons, grades) {
   if (ctx.milestone_runs)  push('milestone_runs', `Milestone: ${ctx.milestone_runs} runs`)
   if (ctx.fielder_role)    push('fielder_role', FIELDER_ROLE_CHIP[ctx.fielder_role] || `Fielder: ${ctx.fielder_role}`)
   if (ctx.min_games)       push('min_games', `Min games: ${ctx.min_games}`)
+  if (ctx.per_player)      push('per_player', String(ctx.per_player) === '1' ? 'One per player' : `Up to ${ctx.per_player} per player`)
   if (ctx.gender)        push('gender', `Gender: ${ctx.gender}`)
   if (ctx.overseas)      push('overseas', `Overseas: ${ctx.overseas}`)
   if (ctx.player_role)   push('player_role', `Role: ${ctx.player_role}`)
@@ -1705,11 +1723,15 @@ export default function StatLab() {
 
   const targetMeta = useMemo(() => TARGETS.find(t => t.key === query.target) || TARGETS[0], [query.target])
   const targetMetrics = useMemo(() => schema?.targets?.[query.target]?.metrics || [], [schema, query.target])
+  // What Sort by offers: the metrics plus sort-only columns (the date on the
+  // innings and spell lists). An older backend sends no `sorts`; fall back.
+  const targetSorts = useMemo(() => schema?.targets?.[query.target]?.sorts || targetMetrics, [schema, query.target, targetMetrics])
 
   // If user switches target and the current sortBy isn't valid, snap to default
   useEffect(() => {
     if (!schema) return
-    const validMetrics = schema.targets?.[query.target]?.metrics || []
+    const t = schema.targets?.[query.target]
+    const validMetrics = t?.sorts || t?.metrics || []
     if (!validMetrics.includes(query.sortBy)) {
       const def = schema.targets?.[query.target]?.default_sort || validMetrics[0]
       if (def) setQuery(q => ({ ...q, sortBy: def }))
@@ -1838,6 +1860,17 @@ export default function StatLab() {
     }))
   }, [])
 
+  // "All rows" removes the key, so a saved report or link never carries an empty cap.
+  const setPerPlayer = useCallback((v) => {
+    setQuery(q => {
+      const context = { ...(q.context || {}) }
+      if (v) context.per_player = v
+      else delete context.per_player
+      return { ...q, context }
+    })
+  }, [])
+  const showPerPlayer = !activeDerived && !!guideFor(query.target, activeDerived).perPlayer
+
   const changePage = useCallback((page) => {
     runQuery(undefined, undefined, page)
   }, [runQuery])
@@ -1883,7 +1916,9 @@ export default function StatLab() {
     // Promote filtered fields and the active sort to the front
     const filteredKeys = treeFields(query.filterTree)
     const order = []
-    const seen = new Set()
+    // A column the row's identity already shows (the DATE of a list sorted by
+    // date) is not repeated as a metric column.
+    const seen = new Set(entityHeader(query.target, null).map(c => c.key))
     ;[...filteredKeys, query.sortBy, ...set].forEach(k => {
       if (!seen.has(k) && METRIC_LABELS[k]) { order.push(k); seen.add(k) }
     })
@@ -2155,12 +2190,12 @@ export default function StatLab() {
                       hint={activeDerived ? PAIR_PLAYER_HINT : PLAYER_FILTER_HINT[query.target]}
                     />
                   )}
-                  {/* Sort + Direction + Limit on one row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
+                  {/* Sort + Direction + Per player + Limit on one row */}
+                  <div className={`grid grid-cols-1 ${showPerPlayer ? 'sm:grid-cols-[1fr_auto_auto_auto]' : 'sm:grid-cols-[1fr_auto_auto]'} gap-2 items-end`}>
                     <div>
                       <Label>Sort by</Label>
                       <select className={selectCls + ' mt-1'} value={query.sortBy} onChange={e => setQuery(q => ({ ...q, sortBy: e.target.value }))}>
-                        {targetMetrics.map(m => <option key={m} value={m}>{METRIC_LABELS[m]?.label || m}</option>)}
+                        {targetSorts.map(m => <option key={m} value={m}>{METRIC_LABELS[m]?.label || m}</option>)}
                       </select>
                     </div>
                     <div>
@@ -2174,6 +2209,17 @@ export default function StatLab() {
                         ))}
                       </div>
                     </div>
+                    {showPerPlayer && (
+                      <div>
+                        <Label>Per player</Label>
+                        <select aria-label="Rows per player"
+                                className={`${selectCls} mt-1 w-28 ${isFieldActive(query.context?.per_player) ? activeFieldCls : ''}`}
+                                value={query.context?.per_player ? String(query.context.per_player) : ''}
+                                onChange={e => setPerPlayer(e.target.value)}>
+                          {PER_PLAYER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </div>
+                    )}
                     <div>
                       <Label>Limit</Label>
                       <select className={selectCls + ' mt-1 w-24'} value={query.limit} onChange={e => setQuery(q => ({ ...q, limit: Number(e.target.value) }))}>

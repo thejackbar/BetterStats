@@ -241,8 +241,15 @@ TARGETS: dict[str, dict] = {
     "family_career":    {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
     "family_season":    {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
     "family_grade":     {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
-    "innings_list":     {"metrics": INNINGS_METRICS,     "default_sort": "runs"},
-    "spell_list":       {"metrics": SPELL_METRICS,       "default_sort": "wickets"},
+    # `sort_extra`: columns a list can be SORTED on that are not filter metrics.
+    # The date is the one that matters: oldest first, with at most one row per
+    # player (`context.per_player`), is each player's first hundred or first
+    # five-for. Kept out of `metrics` because a metric is also a numeric filter
+    # field, and a date compared with a number is an SQL error.
+    "innings_list":     {"metrics": INNINGS_METRICS,     "default_sort": "runs",
+                         "sort_extra": ("played_at",)},
+    "spell_list":       {"metrics": SPELL_METRICS,       "default_sort": "wickets",
+                         "sort_extra": ("played_at",)},
     "match_list":       {"metrics": MATCH_METRICS,       "default_sort": "team_runs"},
     "team_innings_list": {"metrics": TEAM_INNINGS_METRICS, "default_sort": "runs"},
     "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs"},
@@ -1388,12 +1395,81 @@ def _inline_helpers(sql: str) -> str:
 
 def _validated(target: str, sort_by: str, sort_dir: str, limit: int) -> tuple[str, str, int]:
     metrics = TARGETS[target]["metrics"]
-    if sort_by not in metrics:
+    if sort_by not in metrics and sort_by not in TARGETS[target].get("sort_extra", ()):
         sort_by = TARGETS[target]["default_sort"]
     if sort_dir not in ("asc", "desc"):
         sort_dir = "desc"
     limit = min(max(1, int(limit)), 500)
     return sort_by, sort_dir, limit
+
+
+# ─── At most N rows per player ─────────────────────────────────────────────────
+# `context.per_player` keeps each player's first N rows under the report's own
+# sort, AFTER the metric filters: innings of 100+, sorted oldest first, one per
+# player, is every player's maiden hundred (not their first innings, which then
+# fails the filter). Runs on the per-row lists and the season and grade tables,
+# where one player can otherwise fill a board.
+PER_PLAYER_TARGETS = ("player_season", "player_grade", "innings_list", "spell_list")
+PER_PLAYER_MAX = 50
+_PER_PLAYER_RANK = "per_player_rank"
+
+
+def _per_player_cap(context: dict | None) -> int | None:
+    """The per-player cap a context asks for, or None for no cap. Anything that
+    is not a whole number from 1 to PER_PLAYER_MAX is no cap."""
+    raw = (context or {}).get("per_player")
+    if raw in (None, "", False):
+        return None
+    try:
+        n = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= PER_PLAYER_MAX else None
+
+
+def _final_select(source: str, where_sql: str, order_sql: str, tiebreak: str,
+                  context: dict | None, params: dict) -> str:
+    """The closing SELECT of a target: filter, sort, page. With a per-player cap
+    it ranks each player's filtered rows by the same sort first and keeps the
+    top N; `tiebreak` makes that rank deterministic when the sort ties."""
+    cap = _per_player_cap(context)
+    if cap is None:
+        return f"""
+        SELECT * FROM {source}
+        {where_sql}
+        ORDER BY {order_sql}
+        LIMIT :limit OFFSET :offset"""
+    params["per_player"] = cap
+    return f"""
+        SELECT * FROM (
+            SELECT src.*,
+                   ROW_NUMBER() OVER (PARTITION BY src.player_id
+                                      ORDER BY {order_sql}, {tiebreak}) AS {_PER_PLAYER_RANK}
+            FROM {source} src
+            {where_sql}
+        ) capped
+        WHERE {_PER_PLAYER_RANK} <= :per_player
+        ORDER BY {order_sql}, {tiebreak}
+        LIMIT :limit OFFSET :offset"""
+
+
+def _rows_out(result) -> list[dict]:
+    """Result rows as dicts, without the per-player rank used to cap them."""
+    out = []
+    for r in result.mappings():
+        d = dict(r)
+        d.pop(_PER_PLAYER_RANK, None)
+        out.append(d)
+    return out
+
+
+def _list_order(sort_by: str, sort_dir: str) -> str:
+    """ORDER BY for the innings and spell lists. A date sort orders a two-day
+    game's innings by innings number in the same direction, so a player's
+    first-innings hundred comes before their second-innings one."""
+    if sort_by == "played_at":
+        return f"played_at {sort_dir} NULLS LAST, innings_number {sort_dir} NULLS LAST"
+    return f"{sort_by} {sort_dir} NULLS LAST, played_at DESC"
 
 
 # ─── Player aggregate queries ──────────────────────────────────────────────────
@@ -1765,7 +1841,7 @@ async def query_player_career(
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params,
         universe=_game_universe_sql(mc) if needs_live else None)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_player_season(
@@ -1878,10 +1954,7 @@ async def query_player_season(
                                      AND field.season_id = COALESCE(appear.season_id, bat.season_id, bowl.season_id)
                 {resid_join}
             )
-            SELECT * FROM agg
-            {where_sql}
-            ORDER BY {sort_by} {sort_dir} NULLS LAST, season_year DESC
-            LIMIT :limit OFFSET :offset
+            {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST, season_year DESC", "season_id", context, params)}
         """
     else:
         season_filter = _pss_season_filter(context, params, "ctx_pss_")
@@ -1986,17 +2059,14 @@ async def query_player_season(
                 WHERE p.organisation_id = :org_id AND s.organisation_id = :org_id {season_filter}
                 GROUP BY p.id, COALESCE(p.display_name_override, p.name), s.id, s.name, s.year
             )
-            SELECT * FROM agg
-            {where_sql}
-            ORDER BY {sort_by} {sort_dir} NULLS LAST, season_year DESC
-            LIMIT :limit OFFSET :offset
+            {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST, season_year DESC", "season_id", context, params)}
         """
 
     params["offset"] = offset
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params,
         universe=_game_universe_sql(mc) if needs_live else None)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_player_grade(
@@ -2100,16 +2170,13 @@ async def query_player_grade(
                                  AND field.grade_name = COALESCE(appear.grade_name, bat.grade_name, bowl.grade_name)
             {resid_join}
         )
-        SELECT * FROM agg
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST
-        LIMIT :limit OFFSET :offset
+        {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST", "grade_name", context, params)}
     """
 
     params["offset"] = offset
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params, universe=_game_universe_sql(mc))
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 # ─── Family-aggregate queries ──────────────────────────────────────────────────
@@ -2557,15 +2624,12 @@ async def query_innings_list(
               {innings_extra}
               {player_extra}
         )
-        SELECT * FROM rows
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, played_at DESC
-        LIMIT :limit OFFSET :offset
+        {_final_select("rows", where_sql, _list_order(sort_by, sort_dir), "innings_row_id", context, params)}
     """
 
     params["offset"] = offset
     result = await session.execute(text(_inline_helpers(sql)), params)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_spell_list(
@@ -2637,15 +2701,12 @@ async def query_spell_list(
             LEFT JOIN v_game_roles gap ON gap.game_id = gu.game_id AND gap.player_id = p.id
             WHERE p.organisation_id = :org_id {player_extra}
         )
-        SELECT * FROM rows
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, played_at DESC
-        LIMIT :limit OFFSET :offset
+        {_final_select("rows", where_sql, _list_order(sort_by, sort_dir), "spell_row_id", context, params)}
     """
 
     params["offset"] = offset
     result = await session.execute(text(_inline_helpers(sql)), params)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_match_list(
@@ -6332,6 +6393,10 @@ def schema() -> dict:
         "targets": {
             t: {
                 "metrics": list(TARGETS[t]["metrics"].keys()),
+                # What the Sort by menu offers: every metric, then the
+                # sort-only columns (the date on the innings and spell lists).
+                "sorts": list(TARGETS[t]["metrics"].keys()) + list(TARGETS[t].get("sort_extra", ())),
+                "per_player": t in PER_PLAYER_TARGETS,
                 "default_sort": TARGETS[t]["default_sort"],
             }
             for t in TARGETS
