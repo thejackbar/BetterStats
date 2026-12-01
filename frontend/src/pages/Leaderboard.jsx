@@ -437,6 +437,7 @@ export default function Leaderboard() {
     gradeType, setGradeType, matchFormat, setMatchFormat,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
+    ready: filtersReady,
   } = useGradeFilters(orgId, { competitionFilter: true })
 
   const [mainTab, setMainTab] = useState('batting')
@@ -456,7 +457,9 @@ export default function Leaderboard() {
   const [battingRows, setBattingRows] = useState([])
   const [bowlingRows, setBowlingRows] = useState([])
   const [fieldingRows, setFieldingRows] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [battingLoading, setBattingLoading] = useState(true)
+  const [bowlingLoading, setBowlingLoading] = useState(true)
+  const [fieldingLoading, setFieldingLoading] = useState(true)
 
   const [sirsTab, setSirsTab] = useState('centuries')
   const [centuriesRows, setCenturiesRows] = useState([])
@@ -499,19 +502,49 @@ export default function Leaderboard() {
   const effectiveMinOvers = bowlingSort === 'economy' ? minOvers : 0
   const effectiveMinWickets = bowlingSort === 'average' ? minWickets : 0
 
+  // One fetch per board, each with its own inputs, and a reply that arrives after a newer request
+  // went out is dropped (`cancelled`). All three used to go out together on every change and the
+  // last to land won: click High Score then Most Runs and the slower High Score reply replaced the
+  // Most Runs rows, under the Most Runs tab, until something else changed. A batting sort also
+  // refetched bowling and fielding for nothing. `filtersReady` holds the first fetch until the
+  // club's filter options are known, so the page asks once on load and not twice.
+  const shared = { seasonId: selectedSeason, gradeName: selectedGradeName, limit: 30, finalsOnly, captainOnly, gender, overseas, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam }
+  const sharedKey = JSON.stringify(shared)
+
   useEffect(() => {
-    if (!orgId) return
-    setLoading(true)
-    Promise.allSettled([
-      api.battingLeaderboard(orgId, { seasonId: selectedSeason, gradeName: selectedGradeName, sortBy: battingSort, limit: 30, minRuns: effectiveMinRuns, minRateInnings: effectiveMinRateInnings, finalsOnly, captainOnly, gender, overseas, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam }),
-      api.bowlingLeaderboard(orgId, { seasonId: selectedSeason, gradeName: selectedGradeName, sortBy: bowlingSort, limit: 30, minOvers: effectiveMinOvers, minWickets: effectiveMinWickets, minRateSpells: effectiveMinRateSpells, finalsOnly, captainOnly, gender, overseas, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam }),
-      api.fieldingLeaderboard(orgId, { seasonId: selectedSeason, gradeName: selectedGradeName, sortBy: fieldingSort, limit: 30, finalsOnly, captainOnly, gender, overseas, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam }),
-    ]).then(([b, bw, f]) => {
-      if (b.status === 'fulfilled') setBattingRows(b.value)
-      if (bw.status === 'fulfilled') setBowlingRows(bw.value)
-      if (f.status === 'fulfilled') setFieldingRows(f.value)
-    }).finally(() => setLoading(false))
-  }, [orgId, selectedSeason, selectedGradeName, battingSort, bowlingSort, fieldingSort, effectiveMinRuns, effectiveMinOvers, effectiveMinWickets, effectiveMinRateInnings, effectiveMinRateSpells, finalsOnly, captainOnly, gender, overseas, categoriesParam, formatsParam, competitionsParam])
+    if (!orgId || !filtersReady) return
+    let cancelled = false
+    setBattingLoading(true)
+    api.battingLeaderboard(orgId, { ...JSON.parse(sharedKey), sortBy: battingSort, minRuns: effectiveMinRuns, minRateInnings: effectiveMinRateInnings })
+      .then(rows => { if (!cancelled) setBattingRows(rows) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setBattingLoading(false) })
+    return () => { cancelled = true }
+  }, [orgId, filtersReady, sharedKey, battingSort, effectiveMinRuns, effectiveMinRateInnings])
+
+  useEffect(() => {
+    if (!orgId || !filtersReady) return
+    let cancelled = false
+    setBowlingLoading(true)
+    api.bowlingLeaderboard(orgId, { ...JSON.parse(sharedKey), sortBy: bowlingSort, minOvers: effectiveMinOvers, minWickets: effectiveMinWickets, minRateSpells: effectiveMinRateSpells })
+      .then(rows => { if (!cancelled) setBowlingRows(rows) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setBowlingLoading(false) })
+    return () => { cancelled = true }
+  }, [orgId, filtersReady, sharedKey, bowlingSort, effectiveMinOvers, effectiveMinWickets, effectiveMinRateSpells])
+
+  useEffect(() => {
+    if (!orgId || !filtersReady) return
+    let cancelled = false
+    setFieldingLoading(true)
+    api.fieldingLeaderboard(orgId, { ...JSON.parse(sharedKey), sortBy: fieldingSort })
+      .then(rows => { if (!cancelled) setFieldingRows(rows) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setFieldingLoading(false) })
+    return () => { cancelled = true }
+  }, [orgId, filtersReady, sharedKey, fieldingSort])
+
+  const loading = mainTab === 'batting' ? battingLoading : mainTab === 'bowling' ? bowlingLoading : fieldingLoading
 
   useEffect(() => {
     if (!orgId || mainTab !== 'sirs') return

@@ -1124,6 +1124,7 @@ export default function Records() {
     gradeType, setGradeType, matchFormat, setMatchFormat,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
+    ready: filtersReady,
   } = useGradeFilters(orgId, { competitionFilter: true })
   const [tab, setTab] = useState('batting')
   const [records, setRecords] = useState(null)
@@ -1143,36 +1144,47 @@ export default function Records() {
       .catch(() => setOrgGrades([]))
   }, [orgId, selectedSeason])
 
+  // A reply that lands after a newer request went out is dropped (`cancelled`): the record book
+  // can take seconds, and an older, differently-filtered answer arriving last used to replace the
+  // one the filters now show. `filtersReady` holds the first request until the club's filter
+  // options are known, since the Competition "All" selection only has its ids then, so the page
+  // asks for the record book once on load and not twice.
   useEffect(() => {
-    if (!orgId) return
+    if (!orgId || !filtersReady) return
+    let cancelled = false
     setLoading(true)
     api.getRecords(orgId, { seasonId: selectedSeason, gradeName: selectedGradeName, finalsOnly, captainOnly, gender, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam })
-      .then(setRecords)
-      .catch(() => setRecords(null))
-      .finally(() => setLoading(false))
-  }, [orgId, selectedSeason, selectedGradeName, finalsOnly, captainOnly, gender, categoriesParam, formatsParam, competitionsParam])
+      .then(r => { if (!cancelled) setRecords(r) })
+      .catch(() => { if (!cancelled) setRecords(null) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [orgId, filtersReady, selectedSeason, selectedGradeName, finalsOnly, captainOnly, gender, categoriesParam, formatsParam, competitionsParam])
 
   useEffect(() => {
-    if (!orgId || tab !== 'club') return
+    if (!orgId || !filtersReady || tab !== 'club') return
+    let cancelled = false
     setClubLoadingRecs(true)
     api.getClubRecords(orgId, {
       seasonId: selectedSeason, gradeName: selectedGradeName,
       finalsOnly, categories: categoriesParam, formats: formatsParam,
       competitions: competitionsParam,
     })
-      .then(setClubRecords)
-      .catch(() => setClubRecords(null))
-      .finally(() => setClubLoadingRecs(false))
-  }, [orgId, tab, selectedSeason, selectedGradeName, finalsOnly, categoriesParam,
+      .then(r => { if (!cancelled) setClubRecords(r) })
+      .catch(() => { if (!cancelled) setClubRecords(null) })
+      .finally(() => { if (!cancelled) setClubLoadingRecs(false) })
+    return () => { cancelled = true }
+  }, [orgId, filtersReady, tab, selectedSeason, selectedGradeName, finalsOnly, categoriesParam,
       formatsParam, competitionsParam])
 
   useEffect(() => {
     if (!orgId) return
+    let cancelled = false
     setMilestonesLoading(true)
     api.getRecordsMilestones(orgId, selectedGradeName)
-      .then(setMilestones)
-      .catch(() => setMilestones(null))
-      .finally(() => setMilestonesLoading(false))
+      .then(m => { if (!cancelled) setMilestones(m) })
+      .catch(() => { if (!cancelled) setMilestones(null) })
+      .finally(() => { if (!cancelled) setMilestonesLoading(false) })
+    return () => { cancelled = true }
   }, [orgId, selectedGradeName])
 
   if (locked) return <ClubPinGate slug={clubSlug} lockInfo={locked} unlock={unlock} requestAccess={requestAccess} />

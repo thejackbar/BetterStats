@@ -81,10 +81,15 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
   const [gradeType, setGradeType] = useState(null)
   const [matchFormat, setMatchFormat] = useState(null)
   const [competition, setCompetition] = useState(null)
+  // True once the club's options have come back (or failed). The Competition "All" selection
+  // sends every competition id, which is only known then, so a page that fetches before this
+  // asks twice on load and can show the first, differently-scoped answer last.
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
     if (!orgId) return
     let cancelled = false
+    setReady(false)
     api.orgGradeCategories(orgId)
       .then(({ available: av, default: def, available_formats: fmts,
               available_competitions: comps,
@@ -95,6 +100,7 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
         setAvailableCompetitions(comps || [])
         setShowCompetitionFilters(!!showComps)
         setDefaultCategories(def || [])
+        setReady(true)
       })
       .catch(() => {
         if (cancelled) return
@@ -103,6 +109,7 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
         setAvailableCompetitions([])
         setShowCompetitionFilters(false)
         setDefaultCategories(null)
+        setReady(true)
       })
     return () => { cancelled = true }
   }, [orgId])
@@ -120,6 +127,7 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
     // Whether the Competition pill row should be drawn — passed straight to
     // SeasonSelector's `showCompetitionFilter` prop.
     showCompetitionFilter: competitionFilterOn,
+    ready,
     defaultCategories,
     gradeType,
     setGradeType,
