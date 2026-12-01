@@ -246,10 +246,27 @@ def category_label(key) -> str:
 # A grade name with its trailing sponsor parenthetical removed —
 # "B Grade (DXC Technology)" -> "B Grade". Only a parenthetical with no digit
 # is stripped (sponsors are alphabetic; a genuine sub-grade like "(Div 1)"
-# carries a number and stays distinct). Python mirror of
-# services/iq_filters.py's `grade_base` SQL regex, for callers holding a plain
-# string (a live Grassroots fixture/match) rather than a `grades` row.
-_SPONSOR_SUFFIX = re.compile(r"\s*\([^)0-9]*\)\s*$")
+# carries a number and stays distinct).
+#
+# A parenthetical that says WHO PLAYS is not a sponsor and is kept: "U15 Red
+# (Girls)" is a different team from "U15 Red". Stripped, the two shared one key,
+# the club's answers for both were pooled (Juniors + Men's for the boys, Juniors
+# + Women's for the girls) and the boys' team read as a women's team too: Dean
+# Roocke, 10 matches in the U15 Red side of 2012/13, was listed in Payneham's
+# women's stats, and the girls' grade was counted as men's.
+#
+# Written ONCE. `IDENTITY_WORDS` and the two patterns below are the same rule for
+# a Python string and for SQL (`iq_filters.grade_base`, `association_backfill`),
+# and a copy that drifts is how two screens disagree about what a grade is.
+IDENTITY_WORDS = (r"girls?", r"boys?", r"wom[ae]n.?s?", r"men.?s?", r"ladies", r"lady", r"females?", r"males?",
+                  r"mixed", r"masters?", r"veterans?", r"juniors?", r"seniors?", r"colts?")
+_SPONSOR_SUFFIX = re.compile(
+    r"\s*\((?![^)]*\b(?:" + "|".join(IDENTITY_WORDS) + r")\b)[^)0-9]*\)\s*$", re.I)
+# The same rule as a Postgres ARE (`\y` is its word boundary; pass the 'i' flag). Plain brackets, not `(?:`,
+# inside the lookahead: Postgres reads them as non-capturing there, and SQLAlchemy's text() would take `:word`
+# after a `?` for a bind parameter.
+SPONSOR_SUFFIX_SQL = (
+    r"\s*\((?![^)]*\y(" + "|".join(IDENTITY_WORDS) + r")\y)[^)0-9]*\)\s*$")
 
 
 def strip_sponsor_suffix(name) -> str:
