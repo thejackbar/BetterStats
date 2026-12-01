@@ -255,7 +255,7 @@ async def seed() -> None:
                  i=SEL_PLAYER, o=ORG_SELECT)
 
         async def pss(pid, sid, **kw):
-            cols = {"matches": 0, "runs": 0, "wickets": 0, "catches": 0, "batting_innings": 0, "not_outs": 0,
+            cols = {"matches": 0, "runs": 0, "wickets": 0, "catches": 0, "catches_wk": 0, "batting_innings": 0, "not_outs": 0,
                     "runs_conceded": 0, "run_outs": 0, "stumpings": 0}
             cols.update(kw)
             await ex(f"INSERT INTO player_season_stats (player_id, season_id, {', '.join(cols)}) "
@@ -266,7 +266,7 @@ async def seed() -> None:
         await pss(ALPHA, S_NOW, matches=20, runs=130, batting_innings=10, not_outs=2)      # 5 runs packs
         await pss(BRAVO, S_OLD, matches=140, wickets=243, runs_conceded=5000)
         await pss(BRAVO, S_NOW, matches=10, wickets=7, runs_conceded=200)                  # 3 wickets packs
-        await pss(CHARLIE, S_OLD, matches=90, catches=140, stumpings=38)
+        await pss(CHARLIE, S_OLD, matches=90, catches=140, catches_wk=130, stumpings=38)
         await pss(CHARLIE, S_NOW, matches=10, catches=5, stumpings=2)                      # 7 dismissals, 3 packs
         await pss(DELTA, S_NOW, matches=5, runs=40, batting_innings=5)
         await pss(ECHO, S_NOW, matches=8, runs=100, batting_innings=8)
@@ -440,6 +440,50 @@ async def main() -> None:
         check("tier follows the score", cards.tier_for(90) == "legendary" and cards.tier_for(75) == "epic"
               and cards.tier_for(55) == "rare" and cards.tier_for(54) == "common")
         check("the pool lists a player under their own tier", str(ALPHA) in snap["pool"][a["tier"]])
+        cf = snap["figs"].get(str(CHARLIE)) or {}
+        check("the figures carry keeper catches and stumpings from the effective view (keeping is rated on them)",
+              cf.get("catches_wk") == 130 and cf.get("stumpings") == 40 and cf.get("catches") == 145, str(cf))
+        check("the card still shows dismissals as catches, run outs and stumpings together", c["dismissals"] == 185, str(c["dismissals"]))
+
+    # ── Keepers in the rating (pure: rate_pool on a built pool) ─────────────
+    # A long keeping career was rated as 15% "dismissals" beside outfield catches, and a keeper who does not bowl lost
+    # the weaker-discipline 15% outright, so a club's best keeper sat in Epic. Keeping is now its own part.
+    print("\nkeepers in the rating")
+
+    def _kp(pid, m, runs, inn, wk=0, conc=0, ct=0, ctwk=0, ro=0, st=0):
+        return {"pid": pid, "matches": m, "runs": runs, "innings": inn, "bat_avg": round(runs / inn, 2) if inn else None,
+                "wickets": wk, "bowl_avg": round(conc / wk, 2) if wk else None, "dismissals": ct + ro + st,
+                "catches": ct, "catches_wk": ctwk, "run_outs": ro, "stumpings": st}
+
+    def keeper_pool(extra):
+        pool = {}
+        for i in range(60):
+            m = 5 + (i * 7) % 180
+            pool[f"f{i}"] = _kp(f"f{i}", m, m * (8 + i % 25), max(m - 2, 1), wk=(m // 2 if i % 3 == 0 else 0),
+                                conc=(m // 2) * (18 + i % 15) if i % 3 == 0 else 0, ct=m // 4, ro=i % 4)
+        pool.update({k: _kp(k, **v) for k, v in extra.items()})
+        return pool
+
+    keeper = dict(m=230, runs=2600, inn=200, ct=220, ctwk=200, ro=6, st=60)
+    batting_keeper = dict(keeper, runs=5200)
+    kp = cards.rate_pool(keeper_pool({"K": keeper, "KB": batting_keeper}))
+    check("the club's leading keeper with a modest bat is Legendary (was Epic, 75)", kp["K"]["score"] >= 90, str(kp["K"]))
+    check("between two keepers with the same keeping, the better bat rates higher", kp["KB"]["score"] > kp["K"]["score"], f'{kp["KB"]} {kp["K"]}')
+
+    def part_timer(n):
+        return cards.rate_pool(keeper_pool({"K": keeper, "P": dict(m=120, runs=1500, inn=110, ct=25 + n - 5, ctwk=n - 5, ro=3, st=5)}))["P"]["score"]
+    p38, p39, p40 = part_timer(38), part_timer(39), part_timer(40)
+    check("39 keeping dismissals is rated like any batter (one more changes nothing)", p38 == p39, f"{p38} {p39}")
+    check("40 keeping dismissals takes the keeper blend (the threshold is live, not ignored)", p40 >= p39 + 3, f"{p39} {p40}")
+    check("the keeper threshold is 40", getattr(cards, "KEEPER_MIN_DISMISSALS", None) == 40)
+
+    plain = keeper_pool({})
+    legacy = {k: {kk: vv for kk, vv in v.items() if kk not in ("catches", "catches_wk", "run_outs", "stumpings")} for k, v in plain.items()}
+    check("with nobody keeping, every player rates exactly as before (outfield dismissals are the old dismissals)",
+          cards.rate_pool(plain) == cards.rate_pool(legacy))
+    gloves = cards.rate_pool(keeper_pool({"K": keeper}))["K"]["score"]
+    no_split = cards.rate_pool(keeper_pool({"K": dict(keeper, ctwk=0, st=0, ct=280)}))["K"]["score"]
+    check("the same dismissals with nothing recorded as keeping rate lower (keeping is what lifts the keeper)", gloves > no_split, f"{gloves} {no_split}")
 
     # ── The three photographs (migration 374) ────────────────────────────────
     # A card carries the hero photo, the action shot and the club's pick between them; the frontend resolves it
