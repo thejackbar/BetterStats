@@ -87,6 +87,9 @@ _CTX_KEYS_TEXT = {
 _CTX_KEYS_INT = {
     "min_year", "max_year", "position_min", "position_max",
     "first_n_matches", "milestone_runs",
+    # At most N rows per player on the season, grade, innings and spell
+    # tables (statlab._final_select).
+    "per_player",
     # Pair reports: the games floor on "Best win rate together".
     "min_games",
 }

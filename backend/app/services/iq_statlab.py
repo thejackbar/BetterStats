@@ -65,13 +65,13 @@ TARGET_LABELS = {
 # when a tab is switched, so a filter dropped here would be dropped there too).
 _GUIDE = {
     "player_career":     {"player": True,  "attrs": True,  "innings": True,  "match": "all"},
-    "player_season":     {"player": True,  "attrs": True,  "innings": True,  "match": "all"},
-    "player_grade":      {"player": True,  "attrs": True,  "innings": True,  "match": "all"},
+    "player_season":     {"player": True,  "attrs": True,  "innings": True,  "match": "all", "per_player": True},
+    "player_grade":      {"player": True,  "attrs": True,  "innings": True,  "match": "all", "per_player": True},
     "family_career":     {"player": False, "attrs": False, "innings": False, "match": "scope"},
     "family_season":     {"player": False, "attrs": False, "innings": False, "match": "season_scope"},
     "family_grade":      {"player": False, "attrs": True,  "innings": True,  "match": "all"},
-    "innings_list":      {"player": True,  "attrs": True,  "innings": True,  "match": "all"},
-    "spell_list":        {"player": True,  "attrs": True,  "innings": False, "match": "all"},
+    "innings_list":      {"player": True,  "attrs": True,  "innings": True,  "match": "all", "per_player": True},
+    "spell_list":        {"player": True,  "attrs": True,  "innings": False, "match": "all", "per_player": True},
     "match_list":        {"player": True,  "attrs": False, "innings": False, "match": "all"},
     "team_innings_list": {"player": False, "attrs": False, "innings": False, "match": "all"},
     "partnership_list":  {"player": True,  "attrs": False, "innings": False, "match": "all"},
@@ -96,6 +96,7 @@ _KEY_WORDS = {
     "finals_only": "finals only", "date_from": "the dates", "date_to": "the dates",
     "min_year": "the years", "max_year": "the years", "on_this_day": "on this day",
     "first_n_matches": "first N matches", "milestone_runs": "the runs milestone",
+    "per_player": "a limit per player",
 }
 
 RESULTS = ("won", "lost", "drawn", "tied")
@@ -121,6 +122,8 @@ def prune_context(ctx: dict, guide: dict) -> tuple[dict, list[str]]:
         drop.update(_ATTR_KEYS)
     if not guide["innings"]:
         drop.update(_INNINGS_KEYS)
+    if not guide.get("per_player"):
+        drop.add("per_player")
     if guide["match"] != "all":
         keep = set(_SCOPE_KEYS) | set(_PLAYER_KEYS) | set(_ATTR_KEYS) | set(_INNINGS_KEYS)
         if guide["match"] == "season_scope":
@@ -139,7 +142,10 @@ def _derived_catalogue() -> str:
 
 
 def _metric_catalogue() -> str:
-    return "; ".join(f"{t}: {', '.join(m['metrics'].keys())}" for t, m in svc.TARGETS.items())
+    return "; ".join(
+        f"{t}: {', '.join(m['metrics'].keys())}"
+        + (f" (also sortable, not filterable: {', '.join(m['sort_extra'])})" if m.get("sort_extra") else "")
+        for t, m in svc.TARGETS.items())
 
 
 TOOL = {
@@ -158,7 +164,10 @@ TOOL = {
         "or innings_list; 'in a match' across both innings of a two-day game is the matching derived "
         "report (most_wickets_in_match, most_runs_in_match); 'in a season' is player_season; 'career' "
         "or 'most ever' is player_career. Use filters for minimums on rate tables (an average needs a "
-        "floor like wickets >= 20 or batting_innings >= 20)."
+        "floor like wickets >= 20 or batting_innings >= 20). per_player keeps each player's top N rows "
+        "under the sort, after the filters (player_season, player_grade, innings_list, spell_list): "
+        "each player's first hundred is innings_list, runs >= 100, sort_by played_at asc, per_player 1; "
+        "each player's highest score is innings_list sorted by runs with per_player 1."
     ),
     "input_schema": {
         "type": "object",
@@ -202,6 +211,8 @@ TOOL = {
             "position_max": {"type": "integer", "description": "batting position to (1 to 11)"},
             "first_n_matches": {"type": "integer", "description": "for most_runs_first_n"},
             "milestone_runs": {"type": "integer", "description": "for milestone_runs"},
+            "per_player": {"type": "integer", "description": "at most this many rows per player (1 to 50), "
+                           "taken in the sort order; for player_season, player_grade, innings_list, spell_list"},
         },
         "required": ["title"],
     },
@@ -346,9 +357,10 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
     filter_tree = None
     if target:
         metrics = svc.TARGETS[target]["metrics"]
+        sortable = list(metrics) + list(svc.TARGETS[target].get("sort_extra", ()))
         sort_by = (args.get("sort_by") or "").strip() or svc.TARGETS[target]["default_sort"]
-        if sort_by not in metrics:
-            return {"error": f"'{sort_by}' is not a metric on {target}. Its metrics are: {', '.join(metrics)}."}
+        if sort_by not in sortable:
+            return {"error": f"'{sort_by}' is not a metric on {target}. It sorts by: {', '.join(sortable)}."}
         sort_dir = "asc" if str(args.get("sort_dir") or "").lower() == "asc" else "desc"
         leaves = []
         for f in (args.get("filters") or [])[:MAX_FILTERS]:
@@ -413,7 +425,8 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
                 ctx[k] = v
             else:
                 problems.append(f"{k} '{v}' is not a YYYY-MM-DD date, so it was left off")
-    for k in ("min_year", "max_year", "position_min", "position_max", "first_n_matches", "milestone_runs"):
+    for k in ("min_year", "max_year", "position_min", "position_max", "first_n_matches", "milestone_runs",
+              "per_player"):
         n = _int(args.get(k))
         if n is not None:
             ctx[k] = n
@@ -597,7 +610,9 @@ _CAT_WORDS = {"senior": "Men's", "junior": "Juniors", "womens": "Women's", "mast
 def describe(*, target, derived, sort_by, sort_dir, filter_tree, context, seasons=()) -> list[str]:
     """The report's filters in plain words, for the answer and the button."""
     out: list[str] = []
-    if sort_by:
+    if sort_by == "played_at":
+        out.append(f"sorted by date ({'oldest' if sort_dir == 'asc' else 'newest'} first)")
+    elif sort_by:
         out.append(f"sorted by {sort_by.replace('_', ' ')} ({'lowest' if sort_dir == 'asc' else 'highest'} first)")
     for leaf in (filter_tree or {}).get("clauses", []):
         out.append(f"{leaf['field'].replace('_', ' ')} {_OP_WORDS.get(leaf['op'], leaf['op'])} {leaf['value']}")
@@ -633,4 +648,7 @@ def describe(*, target, derived, sort_by, sort_dir, filter_tree, context, season
         out.append(f"first {context['first_n_matches']} matches")
     if context.get("milestone_runs"):
         out.append(f"milestone {context['milestone_runs']} runs")
+    if context.get("per_player"):
+        n = context["per_player"]
+        out.append("one row per player" if str(n) == "1" else f"at most {n} rows per player")
     return out
