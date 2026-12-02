@@ -252,7 +252,10 @@ const run = async () => {
     const t = norm(await fresh.page.locator('[data-payments]').innerText())
     check('nothing connected says so, for both', /Stripe\s*NOT CONNECTED/i.test(t) && /Square\s*NOT CONNECTED/i.test(t) && /No merchant connected/i.test(norm(await fresh.page.locator('body').innerText())), t.slice(0, 300))
     const notes = norm(await fresh.page.locator('[data-payments-notes]').innerText())
-    check('the screen says fees may apply under the club\'s own agreement and BetterCricket adds none', /Fees may apply under the club's own agreement with Stripe or Square/.test(notes) && /BetterCricket does not add a fee/.test(notes), notes)
+    check('the screen says fees may apply under the club\'s own agreement, and that BetterCricket may introduce a standard per payment fee later, varied for some clubs including to zero, and does not claim there is no fee',
+      /Fees may apply under the club's own agreement with Stripe or Square/.test(notes) && /BetterCricket may introduce a fee per payment for this service in the future/.test(notes)
+      && /standard fee per transaction/.test(notes) && /vary it for some clubs at our discretion, including reducing a club's fee to zero/.test(notes)
+      && !/adds no fee|does not add a fee|no fee/i.test(notes), notes)
     check('and explains that Stripe\'s page says BetterSports, while the payments go to the club\'s account', /says BetterSports/.test(notes) && /go to your account, not to BetterSports/.test(notes), notes)
     check('each panel mentions the processor\'s own fees', /fees Stripe charges under the club's own agreement/.test(t) && /fees Square charges under the club's own agreement/.test(t), t.slice(0, 600))
     check('the Stripe panel says it is the club\'s own account: you log in and approve', /own Stripe account/i.test(t) && /log in to Stripe/i.test(t), t.slice(0, 400))

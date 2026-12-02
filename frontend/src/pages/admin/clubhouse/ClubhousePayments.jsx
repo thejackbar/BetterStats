@@ -123,9 +123,11 @@ export default function ClubhousePayments() {
         </p>
         <p className="text-[12.5px] text-pb-dim leading-[1.65] max-w-[62ch] mb-5" data-payments-notes>
           Fees may apply under the club's own agreement with Stripe or Square, and are deducted from the payments they
-          process for you. BetterCricket does not add a fee. When you connect Stripe, its page says BetterSports, the
-          company behind BetterCricket: that is only BetterCricket asking for access to your account. The payments
-          themselves go to your account, not to BetterSports.
+          process for you. BetterCricket may introduce a fee per payment for this service in the future. If we do, it
+          would be a standard fee per transaction, and we may vary it for some clubs at our discretion, including
+          reducing a club's fee to zero. When you connect Stripe, its page says BetterSports, the company behind
+          BetterCricket: that is only BetterCricket asking for access to your account. The payments themselves go to
+          your account, not to BetterSports.
         </p>
 
         <Caption>Merchant accounts</Caption>
