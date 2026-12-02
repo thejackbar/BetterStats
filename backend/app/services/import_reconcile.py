@@ -581,8 +581,11 @@ def covered_by_year(gr_season_ids, year_by_season: dict) -> set:
 _TYPED_COLUMNS = COUNT_METRICS + ("high_score", "is_hs_not_out", "best_bowling_wickets", "best_bowling_figures")
 
 
-async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
+async def fetch_typed_by_player(session, org_uuid, pids, by_grade: bool = False) -> dict:
     """{pid: {season_id: metrics}} the club's own typed or imported GAMES roll up to.
+
+    ``by_grade=True`` keeps each grade apart for a sheet that names ONE team:
+    {pid: {season_id: {frozenset of the grade's name keys: metrics}}}, read by `typed_for_label`.
 
     A season-totals sheet and the same matches typed in as games are one body of
     figures counted twice, and the reconciler used to subtract only Cricket
@@ -601,9 +604,11 @@ async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
     cols = ", ".join(f"v.{c}" for c in _TYPED_COLUMNS)
     rows = (await session.execute(
         text(f"""
-            SELECT v.player_id, v.season_id, {cols}
+            SELECT v.player_id, v.season_id, gr.name AS grade_name,
+                   gr.display_name_override AS grade_display, {cols}
               FROM v_effective_player_season_stats v
               JOIN seasons s ON s.id = v.season_id
+              LEFT JOIN grades gr ON gr.id = v.grade_id
              WHERE v.source = 'manual_game'
                AND s.organisation_id = CAST(:org AS UUID)
                AND v.player_id = ANY(CAST(:pids AS uuid[]))
@@ -613,8 +618,55 @@ async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
     out: dict = {}
     for r in rows:
         by_season = out.setdefault(r["player_id"], {})
-        by_season[r["season_id"]] = accumulate(by_season.get(r["season_id"]), dict(r))
+        if by_grade:
+            from app.services.grade_labels import grade_key
+            keys = frozenset(k for k in (grade_key(r["grade_name"]), grade_key(r["grade_display"])) if k)
+            groups = by_season.setdefault(r["season_id"], {})
+            groups[keys] = accumulate(groups.get(keys), dict(r))
+        else:
+            by_season[r["season_id"]] = accumulate(by_season.get(r["season_id"]), dict(r))
     return out
+
+
+async def known_grade_keys(session, org_uuid) -> set:
+    """Every grade name key (`grade_labels.grade_key`) the club has, under its own name or its rename."""
+    from sqlalchemy import text
+    from app.services.grade_labels import grade_key
+
+    rows = (await session.execute(
+        text("""SELECT DISTINCT gr.name, gr.display_name_override
+                  FROM grades gr JOIN seasons s ON s.id = gr.season_id
+                 WHERE s.organisation_id = CAST(:org AS UUID)"""),
+        {"org": str(org_uuid)},
+    )).all()
+    return {k for name, shown in rows for k in (grade_key(name), grade_key(shown)) if k}
+
+
+def typed_for_label(typed_grades: Optional[dict], label, known_keys) -> Optional[dict]:
+    """{season_id: metrics} of the typed games a sheet that names ONE team can be settled against.
+
+    A label that is one of the club's grades is compared with that grade's games only, so a 1st XI
+    sheet is never netted off 2nd XI games. A label that names no grade of the club at all ("1XI"
+    where the club's grade is "1st XI", Payneham Dec 2026) says nothing about the team, so it is
+    compared with the season's games in every grade, as a whole-book sheet is. The sheet then
+    cannot count a season twice, at the price of reading a 1st XI game the club never typed as
+    covered when its 2nd XI games hold the same figures.
+    """
+    if not typed_grades:
+        return None
+    from app.services.grade_labels import grade_key
+
+    want = grade_key(label)
+    matched = bool(want) and want in (known_keys or ())
+    out: dict = {}
+    for season_id, groups in typed_grades.items():
+        total = None
+        for keys, metrics in groups.items():
+            if not matched or want in keys:
+                total = accumulate(total, metrics)
+        if total is not None:
+            out[season_id] = total
+    return out or None
 
 
 # The figures a typed game and a totals sheet can honestly be compared on. Balls faced, fours, sixes,
@@ -948,6 +1000,10 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
         # The club's own typed games, for the same players (whole-book comparisons only: a
         # sheet scoped to one grade cannot be compared to a season's games across grades).
         typed_by_player = await fetch_typed_by_player(session, org_uuid, ungraded_pids)
+        # A sheet that names ONE team is settled against that team's typed games (`typed_for_label`).
+        labelled_pids = sorted({pid for pid, grade, cut in by_group.keys() if grade is not None and cut is None})
+        typed_by_label = await fetch_typed_by_player(session, org_uuid, labelled_pids, by_grade=True)
+        known_keys = await known_grade_keys(session, org_uuid) if labelled_pids else set()
         # One fetch per distinct cut-off, covering the players whose book stops there.
         gr_by_cut: dict = {}
         for cut in sorted({c for _pid, _g, c in by_group.keys() if c is not None}):
@@ -980,8 +1036,14 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
             covered = gr["season_ids"] if grade is not None else covered_by_year(gr["season_ids"], year_by_season)
             typed_deltas: list = []
             if grade is None:
-                # Whole-book sheets only: settle the club's typed games season by season first.
+                # Whole-book sheets: settle the club's typed games season by season first.
                 settled = settle_typed(club, import_seasons, typed_by_player.get(pid), year_by_season)
+                club, import_seasons, typed_deltas = settled.club, settled.import_seasons, settled.deltas
+            else:
+                # A sheet naming one team: the same, against that team's typed games.
+                settled = settle_typed(
+                    club, import_seasons,
+                    typed_for_label(typed_by_label.get(pid), grade, known_keys), year_by_season)
                 club, import_seasons, typed_deltas = settled.club, settled.import_seasons, settled.deltas
 
             season_deltas, career = reconcile_player(
@@ -994,9 +1056,10 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
                 emitted_rows = season_rows_by_grade(items, [sid for sid, _m in season_deltas])
             else:
                 emitted_rows = [(sid, grade, m) for sid, m in season_deltas]
-            # What the sheet holds beyond the typed games of a season stays ON that season. It cannot
-            # be split by team (the games, not the sheet, are the baseline), so it carries no grade.
-            emitted_rows = list(emitted_rows) + [(sid, None, m) for sid, m in typed_deltas]
+            # What the sheet holds beyond the typed games of a season stays ON that season. A whole-book
+            # sheet cannot split it by team (the games, not the sheet, are the baseline), so it carries
+            # no grade; a sheet that names one team keeps that team's label.
+            emitted_rows = list(emitted_rows) + [(sid, grade, m) for sid, m in typed_deltas]
             for season_id, label, metrics in emitted_rows:
                 session.add(ImportEffectiveDelta(
                     organisation_id=org_uuid, player_id=pid,
