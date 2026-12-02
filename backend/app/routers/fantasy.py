@@ -209,6 +209,76 @@ async def generate_rounds(season_id: str, club=Depends(get_current_club), db: As
     return res
 
 
+def _fmt_day(d: date) -> str:
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+@router.get("/season/{season_id}/start")
+async def start_options(season_id: str, club=Depends(get_current_club), db: AsyncSession = Depends(get_db), _=_require):
+    """The competition's start date and the WHOLE draw as weekends, so the admin can start the
+    fantasy league from a chosen weekend (the back half of the season, say). ``draw`` numbers the
+    weekends from the season's first match; ``blockers`` says why the start can't move now."""
+    fs = await _load_season(db, club, season_id)
+    windows, *_rest = await fantasy_engine.draw_windows(db, fs, refresh=False, from_start=False)
+    start = fantasy_engine.season_start(fs.rules)
+    return {
+        "start_date": start.isoformat() if start else None,
+        "draw": [{"weekend": n, "start": a.isoformat(), "end": b.isoformat()}
+                 for n, (a, b) in enumerate(windows, start=1)],
+        "blockers": await fantasy_engine.start_change_blockers(db, fs),
+    }
+
+
+class StartUpdate(BaseModel):
+    start_date: date | None = None   # explicit null clears it: the competition runs the whole season
+
+
+@router.put("/season/{season_id}/start")
+async def set_start(season_id: str, body: StartUpdate, club=Depends(get_current_club),
+                    db: AsyncSession = Depends(get_db), _=_require):
+    """Start the fantasy league on a date (or the first day of a chosen weekend of the draw), then
+    rebuild the rounds from it: round 1 is the first weekend on or after it, and games before it score
+    for nobody. Refused once a round is confirmed or a manager has points, transfers or a drawn
+    head-to-head fixture, because every round is renumbered."""
+    if "start_date" not in body.model_fields_set:
+        raise HTTPException(status_code=400, detail="Send start_date, or null to run the whole season.")
+    fs = await _load_season(db, club, season_id)
+    blockers = await fantasy_engine.start_change_blockers(db, fs)
+    if blockers:
+        raise HTTPException(status_code=409, detail=(
+            "The start date can't be moved now: " + "; ".join(blockers) + ". "
+            "Moving it renumbers every round, and those are tied to the current rounds."))
+    before = fantasy_engine.season_start(fs.rules)
+    rules = dict(fs.rules or DEFAULT_RULES)
+    if body.start_date is None:
+        rules.pop(fantasy_engine.START_DATE_RULE, None)
+    else:
+        rules[fantasy_engine.START_DATE_RULE] = body.start_date.isoformat()
+    fs.rules = rules  # reassign so the JSONB change is flagged
+    # A start with nothing after it would leave the old rounds standing: refuse it before saving.
+    windows, *_rest = await fantasy_engine.draw_windows(db, fs, refresh=True)
+    if not windows:
+        await rollback_keeping(db, fs)
+        raise HTTPException(status_code=400, detail=(
+            f"The draw has no matches on or after {_fmt_day(body.start_date)}, so there would be no rounds. "
+            "Pick an earlier date." if body.start_date else "The draw has no matches to make rounds from yet."))
+    # A lock time set by hand belongs to the old dates of that round number; the new round 1 is a
+    # different weekend, so every unconfirmed round goes back to the default lock.
+    reset = (await db.execute(text("""
+        UPDATE fantasy_rounds SET lock_manual = false, updated_at = NOW()
+        WHERE fantasy_season_id = CAST(:fs AS UUID) AND lock_manual AND status = 'upcoming'
+    """), {"fs": str(fs.id)})).rowcount or 0
+    res = await fantasy_engine.generate_rounds(db, fs, refresh=False)
+    await db.commit()
+    await db.refresh(fs)
+    if reset:
+        res["detail"] += f" {reset} lock time{' was' if reset == 1 else 's were'} set by hand and went back to the default."
+    res["start_date"] = body.start_date.isoformat() if body.start_date else None
+    res["previous_start_date"] = before.isoformat() if before else None
+    res["rules"] = fs.rules
+    return res
+
+
 @router.get("/season/{season_id}/pool")
 async def list_pool(season_id: str, club=Depends(get_current_club), db: AsyncSession = Depends(get_db), _=_require):
     """The priced pool with player names, roles and current points."""

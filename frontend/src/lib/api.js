@@ -4520,6 +4520,9 @@ export const api = {
     request(`/club-admin/fantasy/season/${seasonId}/build-pool${reset ? '?reset=true' : ''}`, { method: 'POST' }),
   fantasyGenerateRounds: (seasonId) =>
     request(`/club-admin/fantasy/season/${seasonId}/generate-rounds`, { method: 'POST' }),
+  fantasyGetStart: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/start`),
+  fantasySetStart: (seasonId, startDate) =>
+    request(`/club-admin/fantasy/season/${seasonId}/start`, { method: 'PUT', body: JSON.stringify({ start_date: startDate }) }),
   fantasyListPool: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/pool`),
   fantasyPatchPool: (poolId, data) =>
     request(`/club-admin/fantasy/pool/${poolId}`, { method: 'PATCH', body: JSON.stringify(data) }),
