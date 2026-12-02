@@ -24,7 +24,7 @@ function Panel({ name, badge, tone, children, detail }) {
 
 function stripeView(s) {
   if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Logging in to Stripe is not set up on this platform yet. Ask BetterSports support.' }
-  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Link the club\'s own Stripe account. You log in to Stripe and approve it. Card payments go straight to the club\'s Stripe balance and bank account, and Stripe charges its fee to the club as usual.' }
+  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Link the club\'s own Stripe account. You log in to Stripe and approve it. Card payments go straight to the club\'s Stripe balance and bank account, less the fees Stripe charges under the club\'s own agreement with it.' }
   if (!s.details_submitted) return { tone: 'warn', badge: 'Finish setup', detail: 'Linked, but Stripe says the account still needs details before it can take payments. Open your Stripe dashboard to finish, then check status here.' }
   if (!s.charges_enabled) return { tone: 'warn', badge: 'Under review', detail: 'Stripe has not turned card payments on for this account yet. Check your Stripe dashboard for anything it is waiting on, then check status here.' }
   return { tone: 'ok', badge: 'Ready', detail: s.payouts_enabled ? 'Taking card payments into the club\'s own Stripe account. Payouts are on.' : 'Taking card payments. Stripe has not turned payouts on for the account yet.' }
@@ -32,7 +32,7 @@ function stripeView(s) {
 
 function squareView(s) {
   if (!s.configured) return { tone: 'calm', badge: 'Unavailable', detail: 'Square is not set up on this platform yet. Ask BetterSports support.' }
-  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s Square account. Payments land in the club\'s Square balance.' }
+  if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s Square account. Payments land in the club\'s Square balance, less the fees Square charges under the club\'s own agreement with it.' }
   if (s.needs_reconnect) return { tone: 'warn', badge: 'Reconnect', detail: 'This connection was made before card payments were offered, so it can read sales but cannot take a payment. Reconnect to allow it.' }
   if (s.needs_location) return { tone: 'warn', badge: 'Pick a location', detail: 'Choose which Square location card payments are taken at.' }
   return { tone: 'ok', badge: 'Ready', detail: `Taking card payments at ${s.location_name || s.location_id}${s.environment === 'sandbox' ? ' (sandbox)' : ''}.` }
@@ -120,6 +120,12 @@ export default function ClubhousePayments() {
           Connect the club's own merchant account and anyone who owes the club money can pay it by card from their own
           player page. The money goes straight to the club.
           You can connect Stripe, Square or both. When both are on, the person paying picks.
+        </p>
+        <p className="text-[12.5px] text-pb-dim leading-[1.65] max-w-[62ch] mb-5" data-payments-notes>
+          Fees may apply under the club's own agreement with Stripe or Square, and are deducted from the payments they
+          process for you. BetterCricket does not add a fee. When you connect Stripe, its page says BetterSports, the
+          company behind BetterCricket: that is only BetterCricket asking for access to your account. The payments
+          themselves go to your account, not to BetterSports.
         </p>
 
         <Caption>Merchant accounts</Caption>
