@@ -412,6 +412,9 @@ async def _resolve(db: AsyncSession, org_id, req: ResolveRequest) -> dict:
         gr_by_grade[grade] = await recon.fetch_gr_by_player_for_grade(db, org_id, grade_pids, grade)
     # The club's own typed games are settled against the sheet season by season, as in the commit.
     typed_by_player = await recon.fetch_typed_by_player(db, org_id, ungraded_pids)
+    labelled_pids = [uuid.UUID(pid) for pid, g in items_by_player_grade if g is not None]
+    typed_by_label = await recon.fetch_typed_by_player(db, org_id, labelled_pids, by_grade=True)
+    known_keys = await recon.known_grade_keys(db, org_id) if labelled_pids else set()
 
     preview_by_player: dict = {}
     for (pid_str, grade), items in items_by_player_grade.items():
@@ -424,7 +427,9 @@ async def _resolve(db: AsyncSession, org_id, req: ResolveRequest) -> dict:
             s = recon.summarize_typed(
                 club, gr_tot, import_seasons, covered, typed_by_player.get(uuid.UUID(pid_str)), year_by_season)
         else:
-            s = recon.summarize(club, gr_tot, import_seasons, covered)
+            s = recon.summarize_typed(
+                club, gr_tot, import_seasons, covered,
+                recon.typed_for_label(typed_by_label.get(uuid.UUID(pid_str)), grade, known_keys), year_by_season)
         agg = preview_by_player.setdefault(pid_str, {
             "player_id": pid_str, "player_name": name_by_pid.get(pid_str), "new": False,
             "club_games": 0, "club_runs": 0, "gr_games": 0, "gr_runs": 0,
