@@ -309,8 +309,8 @@ const run = async () => {
   })
 
   await safe('C. stripe refused', async () => {
-    const bad = await paymentsPage(browser, { status: paymentsStatus(), search: '?stripe_error=Authorization%20code%20expired' })
-    await bad.page.getByText('Stripe did not link the account: Authorization code expired').waitFor()
+    const bad = await paymentsPage(browser, { status: paymentsStatus(), search: '?stripe_error=The%20user%20cancelled%20the%20Stripe%20Connect%20process.' })
+    await bad.page.getByText('Stripe did not link your account: The user cancelled the Stripe Connect process.').waitFor()
     check('Stripe refusing the login comes back as a message on the screen, and the address bar is cleaned', !bad.page.url().includes('stripe_error'), bad.page.url())
     await bad.ctx.close()
     const gone = await paymentsPage(browser, { status: paymentsStatus({ stripe: { configured: false, connected: false, details_submitted: false, charges_enabled: false, payouts_enabled: false } }) })

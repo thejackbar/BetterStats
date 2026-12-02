@@ -63,7 +63,7 @@ export default function ClubhousePayments() {
       }
       if (q.get('connected')) toast.success('Square connected')
       if (squareErr) toast.error(`Square did not connect (${squareErr.replace(/_/g, ' ')}). Try again.`)
-      if (stripeErr) toast.error(`Stripe did not link the account: ${stripeErr}`)
+      if (stripeErr) toast.error(`Stripe did not link your account: ${stripeErr}`)
       if (stripeBack || q.get('connected') || squareErr || stripeErr) {
         try { window.history.replaceState(null, '', window.location.pathname) } catch { /* cosmetic */ }
       }
