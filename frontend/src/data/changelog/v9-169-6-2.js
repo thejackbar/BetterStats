@@ -1,8 +1,8 @@
 export default {
-  version: 'v9.169.3.3',
+  version: 'v9.169.6.2',
   date: '2026-12-03',
-  // Above v9.169.3.2's sortKey (2026-12-02T14:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-12-03T01:00:00Z',
+  // Above v9.169.6.1's sortKey. Check origin/main at merge time.
+  sortKey: '2026-12-03T22:30:00Z',
   title: 'Player Dashboard: How to pay now covers paying by card and by bank transfer',
   items: [
     'When a club takes card payments, the Club admin section of the Player Dashboard now has one How to pay area with two ways to pay: Pay online by card first, then Pay by manual bank transfer underneath. The bank details are tucked away by default and open with a caret, and close the same way, so the card option is the first thing a player sees.',

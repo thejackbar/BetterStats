@@ -1441,7 +1441,7 @@ v9.168.0 let the Fines master open a Stripe or Square payment for a player from 
 Proof: `verify_online_player_payments.py` 124 checks, section E2 asserts no `/fines/online` route, no `start_online` or `start_for_fines`, and `SOURCES == ("dashboard",)`; the browser script asserts the Paid modal has no card payment, no Stripe, Square or QR text, and that no `/fines/online` request is made.
 
 
-## Player page: one "How to pay" with two options (v9.169.3.3)
+## Player page: one "How to pay" with two options (v9.169.6.2)
 
 Asked for: hide the tick box when only one thing is owing; make "How to pay" cover both manual transfer and pay online; hide the club's bank details by default behind a caret; and keep the Pay by card and Pay with Square buttons far enough apart on a phone that the wrong one is hard to hit.
 
