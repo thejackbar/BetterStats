@@ -272,7 +272,7 @@ export function RoleChip({ kind, accent = '#ffc233', ink = '#0b1530' }) {
       // Never squeezed by a long name beside it in a flex row — a chip
       // narrower than its own label reads as a rendering fault, and the name
       // it sits next to is auto-fitted precisely so it can give way instead.
-      flexShrink: 0,
+      flexShrink: 0, whiteSpace: 'nowrap',
       minWidth: 32, height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 16, fontWeight: 400,
@@ -289,7 +289,7 @@ export function DebutTag({ accent = '#ffc233', ink = '#0b1530', style = {} }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      flexShrink: 0, height: 24, padding: '0 8px',
+      flexShrink: 0, whiteSpace: 'nowrap', height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, fontWeight: 400,
       letterSpacing: 1.2, lineHeight: 1, borderRadius: 2, verticalAlign: 'middle',
@@ -731,7 +731,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={palette.accent} size={76} shape="shield" />
           </div>
-          <div style={{ flexShrink: 0, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
+          <div style={{ flexShrink: 0, whiteSpace: 'nowrap', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={52} shape="shield" />
           </div>
@@ -2730,7 +2730,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
   const Perf = ({ p, accent }) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: `1px solid ${pc(parts, 'dividerColor', `${palette.ink}1a`)}`, padding: '9px 0', fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, color: pc(parts, 'nameColor', palette.ink), lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden' }}>
       <span style={{ fontSize: 30, letterSpacing: 0.5, minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip', paddingRight: 8 }}>{p.last}</span>
-      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0 }}>{p.line}</span>
+      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0, whiteSpace: 'nowrap' }}>{p.line}</span>
     </div>
   )
   // The season rides on the date ("SAT 1 JAN · 2025-26") and the venue is its
@@ -2828,9 +2828,9 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
             )}
             {motm && (
               <div style={{ alignSelf: 'stretch', boxSizing: 'border-box', display: 'flex', alignItems: 'baseline', gap: 12, padding: '6px 16px', marginTop: 4, background: pc(parts, 'c4MotmBg', `${palette.ink}10`), border: `1px solid ${pc(parts, 'c4MotmBorder', palette.accent)}`, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0 }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
                 <span style={{ fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, fontSize: 30, letterSpacing: 0.5, lineHeight: 1.05, color: pc(parts, 'c4MotmName', onBand), minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip' }}>{motmName}</span>
-                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0 }}>{motmFigures}</span>}
+                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0, whiteSpace: 'nowrap' }}>{motmFigures}</span>}
               </div>
             )}
           </div>
@@ -2995,7 +2995,7 @@ function ScMatchup({ m, ink, dim, size = 28, style = {} }) {
     <div data-testid="sc-matchup" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: Math.round(size * 0.55), marginBottom: 10, minWidth: 0, ...style }}>
       <ClubLogo monogram={h.mono} color={ink} src={h.logo} size={Math.round(size * 1.35)} shape="shield" />
       {name(h.name, 'right')}
-      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0 }}>V</span>
+      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0, whiteSpace: 'nowrap' }}>V</span>
       {name(a.name, 'left')}
       <ClubLogo monogram={a.mono} color={ink} src={a.logo} size={Math.round(size * 1.35)} shape="shield" />
     </div>

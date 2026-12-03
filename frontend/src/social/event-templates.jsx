@@ -289,7 +289,7 @@ export function EVT_Block({ team, event = {}, width = 1080, height = 1080, palet
         {event.cta ? (
           <div style={{ marginTop: pick(aspect, { square: 14, portrait: 26, story: 28 }), flexShrink: 0, background: ctaBg, borderRadius: 14, padding: pick(aspect, { square: '12px 28px', portrait: '20px 28px', story: '22px 30px' }), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
             <span style={{ fontFamily: SPORT, fontWeight: 800, fontSize: pick(aspect, { square: 36, portrait: 42, story: 44 }), textTransform: 'uppercase', letterSpacing: 1, color: ctaText, lineHeight: 1 }}>{event.cta}</span>
-            <span style={{ fontFamily: MONO, fontSize: 15, color: ctaText, opacity: 0.7, flexShrink: 0 }}>↗</span>
+            <span style={{ fontFamily: MONO, fontSize: 15, color: ctaText, opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>↗</span>
           </div>
         ) : null}
         <div style={{ marginTop: 'auto', flexShrink: 0, paddingTop: pick(aspect, { square: 12, portrait: 28, story: 30 }) }}><Watermark sponsor={event.sponsor} parts={parts} /></div>
@@ -491,7 +491,7 @@ export function EVT_Scoreboard({ team, event = {}, width = 1080, height = 1080, 
           <div style={{ padding: '6px 28px' }}>
             {[['Date', event.date], ['Time', event.time], ['Venue', event.venue]].map(([l, v], i) => (
               <div key={l} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 20, padding: `${rowPad}px 0`, borderBottom: i < 2 ? `1px dashed ${rowRule}` : 'none' }}>
-                <span style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 4, textTransform: 'uppercase', color: pc(parts, 'labelColor', 'rgba(255,255,255,0.5)'), flexShrink: 0 }}>{l}</span>
+                <span style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 4, textTransform: 'uppercase', color: pc(parts, 'labelColor', 'rgba(255,255,255,0.5)'), flexShrink: 0, whiteSpace: 'nowrap' }}>{l}</span>
                 <span style={{ fontFamily: SPORT, fontWeight: 700, fontSize: 46, color: i === 2 ? pc(parts, 'ev4VenueColor', P.accent) : pc(parts, 'valueColor', '#fff'), textAlign: 'right', lineHeight: 1.05 }}>{v}</span>
               </div>
             ))}
@@ -607,12 +607,12 @@ export function EVT_Gazette({ team, event = {}, width = 1080, height = 1080, pal
             <div style={{ fontFamily: SERIF, fontWeight: 700, fontSize: 28, color: pc(parts, 'ev5GlanceColor', ink), borderBottom: `2px solid ${pc(parts, 'headerRule', ink)}`, paddingBottom: tight ? 6 : 10, marginBottom: 4, flexShrink: 0 }}>{pt(parts, 'ev5GlanceTitle', 'At a Glance')}</div>
             {[['Date', event.date], ['Time', event.time], ['Venue', event.venue]].map(([l, v]) => (
               <div key={l} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: pick(aspect, { square: '7px 0', portrait: '11px 0', story: '17px 0' }), borderBottom: `1px solid ${thin}` }}>
-                <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', color: pc(parts, 'labelColor', faint), flexShrink: 0 }}>{l}</span>
+                <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', color: pc(parts, 'labelColor', faint), flexShrink: 0, whiteSpace: 'nowrap' }}>{l}</span>
                 <span style={{ fontFamily: SERIF, fontWeight: 700, fontSize: 27, color: pc(parts, 'valueColor', ink), textAlign: 'right', lineHeight: 1.1 }}>{v}</span>
               </div>
             ))}
             <div style={{ marginTop: 'auto', background: band, padding: tight ? '9px 18px' : '13px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', color: pc(parts, 'ev5AdmissionColor', onBand || 'rgba(255,255,255,0.6)'), flexShrink: 0 }}>{pt(parts, 'entryLabel', 'Admission')}</span>
+              <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', color: pc(parts, 'ev5AdmissionColor', onBand || 'rgba(255,255,255,0.6)'), flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'entryLabel', 'Admission')}</span>
               <span style={{ fontFamily: SERIF, fontWeight: 900, fontSize: 30, color: pc(parts, 'priceColor', onBand || '#fff') }}>{event.price}</span>
             </div>
           </div>

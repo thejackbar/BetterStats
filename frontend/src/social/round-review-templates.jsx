@@ -226,7 +226,7 @@ export function ReviewMatch({ palette: pal, width = 1080, height = 1080, team = 
                 <AutoFitText text={up(g.home)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
                 {g.homeRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.homeRank)} ON THE LADDER`}</div> : null}
               </div>
-              <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nameMax * 1.1), color: pc(parts, 'numColor', pal.accent), flexShrink: 0 }}>V</div>
+              <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nameMax * 1.1), color: pc(parts, 'numColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
                 <AutoFitText text={up(g.away)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: 'right' }} />
                 {g.awayRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.awayRank)} ON THE LADDER`}</div> : null}
@@ -345,14 +345,14 @@ export function ReviewResults({ palette: pal, width = 1080, height = 1080, team 
           <div style={{ minWidth: 0, flex: 1, textAlign: right ? 'right' : 'left' }}>
             <AutoFitText text={up(name)} max={nm} min={12} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
           </div>
-          <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nm * 1.1), color: won ? pc(parts, 'statColor', pal.accent) : pc(parts, 'nameColor', pal.ink), flexShrink: 0 }}>{score}</div>
+          <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nm * 1.1), color: won ? pc(parts, 'statColor', pal.accent) : pc(parts, 'nameColor', pal.ink), flexShrink: 0, whiteSpace: 'nowrap' }}>{score}</div>
         </div>
       )
       return (
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
             {side(r.home, r.homeScore, r.homeLogo, r.winner === 'home', false)}
-            <div style={{ fontFamily: MONO, fontSize: z.sub, opacity: 0.6, flexShrink: 0 }}>V</div>
+            <div style={{ fontFamily: MONO, fontSize: z.sub, opacity: 0.6, flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
             {side(r.away, r.awayScore, r.awayLogo, r.winner === 'away', true)}
           </div>
           <div style={{ fontFamily: MONO, fontSize: z.sub, letterSpacing: 1.2, opacity: 0.7, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'subColor', undefined) }}>
@@ -452,7 +452,7 @@ export function ReviewFixtures({ palette: pal, width = 1080, height = 1080, team
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
             {side(f.home, f.homeRank, f.homeLogo, false)}
-            <div style={{ fontFamily: DISPLAY, fontSize: nm, color: pc(parts, 'numColor', pal.accent), flexShrink: 0 }}>V</div>
+            <div style={{ fontFamily: DISPLAY, fontSize: nm, color: pc(parts, 'numColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
             {side(f.away, f.awayRank, f.awayLogo, true)}
           </div>
           <div style={{ fontFamily: MONO, fontSize: z.sub, letterSpacing: 1.2, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: f.pick ? pc(parts, 'roundColor', pal.accent) : pc(parts, 'subColor', pal.ink), opacity: f.pick ? 1 : 0.7, fontWeight: f.pick ? 700 : 400 }}>
