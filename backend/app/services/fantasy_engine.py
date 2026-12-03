@@ -75,34 +75,81 @@ def season_start(rules) -> date | None:
 async def start_change_blockers(session: AsyncSession, fs) -> list[str]:
     """Why the start date can't be moved now, in plain words; empty means it can.
 
-    Moving the start renumbers every round, so round 1 gets new dates. Anything a manager did is
-    tied to a round (a score, a chip, a transfer, a head-to-head fixture), so once any of that
-    exists the rounds stay as they are."""
+    Moving the start renumbers every round, so round 1 gets new dates. Only what PEOPLE did blocks it:
+    a team's locked lineup or points, a transfer, a head-to-head fixture, a hand-typed score. A round
+    the nightly job confirmed with no teams in it, and the player points it wrote, are the engine's
+    own output: ``reset_for_new_start`` reopens those (``unsettle_round``) and they are scored again
+    from the new rounds. A club that created its season early and launches after Christmas has eight
+    such rounds and nobody playing, and must not be told the start is locked."""
     row = (await session.execute(text("""
         SELECT
-          (SELECT COUNT(*) FROM fantasy_rounds r WHERE r.fantasy_season_id = CAST(:fs AS UUID)
-             AND r.status IN ('scored', 'unsettled')) AS confirmed,
-          (SELECT COUNT(*) FROM fantasy_player_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
-             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS scores,
-          (SELECT COUNT(*) FROM fantasy_squad_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
-             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS squad_rows,
+          (SELECT COUNT(DISTINCT x.squad_id) FROM fantasy_squad_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS teams,
           (SELECT COUNT(*) FROM fantasy_transactions x JOIN fantasy_rounds r ON r.id = x.round_id
              WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS trades,
           (SELECT COUNT(*) FROM fantasy_queued_transfers x JOIN fantasy_rounds r ON r.id = x.after_round_id
              WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS queued,
           (SELECT COUNT(*) FROM fantasy_h2h_fixtures x JOIN fantasy_rounds r ON r.id = x.round_id
-             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS h2h
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS h2h,
+          (SELECT COUNT(*) FROM fantasy_player_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID) AND x.breakdown->>'manual' IS NOT NULL) AS manual
     """), {"fs": str(fs.id)})).mappings().one()
     out = []
-    if row["confirmed"]:
-        out.append(f"{row['confirmed']} round{'' if row['confirmed'] == 1 else 's'} already confirmed")
-    if row["scores"] or row["squad_rows"]:
-        out.append("teams already have points or locked lineups")
+    if row["teams"]:
+        out.append(f"{row['teams']} team{' has' if row['teams'] == 1 else 's have'} already played a round (points or a locked lineup)")
     if row["trades"] or row["queued"]:
         out.append("managers have made transfers")
     if row["h2h"]:
         out.append("a head-to-head draft league has its fixtures drawn")
+    if row["manual"]:
+        out.append(f"{row['manual']} player score{' was' if row['manual'] == 1 else 's were'} typed in by hand")
     return out
+
+
+async def confirmed_round_count(session: AsyncSession, fs) -> int:
+    """Rounds a start change would reopen: every round confirmed so far (with no blockers, nobody played them)."""
+    return int((await session.execute(text(
+        "SELECT COUNT(*) FROM fantasy_rounds WHERE fantasy_season_id = CAST(:fs AS UUID) AND status = 'scored'"),
+        {"fs": str(fs.id)})).scalar_one())
+
+
+async def reset_for_new_start(session: AsyncSession, fs) -> int:
+    """Clear what the engine scored on its own so the rounds can be rebuilt from a new start date.
+    Call only when ``start_change_blockers`` is empty. Returns the number of rounds reopened.
+
+    Every confirmed round is reopened through ``unsettle_round`` (latest first), which removes its
+    player points, replays prices without it and takes back the free transfer it banked. Squads that
+    exist now never played those rounds (a team that did is a blocker), so their free transfers are put
+    back as they were, and one that joined mid-season is treated as joining before the competition
+    starts: ``joined_round`` and ``catchup_points`` cleared. The season goes back to ``open`` (settling
+    made it ``active``), so managers can still build their squads until round 1 locks."""
+    from app.models.db import FantasyRound
+    rounds = list((await session.execute(text(
+        "SELECT id FROM fantasy_rounds WHERE fantasy_season_id = CAST(:fs AS UUID) AND status IN ('scored', 'unsettled') "
+        "ORDER BY round_number DESC"), {"fs": str(fs.id)})).scalars())
+    kept_ft = {str(r[0]): r[1] for r in (await session.execute(text(
+        "SELECT id, free_transfers FROM fantasy_squads WHERE fantasy_season_id = CAST(:fs AS UUID)"),
+        {"fs": str(fs.id)})).all()}
+    reopened = 0
+    for rid in rounds:
+        rnd = await session.get(FantasyRound, rid)
+        if rnd.status == "scored":
+            await unsettle_round(session, fs, rnd)
+            reopened += 1
+    await session.execute(text(
+        "UPDATE fantasy_rounds SET status = 'upcoming', scored_at = NULL, live_checked_at = NULL, updated_at = NOW() "
+        "WHERE fantasy_season_id = CAST(:fs AS UUID) AND status = 'unsettled'"), {"fs": str(fs.id)})
+    for sid, ft in kept_ft.items():
+        await session.execute(text(
+            "UPDATE fantasy_squads SET free_transfers = :f, joined_round = NULL, catchup_points = 0 "
+            "WHERE id = CAST(:i AS UUID)"), {"f": ft, "i": sid})
+    await fantasy_squad.recompute_squad_totals(session, fs)
+    if fs.status == "active":
+        await session.execute(text(
+            "UPDATE fantasy_seasons SET status = 'open', updated_at = NOW() WHERE id = CAST(:fs AS UUID)"),
+            {"fs": str(fs.id)})
+        fs.status = "open"
+    return reopened
 # Price band the baseline maps into (defined with the price movement that shares it).
 PRICE_MIN, PRICE_MAX, PRICE_FLOOR, PRICE_K = (
     fantasy_pricing.PRICE_MIN, fantasy_pricing.PRICE_MAX, fantasy_pricing.PRICE_FLOOR, fantasy_pricing.PRICE_K)
