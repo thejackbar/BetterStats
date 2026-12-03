@@ -129,13 +129,16 @@ async def batting_leaderboard(
     min_rate = await stats_display.resolve_min_rate_innings(
         db, org_id, min_rate_innings, ranked_on_rate=sort_by == "strike_rate")
     if leaderboard_cache.cacheable(
-            season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
-            captain_only=captain_only, gender=gender, overseas=overseas, sort_by=sort_by,
-            default_sort="total_runs", limit=limit, minimums=(min_runs,)):
-        # The home page's Top Batters: kept per club and rebuilt after each sync. The kept rows already
-        # carry the profile lift; only the per-viewer hidden-player filter runs here.
+            "batting", season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by,
+            limit=limit, finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas,
+            min_runs=min_runs):
+        # Kept per club and rebuilt after each sync (the home page's Top Batters and every sub-group of the
+        # Leaderboard page). The kept rows already carry the profile lift; only the per-viewer hidden-player
+        # filter runs here.
         rows = await leaderboard_cache.board(
             db, "batting", org_id, scope=scope, limit=limit, min_rate=min_rate, viewer=viewer,
+            season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by, min_runs=min_runs,
+            finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas,
             scope_params={"categories": categories, "formats": formats, "competitions": competitions})
         return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_batting_leaderboard_extended(
@@ -206,12 +209,15 @@ async def bowling_leaderboard(
     min_rate = await stats_display.resolve_min_rate_spells(
         db, org_id, min_rate_spells, ranked_on_rate=sort_by == "economy")
     if leaderboard_cache.cacheable(
-            season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
-            captain_only=captain_only, gender=gender, overseas=overseas, sort_by=sort_by,
-            default_sort="total_wickets", limit=limit, minimums=(min_overs, min_wickets)):
-        # The home page's Top Bowlers, kept the same way as Top Batters above.
+            "bowling", season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by,
+            limit=limit, finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas,
+            min_overs=min_overs, min_wickets=min_wickets):
+        # Kept the same way as the batting boards above.
         rows = await leaderboard_cache.board(
             db, "bowling", org_id, scope=scope, limit=limit, min_rate=min_rate, viewer=viewer,
+            season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by,
+            min_overs=min_overs, min_wickets=min_wickets, finals_only=finals_only, captain_only=captain_only,
+            gender=gender, overseas=overseas,
             scope_params={"categories": categories, "formats": formats, "competitions": competitions})
         return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_bowling_leaderboard_extended(
@@ -269,6 +275,15 @@ async def fielding_leaderboard(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    if leaderboard_cache.cacheable(
+            "fielding", season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by,
+            limit=limit, finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas):
+        rows = await leaderboard_cache.board(
+            db, "fielding", org_id, scope=scope, limit=limit, viewer=viewer,
+            season_id=season_id, grade_id=grade_id, grade_name=grade_name, sort_by=sort_by,
+            finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
+        return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_fielding_leaderboard(db, org_id, season_id, grade_id, sort_by, limit, grade_name, finals_only=finals_only, captain_only=captain_only, gender=gender, overseas=overseas, scope=scope)
     rows = await _visible(db, org_id, viewer, rows)
     rows = await _games_like_profile(db, org_id, rows, season_id, scope, viewer, finals_only=finals_only,
@@ -320,6 +335,15 @@ async def sirs_batting(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    if leaderboard_cache.cacheable(
+            "sirs_batting", season_id=season_id, grade_name=grade_name, limit=limit, finals_only=finals_only,
+            captain_only=captain_only, gender=gender, overseas=overseas):
+        rows = await leaderboard_cache.board(
+            db, "sirs_batting", org_id, scope=scope, limit=limit, viewer=viewer, season_id=season_id,
+            grade_name=grade_name, finals_only=finals_only, captain_only=captain_only, gender=gender,
+            overseas=overseas,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
+        return await _visible(db, org_id, viewer, rows)
     return await _visible(db, org_id, viewer, await get_sirs_batting(db, org_id, season_id, grade_name, finals_only, limit, captain_only=captain_only, gender=gender, overseas=overseas, scope=scope))
 
 
@@ -364,6 +388,15 @@ async def sirs_bowling_innings(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    if leaderboard_cache.cacheable(
+            "sirs_bowling_innings", season_id=season_id, grade_name=grade_name, limit=limit, finals_only=finals_only,
+            captain_only=captain_only, gender=gender, overseas=overseas):
+        rows = await leaderboard_cache.board(
+            db, "sirs_bowling_innings", org_id, scope=scope, limit=limit, viewer=viewer, season_id=season_id,
+            grade_name=grade_name, finals_only=finals_only, captain_only=captain_only, gender=gender,
+            overseas=overseas,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
+        return await _visible(db, org_id, viewer, rows)
     return await _visible(db, org_id, viewer, await get_sirs_bowling_innings(db, org_id, season_id, grade_name, finals_only, limit, captain_only=captain_only, gender=gender, overseas=overseas, scope=scope))
 
 
@@ -408,4 +441,13 @@ async def sirs_bowling_match(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    if leaderboard_cache.cacheable(
+            "sirs_bowling_match", season_id=season_id, grade_name=grade_name, limit=limit, finals_only=finals_only,
+            captain_only=captain_only, gender=gender, overseas=overseas):
+        rows = await leaderboard_cache.board(
+            db, "sirs_bowling_match", org_id, scope=scope, limit=limit, viewer=viewer, season_id=season_id,
+            grade_name=grade_name, finals_only=finals_only, captain_only=captain_only, gender=gender,
+            overseas=overseas,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
+        return await _visible(db, org_id, viewer, rows)
     return await _visible(db, org_id, viewer, await get_sirs_bowling_match(db, org_id, season_id, grade_name, finals_only, limit, captain_only=captain_only, gender=gender, overseas=overseas, scope=scope))

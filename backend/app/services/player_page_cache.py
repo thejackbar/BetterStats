@@ -416,9 +416,11 @@ async def _rebuild_org(org: str) -> int:
     """Work out the warm set and ask for its pages. Returns how many pages were asked for."""
     global _bytes
     asked = 0
+    # Wait for the home lists OUTSIDE the gate: their rebuild can take minutes now, and holding the gate would
+    # hold up every other club's player pages behind it.
+    await milestone_cache.wait_idle(org)
+    await leaderboard_cache.wait_idle(org)
     async with _gate:
-        await milestone_cache.wait_idle(org)
-        await leaderboard_cache.wait_idle(org)
         ids = warm_ids_now(org)
         if not ids:
             return 0
