@@ -3987,6 +3987,10 @@ class EventRegistration(Base):
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     quantity = Column(Integer, nullable=False, server_default="1", default=1)
+    # Migration 407. When either is set, quantity is adults + kids. NULL on
+    # registrations taken before the split (the old form asked for a total).
+    adults = Column(Integer, nullable=True)
+    kids = Column(Integer, nullable=True)
     amount_cents = Column(Integer, nullable=False, server_default="0", default=0)
     payment_status = Column(Text, nullable=False, server_default="free", default="free")
     notes = Column(Text, nullable=True)

@@ -4652,6 +4652,11 @@ async def lifespan(app: FastAPI):
         from app.services.public_cache_schedule_ddl import STATEMENTS as _PC_SCHEDULE_DDL
         for _stmt in _PC_SCHEDULE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 407: an event registration records adults and kids separately. Same one-copy rule: this
+        # list and alembic's 407 both run services/event_headcount_ddl.STATEMENTS.
+        from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
+        for _stmt in _EVENT_HEADCOUNT_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.

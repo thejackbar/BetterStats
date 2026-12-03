@@ -27,7 +27,7 @@ export default function PublicEventRegister() {
   const [searchParams] = useSearchParams()
   const [event, setEvent] = useState(null)
   const [error, setError] = useState('')
-  const [form, setForm] = useState({ full_name: '', email: '', phone: '', quantity: 1 })
+  const [form, setForm] = useState({ full_name: '', email: '', phone: '', adults: 1, kids: 0 })
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(null)
   const paidParam = searchParams.get('paid')
@@ -37,11 +37,14 @@ export default function PublicEventRegister() {
   }, [eventId])
   useEffect(() => { load() }, [load])
 
+  const people = form.adults + form.kids
+
   async function submit() {
     if (!form.full_name.trim()) { setError('Name is required'); return }
+    if (people < 1) { setError('Add at least one adult or kid'); return }
     setBusy(true); setError('')
     try {
-      const r = await api.publicEventRegister(eventId, form)
+      const r = await api.publicEventRegister(eventId, { ...form, quantity: people })
       if (r.checkout_url) { window.location.assign(r.checkout_url); return }
       setDone(r)
     } catch (e) { setError(e.message) } finally { setBusy(false) }
@@ -120,12 +123,24 @@ export default function PublicEventRegister() {
                 placeholder="Email (optional)" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
               <input className="w-full bg-pb-surface2 border pb-hairline rounded px-3 py-2 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
                 placeholder="Phone (optional)" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
-              <div className="flex items-center gap-2">
-                <label className="font-mono text-[11px] text-pb-faint">Number of people</label>
-                <input type="number" min="1" className="w-20 bg-pb-surface2 border pb-hairline rounded px-2 py-1.5 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
-                  value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: Math.max(1, Number(e.target.value) || 1) }))} />
+              {/* Adults and kids separately, so the club knows who is coming
+                  (a Santa visit needs the kids count). Price is per person either way. */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {[['adults', 'Adults'], ['kids', 'Kids']].map(([key, text]) => (
+                  <label key={key} className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-pb-faint">{text}</span>
+                    <input type="number" min="0" inputMode="numeric"
+                      className="w-20 bg-pb-surface2 border pb-hairline rounded px-2 py-1.5 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
+                      value={form[key]} onChange={e => setForm(f => ({ ...f, [key]: Math.max(0, Math.floor(Number(e.target.value)) || 0) }))} />
+                  </label>
+                ))}
               </div>
-              <button onClick={submit} disabled={busy || !form.full_name.trim()}
+              {event.is_ticketed && event.ticket_price_cents > 0 && people > 0 && (
+                <div className="font-mono text-[11px] text-pb-faint">
+                  {people} {people === 1 ? 'person' : 'people'} · {money(event.ticket_price_cents * people)}
+                </div>
+              )}
+              <button onClick={submit} disabled={busy || !form.full_name.trim() || people < 1}
                 className="w-full py-2.5 rounded font-mono text-[11px] tracking-wide2 font-semibold text-pb-bg disabled:opacity-50"
                 style={{ background: 'var(--pb-accent)' }}>
                 {busy ? 'REGISTERING…' : 'REGISTER'}

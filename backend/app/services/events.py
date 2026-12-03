@@ -123,6 +123,9 @@ def _registration_dict(r: EventRegistration) -> dict:
     return {
         "id": str(r.id), "event_id": str(r.event_id), "full_name": r.full_name,
         "email": r.email, "phone": r.phone, "quantity": r.quantity,
+        # NULL on a registration taken before the form asked adults and kids
+        # separately: only the total is known for those.
+        "adults": r.adults, "kids": r.kids,
         "amount_cents": r.amount_cents, "payment_status": r.payment_status,
         "notes": r.notes, "created_at": r.created_at.isoformat() if r.created_at else None,
     }
@@ -137,6 +140,36 @@ async def registered_count(session: AsyncSession, event_id) -> int:
         )
     )).scalar_one()
     return int(total)
+
+
+async def headcount(session: AsyncSession, event_id) -> dict:
+    """Adults and kids coming, over non-cancelled registrations.
+
+    ``not_split`` is the people on registrations taken before the form asked
+    for adults and kids separately. Their mix is unknown, so they are counted
+    on their own rather than guessed into either side.
+    """
+    row = (await session.execute(
+        select(
+            func.coalesce(func.sum(EventRegistration.adults), 0),
+            func.coalesce(func.sum(EventRegistration.kids), 0),
+            func.coalesce(func.sum(EventRegistration.quantity).filter(
+                EventRegistration.adults.is_(None), EventRegistration.kids.is_(None)), 0),
+        ).where(EventRegistration.event_id == event_id, EventRegistration.payment_status != "cancelled")
+    )).one()
+    return {"adults": int(row[0]), "kids": int(row[1]), "not_split": int(row[2])}
+
+
+def _split(adults, kids) -> tuple[Optional[int], Optional[int]]:
+    """Normalise an adults/kids pair. Both None means the caller sent only a
+    total (an older form). Otherwise a missing side is 0, negatives are 0, and
+    at least one person is required."""
+    if adults is None and kids is None:
+        return None, None
+    a, k = max(0, int(adults or 0)), max(0, int(kids or 0))
+    if a + k < 1:
+        raise ValueError("Add at least one adult or kid")
+    return a, k
 
 
 async def financials(session: AsyncSession, event_id) -> dict:
@@ -182,11 +215,14 @@ async def list_registrations(session: AsyncSession, event_id) -> list[EventRegis
 
 async def create_registration(session: AsyncSession, event: ClubEvent, *, full_name: str,
                               email: Optional[str] = None, phone: Optional[str] = None,
-                              quantity: int = 1, notes: Optional[str] = None) -> EventRegistration:
+                              quantity: int = 1, notes: Optional[str] = None,
+                              adults: Optional[int] = None, kids: Optional[int] = None) -> EventRegistration:
     full_name = (full_name or "").strip()
     if not full_name:
         raise ValueError("Name is required")
-    quantity = max(1, int(quantity or 1))
+    adults, kids = _split(adults, kids)
+    # With a split, the total is the split: it is what capacity and price read.
+    quantity = adults + kids if adults is not None else max(1, int(quantity or 1))
     if not event.registration_open:
         raise ValueError("Registration is closed for this event")
     if event.registration_deadline is not None:
@@ -202,7 +238,8 @@ async def create_registration(session: AsyncSession, event: ClubEvent, *, full_n
     amount_cents = event.ticket_price_cents * quantity if event.is_ticketed else 0
     r = EventRegistration(
         organisation_id=event.organisation_id, event_id=event.id, full_name=full_name[:200],
-        email=(email or None), phone=(phone or None), quantity=quantity, amount_cents=amount_cents,
+        email=(email or None), phone=(phone or None), quantity=quantity, adults=adults, kids=kids,
+        amount_cents=amount_cents,
         payment_status="awaiting_payment" if amount_cents > 0 else "free",
         notes=notes,
     )
@@ -215,6 +252,12 @@ async def update_registration(session: AsyncSession, r: EventRegistration, **fie
     for f in ("full_name", "email", "phone", "quantity", "amount_cents", "payment_status", "notes"):
         if f in fields and fields[f] is not None:
             setattr(r, f, fields[f])
+    if fields.get("adults") is not None or fields.get("kids") is not None:
+        # A side not sent keeps what is stored; on a pre-split registration it starts at 0.
+        a = fields["adults"] if fields.get("adults") is not None else r.adults
+        k = fields["kids"] if fields.get("kids") is not None else r.kids
+        r.adults, r.kids = _split(a if a is not None else 0, k if k is not None else 0)
+        r.quantity = r.adults + r.kids
     return r
 
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../../../../lib/api'
+import { partyLabel } from '../../../../../lib/eventHeadcount'
 import { C, MONO, Caption, ScreenHeader, NavToggle, SegGroup, segItemStyle, HEAD_SIDE, HEAD_CENTRE, HEAD_SIDE_END, HeaderSearch, matchesQuery } from '../ui'
 import EntityManager, { reorderBySortOrder } from '../parts/EntityManager'
 
@@ -129,6 +130,7 @@ export default function Events({ st, patch, narrow }) {
   // The server rolls this up over every registration; the client-side reduce is
   // the fallback for a backend that predates it.
   const fin = regInfo?.financials
+  const hc = regInfo?.headcount
   const revenue = fin ? Math.round(fin.taken * 100)
     : attendees.reduce((a, r) => a + ((payChip(r.payment_status).label === 'PAID') ? (r.amount_cents || 0) : 0), 0)
   const capacity = sel?.capacity || regInfo?.capacity || 0
@@ -170,6 +172,8 @@ export default function Events({ st, patch, narrow }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 16 }}>
               {[
                 { value: capacity ? sold + '/' + capacity : String(sold), label: sel.is_ticketed ? 'TICKETS SOLD' : 'REGISTERED' },
+                // Only once someone has registered under the adults/kids form.
+                ...(hc && (hc.adults || hc.kids) ? [{ value: hc.adults + ' / ' + hc.kids, label: 'ADULTS / KIDS' }] : []),
                 { value: revenue ? money(revenue) : '—', label: 'REVENUE' },
                 { value: sel.is_ticketed && sel.ticket_price_cents ? money(sel.ticket_price_cents) : (sel.is_ticketed ? 'Free' : '—'), label: 'TICKET PRICE' },
                 ...(fin && fin.awaiting_payment > 0
@@ -219,7 +223,7 @@ export default function Events({ st, patch, narrow }) {
                 return (
                   <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 11, background: C.surface, border: `1px solid ${C.hair}`, borderRadius: 8, padding: '9px 12px' }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 13, color: C.text }}>{a.full_name}{a.quantity > 1 ? ' ×' + a.quantity : ''}</div>
+                      <div style={{ fontSize: 13, color: C.text }}>{a.full_name}{partyLabel(a) && <span style={{ color: C.faint }}>{' · ' + partyLabel(a)}</span>}</div>
                       {(a.amount_cents > 0 || a.notes) && <div style={{ fontFamily: MONO, fontSize: 9.5, color: C.faint, marginTop: 2 }}>{a.amount_cents > 0 ? money(a.amount_cents) : ''}{a.notes ? (a.amount_cents > 0 ? ' · ' : '') + a.notes : ''}</div>}
                     </div>
                     {pc.label && <span style={{ fontFamily: MONO, fontSize: 8.5, letterSpacing: '0.08em', padding: '2px 6px', borderRadius: 4, flexShrink: 0, border: `1px solid ${pc.border}`, color: pc.color }}>{pc.label}</span>}
