@@ -88,6 +88,10 @@ async def stripe_oauth_callback(code: str | None = None, state: str | None = Non
     """Stripe sends the club's browser back here after it logged in and approved. The signed state names the
     club (and expires), so no session is needed. We keep the account id and read its state; the money then
     goes straight to the club's own Stripe account. Public, like the Square callback."""
+    if error == "access_denied":
+        # The admin pressed Return at Stripe, or declined. Stripe's own wording ("The user denied your request")
+        # reads like a refusal by Stripe, so say what actually happened.
+        return _oauth_back("The user cancelled the Stripe Connect process.")
     if error or not code or not state:
         return _oauth_back(error_description or "Stripe did not link the account.")
     try:

@@ -732,7 +732,10 @@ async def main():
         o = await db.get(Organisation, org)
     check("Stripe refusing the code shows its sentence and links nothing", ("stripe_error=Authorization" in loc, o.stripe_connect_account_id), (True, None))
     loc = await callback(error="access_denied", error_description="The user denied the request", state=state)
-    check("the admin cancelling at Stripe comes back with a message, not an error page", "stripe_error=The%20user%20denied" in loc, True)
+    check("the admin pressing Return at Stripe comes back saying they cancelled, in our words and not Stripe's 'denied your request'",
+          ("stripe_error=The%20user%20cancelled%20the%20Stripe%20Connect%20process." in loc, "denied" in loc), (True, False))
+    loc = await callback(error="server_error", error_description="Something went wrong at Stripe", state=state)
+    check("any other Stripe error still shows Stripe's own sentence", "stripe_error=Something%20went%20wrong%20at%20Stripe" in loc, True)
     async with Session() as db:
         other = await db.get(Organisation, other_org)
         other.stripe_connect_account_id = "acct_clubown"
