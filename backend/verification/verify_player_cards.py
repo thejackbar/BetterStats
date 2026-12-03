@@ -2925,6 +2925,27 @@ async def main() -> None:
             await db.rollback()
             club = await db.get(Organisation, ORG)
 
+            # a collection from a hand-picked group: "any 2 of these 3 Presidents" (the shape of "any 10 of the club's 23 presidents")
+            cardless = [pid for pid in snap["people"] if pid not in set(drawable)]
+            group = others[:3]
+            await db.execute(text("DELETE FROM player_card_copies WHERE owner_player_id = :d"), {"d": DELTA}); await db.commit()
+            pres = await adm5.create_challenge(adm5.ChallengeBody(kind="collection", title="Collect 2 Presidents", need=2,
+                                               selector={"type": "players", "player_ids": group + cardless[:1], "label": "  Presidents "}, reward={"quality": "special"}), db, club, admin_user)
+            club = await db.get(Organisation, ORG)
+            prow = next((c for c in pres["challenges"] if c["title"] == "Collect 2 Presidents"), {})
+            check("a hand-picked group keeps its name and only the players with a card", (prow.get("rules", {}).get("selector") or {}).get("label") == "Presidents" and sorted(prow.get("rules", {}).get("card_keys") or []) == sorted(f"p:{x}" for x in group) and prow.get("rules", {}).get("need") == 2, str(prow.get("rules")))
+            check("the admin list reads it as any 2 of 3 Presidents", prow.get("requirements") == ["Collect any 2 of 3 Presidents"], str(prow.get("requirements")))
+            check("the picker lists every eligible player, and marks one with no match played as having no card", (not cardless or any(p["id"] == cardless[0] and p.get("no_card") for p in pres["players"])) and all(not p.get("no_card") for p in pres["players"] if p["id"] in set(drawable)) and {p["id"] for p in pres["players"]} >= set(drawable), f"{len(cardless)} cardless")
+            await give(group[0]); await db.commit()
+            pv = next((c for c in (await CH.overview(db, club, snap, me))["challenges"] if c["id"] == prow.get("id")), {})
+            check("a player sees the group's name, 1 of 2 needed from 3, not complete", pv.get("group") == "Presidents" and pv.get("requirement") == "Collect any 2 of 3 Presidents" and pv.get("owned") == 1 and pv.get("need") == 2 and pv.get("total") == 3 and pv.get("complete") is False and pv.get("percent") == 50, str({k: pv.get(k) for k in ("group", "requirement", "owned", "need", "total", "complete", "percent")}))
+            await give(group[2]); await db.commit()
+            paid_p = await CH.claim_rewards(db, club, snap, me); await db.commit()
+            check("holding any 2 of the 3 pays, once", sum(1 for p in paid_p if p["title"] == "Collect 2 Presidents") == 1 and not any(p["title"] == "Collect 2 Presidents" for p in await CH.claim_rewards(db, club, snap, me)), str(paid_p))
+            check("a squad limited to a named group reads Only Presidents", "Only Presidents" in CH.describe_rules(CH.clean_rules({"count": 2, "players": group, "players_label": "Presidents"})) and "Only 2019 A Grade premiers" in CH.describe_rules(CH.clean_rules({"count": 2, "players": group, "players_label": "2019 A Grade premiers"})))
+            await db.rollback()
+            club = await db.get(Organisation, ORG)
+
             # the code-defined sets pay too
             await db.execute(text("DELETE FROM player_card_challenge_runs WHERE player_id = :d AND challenge_key LIKE 'set:%'"), {"d": DELTA})
             defs = await sets_mod.definitions(db, club, snap) if "sets_mod" in dir() else None
