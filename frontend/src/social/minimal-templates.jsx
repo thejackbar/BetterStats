@@ -110,7 +110,7 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
         </div>
       )}
       <div data-layer="Opponent" style={{ position: 'absolute', left: 48, right: 48, top: footY, height: Math.round(96 * f), display: 'flex', alignItems: 'flex-end', gap: Math.round(20 * f) }}>
-        <span style={{ ...small(f, 22), paddingBottom: Math.round(12 * f), color: hi, flexShrink: 0 }}>VS</span>
+        <span style={{ ...small(f, 22), paddingBottom: Math.round(12 * f), color: hi, flexShrink: 0, whiteSpace: 'nowrap' }}>VS</span>
         <div style={{ flex: 1, minWidth: 0, height: Math.round(96 * f) }}>
           <AutoFitText text={opp || 'OPPONENT'} max={Math.round(96 * f)} min={30} lines={1} measureDeps={[opp, width]} style={{ lineHeight: 1, textAlign: 'left' }} />
         </div>

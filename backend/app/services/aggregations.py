@@ -4,7 +4,7 @@ from typing import Optional
 from datetime import date as date_cls
 import uuid
 
-from app.services import milestone_rules, milestone_scan
+from app.services import milestone_cache, milestone_rules, milestone_scan
 from app.services.club_grades import club_game_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
@@ -3505,7 +3505,8 @@ async def get_upcoming_milestones_for_org(
     nginx's 60s ``/api/`` limit for at least one club — where the panel then
     rendered "No upcoming milestones" rather than an error. See that module.
     """
-    rows = await milestone_scan.upcoming_career_milestones(session, org_id)
+    # Kept per club and rebuilt after each sync (`milestone_cache`); the figures are the same ones.
+    rows = await milestone_cache.upcoming_career_milestones(session, org_id)
 
     # Score formula: milestone_value² / needed.
     # Heavily weights milestone size so 500-from-9000 beats 1-from-100.
@@ -5617,7 +5618,13 @@ async def get_player_rankings(
                        COALESCE(SUM(pss.catches + pss.run_outs + pss.stumpings), 0) AS dism
                 FROM v_effective_player_season_stats pss
                 JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
+                -- The array is what limits the view to this club's players. The join on its own
+                -- cannot: Postgres will not push a join condition into the view's grouped
+                -- rollups, so without it every re-sourced and typed game on the platform was
+                -- rolled up first and then thrown away (19s against 1.4s on a 6,000-player
+                -- test platform). The join stays for the club check and the name columns.
+                WHERE pss.player_id = ANY(ARRAY(SELECT id FROM players WHERE organisation_id = :org_id))
+                  AND p.organisation_id = :org_id{season_clause}
                 GROUP BY pss.player_id
             ),
             flagged AS (

@@ -1943,7 +1943,7 @@ async def get_records_milestones(
         next_threshold, reach_window, crossed_thresholds, is_displayable,
     )
     from app.services.grade_milestone_schemes import load_book
-    from app.services import milestone_activity, milestone_scan
+    from app.services import milestone_activity, milestone_cache, milestone_scan
 
     book = await load_book(db, org_id)
     activity = await milestone_activity.load_grade_activity(db, org_id)
@@ -1999,7 +1999,7 @@ async def get_records_milestones(
         # milestone_scan is the one definition of this — shared with the club
         # dashboard and the admin Milestones report, so the three surfaces
         # cannot disagree about who is close to what.
-        upcoming.extend(await milestone_scan.upcoming_career_milestones(db, org_id))
+        upcoming.extend(await milestone_cache.upcoming_career_milestones(db, org_id))
     else:
         # ------------------------------------------------------------------
         # Grade-scoped: runs / wickets / catches / matches within one grade,

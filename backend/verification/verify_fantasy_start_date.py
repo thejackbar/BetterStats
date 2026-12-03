@@ -10,8 +10,13 @@ This runs the SHIPPED route bodies (`routers/fantasy.start_options`, `set_start`
 Play-Cricket network calls replaced by a draw shaped like the real `/scores/grades/{id}/matches`
 payload: three weekends before Christmas, a two day game on 9 and 16 Jan, then 23 Jan and 6 Feb.
 
-CONTROL (`--control`): the engine at git HEAD is loaded and run with `rules.start_date` set. It must
-fail on exactly the reported behaviour: round 1 is still the October weekend.
+Second report (Dec 2026): a club that created its season early saw "The start can't be moved now: 8
+rounds already confirmed; teams already have points" with no teams playing. The nightly job confirms
+finished rounds on its own and that writes player points, which the first version counted as teams.
+Sections 9 to 11 cover it.
+
+CONTROL (`--control`): the engine at git HEAD (the first version) is loaded and its blockers read over
+three rounds the nightly job confirmed with no teams. It must refuse, naming teams that do not exist.
 
 Run:  DATABASE_URL=postgresql+asyncpg://root@/fantasy_start?host=/var/run/postgresql \\
       python verification/verify_fantasy_start_date.py [--control]
@@ -33,7 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import verify_fantasy_rounds as base   # schema builder, draw row shapes, the same DATABASE_URL
 from sqlalchemy import select, text
 
-from app.models.db import Organisation, Season, Grade, Game, FantasySeason, FantasyRound
+from app.models.db import (Organisation, Season, Grade, Game, Player, FantasySeason, FantasyRound,
+                           FantasyLeague, FantasyManager, FantasySquad)
 from app.services import grassroots_scores_client as gr
 from app.services import playhq_client
 from app.services import fantasy_engine, fantasy_audit
@@ -97,6 +103,41 @@ async def seed() -> uuid.UUID:
         return fs.id
 
 
+async def auto_confirm(fs_id, n: int) -> None:
+    """What the nightly job does on the live site: settle the first n rounds with no teams in them,
+    then a player's points on round 1 as settlement writes them (no ``manual`` flag)."""
+    async with Session() as s:
+        fs = await s.get(FantasySeason, fs_id)
+        rs = (await s.execute(select(FantasyRound).where(FantasyRound.fantasy_season_id == fs_id)
+                              .order_by(FantasyRound.round_number))).scalars().all()
+        for rnd in rs[:n]:
+            await fantasy_engine.settle_round(s, fs, rnd)
+        # A round with player figures flips the season to active as it settles (settle_round); this harness
+        # stores no figures, so settle_round takes its empty-round path, which does not. Set it as the live
+        # site has it, so "goes back to open" is tested against the real starting state.
+        await s.execute(text("UPDATE fantasy_seasons SET status = 'active' WHERE id = :f"), {"f": fs_id})
+        pid = uuid.uuid4()
+        s.add(Player(id=pid, name="Engine Scored", organisation_id=XM))
+        await s.flush()
+        await s.execute(text("INSERT INTO fantasy_player_round_scores (id, fantasy_season_id, round_id, player_id, total_points, breakdown) "
+                             "VALUES (gen_random_uuid(), :f, :r, :p, 30, '{}'::jsonb)"), {"f": fs_id, "r": rs[0].id, "p": pid})
+        await s.commit()
+
+
+async def late_squad(fs_id) -> uuid.UUID:
+    """A team registered after those rounds were confirmed (so it has no round rows), stamped as a late join."""
+    async with Session() as s:
+        lg = FantasyLeague(fantasy_season_id=fs_id, organisation_id=XM, kind="global_salary_cap", name="Club ladder")
+        mg = FantasyManager(organisation_id=XM, display_name="Late Manager")
+        s.add_all([lg, mg])
+        await s.flush()
+        sq = FantasySquad(fantasy_season_id=fs_id, league_id=lg.id, manager_id=mg.id, organisation_id=XM,
+                          team_name="Late XI", free_transfers=2, joined_round=4, catchup_points=0)
+        s.add(sq)
+        await s.commit()
+        return sq.id
+
+
 async def windows(fs_id) -> list[tuple[str, str]]:
     async with Session() as s:
         rs = (await s.execute(select(FantasyRound).where(FantasyRound.fantasy_season_id == fs_id)
@@ -113,7 +154,7 @@ async def put_start(fs_id, value, *, send=True):
     body = fantasy_router.StartUpdate(start_date=value) if send else fantasy_router.StartUpdate()
     async with Session() as s:
         try:
-            return 200, await fantasy_router.set_start(str(fs_id), body, club=SimpleNamespace(id=XM), db=s, _=None)
+            return 200, await fantasy_router.set_start(str(fs_id), body, club=SimpleNamespace(id=XM), user=SimpleNamespace(username='admin'), db=s, _=None)
         except fantasy_router.HTTPException as e:
             return e.status_code, e.detail
 
@@ -129,15 +170,14 @@ async def run_control() -> int:
         spec.loader.exec_module(mod)
         fs_id = await seed()
         async with Session() as s:
-            fs = await s.get(FantasySeason, fs_id)
-            fs.rules = {"start_date": "2027-01-01"}
-            await mod.generate_rounds(s, fs)
+            await mod.generate_rounds(s, await s.get(FantasySeason, fs_id))
             await s.commit()
-        w = await windows(fs_id)
-        print(f"CONTROL (HEAD engine) with start_date 2027-01-01: rounds {w}")
-        check("control reproduces the report: round 1 is still the October weekend",
-              bool(w) and w[0][0] == "2026-10-17", repr(w[:1]))
-        check("control has no start date route", not hasattr(mod, "season_start"))
+        await auto_confirm(fs_id, 3)
+        async with Session() as s:
+            b = await mod.start_change_blockers(s, await s.get(FantasySeason, fs_id))
+        print(f"CONTROL (HEAD engine) blockers for rounds the nightly job confirmed with no teams: {b!r}")
+        check("control reproduces the club's screen: refused with 'teams already have points' and no team exists",
+              any("confirmed" in x for x in b) and any("teams already have points" in x for x in b), repr(b))
         return 0 if FAIL == 0 else 1
     finally:
         tmp.unlink(missing_ok=True)
@@ -145,6 +185,9 @@ async def run_control() -> int:
 
 async def main() -> int:
     await base.build_schema()
+    async with base.engine.begin() as conn:   # lifespan raw-SQL table, column for column (main.py)
+        await conn.execute(text("""CREATE TABLE IF NOT EXISTS audit_logs (id SERIAL PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW(),
+            org_id UUID NOT NULL, user_id UUID, action TEXT NOT NULL, target_type TEXT, target_id TEXT, details JSONB DEFAULT '{}')"""))
     gr.get_grade_matches = fake_matches
     playhq_client.get_seasons = fake_seasons
     playhq_client.get_teams = fake_teams
@@ -232,18 +275,65 @@ async def main() -> int:
     check("six rounds from October again", len(w) == 6 and w[0][0] == "2026-10-17", repr(w))
     check("start_date gone from rules", "start_date" not in await rules_of(fs_id))
 
-    print("9. Once a round is confirmed, the start can't move")
-    async with Session() as s:
-        await s.execute(text("UPDATE fantasy_rounds SET status = 'scored' WHERE fantasy_season_id = :f AND round_number = 1"),
-                        {"f": fs_id})
-        await s.commit()
-    code, res = await put_start(fs_id, date(2027, 1, 1))
-    check("answers 409", code == 409, repr(res))
-    check("says a round is confirmed", "1 round already confirmed" in str(res), str(res))
-    check("rules unchanged", "start_date" not in await rules_of(fs_id))
+    print("9. The nightly job confirmed rounds with nobody playing (the reported club): the start still moves")
+    await auto_confirm(fs_id, 3)
+    squad_id = await late_squad(fs_id)
     async with Session() as s:
         opts = await fantasy_router.start_options(str(fs_id), club=club, db=s, _=None)
-    check("picker shows the blocker", opts.get("blockers") == ["1 round already confirmed"], repr(opts.get("blockers")))
+    check("no blockers for engine-only rounds", opts.get("blockers") == [], repr(opts.get("blockers")))
+    check("picker says 3 rounds would be reopened", opts.get("reopens") == 3, repr(opts.get("reopens")))
+    async with Session() as s:
+        check("season is active before the change (as on the live site)", (await s.get(FantasySeason, fs_id)).status == "active")
+    code, res = await put_start(fs_id, date(2027, 1, 1))
+    check("PUT start 1 Jan answers 200", code == 200, repr(res))
+    w = await windows(fs_id)
+    check("three rounds from 9 Jan", w == [("2027-01-09", "2027-01-16"), ("2027-01-23", "2027-01-23"), ("2027-02-06", "2027-02-06")], repr(w))
+    check("detail says the confirmed rounds were cleared", "3 rounds confirmed before had no teams" in (res.get("detail") or ""),
+          res.get("detail") if code == 200 else "")
+    async with Session() as s:
+        st = [r[0] for r in (await s.execute(text(
+            "SELECT status FROM fantasy_rounds WHERE fantasy_season_id = :f ORDER BY round_number"), {"f": fs_id})).all()]
+        check("every round is upcoming", st == ["upcoming"] * 3, repr(st))
+        n = (await s.execute(text("SELECT COUNT(*) FROM fantasy_player_round_scores WHERE fantasy_season_id = :f"), {"f": fs_id})).scalar_one()
+        check("the engine's player points are gone", n == 0, f"{n} rows")
+        check("season is open again, so teams can still be built", (await s.get(FantasySeason, fs_id)).status == "open")
+        sq = (await s.execute(text("SELECT free_transfers, joined_round, catchup_points FROM fantasy_squads WHERE id = :i"),
+                              {"i": squad_id})).one()
+        check("a team that joined mid-season keeps its free transfers and now starts at round 1",
+              sq[0] == 2 and sq[1] is None and float(sq[2]) == 0, repr(tuple(sq)))
+        audit = (await s.execute(text("SELECT details FROM audit_logs WHERE action = 'fantasy_set_start'"))).scalars().all()
+        check("one audit entry per start change in this run, the last naming 3 rounds reopened",
+              bool(audit) and audit[-1].get("rounds_reopened") == 3 and audit[-1].get("after") == "2027-01-01", repr(audit[-1:]))
+
+    print("10. A team that has played a round still locks the start")
+    async with Session() as s:
+        r1 = (await s.execute(text("SELECT id FROM fantasy_rounds WHERE fantasy_season_id = :f AND round_number = 1"), {"f": fs_id})).scalar_one()
+        await s.execute(text("INSERT INTO fantasy_squad_round_scores (id, squad_id, round_id, points, raw_points, transfer_hit, transfers_made) "
+                             "VALUES (gen_random_uuid(), :sq, :r, 40, 40, 0, 0)"), {"sq": squad_id, "r": r1})
+        await s.commit()
+    code, res = await put_start(fs_id, None)
+    check("answers 409", code == 409, repr(res))
+    check("says a team has played", "1 team has already played a round" in str(res), str(res))
+    check("start unchanged", (await rules_of(fs_id)).get("start_date") == "2027-01-01")
+    async with Session() as s:
+        await s.execute(text("DELETE FROM fantasy_squad_round_scores WHERE squad_id = :sq"), {"sq": squad_id})
+        await s.commit()
+
+    print("11. A hand-typed score locks the start")
+    async with Session() as s:
+        pid = uuid.uuid4()
+        s.add(Player(id=pid, name="Hand Typed", organisation_id=XM))
+        await s.flush()
+        await s.execute(text("INSERT INTO fantasy_player_round_scores (id, fantasy_season_id, round_id, player_id, total_points, breakdown) "
+                             "VALUES (gen_random_uuid(), :f, :r, :p, 12, CAST(:b AS JSONB))"),
+                        {"f": fs_id, "r": r1, "p": pid, "b": '{"manual": true}'})
+        await s.commit()
+    code, res = await put_start(fs_id, None)
+    check("answers 409", code == 409, repr(res))
+    check("says a score was typed in by hand", "1 player score was typed in by hand" in str(res), str(res))
+    async with Session() as s:
+        opts = await fantasy_router.start_options(str(fs_id), club=club, db=s, _=None)
+    check("picker shows the blocker", opts.get("blockers") == ["1 player score was typed in by hand"], repr(opts.get("blockers")))
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 0 if FAIL == 0 else 1

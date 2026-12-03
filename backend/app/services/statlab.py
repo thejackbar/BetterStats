@@ -4693,7 +4693,8 @@ async def derived_opening_bat_and_bowl(
             JOIN players p ON p.id = bs.player_id
             WHERE p.organisation_id = :org_id
         ),
-        both AS (
+        -- Not `both`: that is a reserved word in PostgreSQL and the whole report failed to parse.
+        both_roles AS (
             SELECT ob.player_id, ob.game_id
             FROM openers_bat ob
             JOIN opening_bowlers obw ON obw.player_id = ob.player_id AND obw.game_id = ob.game_id
@@ -4702,7 +4703,7 @@ async def derived_opening_bat_and_bowl(
             SELECT player_id::text AS player_id,
                    COALESCE(p.display_name_override, p.name) AS player_name,
                    COUNT(*)::int AS occurrences
-            FROM both b
+            FROM both_roles b
             JOIN players p ON p.id = b.player_id
             GROUP BY b.player_id, COALESCE(p.display_name_override, p.name)
         )
@@ -5591,7 +5592,11 @@ async def derived_most_minutes_in_season(
             pss.batting_minutes::int                     AS minutes,
             pss.runs::int                                AS runs,
             pss.batting_innings::int                     AS innings
-        FROM player_season_stats pss
+        -- The effective view, not the raw table: the scope clause above reads `grade_id` and
+        -- `grade_label`, which only the view carries (the raw table has neither, so under any
+        -- active scope, including the club default that leaves juniors out, this failed with
+        -- "column pss.grade_id does not exist"). Same read the two family targets make.
+        FROM v_effective_player_season_stats pss
         JOIN players p ON p.id = pss.player_id
         JOIN seasons s ON s.id = pss.season_id
         WHERE p.organisation_id = :org_id

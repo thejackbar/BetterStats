@@ -279,11 +279,14 @@ def _challenge_http(exc: "challenges.ChallengeError") -> HTTPException:
 
 async def _challenge_payload(db: AsyncSession, club: Organisation) -> dict:
     snap = await cards.club_snapshot(db, club)
-    drawable = [pid for pid, f in snap["figs"].items() if f["matches"] > 0 and pid in snap["people"]]
+    drawable_set = {pid for pid, f in snap["figs"].items() if f["matches"] > 0 and pid in snap["people"]}
     return {
         "challenges": await challenges.admin_list(db, club),
         "premierships": await challenges.premiership_options(db, club, snap),
-        "players": sorted(({"id": pid, "name": snap["people"][pid]["display_name"]} for pid in drawable), key=lambda p: p["name"].lower()),
+        # Every eligible player, so an admin picking a group (the club's presidents) can find them all. A player with no match played
+        # has no card yet: they are listed with `no_card` so the screen can say why they cannot be picked, never silently missing.
+        "players": sorted(({"id": pid, "name": person["display_name"], **({} if pid in drawable_set else {"no_card": True})}
+                           for pid, person in snap["people"].items() if person.get("display_name")), key=lambda p: p["name"].lower()),
         "tiers": [{"key": k, "label": challenges.TIER_NAME[k]} for k in challenges.TIER_KEYS],
         "special_kinds": [{"key": k, "label": v} for k, v in cards.SPECIAL_KINDS.items()],
         "roles": [{"key": k, "label": v} for k, v in cards.ROLES.items()],
