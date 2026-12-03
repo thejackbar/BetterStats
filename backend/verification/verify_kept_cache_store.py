@@ -125,6 +125,51 @@ async def main():
     check("meta of each", [m for k, m in listed if k != "k-empty"], [{"req": "two"}, {"req": "one"}])
     check("the other club's board is not listed", "b1" in [k for k, _ in listed], False)
 
+    print("a key too long for the primary key index (v9.170.3.2)")
+    # Applecross Junior's Records and StatLab keys are about 7 KB of JSON; a btree row over 2704 bytes is refused,
+    # so every write for that club failed and it went cold on every deploy.
+    # ids, not a repeated pattern: Postgres compresses an index row before it checks the size, so a repetitive key fits
+    long_a = '["records",' + ",".join(f'"{uuid.uuid4()}"' for i in range(190)) + "]"
+    long_b = long_a[:-1] + ',"x"]'                       # same first 7 KB, differs at the end
+    check("the key is the size that failed in production", len(long_a) > 6000, True)
+    MAXK = getattr(kept_store, "MAX_KEY_BYTES", 1000)
+    check("a long key is written (the control raises ProgramLimitExceededError and returns False)",
+          await kept_store.save("longboard", ORG_A, long_a, 1, 10.0, [{"n": 1}], {"req": "a"}), True)
+    got = await kept_store.load("longboard", long_a, 1)
+    check("and read back by the same long key", None if got is None else got[1], [{"n": 1}])
+    await kept_store.save("longboard", ORG_A, long_b, 1, 20.0, [{"n": 2}], {"req": "b"})
+    check("load returns the caller's meta without the store's own field", (await kept_store.load("longboard", long_a, 1))[2], {"req": "a"})
+    check("a key that differs only at the end is its own row", (await kept_store.load("longboard", long_a, 1))[1], [{"n": 1}])
+    check("and so is the other", (await kept_store.load("longboard", long_b, 1))[1], [{"n": 2}])
+    await kept_store.save("longboard", ORG_A, long_a, 1, 30.0, [{"n": 3}], {"req": "a2"})
+    check("writing the same long key again replaces it, not adds", (
+        await scalar("SELECT count(*) FROM kept_stats_cache WHERE cache='longboard'"),
+        (await kept_store.load("longboard", long_a, 1))[1]), (2, [{"n": 3}]))
+    listed = await kept_store.load_meta("longboard", ORG_A, 1)
+    check("load_meta gives back the ORIGINAL key (a restart rebuilds the board from it)",
+          [k for k, _ in listed], [long_a, long_b])
+    check("and the caller's meta, without the store's own bookkeeping", [m for _, m in listed], [{"req": "a2"}, {"req": "b"}])
+    check("a short key is stored as written", (await kept_store.save("shortk", ORG_A, "plain", 1, 1.0, [1], {"r": 1}),
+          await scalar("SELECT cache_key FROM kept_stats_cache WHERE cache='shortk'"),
+          await scalar("SELECT meta::text FROM kept_stats_cache WHERE cache='shortk'")), (True, "plain", '{"r": 1}'))
+    edge = "e" * MAXK
+    await kept_store.save("edge", ORG_A, edge, 1, 1.0, [1], {})
+    await kept_store.save("edge", ORG_A, edge + "e", 1, 1.0, [2], {})
+    check("at the limit the key is stored as written; one byte over it is not",
+          sorted(len(r) for r in [await scalar("SELECT cache_key FROM kept_stats_cache WHERE cache='edge' AND version=1 AND built_epoch=1.0 AND payload='[1]'::jsonb"),
+                                  await scalar("SELECT cache_key FROM kept_stats_cache WHERE cache='edge' AND payload='[2]'::jsonb")]),
+          sorted([MAXK, len(await scalar("SELECT cache_key FROM kept_stats_cache WHERE cache='edge' AND payload='[2]'::jsonb"))]))
+    multi = "é" * 600                                       # 1200 bytes, 600 characters
+    check("the limit counts bytes, not characters", (await kept_store.save("multi", ORG_A, multi, 1, 1.0, [9], {}),
+          (await kept_store.load("multi", multi, 1))[1]), (True, [9]))
+    check("1200 bytes of 600 characters is over the limit, so it is stored as a hash",
+          (await scalar("SELECT cache_key FROM kept_stats_cache WHERE cache='multi'")).startswith("h:"), True)
+    await kept_store.forget("longboard", long_a)
+    check("forget takes a long key out", (await kept_store.load("longboard", long_a, 1),
+                                          (await kept_store.load("longboard", long_b, 1))[1]), (None, [{"n": 2}]))
+    check("a long key whose meta is not a dict is refused cleanly, not raised",
+          await kept_store.save("longboard", ORG_A, long_a + "z", 1, 1.0, [1], ["not", "a", "dict"]), False)
+
     print("forget")
     await kept_store.forget("board", "a1")
     check("a forgotten row is gone", await kept_store.load("board", "a1", 1), None)

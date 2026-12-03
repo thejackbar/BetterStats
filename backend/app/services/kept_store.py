@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import json
 import logging
 import math
@@ -106,6 +107,23 @@ def decode(blob: str) -> Any:
     return _dec(json.loads(blob))
 
 
+# ── long keys ───────────────────────────────────────────────────────────────────────────────────
+
+# The primary key is (cache, cache_key) and a btree row over 2704 bytes is refused. Records and StatLab keys are JSON
+# lists of ids, and a club with many grades and seasons reaches 7 KB (Applecross Junior, v9.170.3.2): every write for
+# it failed, so it was rebuilt cold after each deploy. Past this size the key is stored as a hash and the original
+# rides in `meta` under `_KEY_FIELD`, so `load_meta` (which a restart uses to find a club's boards) still returns it.
+MAX_KEY_BYTES = 1000
+_KEY_FIELD = "__key"
+
+
+def _stored_key(key: str) -> tuple[str, Optional[str]]:
+    """`(key as stored, original key if it was replaced else None)`."""
+    if len(key.encode("utf-8")) <= MAX_KEY_BYTES:
+        return key, None
+    return "h:" + hashlib.sha256(key.encode("utf-8")).hexdigest(), key
+
+
 # ── the table ───────────────────────────────────────────────────────────────────────────────────
 
 async def load(cache: str, key: str, version: int) -> Optional[tuple[float, Any, Any]]:
@@ -117,10 +135,13 @@ async def load(cache: str, key: str, version: int) -> Optional[tuple[float, Any,
             row = (await session.execute(text(
                 "SELECT built_epoch, payload::text, meta::text FROM kept_stats_cache "
                 "WHERE cache = :c AND cache_key = :k AND version = :v"),
-                {"c": cache, "k": key, "v": version})).first()
+                {"c": cache, "k": _stored_key(key)[0], "v": version})).first()
         if row is None:
             return None
-        return float(row[0]), decode(row[1]), (json.loads(row[2]) if row[2] else {})
+        meta = json.loads(row[2]) if row[2] else {}
+        if isinstance(meta, dict):
+            meta.pop(_KEY_FIELD, None)
+        return float(row[0]), decode(row[1]), meta
     except Exception:
         logger.exception("kept cache: could not read %s %s", cache, key)
         return None
@@ -131,6 +152,12 @@ async def save(cache: str, org_id, key: str, version: int, built_epoch: float, p
     from app.models.db import async_session_maker
     try:
         blob = encode(payload)
+        stored, original = _stored_key(key)
+        if original is not None:
+            if not isinstance(meta, dict):
+                logger.error("kept cache: %s has a key too long to index and meta that is not a dict; staying in memory only", cache)
+                return False
+            meta = {**meta, _KEY_FIELD: original}
         meta_blob = json.dumps(meta, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError):
         logger.exception("kept cache: %s %s holds a value that cannot be kept; staying in memory only", cache, key)
@@ -146,7 +173,7 @@ async def save(cache: str, org_id, key: str, version: int, built_epoch: float, p
                     built_epoch = EXCLUDED.built_epoch, built_at = EXCLUDED.built_at,
                     meta = EXCLUDED.meta, payload = EXCLUDED.payload
                 WHERE kept_stats_cache.built_epoch <= EXCLUDED.built_epoch
-            """), {"c": cache, "k": key, "o": str(org_id), "v": version, "e": built_epoch,
+            """), {"c": cache, "k": stored, "o": str(org_id), "v": version, "e": built_epoch,
                    "m": meta_blob, "p": blob})
             await session.commit()
         return True
@@ -166,7 +193,14 @@ async def load_meta(cache: str, org_id, version: int) -> list[tuple[str, Any]]:
                 "WHERE cache = :c AND organisation_id = CAST(:o AS uuid) AND version = :v "
                 "ORDER BY built_epoch DESC"),
                 {"c": cache, "o": str(org_id), "v": version})).all()
-        return [(r[0], json.loads(r[1]) if r[1] else {}) for r in rows]
+        out = []
+        for r in rows:
+            meta = json.loads(r[1]) if r[1] else {}
+            key = r[0]
+            if isinstance(meta, dict) and _KEY_FIELD in meta:
+                key = meta.pop(_KEY_FIELD)
+            out.append((key, meta))
+        return out
     except Exception:
         logger.exception("kept cache: could not list %s for org %s", cache, org_id)
         return []
@@ -178,7 +212,7 @@ async def forget(cache: str, key: str) -> None:
     try:
         async with async_session_maker() as session:
             await session.execute(text("DELETE FROM kept_stats_cache WHERE cache = :c AND cache_key = :k"),
-                                  {"c": cache, "k": key})
+                                  {"c": cache, "k": _stored_key(key)[0]})
             await session.commit()
     except Exception:
         logger.exception("kept cache: could not delete %s %s", cache, key)
