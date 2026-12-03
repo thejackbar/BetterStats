@@ -4,7 +4,7 @@ from typing import Optional
 from datetime import date as date_cls
 import uuid
 
-from app.services import milestone_rules, milestone_scan
+from app.services import milestone_cache, milestone_rules, milestone_scan
 from app.services.club_grades import club_game_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
@@ -3505,7 +3505,8 @@ async def get_upcoming_milestones_for_org(
     nginx's 60s ``/api/`` limit for at least one club — where the panel then
     rendered "No upcoming milestones" rather than an error. See that module.
     """
-    rows = await milestone_scan.upcoming_career_milestones(session, org_id)
+    # Kept per club and rebuilt after each sync (`milestone_cache`); the figures are the same ones.
+    rows = await milestone_cache.upcoming_career_milestones(session, org_id)
 
     # Score formula: milestone_value² / needed.
     # Heavily weights milestone size so 500-from-9000 beats 1-from-100.

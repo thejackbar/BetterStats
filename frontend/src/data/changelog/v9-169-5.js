@@ -1,8 +1,8 @@
 export default {
   version: 'v9.169.5',
   date: '2026-12-03',
-  // Above v9.169.4.2's sortKey (2026-12-03T16:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-12-03T18:00:00Z',
+  // Above v9.169.4.3's sortKey (2026-12-03T18:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-12-03T20:00:00Z',
   title: 'StatLab: filter by competition, and two broken reports fixed',
   items: [
     'StatLab has a new Competition filter under Context, between Season and Grade. Tick one or more competitions to count only their games. It shows when your club plays in more than one competition.',

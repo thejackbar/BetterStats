@@ -1406,6 +1406,15 @@ async def _sync_organisation_impl(
             except Exception as e:
                 logger.warning(f"Post-sync ANALYZE failed for {org_id_str}: {e}")
 
+        # The club's "Milestones in reach" list is kept between loads (milestone_cache). Rebuild it now,
+        # after the ANALYZE above so it plans on fresh statistics, in the background, so the first visit
+        # after this sync finds it ready. Never fails a sync.
+        try:
+            from app.services import milestone_cache
+            milestone_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("milestone cache rebuild not scheduled for %s", org_id_str)
+
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)
         elif run_id:
