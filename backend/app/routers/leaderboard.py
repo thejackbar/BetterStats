@@ -6,7 +6,7 @@ import uuid
 
 from app.models.db import User, get_db
 from app.routers.auth import get_optional_user, public_junior_hiding, user_can_view_org_private
-from app.services import grade_scope
+from app.services import grade_scope, leaderboard_cache
 from app.services import player_visibility
 from app.services import stats_display
 from app.services.session_safety import rollback_keeping
@@ -126,11 +126,21 @@ async def batting_leaderboard(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    min_rate = await stats_display.resolve_min_rate_innings(
+        db, org_id, min_rate_innings, ranked_on_rate=sort_by == "strike_rate")
+    if leaderboard_cache.cacheable(
+            season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
+            captain_only=captain_only, gender=gender, overseas=overseas, sort_by=sort_by,
+            default_sort="total_runs", limit=limit, minimums=(min_runs,)):
+        # The home page's Top Batters: kept per club and rebuilt after each sync. The kept rows already
+        # carry the profile lift; only the per-viewer hidden-player filter runs here.
+        rows = await leaderboard_cache.board(db, "batting", org_id, scope=scope, limit=limit,
+                                             min_rate=min_rate, viewer=viewer)
+        return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_batting_leaderboard_extended(
         db, org_id, season_id, grade_id, sort_by, limit,
         min_runs=min_runs,
-        min_rate_innings=await stats_display.resolve_min_rate_innings(
-            db, org_id, min_rate_innings, ranked_on_rate=sort_by == "strike_rate"),
+        min_rate_innings=min_rate,
         grade_name=grade_name, finals_only=finals_only, captain_only=captain_only,
         gender=gender, overseas=overseas, scope=scope)
     rows = await _visible(db, org_id, viewer, rows)
@@ -192,11 +202,20 @@ async def bowling_leaderboard(
     viewer: User | None = Depends(get_optional_user),
 ):
     scope = await _scope(db, viewer, org_id, categories, formats, competitions)
+    min_rate = await stats_display.resolve_min_rate_spells(
+        db, org_id, min_rate_spells, ranked_on_rate=sort_by == "economy")
+    if leaderboard_cache.cacheable(
+            season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
+            captain_only=captain_only, gender=gender, overseas=overseas, sort_by=sort_by,
+            default_sort="total_wickets", limit=limit, minimums=(min_overs, min_wickets)):
+        # The home page's Top Bowlers, kept the same way as Top Batters above.
+        rows = await leaderboard_cache.board(db, "bowling", org_id, scope=scope, limit=limit,
+                                             min_rate=min_rate, viewer=viewer)
+        return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_bowling_leaderboard_extended(
         db, org_id, season_id, grade_id, sort_by, limit,
         min_overs=min_overs, min_wickets=min_wickets,
-        min_rate_spells=await stats_display.resolve_min_rate_spells(
-            db, org_id, min_rate_spells, ranked_on_rate=sort_by == "economy"),
+        min_rate_spells=min_rate,
         grade_name=grade_name, finals_only=finals_only, captain_only=captain_only,
         gender=gender, overseas=overseas, scope=scope)
     rows = await _visible(db, org_id, viewer, rows)
