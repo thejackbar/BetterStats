@@ -25,6 +25,7 @@ from app.auth.capabilities import MANAGE_MANUAL_ENTRIES, require_cap
 from app.models.db import Organisation, User, get_db
 from app.routers.auth import get_current_club
 from app.routers.manual_entries import _log_edit, _recompute_milestones
+from app.services import public_cache
 from app.services import stat_exclusions as sx
 
 router = APIRouter(tags=["games"])
@@ -63,7 +64,7 @@ async def lookup(
     return await _info(db, club.id, link)
 
 
-@router.post("/club-admin/stat-exclusions")
+@router.post("/club-admin/stat-exclusions", dependencies=[Depends(public_cache.rebuild_after("exclusion"))])
 async def exclude(
     data: ExcludeIn,
     current_user: User = Depends(require_cap(MANAGE_MANUAL_ENTRIES)),
@@ -84,7 +85,7 @@ async def exclude(
     return {"exclusion": snap, "match": await sx.match_info(db, club.id, gid), "summary": summary}
 
 
-@router.delete("/club-admin/stat-exclusions/{exclusion_id}")
+@router.delete("/club-admin/stat-exclusions/{exclusion_id}", dependencies=[Depends(public_cache.rebuild_after("exclusion"))])
 async def restore(
     exclusion_id: int,
     current_user: User = Depends(require_cap(MANAGE_MANUAL_ENTRIES)),

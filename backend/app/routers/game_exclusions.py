@@ -30,6 +30,7 @@ from app.models.db import Organisation, Player, User, get_db
 from app.routers.auth import get_current_club
 from app.routers.manual_entries import _log_edit, _recompute_milestones
 from app.services import game_exclusions as gx
+from app.services import public_cache
 
 router = APIRouter(tags=["games"])
 
@@ -102,7 +103,7 @@ async def swap_candidates(
         db, club.id, _uuid(player_id, "player"), _uuid(game_id, "match"))}
 
 
-@router.post("/games/{game_id}/not-played")
+@router.post("/games/{game_id}/not-played", dependencies=[Depends(public_cache.rebuild_after("exclusion"))])
 async def mark_not_played(
     game_id: str,
     data: NotPlayedIn,
@@ -128,7 +129,7 @@ async def mark_not_played(
     return {"player": await gx.one(db, club.id, gid, pid), "summary": summary}
 
 
-@router.delete("/games/{game_id}/not-played/{player_id}")
+@router.delete("/games/{game_id}/not-played/{player_id}", dependencies=[Depends(public_cache.rebuild_after("exclusion"))])
 async def unmark_not_played(
     game_id: str,
     player_id: str,

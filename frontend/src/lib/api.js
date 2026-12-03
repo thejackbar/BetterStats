@@ -2193,6 +2193,19 @@ export const api = {
     request('/club-admin/hard-refresh', { method: 'POST' }),
   adminBackfillAggregates: () =>
     request('/club-admin/backfill-aggregates', { method: 'POST' }),
+  // The pages visitors read (home, Leaderboard, Records, StatLab reports, player pages) keep their answers;
+  // these rebuild them now, say how the last rebuild went, and (Super Admin) forget them first.
+  adminPublicCachesStatus: () => request('/club-admin/public-caches/status'),
+  adminRebuildPublicCaches: () =>
+    request('/club-admin/public-caches/rebuild', { method: 'POST' }),
+  adminResetPublicCaches: () =>
+    request('/club-admin/public-caches/reset', { method: 'POST' }),
+  // Super Admin, All Clubs: rebuild the chosen clubs' public-page caches one club at a time.
+  superRebuildPublicCaches: (clubIds) =>
+    request('/club-admin/super/public-caches/rebuild', { method: 'POST', body: JSON.stringify({ club_ids: clubIds }) }),
+  superPublicCachesBulkStatus: () => request('/club-admin/super/public-caches/bulk-status'),
+  superCancelPublicCachesBulk: () =>
+    request('/club-admin/super/public-caches/bulk-cancel', { method: 'POST' }),
   adminListSyncRuns: (limit = 30) =>
     request(`/club-admin/sync-runs?limit=${limit}`),
   adminGetSyncRun: (runId) => request(`/club-admin/sync-runs/${runId}`),

@@ -471,6 +471,16 @@ async def _run_rebuild(org: str) -> None:
             schedule_rebuild(org)
 
 
+async def wait_idle(org_id, timeout: float = 1800.0) -> None:
+    """Return once no rebuild of this club's player pages is running or queued (or after `timeout`).
+    Never raises."""
+    org = str(org_id)
+    waited = 0.0
+    while (org in _rebuilding or org in _rerun) and waited < timeout:
+        await asyncio.sleep(0.2)
+        waited += 0.2
+
+
 def schedule_rebuild(org_id) -> bool:
     """Rebuild a club's kept player pages in the background. Called when a sync has finished, after the home
     lists' own rebuilds are started (this waits for them). A sync that ends while a rebuild runs queues one
@@ -496,5 +506,5 @@ def schedule_rebuild(org_id) -> bool:
         return False
 
 
-__all__ = ["KeptPage", "KeptPlayerRoute", "exception_handler", "serve", "schedule_rebuild", "clear",
+__all__ = ["KeptPage", "KeptPlayerRoute", "exception_handler", "serve", "schedule_rebuild", "wait_idle", "clear",
            "canonical_query", "TTL_SECONDS", "KEPT_TEMPLATES"]
