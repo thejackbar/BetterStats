@@ -302,7 +302,8 @@ function FeesModule({ data }) {
           <PaymentsList payments={f.payments} />
         </>
       )}
-      {(!f?.on_record || f.total_outstanding > 0) && <FeesHowToPay pay={f?.how_to_pay} />}
+      {/* With card payment on offer the bank details live under "How to pay", behind Manual transfer. */}
+      {!data.pay_online && (!f?.on_record || f.total_outstanding > 0) && <FeesHowToPay pay={f?.how_to_pay} />}
     </Section>
   )
 }
@@ -310,13 +311,13 @@ function FeesModule({ data }) {
 // How to pay the club's fees, as the club set it in BetterStats > Player Dashboard: bank
 // details to copy, a pay-online button and any other way (cash at the bar). Says plainly
 // when the club has not added any, rather than leaving the player guessing.
-function FeesHowToPay({ pay }) {
+function FeesHowToPay({ pay, title = 'How to pay' }) {
   const p = pay || {}
   const rows = PAY_LABELS.filter(([k]) => p[k])
   const any = rows.length > 0 || p.pay_online_url || p.other_instructions
   return (
     <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-fees-how-to-pay>
-      <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">How to pay</div>
+      <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">{title}</div>
       {!any && <div className="text-[12.5px] text-pb-faint">Your club has not added payment details yet. Ask your treasurer how to pay.</div>}
       {rows.map(([k, label]) => <CopyRow key={k} label={label} value={p[k]} />)}
       {p.pay_online_url && (
@@ -352,9 +353,39 @@ const PAY_LABELS = [
   ['bsb', 'BSB'], ['account_number', 'Account number'], ['reference_hint', 'Reference'],
 ]
 
-function FinesBlock({ f }) {
+// A squad's fines payment details (PayID, bank transfer), as its fines master set them.
+function FinesHowTo({ f, title = 'How to pay' }) {
   const pay = f.how_to_pay || {}
   const hasPay = PAY_LABELS.some(([k]) => pay[k]) || pay.other_instructions
+  return (
+    <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-how-to-pay>
+      <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">{title}</div>
+      {hasPay ? (
+        <>
+          {PAY_LABELS.filter(([k]) => pay[k]).map(([k, label]) => <CopyRow key={k} label={label} value={pay[k]} />)}
+          {pay.other_instructions && <div className="text-[12.5px] text-pb-dim mt-1.5">{pay.other_instructions}</div>}
+        </>
+      ) : <div className="text-[12.5px] text-pb-faint">Your fines master has not added payment details yet. Ask them how to pay.</div>}
+    </div>
+  )
+}
+
+// What sits under Manual transfer when the club takes card payments: the bank details for whatever the player
+// owes, fees and each squad's fines, named so they are not mixed up.
+function ManualTransfer({ data }) {
+  const f = data.fees
+  const feesOwing = f?.on_record && f.total_outstanding > 0
+  const fines = (data.fines || []).filter((x) => x.owing > 0)
+  if (!feesOwing && fines.length === 0) return null
+  return (
+    <div data-manual-details>
+      {feesOwing && <FeesHowToPay pay={f.how_to_pay} title="Fees" />}
+      {fines.map((x) => <FinesHowTo key={x.squad} f={x} title={`Fines: ${x.squad}`} />)}
+    </div>
+  )
+}
+
+function FinesBlock({ f, online }) {
   return (
     <div className="mb-4 last:mb-0" data-fines-squad={f.squad}>
       <div className="flex items-baseline justify-between gap-3">
@@ -384,17 +415,7 @@ function FinesBlock({ f }) {
         </div>
       )}
 
-      {f.owing > 0 && (
-        <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-how-to-pay>
-          <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">How to pay</div>
-          {hasPay ? (
-            <>
-              {PAY_LABELS.filter(([k]) => pay[k]).map(([k, label]) => <CopyRow key={k} label={label} value={pay[k]} />)}
-              {pay.other_instructions && <div className="text-[12.5px] text-pb-dim mt-1.5">{pay.other_instructions}</div>}
-            </>
-          ) : <div className="text-[12.5px] text-pb-faint">Your fines master has not added payment details yet. Ask them how to pay.</div>}
-        </div>
-      )}
+      {!online && f.owing > 0 && <FinesHowTo f={f} />}
       <div className="text-[11.5px] text-pb-faintest mt-2">In the pot so far: {money(f.pot)}.</div>
     </div>
   )
@@ -403,7 +424,7 @@ function FinesBlock({ f }) {
 function FinesModule({ data }) {
   return (
     <Section title="Fines">
-      {(data.fines || []).map((f) => <FinesBlock key={f.squad} f={f} />)}
+      {(data.fines || []).map((f) => <FinesBlock key={f.squad} f={f} online={!!data.pay_online} />)}
     </Section>
   )
 }
@@ -653,7 +674,7 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
               {g.id === 'selection' && data && <CaptainsNight token={token} />}
               {g.id === 'selection' && data && g.mods.some((m) => GLANCE.includes(m)) && <SelectionGlance data={data} modules={modules} />}
               {g.mods.filter((m) => !GLANCE.includes(m)).map(render)}
-              {g.id === 'admin' && data?.pay_online && <PayOnline token={token} offer={data.pay_online} />}
+              {g.id === 'admin' && data?.pay_online && <PayOnline token={token} offer={data.pay_online} manual={<ManualTransfer data={data} />} />}
             </Group>
           )
         })}
