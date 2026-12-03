@@ -247,7 +247,7 @@ export function ResultGlass({
             {win && <Trophy size={Math.round(22 * s)} color={pc(parts, 'winColor', GOLD)} />}
           </div>
           {score && (
-            <div style={{ flexShrink: 0, display: 'flex', alignItems: 'baseline', gap: Math.round(5 * s), fontWeight: win ? BOLD : 500, color: pc(parts, 'statColor', '#fff') }}>
+            <div style={{ flexShrink: 0, whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: Math.round(5 * s), fontWeight: win ? BOLD : 500, color: pc(parts, 'statColor', '#fff') }}>
               <span style={{ fontSize: Math.round(31 * s), lineHeight: 1, letterSpacing: 0.3 }}>{score}</span>
               {t.overs ? <span style={{ fontSize: Math.round(14 * s), fontWeight: 500, opacity: 0.7, color: pc(parts, 'subColor', undefined) }}>({t.overs})</span> : null}
             </div>
