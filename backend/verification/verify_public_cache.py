@@ -329,6 +329,37 @@ async def t_manual_is_immediate():
     pc.schedule(ORG, "manual", delay=0.0)
     await settle()
     check("the button runs at once", len(W.runs) == 1 and W.runs[0][1] - t0 < 0.8)
+    install()
+    pc.DEBOUNCE_SECONDS = 5.0
+    t0 = time.monotonic()
+    pc.schedule(ORG, "manual")          # no delay given: the reason alone decides
+    await settle()
+    check("a 'manual' reason is immediate by itself", len(W.runs) == 1 and W.runs[0][1] - t0 < 0.8)
+    install()
+    pc.DEBOUNCE_SECONDS = 5.0
+    pc.schedule(ORG, "manual_entry")
+    await asyncio.sleep(0.4)
+    check("while an edit reason alone is debounced", len(W.runs), 0)
+
+
+async def t_job_failure_recorded():
+    install()
+    real = CACHES["records"].schedule_rebuild
+
+    def boom(org):
+        raise RuntimeError("store down")
+    CACHES["records"].schedule_rebuild = boom
+    try:
+        pc.schedule(ORG, "sync")
+        await settle()
+    finally:
+        CACHES["records"].schedule_rebuild = real
+    last = pc.status(ORG)["last"]
+    ok("a job that fails is recorded as a failure, with its end time", "job: RuntimeError" in last["failures"] and last["finished_at"] is not None, last)
+    check("and the club is idle afterwards", pc.status(ORG)["state"], "idle")
+    pc.schedule(ORG, "sync")
+    await settle()
+    check("and the next run works", len(W.runs), 2)
 
 
 async def t_rerun_while_running():
@@ -375,9 +406,10 @@ async def t_hold_release():
     install()
     pc.hold(ORG)
     check("a trigger on a held club is accepted", pc.schedule(ORG, "sync"), True)
-    pc.schedule(ORG, "manual_entry")
-    await asyncio.sleep(0.2)
+    await asyncio.sleep(0.3)          # a sync runs at once, so a run that started would be counted by now
     check("but nothing runs while it is held", len(W.runs), 0)
+    pc.schedule(ORG, "manual_entry")
+    check("and the club is marked as having something waiting", pc._state(ORG).held_dirty, True)
     pc.release(ORG)
     await settle()
     check("release runs the job once for everything that was held", len(W.runs), 1)
@@ -765,7 +797,7 @@ SECTIONS = [
     ("the job's order", t_job_order), ("default requests", t_default_requests), ("scope", t_scope),
     ("a cache switched off", t_ttl_off_skips), ("saved reports replayed", t_statlab_reports), ("failures counted", t_failures_counted),
     ("debounce", t_debounce), ("max wait", t_max_wait), ("immediate pulls forward", t_immediate_pulls_forward),
-    ("the button is immediate", t_manual_is_immediate), ("rerun while running", t_rerun_while_running),
+    ("the button is immediate", t_manual_is_immediate), ("a failing job", t_job_failure_recorded), ("rerun while running", t_rerun_while_running),
     ("two clubs at once", t_two_clubs_overlap_allowed), ("off switch / no loop", t_off_switch_and_no_loop),
     ("hold and release", t_hold_release), ("reset", t_reset),
     ("rebuild_after", t_rebuild_after), ("rebuild_after swallows", t_rebuild_after_swallows),
