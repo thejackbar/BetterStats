@@ -2000,17 +2000,40 @@ def _grid_shadow_cte(player_cond: str) -> str:
     `shadow` lists, per player, the hidden game, its grade and the card that hides it, only
     where that card does not contain the player. A card of the player's within a few days
     is then the same match (see `_GRID_SHADOW_JOIN`). Small: only displaced games.
-    Needs the `appearances` CTE ahead of it."""
+    Needs the `appearances` CTE ahead of it.
+
+    MATERIALIZED, and that is load-bearing. `shadow` is read once, from the correlated LATERAL in
+    `_GRID_SHADOW_JOIN`, so Postgres 12+ folds a plain CTE into that subquery and runs the whole
+    thing (a scan of `games`, joins to `manual_games` and `game_appearances`, an anti-join against
+    `appearances`) once per appearance row: `loops=12307` in the plan, 4.5 s for 400 players on the
+    perf database, 258 s for Shoalwater Bay's Records page. Materialised, it runs once.
+
+    The grade and season joins that keep only the club's own seasons are inside the CTE for the same
+    reason. Left in the LATERAL they were hash-joined on every one of those loops even when `shadow`
+    was empty (a Records request runs with nested loops off, so there is no index probe to fall back
+    on), and that cost grows with the size of `grades` and `seasons`. Same rows either way: the
+    joins were inner."""
     return f""",
-            shadow AS (
+            shadow AS MATERIALIZED (
                 SELECT DISTINCT gas.player_id, sh.id AS game_id, sh.grade_id,
                        sh.played_at::date AS d, sc.id AS card_id
                 FROM games sh
                 JOIN manual_games sc ON sc.superseded_by_game_id = sh.id AND sc.pair_prefers_import
                 JOIN game_appearances gas ON gas.game_id = sh.id AND gas.player_id {player_cond}
                                          AND gas.is_reserve IS NOT TRUE
+                JOIN grades sdg ON sdg.id = sh.grade_id
+                JOIN seasons sds ON sds.id = sdg.season_id
+                                AND sds.organisation_id = CAST(:org_id AS UUID)
                 WHERE NOT EXISTS (SELECT 1 FROM appearances a2
                                   WHERE a2.player_id = gas.player_id AND a2.game_id = sc.id)
+            ),
+            shadow_pick AS MATERIALIZED (
+                SELECT DISTINCT ON (ap2.player_id, mg2.id) ap2.player_id, mg2.id AS game_id, sd.grade_id
+                FROM appearances ap2
+                JOIN manual_games mg2 ON mg2.id = ap2.game_id
+                JOIN shadow sd ON sd.player_id = ap2.player_id AND sd.card_id <> mg2.id
+                              AND ABS(sd.d - mg2.played_at::date) <= 3
+                ORDER BY ap2.player_id, mg2.id, ABS(sd.d - mg2.played_at::date), sd.game_id
             )"""
 
 
@@ -2031,19 +2054,13 @@ _GRID_GR_JOIN = (_GRID_TWIN_JOINS
 
 # Where the player's own side of a same-club fixture has no link (its game is hidden behind
 # the other side's card), the card is still that game: a card of theirs within three days of a
-# game in `shadow` is filed under that game's grade, ahead of its own link. Reads `ap` and
-# `shadow`, so only the queries built on the appearances CTE use it.
+# game in `shadow` is filed under that game's grade, ahead of its own link. `shadow_pick` has
+# already chosen, once per (player, card), the nearest such game (closest date, then game id),
+# so this is a keyed join; it used to be a correlated LATERAL over `shadow`, run for every
+# appearance row. Reads `ap` and `shadow_pick`, so only the queries built on the appearances CTE
+# use it.
 _GRID_SHADOW_JOIN = """
-            LEFT JOIN LATERAL (
-                SELECT sd.grade_id FROM shadow sd
-                JOIN grades sdg ON sdg.id = sd.grade_id
-                JOIN seasons sds ON sds.id = sdg.season_id
-                                AND sds.organisation_id = CAST(:org_id AS UUID)
-                WHERE g.source = 'manual' AND sd.player_id = ap.player_id AND sd.card_id <> g.id
-                  AND ABS(sd.d - g.played_at::date) <= 3
-                ORDER BY ABS(sd.d - g.played_at::date), sd.game_id
-                LIMIT 1
-            ) sh_tw ON TRUE"""
+            LEFT JOIN shadow_pick sh_tw ON sh_tw.player_id = ap.player_id AND sh_tw.game_id = g.id"""
 _GRID_GR_JOIN_AP = (_GRID_TWIN_JOINS + _GRID_SHADOW_JOIN
                     + "\n            JOIN grades gr ON gr.id = CASE WHEN sh_tw.grade_id IS NOT NULL"
                     " THEN sh_tw.grade_id WHEN ts_tw.id IS NOT NULL THEN tg_tw.id ELSE g.grade_id END")

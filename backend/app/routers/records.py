@@ -4,6 +4,7 @@ import linecache
 import logging
 import re
 import sys
+import os
 import time
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,24 @@ _APPEARANCE_PLAYED = appearance_counts_as_match("ga")
 # per request into a temp table of this name. See `ensure_club_pss` in
 # get_records.
 _CLUB_PSS = "_club_pss"
+
+GRID_STEP_TIMEOUT_SECONDS = 25.0
+
+
+def _grid_step_timeout_ms() -> int:
+    """How long the games-vs-profile step may run, in ms (BETTERSTATS_RECORDS_GRID_TIMEOUT seconds; 0 = no limit).
+    A number that is not a positive one falls back to the default, so a typo never removes the bound."""
+    raw = os.environ.get("BETTERSTATS_RECORDS_GRID_TIMEOUT", "").strip()
+    if raw:
+        try:
+            v = float(raw)
+            if v == 0:
+                return 0
+            if v > 0:
+                return max(1, int(v * 1000))
+        except ValueError:
+            pass
+    return int(GRID_STEP_TIMEOUT_SECONDS * 1000)
 
 # The club's own per-innings rows, copied out of the views once per request the
 # same way (see `ensure_club_innings` in get_records): batting innings, bowling
@@ -1875,10 +1894,16 @@ async def build_records(
             await ensure_club_innings()
             await ensure_club_pss()
             await db.execute(text("SET LOCAL enable_nestloop = off"))
+            # Bounded, because this step only ever RAISES a figure and the page is worth more than the raise: a
+            # club whose read runs long (Shoalwater Bay's took 258 s before v9.170.2, and the page showed "no
+            # records data" because the proxy gave up at 60 s) gets the boards with the matches it holds, a
+            # logged failure below, and no kept copy (the cache refuses a degraded build).
+            await db.execute(text(f"SET LOCAL statement_timeout = {_grid_step_timeout_ms()}"))
             await _timed("games_to_grid", raise_board_games_to_grid(
                 db, org_id, board_rows, season_id, scope, games_key="matches",
                 rels={"bi": "_club_bi", "bs": "_club_bs", "fs": "_club_fs", "ga": "_club_ga",
                       "games": "_club_games", "pss": _CLUB_PSS}))
+            await db.execute(text("SET LOCAL statement_timeout = 0"))
             await db.execute(text("SET LOCAL enable_nestloop = on"))
             # The limit ran before the raise, so keep the order the figures now imply.
             most_matches.sort(key=lambda r: -(r.get("matches") or 0))
