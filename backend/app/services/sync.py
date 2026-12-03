@@ -1420,6 +1420,13 @@ async def _sync_organisation_impl(
             leaderboard_cache.schedule_rebuild(org_id)
         except Exception:
             logger.exception("leaderboard cache rebuild not scheduled for %s", org_id_str)
+        # The Records page's record book, Club tab and Milestones tab (records_cache): every request this club
+        # has been asked for in the last week, rebuilt behind the sync.
+        try:
+            from app.services import records_cache
+            records_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("records cache rebuild not scheduled for %s", org_id_str)
         # And the pages of the players those lists send visitors to (player_page_cache). It waits for the two
         # rebuilds above, since the players it keeps are the ones those lists put first.
         try:

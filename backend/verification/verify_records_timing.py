@@ -33,6 +33,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("SECRET_KEY", "verify-secret-key-for-tests-only")
+# This suite changes data and reads the same request again, so the kept Records answers (services/records_cache.py,
+# which serve for up to five minutes by design) are switched off for it.
+os.environ.setdefault("BETTERSTATS_RECORDS_CACHE_TTL", "0")
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine

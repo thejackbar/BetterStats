@@ -20,6 +20,8 @@ from app.services.club_grades import club_game_sql
 from app.services.game_status import appearance_counts_as_match
 from app.services.grade_labels import suggest_category
 from app.services import player_visibility
+from app.services import milestone_activity
+from app.services import records_cache
 from app.services import rate_coverage as rc
 from app.services import records_residuals
 from app.services.aggregations import _with_rate_coverage, raise_board_games_to_grid
@@ -299,6 +301,59 @@ async def get_records(
     db: AsyncSession = Depends(get_db),
     viewer: User | None = Depends(get_optional_user),
 ):
+    asked = dict(season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
+                 captain_only=captain_only, gender=gender, categories=categories, formats=formats,
+                 competitions=competitions)
+    if not debug_timing and records_cache.cacheable("records", **asked):
+        # What this viewer's club hides at grade level (a public visitor of a club that hides its juniors) is
+        # part of the kept payload's key; the hidden PLAYERS are taken off a copy for each request.
+        hiding = await public_junior_hiding(db, viewer, org_id, with_players=False)
+        payload = await records_cache.get(db, "records", org_id, hidden_grade_ids=hiding.grade_ids,
+                                          viewer=viewer, **asked)
+        can_view_private = await user_can_view_org_private(db, viewer, org_id)
+        hidden = set() if can_view_private else await player_visibility.hidden_player_ids(db, org_id)
+        return player_visibility.prune_hidden(payload, hidden)
+    # Everything else (a request with debug_timing, or one the cache does not take) runs the build with the
+    # viewer's own reads inside it, timed in place, exactly as it always has.
+    sink: dict | None = {} if debug_timing else None
+    payload = await build_records(db, org_id, viewer=viewer, inline_viewer=True, timings_sink=sink, **asked)
+    if sink is not None:
+        # Attached only for a viewer who may already see this club's private data; the ordinary payload
+        # must not grow a key for everybody else.
+        if sink.pop("_can_view_private", False):
+            payload["_query_timings"] = sink
+    return payload
+
+
+async def build_records(
+    db: AsyncSession,
+    org_id: str,
+    *,
+    season_id: str | None = None,
+    grade_id: str | None = None,
+    grade_name: str | None = None,
+    finals_only: bool = False,
+    captain_only: bool = False,
+    gender: str | None = None,
+    categories: str | None = None,
+    formats: str | None = None,
+    competitions: str | None = None,
+    hidden_grade_ids=(),
+    viewer: User | None = None,
+    inline_viewer: bool = False,
+    timings_sink: dict | None = None,
+    degraded: list | None = None,
+) -> dict:
+    """The record book as `get_records` answers it.
+
+    Two ways to call it. `inline_viewer=True` is the request path: the viewer's own reads (which junior grades
+    their club hides from them, whether they may see private data, which players the club hides) run inside the
+    build, timed with the rest, and the hidden players are taken off the result. Without it (what
+    `services/records_cache.py` does) the build is the same book BEFORE the hidden-player pass, for the grades in
+    `hidden_grade_ids`: that pass depends on who is asking, so the route applies it to each request's own copy of
+    the kept payload. `degraded` collects a note for each step that failed and was skipped, so a caller that keeps
+    the result can refuse to keep one that is missing a step. `timings_sink` is filled with the per-query
+    breakdown (and `_can_view_private`) when the caller asked for it."""
     request_started = time.perf_counter()
     # Every query this request runs, in the order it ran, as
     # {label, ms, rows}. Filled by `q` below.
@@ -332,14 +387,15 @@ async def get_records(
 
     # Junior grades the club hides from THIS viewer come off every board, and
     # stay off when a grade is picked below (`formats_only` keeps them).
-    junior_hiding_now = await _timed(
-        "public_junior_hiding", public_junior_hiding(db, viewer, org_id, with_players=False)
-    )
+    if inline_viewer:
+        hidden_grade_ids = (await _timed(
+            "public_junior_hiding", public_junior_hiding(db, viewer, org_id, with_players=False)
+        )).grade_ids
     scope = await _timed(
         "resolve_scope",
         grade_scope.resolve_scope(
             db, org_id, categories, formats=formats, competitions=competitions,
-            hidden_grade_ids=junior_hiding_now.grade_ids,
+            hidden_grade_ids=hidden_grade_ids,
         ),
     )
     if grade_id or grade_name:
@@ -738,6 +794,8 @@ async def get_records(
             await rollback_keeping(db, viewer)
             logging.getLogger(__name__).exception(
                 "records residual totals failed for org %s", org_id)
+            if degraded is not None:
+                degraded.append("residual totals")
             residual_by_player = {}
             p["blimit"] = _LIMIT
             # The temp copies went with the rolled-back transaction.
@@ -1653,6 +1711,8 @@ async def get_records(
             await rollback_keeping(db, viewer)
             logging.getLogger(__name__).exception(
                 "records typed high scores failed for org %s", org_id)
+            if degraded is not None:
+                degraded.append("typed high scores")
             club_innings_ready = False
             club_pss_ready = False
 
@@ -1825,19 +1885,23 @@ async def get_records(
         except Exception:
             await rollback_keeping(db, viewer)
             logging.getLogger(__name__).exception("records games vs profile failed for org %s", org_id)
+            if degraded is not None:
+                degraded.append("games vs profile")
 
-    # Players the club has hidden from its public site come off every board
-    # here in one pass. Done on the payload rather than inside the ~40
-    # builders above so a board added later is covered without anyone
+    # Players the club has hidden from its public site come off every board here in one pass. Done on the
+    # payload rather than inside the ~40 builders above so a board added later is covered without anyone
     # remembering; see services/player_visibility.py.
-    can_view_private = await _timed(
-        "user_can_view_org_private", user_can_view_org_private(db, viewer, org_id)
-    )
-    hidden = (
-        set() if can_view_private
-        else await _timed("hidden_player_ids", player_visibility.hidden_player_ids(db, org_id))
-    )
-    payload = player_visibility.prune_hidden({
+    can_view_private = False
+    hidden: set = set()
+    if inline_viewer:
+        can_view_private = await _timed(
+            "user_can_view_org_private", user_can_view_org_private(db, viewer, org_id)
+        )
+        hidden = (
+            set() if can_view_private
+            else await _timed("hidden_player_ids", player_visibility.hidden_player_ids(db, org_id))
+        )
+    payload = {
         # What these figures actually cover, plus the categories this club's
         # grades justify offering a toggle for.
         "grade_scope": {
@@ -1879,7 +1943,9 @@ async def get_records(
         "allrounders": {
             "top_allrounders": top_allrounders,
         },
-    }, hidden)
+    }
+    if inline_viewer:
+        payload = player_visibility.prune_hidden(payload, hidden)
 
     if club_pss_ready:
         await db.execute(text(f"DROP TABLE IF EXISTS {_CLUB_PSS}"))
@@ -1902,16 +1968,17 @@ async def get_records(
             total_ms, len(timings), query_ms,
             ", ".join(f"{t['label']} {t['ms']:.0f}ms" for t in worst),
         )
-    if debug_timing and can_view_private:
-        payload["_query_timings"] = {
+    if timings_sink is not None:
+        timings_sink.update({
             "total_ms": round(total_ms, 1),
             "query_ms": round(query_ms, 1),
-            # Whatever is left is Python: assembling, de-duplicating and
-            # pruning the boards rather than waiting on the database.
+            # Whatever is left is Python: assembling and de-duplicating the boards
+            # rather than waiting on the database.
             "other_ms": round(total_ms - query_ms, 1),
             "query_count": len(timings),
             "queries": sorted(timings, key=lambda t: t["ms"], reverse=True),
-        }
+            "_can_view_private": can_view_private,
+        })
     return payload
 
 
@@ -1939,6 +2006,33 @@ async def get_records_milestones(
     club membership (players.organisation_id) is scoped here; the games
     themselves are not.
     """
+    if records_cache.cacheable("milestones", grade_name=grade_name):
+        built = await records_cache.get(db, "milestones", org_id, viewer=viewer, grade_name=grade_name)
+    else:
+        built = await build_milestones(db, org_id, grade_name=grade_name)
+    # The hidden players are taken off a copy for each request (they depend on who is asking), and the lens
+    # is worked out on the players that are left, as it always was.
+    hidden = (
+        set() if await user_can_view_org_private(db, viewer, org_id)
+        else await player_visibility.hidden_player_ids(db, org_id)
+    )
+    upcoming = player_visibility.drop_hidden(built["upcoming"], hidden)
+    achieved = player_visibility.drop_hidden(built["achieved"], hidden)
+    return {
+        "upcoming": upcoming,
+        "achieved": achieved,
+        "lens": milestone_activity.lens_for([*upcoming, *achieved], built["season_start"]),
+        "scope": built["scope"],
+    }
+
+
+async def build_milestones(db: AsyncSession, org_id: str, *, grade_name: str | None = None) -> dict:
+    """The Records page's milestones for the whole club, annotated, BEFORE the hidden-player pass.
+
+    `{"upcoming", "achieved", "scope", "season_start"}`: every player's rows carry `last_played_season` and
+    `age_groups` (one player's annotation does not depend on the others), and `season_start` is what the lens
+    needs besides them. `get_records_milestones` takes the hidden players off a copy and reads the lens off who is
+    left; `services/records_cache.py` keeps this."""
     from app.services.milestone_rules import (
         next_threshold, reach_window, crossed_thresholds, is_displayable,
     )
@@ -2135,20 +2229,12 @@ async def get_records_milestones(
                 })
 
     upcoming.sort(key=lambda m: m["needed"])
-    hidden = (
-        set() if await user_can_view_org_private(db, viewer, org_id)
-        else await player_visibility.hidden_player_ids(db, org_id)
-    )
-    upcoming = player_visibility.drop_hidden(upcoming, hidden)
-    achieved = player_visibility.drop_hidden(achieved, hidden)
-    # What the filter bar reads, on the players left after hiding.
-    lens = await milestone_activity.annotate_players(
-        db, org_id, [*upcoming, *achieved], activity)
+    await milestone_activity.annotate_players(db, org_id, [*upcoming, *achieved], activity)
     return {
         "upcoming": upcoming,
         "achieved": achieved,
-        "lens": lens,
         "scope": "grade" if grade_name else "career",
+        "season_start": activity.season_start,
     }
 
 
@@ -2197,10 +2283,33 @@ async def get_club_records(
     `viewer` is only for a club that hides its juniors: a junior fixture is a
     team total too, and comes off the public record book with the rest.
     """
-    junior_hiding_now = await public_junior_hiding(db, viewer, org_id, with_players=False)
+    hiding = await public_junior_hiding(db, viewer, org_id, with_players=False)
+    asked = dict(season_id=season_id, grade_id=grade_id, grade_name=grade_name, finals_only=finals_only,
+                 categories=categories, formats=formats, competitions=competitions)
+    if records_cache.cacheable("club", **asked):
+        return await records_cache.get(db, "club", org_id, hidden_grade_ids=hiding.grade_ids, viewer=viewer, **asked)
+    return await build_club_records(db, org_id, hidden_grade_ids=hiding.grade_ids, **asked)
+
+
+async def build_club_records(
+    db: AsyncSession,
+    org_id: str,
+    *,
+    season_id: str | None = None,
+    grade_id: str | None = None,
+    grade_name: str | None = None,
+    finals_only: bool = False,
+    categories: str | None = None,
+    formats: str | None = None,
+    competitions: str | None = None,
+    hidden_grade_ids=(),
+) -> dict:
+    """The club tab's payload as `get_club_records` answers it. Nothing in it names a player, so there is no
+    per-viewer pass: `hidden_grade_ids` (the junior grades this viewer's club hides) is the only part of the
+    viewer it depends on, and `services/records_cache.py` keeps it under that key."""
     scope = await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=junior_hiding_now.grade_ids)
+        hidden_grade_ids=hidden_grade_ids)
     if grade_id or grade_name:
         # An explicitly picked grade beats the CATEGORY default and keeps the
         # FORMAT half — the same rule get_records applies above.
