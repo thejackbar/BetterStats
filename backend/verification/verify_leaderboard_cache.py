@@ -11,12 +11,13 @@ Run:  python verification/verify_leaderboard_cache.py
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.services import aggregations as ag, leaderboard_cache as lc, session_safety  # noqa: E402
+from app.services import aggregations as ag, kept_store, leaderboard_cache as lc, session_safety  # noqa: E402
 
 FAIL = 0
 
@@ -53,6 +54,43 @@ class Stub:
         return rows
 
 
+class FakeStore:
+    """An in-memory kept_store: same contract (never raises, an older write never replaces a newer row),
+    and values go through the real codec so a type it cannot keep shows up here."""
+    def __init__(self):
+        self.rows = {}
+        self.saves = 0
+        self.loads = 0
+        self.fail_saves = False
+
+    async def load(self, cache, key, version):
+        self.loads += 1
+        r = self.rows.get((cache, key))
+        if r is None or r["version"] != version:
+            return None
+        return r["built"], kept_store.decode(r["payload"]), json.loads(r["meta"])
+
+    async def save(self, cache, org_id, key, version, built_epoch, payload, meta):
+        if self.fail_saves:
+            return False
+        old = self.rows.get((cache, key))
+        if old is not None and old["built"] > built_epoch:
+            return False
+        self.saves += 1
+        self.rows[(cache, key)] = {"org": str(org_id), "version": version, "built": built_epoch,
+                                   "payload": kept_store.encode(payload), "meta": json.dumps(meta)}
+        return True
+
+    async def load_meta(self, cache, org_id, version):
+        got = [(k[1], r) for k, r in self.rows.items()
+               if k[0] == cache and r["org"] == str(org_id) and r["version"] == version]
+        got.sort(key=lambda t: -t[1]["built"])
+        return [(k, json.loads(r["meta"])) for k, r in got]
+
+    async def forget(self, cache, key):
+        self.rows.pop((cache, key), None)
+
+
 class FakeSession:
     pass
 
@@ -73,7 +111,7 @@ async def noop(*a, **k):
 async def settle():
     for _ in range(100):
         await asyncio.sleep(0.01)
-        if not lc._tasks:
+        if not lc._tasks and not kept_store._tasks:
             return
 
 
@@ -90,12 +128,28 @@ async def main():
     lc._clock = lambda: now[0]
     lc.TTL_SECONDS = 300.0
     import app.models.db as dbmod
+    from app.services import grade_scope
     saved_maker = dbmod.async_session_maker
     dbmod.async_session_maker = _Maker()
+    fake = FakeStore()
+    saved_store = (kept_store.load, kept_store.save, kept_store.load_meta, kept_store.forget)
+    kept_store.load, kept_store.save, kept_store.load_meta, kept_store.forget = (
+        fake.load, fake.save, fake.load_meta, fake.forget)
+    saved_resolve = grade_scope.resolve_scope
+    resolved = {"as": None}
+
+    async def fake_resolve(session, org, categories, formats=None, competitions=None, hidden_grade_ids=()):
+        return resolved["as"] if resolved["as"] is not None else f"scope-{categories}"
+    grade_scope.resolve_scope = fake_resolve
     s = FakeSession()
 
-    async def read(kind="batting", org="org-A", scope="open", limit=5, rate=0):
-        return await lc.board(s, kind, org, scope=scope, limit=limit, min_rate=rate)
+    async def reset():
+        """Memory and table both empty, after any write still on its way has landed (as in a fresh process)."""
+        await settle()
+        lc.clear(); fake.rows.clear(); fake.loads = 0
+
+    async def read(kind="batting", org="org-A", scope="open", limit=5, rate=0, params=None):
+        return await lc.board(s, kind, org, scope=scope, scope_params=params, limit=limit, min_rate=rate)
 
     try:
         print("which requests are kept")
@@ -112,7 +166,7 @@ async def main():
               lc.cacheable(**{**home, "minimums": (0, 5)}), False)
 
         print("first read builds, later reads do not")
-        lc.clear(); stub.builds = 0
+        await reset(); stub.builds = 0
         a = await read()
         check("first read built once", stub.builds, 1)
         check("the profile lift is in the kept rows", a[0]["games"], 12)
@@ -124,14 +178,14 @@ async def main():
         check("batting, bowling, another scope, limit and minimum are each their own board", stub.builds, 5)
 
         print("ten readers on a cold board share one build")
-        lc.clear(); stub.builds = 0; stub.delay = 0.05
+        await reset(); stub.builds = 0; stub.delay = 0.05
         res = await asyncio.gather(*[read() for _ in range(10)])
         check("one build for ten readers", stub.builds, 1)
         check("all ten got rows", all(r and r[0]["player_id"] == "p1" for r in res))
         stub.delay = 0.0
 
         print("past the TTL a reader gets the old board at once and one rebuild runs behind it")
-        lc.clear(); stub.builds = 0; stub.gen = 0
+        await reset(); stub.builds = 0; stub.gen = 0
         await read()
         stub.gen = 1; now[0] += 301; stub.delay = 0.05
         t0 = asyncio.get_event_loop().time()
@@ -145,7 +199,7 @@ async def main():
         stub.delay = 0.0
 
         print("a sync finishing rebuilds every board the club has been asked for")
-        lc.clear(); stub.builds = 0; stub.gen = 0
+        await reset(); stub.builds = 0; stub.gen = 0
         await read("batting"); await read("bowling"); await read("batting", org="org-B")
         stub.builds = 0; stub.gen = 7
         check("a rebuild was scheduled", lc.schedule_rebuild("org-A"), True)
@@ -155,10 +209,13 @@ async def main():
         check("a bowling read sees the post-sync board", (await read("bowling"))[0]["gen"], 7)
         check("org-B is still its old board", (await read("batting", org="org-B"))[0]["gen"], 0)
         check("and those reads built nothing", stub.builds, 2)
-        check("a club nobody has asked about schedules nothing", lc.schedule_rebuild("org-Z"), False)
+        stub.builds = 0
+        check("a club nobody has asked about starts a look-up", lc.schedule_rebuild("org-Z"), True)
+        await settle()
+        check("and finds nothing to build", stub.builds, 0)
 
         print("a sync that finishes during a rebuild queues one more")
-        lc.clear(); stub.builds = 0; stub.gen = 0; stub.delay = 0.05
+        await reset(); stub.builds = 0; stub.gen = 0; stub.delay = 0.05
         await read()
         stub.builds = 0
         lc.schedule_rebuild("org-A")
@@ -171,7 +228,7 @@ async def main():
         stub.delay = 0.0
 
         print("a board nobody has read for a week is dropped, not rebuilt")
-        lc.clear(); stub.builds = 0
+        await reset(); stub.builds = 0
         await read()
         now[0] += lc.KNOWN_FOR_SECONDS + 10
         stub.builds = 0
@@ -180,7 +237,7 @@ async def main():
         check("and it is forgotten", len(lc._specs), 0)
 
         print("a club's boards are capped, least recently read first")
-        lc.clear()
+        await reset()
         for i in range(lc.MAX_KEYS_PER_ORG + 3):
             now[0] += 1
             await read(limit=1 + i % 9, rate=i)
@@ -189,7 +246,7 @@ async def main():
         check("their kept boards go with them", len([k for k in lc._entries if k[1] == "org-A"]), lc.MAX_KEYS_PER_ORG)
 
         print("failures")
-        lc.clear(); stub.builds = 0; stub.fail = True
+        await reset(); stub.builds = 0; stub.fail = True
         try:
             await read(); raised = False
         except RuntimeError:
@@ -210,7 +267,7 @@ async def main():
         stub.fail = False
 
         print("a failed profile lift")
-        lc.clear(); stub.builds = 0; stub.grid_fail = True
+        await reset(); stub.builds = 0; stub.grid_fail = True
         r1 = await read()
         check("the unlifted rows are returned", r1[0]["games"], 10)
         r2 = await read()
@@ -222,14 +279,87 @@ async def main():
         check("a failed lift in a rebuild keeps the old board", kept[0]["games"], 12)
         stub.grid_fail = False
 
+        print("kept on disk: a restart does not empty the boards")
+        await reset(); stub.builds = 0; stub.gen = 3; now[0] = 20000.0
+        built = await read(params={"categories": "senior"}, scope="scope-senior")
+        await read("bowling", params={"categories": "senior"}, scope="scope-senior")
+        await settle()
+        check("each build is written behind itself", len(fake.rows), 2)
+        meta = json.loads(next(iter(fake.rows.values()))["meta"])
+        check("with the request that makes the board", meta["params"]["categories"], "senior")
+        lc.clear()   # a restart: memory gone, the table stays
+        stub.builds = 0
+        again = await read(params={"categories": "senior"}, scope="scope-senior")
+        check("after a restart the read builds nothing", stub.builds, 0)
+        check("and returns the same rows", again, built)
+        loads = fake.loads
+        await read(params={"categories": "senior"}, scope="scope-senior")
+        check("once loaded a read does not touch the table", fake.loads, loads)
+
+        print("a sync after a restart still rebuilds the boards the club had been asked for")
+        lc.clear(); stub.builds = 0; stub.gen = 8; now[0] += 10
+        check("nothing is remembered in memory", len(lc._specs), 0)
+        lc.schedule_rebuild("org-A"); await settle()
+        check("both stored boards were found and rebuilt", stub.builds, 2)
+        check("the rebuilt batting board is served", (await read(params={"categories": "senior"}, scope="scope-senior"))[0]["gen"], 8)
+        check("the rebuilt bowling board is served", (await read("bowling", params={"categories": "senior"}, scope="scope-senior"))[0]["gen"], 8)
+        check("without another build", stub.builds, 2)
+
+        print("a board whose scope no longer resolves to the one it was built for is dropped")
+        lc.clear(); stub.builds = 0; stub.gen = 9
+        resolved["as"] = "scope-juniors"      # the club has since changed its grade settings
+        lc.schedule_rebuild("org-A"); await settle()
+        check("it is not served as the new scope's board", len([k for k in fake.rows]), 0)
+        resolved["as"] = None
+
+        print("a stored board is only used when it can be trusted")
+        await reset(); stub.builds = 0; stub.gen = 1; now[0] = 30000.0
+        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        key = next(iter(fake.rows)); snap = dict(fake.rows[key])
+        lc.clear(); stub.builds = 0
+        fake.rows[key] = {**snap, "version": lc.VERSION + 1}
+        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        check("another version is ignored: the read builds", stub.builds, 1)
+        fake.rows[key] = {**snap}
+        lc.clear(); stub.builds = 0; now[0] += lc.PERSISTED_MAX_AGE_SECONDS + 10
+        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        check("a board older than the stored-age cap is ignored", stub.builds, 1)
+
+        print("a stored board past the TTL is served once and rebuilt behind the read")
+        await reset(); stub.builds = 0; stub.gen = 6; now[0] = 40000.0
+        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        lc.clear(); stub.gen = 7; stub.builds = 0; now[0] += 400
+        old = await read(params={"categories": "senior"}, scope="scope-senior")
+        check("the stored board is served at once", old[0]["gen"], 6)
+        await settle()
+        check("one rebuild ran behind it", stub.builds, 1)
+        check("the next read has the new board", (await read(params={"categories": "senior"}, scope="scope-senior"))[0]["gen"], 7)
+
+        print("a board that is evicted or a week unread leaves the table too")
+        await reset(); stub.builds = 0; now[0] = 50000.0
+        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        check("it was stored", len(fake.rows), 1)
+        now[0] += lc.KNOWN_FOR_SECONDS + 10
+        lc.schedule_rebuild("org-A"); await settle()
+        check("a week unread: gone from the table", len(fake.rows), 0)
+
+        print("a store that cannot be written does not touch the reads")
+        await reset(); stub.builds = 0; fake.fail_saves = True
+        a = await read(); await settle()
+        b = await read()
+        check("reads still work from memory", (stub.builds, a == b), (1, True))
+        fake.fail_saves = False
+
         print("switched off")
-        lc.clear(); stub.builds = 0; lc.TTL_SECONDS = 0
+        await reset(); stub.builds = 0; lc.TTL_SECONDS = 0
         check("TTL 0 keeps nothing", lc.cacheable(**home), False)
         check("and schedules nothing", lc.schedule_rebuild("org-A"), False)
     finally:
         (ag.get_batting_leaderboard_extended, ag.get_bowling_leaderboard_extended, ag.raise_board_games_to_grid,
          ag._scope_cache_key, lc._clock, lc.TTL_SECONDS, session_safety.rollback_keeping) = saved
         dbmod.async_session_maker = saved_maker
+        kept_store.load, kept_store.save, kept_store.load_meta, kept_store.forget = saved_store
+        grade_scope.resolve_scope = saved_resolve
     print(f"\n{'ALL OK' if not FAIL else str(FAIL) + ' FAILED'}")
     sys.exit(1 if FAIL else 0)
 

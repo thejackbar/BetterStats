@@ -24,18 +24,28 @@ request. The lift reads one player at a time, so lifting before the filter and a
 the club's grade scope hides from THIS viewer (a club that hides its juniors from the public) is part of the
 key, so a public visitor and an admin never share a board that differs.
 
-In memory, per process; a deploy empties it and the first read of each board builds. Callers get a deep copy.
+KEPT ON DISK AS WELL (`kept_store`, table `kept_stats_cache`; read `milestone_cache.py`'s note, it is the same).
+A board and the request that makes it (the scope's categories, formats and competitions as asked, the grades the
+viewer's club hides, the limit and the minimum) are written behind every build. After a restart a read finds its
+board in the table instead of building, and the first sync of a club re-reads which boards it had been asked
+for, re-resolves each one's grade scope from that request, and rebuilds them. A board whose scope no longer
+resolves to the one it was built for (the club changed its grade settings) is dropped, not rebuilt.
+Callers get a deep copy.
 """
 from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import logging
 import os
 import time
+import uuid
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from app.services import kept_store
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +55,13 @@ MAX_LIMIT = 10             # the home page asks for 5
 MAX_KEYS_PER_ORG = 24      # boards remembered per club (scope, limit and minimum vary the key)
 KNOWN_FOR_SECONDS = 7 * 24 * 3600   # a board nobody has read for a week is not rebuilt after a sync
 
-_clock = time.monotonic  # replaced by the verification suite
+# The stored copy's shape. Bump it when the shape of a row changes (stats guide rule 17).
+VERSION = 1
+# A stored board older than this is not used (a read builds instead). See milestone_cache.PERSISTED_MAX_AGE_SECONDS.
+PERSISTED_MAX_AGE_SECONDS = 24 * 3600
+_STORE = "board"
+
+_clock = time.time  # wall clock, so a stored board's age survives a restart; replaced by the suite
 
 
 class Uncached(Exception):
@@ -59,9 +75,10 @@ class Uncached(Exception):
 class _Spec:
     kind: str        # 'batting' | 'bowling'
     org: str
-    scope: Any
+    scope: Any       # None for a board restored from disk: resolved from `params` when it is rebuilt
     limit: int
     min_rate: int
+    params: dict = field(default_factory=dict)   # what resolves the scope again: categories, formats, competitions, hidden_grade_ids
 
 
 @dataclass
@@ -74,6 +91,7 @@ _entries: dict[tuple, _Entry] = {}
 _specs: "OrderedDict[tuple, _Spec]" = OrderedDict()   # every board asked for, least recently read first
 _last_read: dict[tuple, float] = {}
 _locks: dict[tuple, asyncio.Lock] = {}
+_restored: set[str] = set()   # clubs whose remembered boards have been read back from disk this process
 _refreshing: set[tuple] = set()
 _org_rebuilding: set[str] = set()
 _org_rerun: set[str] = set()
@@ -92,17 +110,59 @@ def cacheable(*, season_id, grade_id, grade_name, finals_only, captain_only, gen
             and all(m == 0 for m in minimums))
 
 
-def _key(spec: _Spec) -> tuple:
+def _scope_text(scope) -> str:
     from app.services.aggregations import _scope_cache_key
-    return (spec.kind, spec.org, _scope_cache_key(spec.scope), spec.limit, spec.min_rate)
+    return repr(_scope_cache_key(scope))
+
+
+def _key(spec: _Spec) -> tuple:
+    # Scalars only, so the key survives a round trip through the table's text column.
+    return (spec.kind, spec.org, _scope_text(spec.scope), spec.limit, spec.min_rate)
+
+
+def _key_text(key: tuple) -> str:
+    return json.dumps(list(key))
+
+
+def _meta(key: tuple) -> dict:
+    spec = _specs.get(key)
+    return {"kind": key[0], "limit": key[3], "min_rate": key[4], "params": spec.params if spec else {},
+            "last_read": _last_read.get(key, 0.0)}
+
+
+async def _write(key: tuple, entry: "_Entry") -> None:
+    await kept_store.save(_STORE, key[1], _key_text(key), VERSION, entry.built_at, entry.rows, _meta(key))
+
+
+async def _from_store(key: tuple) -> "_Entry | None":
+    """The stored board, if it is usable. Called with the board's lock held."""
+    got = await kept_store.load(_STORE, _key_text(key), VERSION)
+    if got is None:
+        return None
+    built_at, rows, _meta_unused = got
+    if _clock() - built_at > PERSISTED_MAX_AGE_SECONDS:
+        return None
+    entry = _Entry(built_at, rows)
+    _entries[key] = entry
+    if _clock() - built_at > TTL_SECONDS:
+        _start_refresh(key)
+    return entry
+
+
+def _drop(key: tuple, *, forget_stored: bool) -> None:
+    _entries.pop(key, None); _specs.pop(key, None); _last_read.pop(key, None)
+    if forget_stored:
+        kept_store.spawn(kept_store.forget(_STORE, _key_text(key)))
 
 
 def clear(org_id=None) -> None:
-    """Forget one club's boards, or every club's. Verification and a manual reset."""
+    """Forget one club's boards, or every club's, from MEMORY. The stored copies stay, which is what a restart
+    does; verification and a manual reset use this."""
     if org_id is None:
-        _entries.clear(); _specs.clear(); _last_read.clear()
+        _entries.clear(); _specs.clear(); _last_read.clear(); _restored.clear()
         return
     org = str(org_id)
+    _restored.discard(org)
     for k in [k for k in _specs if k[1] == org]:
         _entries.pop(k, None); _specs.pop(k, None); _last_read.pop(k, None)
 
@@ -115,6 +175,8 @@ async def _compute(session, spec: _Spec, viewer=None) -> list[dict]:
     """The board exactly as `/leaderboard/batting|bowling` builds it, minus the per-viewer hidden filter."""
     from app.services import aggregations as ag
     from app.services.session_safety import rollback_keeping
+    if spec.scope is None:
+        spec.scope = await _resolve_scope(session, spec)
     if spec.kind == "batting":
         rows = await ag.get_batting_leaderboard_extended(
             session, spec.org, None, None, "total_runs", spec.limit,
@@ -135,33 +197,50 @@ async def _compute(session, spec: _Spec, viewer=None) -> list[dict]:
     return rows
 
 
+async def _resolve_scope(session, spec: _Spec):
+    """The grade scope this board was asked under, from its stored request, as `leaderboard._scope` makes it."""
+    from app.services import grade_scope
+    p = spec.params or {}
+    hidden = [uuid.UUID(x) for x in (p.get("hidden_grade_ids") or [])]
+    return await grade_scope.resolve_scope(
+        session, spec.org, p.get("categories"), formats=p.get("formats"),
+        competitions=p.get("competitions"), hidden_grade_ids=hidden)
+
+
 def _remember(key: tuple, spec: _Spec) -> None:
     _specs[key] = spec
     _specs.move_to_end(key)
     _last_read[key] = _clock()
     mine = [k for k in _specs if k[1] == spec.org]
     while len(mine) > MAX_KEYS_PER_ORG:
-        old = mine.pop(0)
-        _entries.pop(old, None); _specs.pop(old, None); _last_read.pop(old, None)
+        _drop(mine.pop(0), forget_stored=True)
 
 
-async def board(session, kind: str, org_id, *, scope, limit: int, min_rate: int, viewer=None) -> list[dict]:
-    """The board's rows before the hidden-player filter, from the kept board where there is one."""
-    spec = _Spec(kind, str(org_id), scope, limit, min_rate)
+async def board(session, kind: str, org_id, *, scope, scope_params: dict | None = None, limit: int,
+                min_rate: int, viewer=None) -> list[dict]:
+    """The board's rows before the hidden-player filter, from the kept board where there is one.
+
+    `scope_params` is what asked for the scope (categories, formats, competitions as given); the hidden
+    grades are read off `scope`. It is stored with the board so a restart can resolve the same scope again."""
+    params = dict(scope_params or {})
+    params["hidden_grade_ids"] = sorted(str(g) for g in (getattr(scope, "hidden_grade_ids", None) or ()))
+    spec = _Spec(kind, str(org_id), scope, limit, min_rate, params)
     key = _key(spec)
     _remember(key, spec)
     entry = _entries.get(key)
     if entry is None:
-        asked = _clock()
         async with _lock(key):
             entry = _entries.get(key)
-            if entry is None or entry.built_at < asked:   # nobody built it while this read waited
-                try:
-                    rows = await _compute(session, spec, viewer)
-                except Uncached as e:
-                    return e.rows
-                entry = _Entry(_clock(), rows)
-                _entries[key] = entry
+            if entry is None:   # nobody built or loaded it while this read waited
+                entry = await _from_store(key)
+                if entry is None:
+                    try:
+                        rows = await _compute(session, spec, viewer)
+                    except Uncached as e:
+                        return e.rows
+                    entry = _Entry(_clock(), rows)
+                    _entries[key] = entry
+                    kept_store.spawn(_write(key, entry))
     elif _clock() - entry.built_at > TTL_SECONDS:
         _start_refresh(key)
     return copy.deepcopy(entry.rows)
@@ -177,7 +256,14 @@ async def _refresh_key(key: tuple) -> None:
         async with _lock(key):
             async with async_session_maker() as session:
                 rows = await _compute(session, spec)
-            _entries[key] = _Entry(_clock(), rows)
+                if _scope_text(spec.scope) != key[2]:
+                    # Restored from disk, and the club's grade settings have changed since: this board is
+                    # not the one that was asked for. Drop it; the next read builds what it needs.
+                    _drop(key, forget_stored=True)
+                    return
+            entry = _Entry(_clock(), rows)
+            _entries[key] = entry
+            kept_store.spawn(_write(key, entry))
         return
     except Uncached:
         pass  # a step failed: keep the old board, try again after the back-off
@@ -217,12 +303,32 @@ def _start_refresh(key: tuple) -> bool:
     return True
 
 
+async def _restore_specs(org: str) -> None:
+    """After a restart, remember again which boards this club had been asked for, from the table."""
+    if org in _restored:
+        return
+    _restored.add(org)
+    for cache_key, meta in await kept_store.load_meta(_STORE, org, VERSION):
+        try:
+            key = tuple(json.loads(cache_key))
+            if len(key) != 5 or key[1] != org:
+                continue
+            if key not in _specs:
+                if len([k for k in _specs if k[1] == org]) >= MAX_KEYS_PER_ORG:
+                    break
+                _specs[key] = _Spec(key[0], org, None, int(key[3]), int(key[4]), meta.get("params") or {})
+                _last_read[key] = float(meta.get("last_read") or 0.0)
+        except (ValueError, TypeError):
+            logger.exception("leaderboard cache: ignoring an unreadable stored board for org %s", org)
+
+
 async def _rebuild_org(org: str) -> None:
     try:
+        await _restore_specs(org)
         now = _clock()
         for key in [k for k in _specs if k[1] == org]:
             if now - _last_read.get(key, 0.0) > KNOWN_FOR_SECONDS:
-                _entries.pop(key, None); _specs.pop(key, None); _last_read.pop(key, None)
+                _drop(key, forget_stored=True)
                 continue
             await _refresh_key(key)
     finally:
@@ -242,8 +348,6 @@ def schedule_rebuild(org_id) -> bool:
         if org in _org_rebuilding:
             _org_rerun.add(org)
             return False
-        if not any(k[1] == org for k in _specs):
-            return False   # nobody has asked for a board here yet: the first read builds it
         _org_rebuilding.add(org)
         if not _spawn(_rebuild_org(org)):
             _org_rebuilding.discard(org)

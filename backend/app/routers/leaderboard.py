@@ -134,8 +134,9 @@ async def batting_leaderboard(
             default_sort="total_runs", limit=limit, minimums=(min_runs,)):
         # The home page's Top Batters: kept per club and rebuilt after each sync. The kept rows already
         # carry the profile lift; only the per-viewer hidden-player filter runs here.
-        rows = await leaderboard_cache.board(db, "batting", org_id, scope=scope, limit=limit,
-                                             min_rate=min_rate, viewer=viewer)
+        rows = await leaderboard_cache.board(
+            db, "batting", org_id, scope=scope, limit=limit, min_rate=min_rate, viewer=viewer,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
         return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_batting_leaderboard_extended(
         db, org_id, season_id, grade_id, sort_by, limit,
@@ -209,8 +210,9 @@ async def bowling_leaderboard(
             captain_only=captain_only, gender=gender, overseas=overseas, sort_by=sort_by,
             default_sort="total_wickets", limit=limit, minimums=(min_overs, min_wickets)):
         # The home page's Top Bowlers, kept the same way as Top Batters above.
-        rows = await leaderboard_cache.board(db, "bowling", org_id, scope=scope, limit=limit,
-                                             min_rate=min_rate, viewer=viewer)
+        rows = await leaderboard_cache.board(
+            db, "bowling", org_id, scope=scope, limit=limit, min_rate=min_rate, viewer=viewer,
+            scope_params={"categories": categories, "formats": formats, "competitions": competitions})
         return _stringify(await _visible(db, org_id, viewer, rows))
     rows = await get_bowling_leaderboard_extended(
         db, org_id, season_id, grade_id, sort_by, limit,
