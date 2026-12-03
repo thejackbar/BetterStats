@@ -1414,6 +1414,12 @@ async def _sync_organisation_impl(
             milestone_cache.schedule_rebuild(org_id)
         except Exception:
             logger.exception("milestone cache rebuild not scheduled for %s", org_id_str)
+        # Same for the home page's Top Batters and Top Bowlers (leaderboard_cache).
+        try:
+            from app.services import leaderboard_cache
+            leaderboard_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("leaderboard cache rebuild not scheduled for %s", org_id_str)
 
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)
