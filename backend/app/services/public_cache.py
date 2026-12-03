@@ -241,7 +241,8 @@ def bulk_status() -> dict:
     step = st.step if st is not None else None
     if step:
         out["step"] = {"label": step["label"], "index": step["index"], "of": step["of"],
-                       "seconds": round(max(0.0, time.monotonic() - step["started"]), 1)}
+                       "seconds": round(max(0.0, time.monotonic() - step["started"]), 1),
+                       "detail": step.get("detail")}
         out["club_seconds"] = round(max(0.0, time.monotonic() - step["club_started"]), 1)
     if st is not None:
         snap = rebuild_progress.snapshot(str(out["current"]))
@@ -397,7 +398,6 @@ async def _job(org: str, reasons: list, *, reset: bool = False) -> dict:
             await c.wait_idle(org)
             rebuild_progress.end(org, kind)            # a part that skipped its work must not hold the bar back
         mark("Default filter pages")
-        rebuild_progress.begin(org, "defaults", 0)
         await _ensure_defaults(org, result)
         rebuild_progress.end(org, "defaults")
         for c in stores:
@@ -494,8 +494,12 @@ async def default_scope(org: str, result: dict | None = None) -> dict:
 
 
 async def _ensure_defaults(org: str, result: dict) -> None:
-    """Ask for the default page of each public screen, as an anonymous visitor does."""
+    """Ask for the default page of each public screen, as an anonymous visitor does.
+
+    Each request is one unit on the progress panel and its name is shown while it runs (`_note`), so a slow request
+    reads as "records club, 90 s" and not as a step that has gone quiet."""
     milestone, board, records, statlab, _players = _caches()
+    _note(org, "choosing the default filters")
     scope = await default_scope(org, result)
     sp = list(scope.items())
     asked = []
@@ -505,24 +509,40 @@ async def _ensure_defaults(org: str, result: dict) -> None:
         asked.append(("/leaderboard/bowling", [("org_id", org), ("limit", 5)] + sp, "home bowlers"))
     if milestone.TTL_SECONDS > 0:
         asked.append((f"/organisations/{org}/upcoming-milestones", [("limit", 200)], "home milestones"))
-    for path, params, what in asked:
-        await _get(path, params, result, what)
     if board.TTL_SECONDS > 0:
         # The Leaderboard page's first board. Reading it registers the other 21 boards under the same filters
         # and builds them behind the read (`leaderboard_cache._ensure_family`).
-        await _get("/leaderboard/batting",
-                   [("org_id", org), ("limit", 30), ("sort_by", "total_runs"), ("min_runs", 0)] + sp,
-                   result, "leaderboard page")
+        asked.append(("/leaderboard/batting",
+                      [("org_id", org), ("limit", 30), ("sort_by", "total_runs"), ("min_runs", 0)] + sp,
+                      "leaderboard page"))
     if records.TTL_SECONDS > 0:
         # The Records page: the record book first (which registers and builds the Club and Milestones tabs),
         # then the two tabs themselves, so they are there even where the sibling warming is switched off.
-        await _get(f"/records/{org}", sp, result, "records")
-        await records.wait_idle(org)
-        await _get(f"/records/{org}/club", sp, result, "records club")
-        await _get(f"/records/{org}/milestones", [], result, "records milestones")
+        asked.append((f"/records/{org}", sp, "records"))
+        asked.append((f"/records/{org}/club", sp, "records club"))
+        asked.append((f"/records/{org}/milestones", [], "records milestones"))
     if statlab.TTL_SECONDS > 0:
-        for path, params, what in await _statlab_requests(org):
+        asked.extend(await _statlab_requests(org))
+    rebuild_progress.begin(org, "defaults", len(asked))
+    for path, params, what in asked:
+        _note(org, what)
+        with rebuild_progress.unit(org, "defaults"):
             await _get(path, params, result, what)
+            if what == "records":
+                _note(org, "records, waiting for the club and milestones tabs to build")
+                await records.wait_idle(org)
+        rebuild_progress.tick(org, "defaults")
+    _note(org, None)
+
+
+def _note(org: str, detail: "str | None") -> None:
+    """Name what the current step is doing, for the panel. Never raises."""
+    try:
+        st = _orgs.get(str(org))
+        if st is not None and st.step:
+            st.step["detail"] = detail
+    except Exception:
+        pass
 
 
 async def _statlab_requests(org: str) -> list:

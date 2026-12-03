@@ -238,7 +238,7 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
               </div>
               {step && (
                 <div className="mt-1.5" data-testid="rebuild-step">
-                  {`Step ${step.index} of ${step.of}: ${step.label} (${secs(step.seconds)}`}
+                  {`Step ${step.index} of ${step.of}: ${step.label}${step.detail ? `, now on ${step.detail}` : ''} (${secs(step.seconds)}`}
                   {bulk.club_seconds != null ? `, ${secs(bulk.club_seconds)} on this club)` : ')'}
                 </div>
               )}

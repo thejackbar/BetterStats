@@ -463,7 +463,7 @@ for (const width of [1440, 390]) {
   ]
   state.bulk = { running: true, cancel: false, total: 1, done: 0, failed: 0, current: 'charlie', ids: ['charlie'],
     started_at: Date.now() / 1000, finished_at: null, results: [],
-    step: { label: 'Building Records', index: 3, of: 8, seconds: 30 }, club_seconds: 95,
+    step: { label: 'Default filter pages', index: 5, of: 8, seconds: 30, detail: 'records club' }, club_seconds: 95,
     parts: parts(), club_fraction: 0.37, since_progress: 1.2 }
   await page.getByTestId('rebuild-progress').waitFor({ timeout: 20000 })
   await page.getByText(/37% done/).waitFor({ timeout: 8000 })
@@ -471,6 +471,7 @@ for (const width of [1440, 390]) {
   ck(`${width}: one club, none finished, still shows its own progress (37%, not 0%)`, /Building 1 of 1: Charlie CC/.test(txt) && /37% done/.test(txt), txt)
   const bar = page.getByRole('progressbar', { name: 'Rebuild progress' })
   ck(`${width}: the bar is 37% wide`, await bar.locator('div').evaluate((el) => Math.abs(el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width - 0.37) < 0.02))
+  ck(`${width}: the step line names the request in flight`, /Default filter pages, now on records club \(30 s, 1 min 35 s on this club\)/.test(await page.getByTestId('rebuild-step').innerText()), await page.getByTestId('rebuild-step').innerText())
   ck(`${width}: it names the part that is mid-way, with counts`, /Records 3 of 5/.test(await page.getByTestId('rebuild-parts').innerText()))
   ck(`${width}: finished and waiting parts are not listed as building`, !/Leaderboard \d/.test(await page.getByTestId('rebuild-parts').innerText()))
   ck(`${width}: it says it is moving`, /Moving now/.test(await page.getByTestId('rebuild-heartbeat').innerText()))
@@ -490,8 +491,8 @@ for (const width of [1440, 390]) {
   // a server without the new fields still works: falls back to the step, then to whole clubs
   const { parts: _p, club_fraction: _c, since_progress: _s, ...old } = state.bulk
   state.bulk = old
-  await page.getByText(/25% done/).waitFor({ timeout: 8000 })
-  ck(`${width}: no fine fields falls back to the step (2 of 8 steps done)`, (await page.getByTestId('rebuild-parts').count()) === 0 && (await page.getByTestId('rebuild-heartbeat').count()) === 0)
+  await page.getByText(/50% done/).waitFor({ timeout: 8000 })
+  ck(`${width}: no fine fields falls back to the step (4 of 8 steps done)`, (await page.getByTestId('rebuild-parts').count()) === 0 && (await page.getByTestId('rebuild-heartbeat').count()) === 0)
 
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   ck(`${width}: no sideways overflow`, over <= 0, String(over))

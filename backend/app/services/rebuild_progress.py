@@ -20,15 +20,16 @@ import contextvars
 import time
 from contextlib import contextmanager
 
-# kind -> (label, share of the club's bar). The shares are a judgement, not a measure of time: player pages are the
-# longest part of a big club, the default pages the shortest.
+# kind -> (label, share of the club's bar). The shares are a judgement, not a measure of time. One real rebuild (v9.170.3.1,
+# Bannockburn) took about 30 s for the four stores together and over 3 minutes for the default pages, so those carry the
+# most weight after the player pages. Revisit when a few clubs' timings are in the log.
 PARTS = {
-    "milestone": ("Milestones in reach", 0.05),
-    "board": ("Leaderboard", 0.15),
-    "records": ("Records", 0.20),
-    "statlab": ("StatLab reports", 0.10),
-    "defaults": ("Default filter pages", 0.05),
-    "players": ("Player pages", 0.45),
+    "milestone": ("Milestones in reach", 0.02),
+    "board": ("Leaderboard", 0.06),
+    "records": ("Records", 0.10),
+    "statlab": ("StatLab reports", 0.05),
+    "defaults": ("Default filter pages", 0.30),
+    "players": ("Player pages", 0.47),
 }
 
 _parts: dict[tuple, dict] = {}

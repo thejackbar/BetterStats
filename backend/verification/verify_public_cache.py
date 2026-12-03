@@ -658,20 +658,20 @@ async def t_progress_parts():
     snap = rp.snapshot("o1")
     rec = {p["key"]: p for p in snap["parts"]}["records"]
     check("one of four records requests done is a quarter of the Records share",
-          (rec["done"], rec["total"], rec["state"], snap["fraction"]), (1, 4, "building", round(0.20 * 0.25, 4)))
+          (rec["done"], rec["total"], rec["state"], snap["fraction"]), (1, 4, "building", round(rp.PARTS['records'][1] * 0.25, 4)))
     check("and the time since progress is reported", snap["since_progress"] is not None and snap["since_progress"] >= 0, True)
     # sub-progress inside the unit being worked on
     with rp.unit("o1", "records"):
         rp.hint(19, 38)
         half = rp.snapshot("o1")["fraction"]
         rp.hint(2, 38)          # never goes back
-        check("queries inside a request move the bar between ticks", half, round(0.20 * (1 + 0.5) / 4, 4))
+        check("queries inside a request move the bar between ticks", half, round(rp.PARTS['records'][1] * (1 + 0.5) / 4, 4))
         check("and a smaller hint does not move it back", rp.snapshot("o1")["fraction"], half)
         rp.hint(999, 38)
         part = {p["key"]: p for p in rp.snapshot("o1")["parts"]}["records"]
         check("a hint can never complete a unit (only a tick does)", rp.part_fraction(rp._parts[("o1", "records")]) < 0.5, True)
     rp.hint(30, 38)
-    check("a hint outside any unit is ignored", rp._parts[("o1", "records")]["partial"] < 1.0 and rp.snapshot("o1")["fraction"] <= 0.2 * 0.5, True)
+    check("a hint outside any unit is ignored", rp._parts[("o1", "records")]["partial"] < 1.0 and rp.snapshot("o1")["fraction"] <= rp.PARTS['records'][1] * 0.5, True)
     rp.tick("o1", "records")
     check("a tick clears the sub-progress", rp._parts[("o1", "records")]["partial"], 0.0)
     for _ in range(10):
@@ -738,6 +738,52 @@ async def t_progress_parts():
     check("a finished bulk run carries no parts", "parts" not in pc.bulk_status() and "club_fraction" not in pc.bulk_status(), True)
     for n in ("records", "players"):
         CACHES[n] = FakeCache(n)
+
+
+async def t_defaults_progress():
+    """The default-pages step counts each request it makes and names the one in flight, so a slow request is
+    visible and the step does not sit silent for minutes."""
+    from app.services import rebuild_progress as rp
+    install()
+    W.job_delay = 0.0
+    rp.forget(ORG)
+    asked, seen = [], []
+    real_get = pc._get
+
+    async def fake_get(path, params, result, what):
+        st = pc._orgs.get(ORG)
+        seen.append((what, (st.step or {}).get("detail") if st else None,
+                     {p["key"]: (p["done"], p["total"]) for p in rp.snapshot(ORG)["parts"]}["defaults"]))
+        asked.append(what)
+        result["requests"] += 1
+        return {}
+    pc._get = fake_get
+    try:
+        pc._state(ORG).step = {"label": "Default filter pages", "index": 5, "of": 6, "started": time.monotonic(), "club_started": time.monotonic()}
+        await pc._ensure_defaults(ORG, {"requests": 0, "failures": []})
+    finally:
+        pc._get = real_get
+        pc._state(ORG).step = None
+    scope = [x for x in seen if x[0] == "grade-categories"]
+    units = [x for x in seen if x[0] != "grade-categories"]
+    check("the filter lookup that comes first is named too", [d for _, d, _ in scope], ["choosing the default filters"])
+    check("it made requests", len(units) >= 3, True)
+    check("each request showed its own name while it ran", [a for a, d, _ in units] == [d for _, d, _ in units], True)
+    check("the count of units done rises by one per request", [c[0] for _, _, c in units], list(range(len(units))))
+    check("the total is the number of requests it makes", {c[1] for _, _, c in units}, {len(units)})
+    after = {p["key"]: (p["done"], p["total"]) for p in rp.snapshot(ORG)["parts"]}["defaults"]
+    check("and all are done at the end", after, (len(units), len(units)))
+    # and the status the panel polls carries it
+    pc._bulk.update(running=True, current=ORG)
+    pc._state(ORG).step = {"label": "Default filter pages", "index": 5, "of": 6, "started": time.monotonic(),
+                           "club_started": time.monotonic(), "detail": "records club"}
+    try:
+        got = pc.bulk_status().get("step") or {}
+        check("bulk_status carries the name of the request in flight", got.get("detail"), "records club")
+    finally:
+        pc._bulk.update(running=False, current=None)
+        pc._state(ORG).step = None
+    rp.forget(ORG)
 
 
 async def t_bulk_cancel():
@@ -949,7 +995,7 @@ SECTIONS = [
     ("two clubs at once", t_two_clubs_overlap_allowed), ("off switch / no loop", t_off_switch_and_no_loop),
     ("hold and release", t_hold_release), ("reset", t_reset),
     ("rebuild_after", t_rebuild_after), ("rebuild_after swallows", t_rebuild_after_swallows),
-    ("bulk", t_bulk), ("bulk steps", t_bulk_step), ("progress parts", t_progress_parts), ("bulk cancel", t_bulk_cancel), ("bulk de-dupe and cap", t_bulk_dedupe_cap), ("bulk failures", t_bulk_failures),
+    ("bulk", t_bulk), ("bulk steps", t_bulk_step), ("progress parts", t_progress_parts), ("defaults progress", t_defaults_progress), ("bulk cancel", t_bulk_cancel), ("bulk de-dupe and cap", t_bulk_dedupe_cap), ("bulk failures", t_bulk_failures),
     ("bulk waits for a busy club", t_bulk_waits_for_busy_club), ("bulk status copy", t_bulk_status_is_a_copy), ("bulk without a loop", t_bulk_no_loop),
     ("built-at read", t_built_at_failure),
 ]
