@@ -805,113 +805,91 @@ STATEMENTS: tuple[str, ...] = (
             SELECT ch.manual_game_id, ch.season_id, ch.grade_id, mfs.player_id
             FROM counts_here ch JOIN manual_fielding_stats mfs ON mfs.manual_game_id = ch.manual_game_id
         ),
-        -- EACH TABLE IS AGGREGATED ON ITS OWN BEFORE THE THREE ARE JOINED.
-        -- Migration 037's shape LEFT JOINed batting, bowling and fielding
-        -- side by side on one (player, game) key, which multiplies a player
-        -- who batted twice and bowled once in a two-day match into two rows
-        -- and doubles the bowling and fielding sums — the same trap the
-        -- `api_scorecard` branch was written to avoid. Reported off StatLab
-        -- as innings running far ahead of matches played.
-        keys AS NOT MATERIALIZED (
-            SELECT player_id, season_id, grade_id,
-                   COUNT(DISTINCT manual_game_id)::integer AS matches
-            FROM player_games GROUP BY player_id, season_id, grade_id
-        ),
-        bat AS NOT MATERIALIZED (
-            SELECT pg.player_id, pg.season_id, pg.grade_id,
-                COUNT(*) FILTER (WHERE NOT mbi.did_not_bat)::integer AS batting_innings,
-                COALESCE(SUM(mbi.runs) FILTER (WHERE NOT mbi.did_not_bat), 0)::integer AS runs,
-                COUNT(*) FILTER (WHERE mbi.not_out)::integer AS not_outs,
-                COALESCE(SUM(mbi.balls) FILTER (WHERE NOT mbi.did_not_bat), 0)::integer AS balls_faced,
-                COUNT(*) FILTER (WHERE mbi.runs >= 50 AND mbi.runs < 100)::integer AS fifties,
-                COUNT(*) FILTER (WHERE mbi.runs >= 100)::integer AS hundreds,
-                COUNT(*) FILTER (WHERE mbi.runs = 0 AND NOT mbi.not_out AND NOT mbi.did_not_bat)::integer AS ducks,
-                MAX(mbi.runs) FILTER (WHERE NOT mbi.did_not_bat) AS high_score,
-                -- The not-out flag of the highest score; a tie at the top
-                -- reads not out if any of them was.
-                COALESCE((ARRAY_AGG(mbi.not_out
-                                    ORDER BY mbi.runs DESC NULLS LAST, mbi.not_out DESC)
-                          FILTER (WHERE NOT mbi.did_not_bat))[1],
-                         false) AS is_hs_not_out,
-                COALESCE(SUM(mbi.fours) FILTER (WHERE NOT mbi.did_not_bat), 0)::integer AS fours,
-                COALESCE(SUM(mbi.sixes) FILTER (WHERE NOT mbi.did_not_bat), 0)::integer AS sixes
+        -- ONE PASS, NOT FOUR CTEs JOINED BACK TOGETHER (v9.169.5). The old `keys`, `bat`, `bowl` and
+        -- `field` were each a GROUP BY over `player_games`, LEFT JOINed on (player, season, grade). A
+        -- reader's `player_id = ANY(array)` reaches `keys` only: it cannot cross a LEFT JOIN, so the
+        -- other three rolled up every typed and imported game on the platform on every read. Now the
+        -- four are one relation, a row per match ('k') and per innings, spell or fielding line, grouped
+        -- once, so a qual on `player_id` reaches every arm whatever its form. The aggregates are the
+        -- old ones, each guarded by its kind (the `api_scorecard` rollup below does the same).
+        rolled AS NOT MATERIALIZED (
+            SELECT 'k'::text AS kind, pg.player_id, pg.season_id, pg.grade_id, pg.manual_game_id,
+                   NULL::boolean AS b_dnb, NULL::boolean AS b_not_out, NULL::integer AS b_runs,
+                   NULL::integer AS b_balls, NULL::integer AS b_fours, NULL::integer AS b_sixes,
+                   NULL::integer AS w_wickets, NULL::numeric AS w_overs, NULL::integer AS w_runs,
+                   NULL::integer AS w_maidens, NULL::integer AS w_wides, NULL::integer AS w_no_balls,
+                   NULL::integer AS f_catches, NULL::integer AS f_catches_wk,
+                   NULL::integer AS f_run_outs, NULL::integer AS f_stumpings
+            FROM player_games pg
+            UNION ALL
+            SELECT 'b', pg.player_id, pg.season_id, pg.grade_id, pg.manual_game_id,
+                   mbi.did_not_bat, mbi.not_out, mbi.runs, mbi.balls, mbi.fours, mbi.sixes,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   NULL, NULL, NULL, NULL
             FROM player_games pg
             JOIN manual_batting_innings mbi
                 ON mbi.manual_game_id = pg.manual_game_id AND mbi.player_id = pg.player_id
-            GROUP BY pg.player_id, pg.season_id, pg.grade_id
-        ),
-        bowl AS NOT MATERIALIZED (
-            SELECT pg.player_id, pg.season_id, pg.grade_id,
-                COUNT(*)::integer AS bowling_innings,
-                COALESCE(SUM(mbs.wickets), 0)::integer AS wickets,
-                COALESCE(SUM(mbs.overs), 0)::numeric AS overs,
-                COALESCE(SUM(FLOOR(mbs.overs)::integer * 6
-                             + ((mbs.overs - FLOOR(mbs.overs)) * 10)::integer), 0)::integer AS bowling_balls,
-                COALESCE(SUM(mbs.runs), 0)::integer AS runs_conceded,
-                COALESCE(SUM(mbs.maidens), 0)::integer AS maidens,
-                MAX(mbs.wickets) AS best_bowling_wickets,
-                -- The figures of that best spell as `wickets-runs`, fewest runs
-                -- winning a tie on wickets. Without them every reader fell back
-                -- to printing the bare wicket count ("5 wickets") for a club
-                -- whose bowling is all hand-entered. Nothing for a spell with no
-                -- wicket in it: a best of 0-20 is not a figure.
-                (ARRAY_AGG(mbs.wickets::text || '-' || mbs.runs::text
-                           ORDER BY mbs.wickets DESC, mbs.runs ASC)
-                 FILTER (WHERE mbs.wickets > 0))[1] AS best_bowling_figures,
-                COUNT(*) FILTER (WHERE mbs.wickets >= 5)::integer AS five_wicket_innings,
-                COALESCE(SUM(mbs.wides), 0)::integer AS wides,
-                COALESCE(SUM(mbs.no_balls), 0)::integer AS no_balls
+            UNION ALL
+            SELECT 'w', pg.player_id, pg.season_id, pg.grade_id, pg.manual_game_id,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   mbs.wickets, mbs.overs, mbs.runs, mbs.maidens, mbs.wides, mbs.no_balls,
+                   NULL, NULL, NULL, NULL
             FROM player_games pg
             JOIN manual_bowling_spells mbs
                 ON mbs.manual_game_id = pg.manual_game_id AND mbs.player_id = pg.player_id
-            GROUP BY pg.player_id, pg.season_id, pg.grade_id
-        ),
-        field AS NOT MATERIALIZED (
-            SELECT pg.player_id, pg.season_id, pg.grade_id,
-                COALESCE(SUM(mfs.catches), 0)::integer AS catches,
-                COALESCE(SUM(mfs.catches_wk), 0)::integer AS catches_wk,
-                COALESCE(SUM(mfs.run_outs), 0)::integer AS run_outs,
-                COALESCE(SUM(mfs.stumpings), 0)::integer AS stumpings
+            UNION ALL
+            SELECT 'f', pg.player_id, pg.season_id, pg.grade_id, pg.manual_game_id,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   mfs.catches, mfs.catches_wk, mfs.run_outs, mfs.stumpings
             FROM player_games pg
             JOIN manual_fielding_stats mfs
                 ON mfs.manual_game_id = pg.manual_game_id AND mfs.player_id = pg.player_id
-            GROUP BY pg.player_id, pg.season_id, pg.grade_id
         )
         SELECT
-            k.player_id, k.season_id, k.grade_id, k.matches,
-            COALESCE(b.batting_innings, 0) AS batting_innings,
-            COALESCE(b.runs, 0) AS runs,
-            COALESCE(b.not_outs, 0) AS not_outs,
-            COALESCE(b.balls_faced, 0) AS balls_faced,
-            COALESCE(b.fifties, 0) AS fifties,
-            COALESCE(b.hundreds, 0) AS hundreds,
-            COALESCE(b.ducks, 0) AS ducks,
-            b.high_score,
-            COALESCE(b.is_hs_not_out, false) AS is_hs_not_out,
-            COALESCE(b.fours, 0) AS fours,
-            COALESCE(b.sixes, 0) AS sixes,
-            COALESCE(w.bowling_innings, 0) AS bowling_innings,
-            COALESCE(w.wickets, 0) AS wickets,
-            COALESCE(w.overs, 0)::numeric AS overs,
-            COALESCE(w.bowling_balls, 0) AS bowling_balls,
-            COALESCE(w.runs_conceded, 0) AS runs_conceded,
-            COALESCE(w.maidens, 0) AS maidens,
-            w.best_bowling_wickets,
-            w.best_bowling_figures,
-            COALESCE(w.five_wicket_innings, 0) AS five_wicket_innings,
-            COALESCE(w.wides, 0) AS wides,
-            COALESCE(w.no_balls, 0) AS no_balls,
-            COALESCE(f.catches, 0) AS catches,
-            COALESCE(f.catches_wk, 0) AS catches_wk,
-            COALESCE(f.run_outs, 0) AS run_outs,
-            COALESCE(f.stumpings, 0) AS stumpings
-        FROM keys k
-        LEFT JOIN bat b ON b.player_id = k.player_id AND b.season_id = k.season_id
-                       AND b.grade_id IS NOT DISTINCT FROM k.grade_id
-        LEFT JOIN bowl w ON w.player_id = k.player_id AND w.season_id = k.season_id
-                        AND w.grade_id IS NOT DISTINCT FROM k.grade_id
-        LEFT JOIN field f ON f.player_id = k.player_id AND f.season_id = k.season_id
-                         AND f.grade_id IS NOT DISTINCT FROM k.grade_id
+            r.player_id, r.season_id, r.grade_id,
+            COUNT(DISTINCT r.manual_game_id) FILTER (WHERE r.kind = 'k')::integer AS matches,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb)::integer AS batting_innings,
+            COALESCE(SUM(r.b_runs) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb), 0)::integer AS runs,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_not_out)::integer AS not_outs,
+            COALESCE(SUM(r.b_balls) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb), 0)::integer AS balls_faced,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs >= 50 AND r.b_runs < 100)::integer AS fifties,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs >= 100)::integer AS hundreds,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs = 0 AND NOT r.b_not_out AND NOT r.b_dnb)::integer AS ducks,
+            MAX(r.b_runs) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb) AS high_score,
+            -- The not-out flag of the highest score; a tie at the top
+            -- reads not out if any of them was.
+            COALESCE((ARRAY_AGG(r.b_not_out
+                                ORDER BY r.b_runs DESC NULLS LAST, r.b_not_out DESC)
+                      FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb))[1],
+                     false) AS is_hs_not_out,
+            COALESCE(SUM(r.b_fours) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb), 0)::integer AS fours,
+            COALESCE(SUM(r.b_sixes) FILTER (WHERE r.kind = 'b' AND NOT r.b_dnb), 0)::integer AS sixes,
+            COUNT(*) FILTER (WHERE r.kind = 'w')::integer AS bowling_innings,
+            COALESCE(SUM(r.w_wickets) FILTER (WHERE r.kind = 'w'), 0)::integer AS wickets,
+            COALESCE(SUM(r.w_overs) FILTER (WHERE r.kind = 'w'), 0)::numeric AS overs,
+            COALESCE(SUM(FLOOR(r.w_overs)::integer * 6
+                         + ((r.w_overs - FLOOR(r.w_overs)) * 10)::integer) FILTER (WHERE r.kind = 'w'), 0)::integer AS bowling_balls,
+            COALESCE(SUM(r.w_runs) FILTER (WHERE r.kind = 'w'), 0)::integer AS runs_conceded,
+            COALESCE(SUM(r.w_maidens) FILTER (WHERE r.kind = 'w'), 0)::integer AS maidens,
+            MAX(r.w_wickets) FILTER (WHERE r.kind = 'w') AS best_bowling_wickets,
+            -- The figures of that best spell as `wickets-runs`, fewest runs
+            -- winning a tie on wickets. Without them every reader fell back
+            -- to printing the bare wicket count ("5 wickets") for a club
+            -- whose bowling is all hand-entered. Nothing for a spell with no
+            -- wicket in it: a best of 0-20 is not a figure.
+            (ARRAY_AGG(r.w_wickets::text || '-' || r.w_runs::text
+                       ORDER BY r.w_wickets DESC, r.w_runs ASC)
+             FILTER (WHERE r.kind = 'w' AND r.w_wickets > 0))[1] AS best_bowling_figures,
+            COUNT(*) FILTER (WHERE r.kind = 'w' AND r.w_wickets >= 5)::integer AS five_wicket_innings,
+            COALESCE(SUM(r.w_wides) FILTER (WHERE r.kind = 'w'), 0)::integer AS wides,
+            COALESCE(SUM(r.w_no_balls) FILTER (WHERE r.kind = 'w'), 0)::integer AS no_balls,
+            COALESCE(SUM(r.f_catches) FILTER (WHERE r.kind = 'f'), 0)::integer AS catches,
+            COALESCE(SUM(r.f_catches_wk) FILTER (WHERE r.kind = 'f'), 0)::integer AS catches_wk,
+            COALESCE(SUM(r.f_run_outs) FILTER (WHERE r.kind = 'f'), 0)::integer AS run_outs,
+            COALESCE(SUM(r.f_stumpings) FILTER (WHERE r.kind = 'f'), 0)::integer AS stumpings
+        FROM rolled r
+        GROUP BY r.player_id, r.season_id, r.grade_id
     ) mg_agg
 
     UNION ALL
@@ -997,13 +975,8 @@ STATEMENTS: tuple[str, ...] = (
         -- ON the game keeps the "exactly one of ours" rule — a year with two
         -- season rows cannot count a game twice — CA season guid first.
         WITH auth_games AS MATERIALIZED (
-            -- `empty_card`: CA calls the game COMPLETED, UPCOMING or nothing at all and no innings
-            -- scored, nobody has a real batting line, nobody bowled (`game_status.looks_unplayed_sql`).
-            -- Worked out HERE, once per game, because a per-row copy of those probes would run for every
-            -- team-sheet row of every re-sourced season on each read.
             SELECT g.id AS game_id, s.id AS season_id, g.grade_id,
-                   s.organisation_id, g.status, g.ca_called_off,
-                   __EMPTY_g__ AS empty_card
+                   s.organisation_id, g.status, g.ca_called_off
             FROM seasons s
             JOIN v_club_sourced_seasons cs ON cs.season_id = s.id
             JOIN grades gr ON gr.season_id = s.id
@@ -1014,12 +987,11 @@ STATEMENTS: tuple[str, ...] = (
               -- A match the club left out of its figures (migration 401).
               AND """ + _sx_kept_org("g.id", "s.organisation_id") + """
             UNION
-            SELECT game_id, season_id, grade_id, organisation_id, status, ca_called_off, empty_card
+            SELECT game_id, season_id, grade_id, organisation_id, status, ca_called_off
             FROM (
                 SELECT DISTINCT ON (g.id)
                        g.id AS game_id, s.id AS season_id, g.grade_id,
-                       s.organisation_id, g.status, g.ca_called_off,
-                       __EMPTY_g__ AS empty_card
+                       s.organisation_id, g.status, g.ca_called_off
                 FROM seasons s
                 JOIN v_club_sourced_seasons cs ON cs.season_id = s.id
                 JOIN games g ON (g.home_org_id = s.organisation_id
@@ -1059,13 +1031,19 @@ STATEMENTS: tuple[str, ...] = (
             WHERE fs.player_id IS NOT NULL
             UNION
             SELECT ag.game_id, ag.season_id, ag.grade_id, ag.organisation_id, ga.player_id
-            FROM auth_games ag JOIN game_appearances ga ON ga.game_id = ag.game_id
+            FROM auth_games ag
+            JOIN game_appearances ga ON ga.game_id = ag.game_id
+            JOIN games eg ON eg.id = ag.game_id
             WHERE NOT __OFF_ag__
               AND ag.ca_called_off IS NOT TRUE
               -- A fixture with nothing recorded is not a match played, as every other reader says
               -- (`appearance_counts_as_match`). Payneham: a no-status no-result game counted for each
               -- player named in it, 6 games over four seasons for one player.
-              AND NOT ag.empty_card
+              -- Tested HERE, on the team-sheet rows this read reaches, and not in `auth_games`: that CTE
+              -- is the whole platform's re-sourced games, so a probe there ran for every one of them on
+              -- every read (v9.167.4 added it; the profile and milestone reads slowed with the platform).
+              -- A reader's player filter reaches this arm, so the probes follow the players asked for.
+              AND NOT __EMPTY_eg__
               AND ga.is_reserve IS NOT TRUE
         ),
         -- OUR OWN PLAYERS ONLY. A shared fixture carries both clubs' rows on
@@ -1076,112 +1054,99 @@ STATEMENTS: tuple[str, ...] = (
             JOIN players pl ON pl.id = pg.player_id
              AND (pl.organisation_id IS NULL OR pl.organisation_id = pg.organisation_id)
         ),
-        -- Each table is aggregated ON ITS OWN before the three are joined.
-        -- Joining the per-innings rows side by side multiplies a player who
-        -- batted twice and bowled twice in one match into four rows and
-        -- doubles every sum.
-        keys AS NOT MATERIALIZED (
-            SELECT player_id, season_id, grade_id,
-                   COUNT(DISTINCT game_id)::integer AS matches
-            FROM ours GROUP BY player_id, season_id, grade_id
-        ),
-        bat AS NOT MATERIALIZED (
-            SELECT o.player_id, o.season_id, o.grade_id,
-                COUNT(*) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false))::integer AS batting_innings,
-                COALESCE(SUM(bi.runs) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)), 0)::integer AS runs,
-                COUNT(*) FILTER (WHERE COALESCE(bi.not_out, false)
-                                   AND NOT COALESCE(bi.did_not_bat, false))::integer AS not_outs,
-                COALESCE(SUM(bi.balls) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)), 0)::integer AS balls_faced,
-                COUNT(*) FILTER (WHERE bi.runs >= 50 AND bi.runs < 100
-                                   AND NOT COALESCE(bi.did_not_bat, false))::integer AS fifties,
-                COUNT(*) FILTER (WHERE bi.runs >= 100
-                                   AND NOT COALESCE(bi.did_not_bat, false))::integer AS hundreds,
-                COUNT(*) FILTER (WHERE bi.runs = 0 AND NOT COALESCE(bi.not_out, false)
-                                   AND NOT COALESCE(bi.did_not_bat, false))::integer AS ducks,
-                MAX(bi.runs) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)) AS high_score,
-                -- The not-out flag of the highest score; a tie at the top
-                -- reads not out if any of them was, as the manual rollup does.
-                COALESCE((ARRAY_AGG(COALESCE(bi.not_out, false)
-                                    ORDER BY bi.runs DESC NULLS LAST,
-                                             COALESCE(bi.not_out, false) DESC)
-                          FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)))[1],
-                         false) AS is_hs_not_out,
-                COALESCE(SUM(bi.fours) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)), 0)::integer AS fours,
-                COALESCE(SUM(bi.sixes) FILTER (WHERE NOT COALESCE(bi.did_not_bat, false)), 0)::integer AS sixes
+        -- ONE PASS, NOT FOUR CTEs JOINED BACK TOGETHER (v9.169.5).
+        -- The rollup used to be `keys`, `bat`, `bowl` and `field`, each its own GROUP BY over
+        -- `ours`, LEFT JOINed on (player, season, grade). A reader's `player_id = ANY(array)`
+        -- reaches `keys`, but Postgres cannot carry it across a LEFT JOIN to the other three (only a
+        -- plain constant is an equivalence class), so those three rolled up EVERY re-sourced game on
+        -- the platform on every read and the join threw all but the asked-for players away: ~0.7s for
+        -- one player on 6,000 games, however few players were asked for. Every array reader paid it
+        -- (milestones, Records, leaderboards, StatLab, the profile's milestone card).
+        -- Now the four are ONE relation, a row per (match, player) for the match itself ('k') and one
+        -- per innings, spell or fielding line ('b', 'w', 'f'), grouped once. A qual on `player_id`
+        -- goes through GROUP BY and UNION ALL into every arm, constant or array, so the cost follows
+        -- the players asked for. The aggregates are the old ones, each guarded by its kind, so a
+        -- player who batted twice and bowled twice is still counted once per innings and spell.
+        rolled AS NOT MATERIALIZED (
+            SELECT 'k'::text AS kind, o.player_id, o.season_id, o.grade_id, o.game_id,
+                   NULL::boolean AS b_dnb, NULL::boolean AS b_not_out, NULL::integer AS b_runs,
+                   NULL::integer AS b_balls, NULL::integer AS b_fours, NULL::integer AS b_sixes,
+                   NULL::integer AS w_wickets, NULL::numeric AS w_overs, NULL::integer AS w_runs,
+                   NULL::integer AS w_maidens, NULL::integer AS w_wides, NULL::integer AS w_no_balls,
+                   NULL::integer AS f_catches, NULL::integer AS f_catches_wk,
+                   NULL::integer AS f_run_outs, NULL::integer AS f_stumpings
+            FROM ours o
+            UNION ALL
+            SELECT 'b', o.player_id, o.season_id, o.grade_id, o.game_id,
+                   bi.did_not_bat, bi.not_out, bi.runs, bi.balls, bi.fours, bi.sixes,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   NULL, NULL, NULL, NULL
             FROM ours o
             JOIN batting_innings bi ON bi.game_id = o.game_id AND bi.player_id = o.player_id
-            GROUP BY o.player_id, o.season_id, o.grade_id
-        ),
-        bowl AS NOT MATERIALIZED (
-            SELECT o.player_id, o.season_id, o.grade_id,
-                COUNT(*)::integer AS bowling_innings,
-                COALESCE(SUM(bs.wickets), 0)::integer AS wickets,
-                COALESCE(SUM(bs.overs), 0)::numeric AS overs,
-                COALESCE(SUM(FLOOR(bs.overs)::integer * 6
-                             + ((bs.overs - FLOOR(bs.overs)) * 10)::integer), 0)::integer AS bowling_balls,
-                COALESCE(SUM(bs.runs), 0)::integer AS runs_conceded,
-                COALESCE(SUM(bs.maidens), 0)::integer AS maidens,
-                MAX(bs.wickets) AS best_bowling_wickets,
-                -- The figures of that best spell as `wickets-runs`, fewest runs
-                -- winning a tie on wickets. Without them every reader fell back
-                -- to printing the bare wicket count ("5 wickets") for a club
-                -- whose bowling is all hand-entered. Nothing for a spell with no
-                -- wicket in it: a best of 0-20 is not a figure.
-                (ARRAY_AGG(bs.wickets::text || '-' || bs.runs::text
-                           ORDER BY bs.wickets DESC, bs.runs ASC)
-                 FILTER (WHERE bs.wickets > 0))[1] AS best_bowling_figures,
-                COUNT(*) FILTER (WHERE bs.wickets >= 5)::integer AS five_wicket_innings,
-                COALESCE(SUM(bs.wides), 0)::integer AS wides,
-                COALESCE(SUM(bs.no_balls), 0)::integer AS no_balls
+            UNION ALL
+            SELECT 'w', o.player_id, o.season_id, o.grade_id, o.game_id,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   bs.wickets, bs.overs, bs.runs, bs.maidens, bs.wides, bs.no_balls,
+                   NULL, NULL, NULL, NULL
             FROM ours o
             JOIN bowling_spells bs ON bs.game_id = o.game_id AND bs.player_id = o.player_id
-            GROUP BY o.player_id, o.season_id, o.grade_id
-        ),
-        field AS NOT MATERIALIZED (
-            SELECT o.player_id, o.season_id, o.grade_id,
-                COALESCE(SUM(fs.catches), 0)::integer AS catches,
-                COALESCE(SUM(fs.catches_wk), 0)::integer AS catches_wk,
-                COALESCE(SUM(fs.run_outs), 0)::integer AS run_outs,
-                COALESCE(SUM(fs.stumpings), 0)::integer AS stumpings
+            UNION ALL
+            SELECT 'f', o.player_id, o.season_id, o.grade_id, o.game_id,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   NULL, NULL, NULL, NULL, NULL, NULL,
+                   fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings
             FROM ours o
             JOIN fielding_stats fs ON fs.game_id = o.game_id AND fs.player_id = o.player_id
-            GROUP BY o.player_id, o.season_id, o.grade_id
         )
         SELECT
-            k.player_id, k.season_id, k.grade_id, k.matches,
-            COALESCE(b.batting_innings, 0) AS batting_innings,
-            COALESCE(b.runs, 0) AS runs,
-            COALESCE(b.not_outs, 0) AS not_outs,
-            COALESCE(b.balls_faced, 0) AS balls_faced,
-            COALESCE(b.fifties, 0) AS fifties,
-            COALESCE(b.hundreds, 0) AS hundreds,
-            COALESCE(b.ducks, 0) AS ducks,
-            b.high_score,
-            COALESCE(b.is_hs_not_out, false) AS is_hs_not_out,
-            COALESCE(b.fours, 0) AS fours,
-            COALESCE(b.sixes, 0) AS sixes,
-            COALESCE(w.bowling_innings, 0) AS bowling_innings,
-            COALESCE(w.wickets, 0) AS wickets,
-            COALESCE(w.overs, 0)::numeric AS overs,
-            COALESCE(w.bowling_balls, 0) AS bowling_balls,
-            COALESCE(w.runs_conceded, 0) AS runs_conceded,
-            COALESCE(w.maidens, 0) AS maidens,
-            w.best_bowling_wickets,
-            w.best_bowling_figures,
-            COALESCE(w.five_wicket_innings, 0) AS five_wicket_innings,
-            COALESCE(w.wides, 0) AS wides,
-            COALESCE(w.no_balls, 0) AS no_balls,
-            COALESCE(f.catches, 0) AS catches,
-            COALESCE(f.catches_wk, 0) AS catches_wk,
-            COALESCE(f.run_outs, 0) AS run_outs,
-            COALESCE(f.stumpings, 0) AS stumpings
-        FROM keys k
-        LEFT JOIN bat b ON b.player_id = k.player_id AND b.season_id = k.season_id
-                       AND b.grade_id IS NOT DISTINCT FROM k.grade_id
-        LEFT JOIN bowl w ON w.player_id = k.player_id AND w.season_id = k.season_id
-                        AND w.grade_id IS NOT DISTINCT FROM k.grade_id
-        LEFT JOIN field f ON f.player_id = k.player_id AND f.season_id = k.season_id
-                         AND f.grade_id IS NOT DISTINCT FROM k.grade_id
+            r.player_id, r.season_id, r.grade_id,
+            COUNT(DISTINCT r.game_id) FILTER (WHERE r.kind = 'k')::integer AS matches,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false))::integer AS batting_innings,
+            COALESCE(SUM(r.b_runs) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)), 0)::integer AS runs,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND COALESCE(r.b_not_out, false)
+                               AND NOT COALESCE(r.b_dnb, false))::integer AS not_outs,
+            COALESCE(SUM(r.b_balls) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)), 0)::integer AS balls_faced,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs >= 50 AND r.b_runs < 100
+                               AND NOT COALESCE(r.b_dnb, false))::integer AS fifties,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs >= 100
+                               AND NOT COALESCE(r.b_dnb, false))::integer AS hundreds,
+            COUNT(*) FILTER (WHERE r.kind = 'b' AND r.b_runs = 0 AND NOT COALESCE(r.b_not_out, false)
+                               AND NOT COALESCE(r.b_dnb, false))::integer AS ducks,
+            MAX(r.b_runs) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)) AS high_score,
+            -- The not-out flag of the highest score; a tie at the top
+            -- reads not out if any of them was, as the manual rollup does.
+            COALESCE((ARRAY_AGG(COALESCE(r.b_not_out, false)
+                                ORDER BY r.b_runs DESC NULLS LAST,
+                                         COALESCE(r.b_not_out, false) DESC)
+                      FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)))[1],
+                     false) AS is_hs_not_out,
+            COALESCE(SUM(r.b_fours) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)), 0)::integer AS fours,
+            COALESCE(SUM(r.b_sixes) FILTER (WHERE r.kind = 'b' AND NOT COALESCE(r.b_dnb, false)), 0)::integer AS sixes,
+            COUNT(*) FILTER (WHERE r.kind = 'w')::integer AS bowling_innings,
+            COALESCE(SUM(r.w_wickets) FILTER (WHERE r.kind = 'w'), 0)::integer AS wickets,
+            COALESCE(SUM(r.w_overs) FILTER (WHERE r.kind = 'w'), 0)::numeric AS overs,
+            COALESCE(SUM(FLOOR(r.w_overs)::integer * 6
+                         + ((r.w_overs - FLOOR(r.w_overs)) * 10)::integer) FILTER (WHERE r.kind = 'w'), 0)::integer AS bowling_balls,
+            COALESCE(SUM(r.w_runs) FILTER (WHERE r.kind = 'w'), 0)::integer AS runs_conceded,
+            COALESCE(SUM(r.w_maidens) FILTER (WHERE r.kind = 'w'), 0)::integer AS maidens,
+            MAX(r.w_wickets) FILTER (WHERE r.kind = 'w') AS best_bowling_wickets,
+            -- The figures of that best spell as `wickets-runs`, fewest runs
+            -- winning a tie on wickets. Without them every reader fell back
+            -- to printing the bare wicket count ("5 wickets") for a club
+            -- whose bowling is all hand-entered. Nothing for a spell with no
+            -- wicket in it: a best of 0-20 is not a figure.
+            (ARRAY_AGG(r.w_wickets::text || '-' || r.w_runs::text
+                       ORDER BY r.w_wickets DESC, r.w_runs ASC)
+             FILTER (WHERE r.kind = 'w' AND r.w_wickets > 0))[1] AS best_bowling_figures,
+            COUNT(*) FILTER (WHERE r.kind = 'w' AND r.w_wickets >= 5)::integer AS five_wicket_innings,
+            COALESCE(SUM(r.w_wides) FILTER (WHERE r.kind = 'w'), 0)::integer AS wides,
+            COALESCE(SUM(r.w_no_balls) FILTER (WHERE r.kind = 'w'), 0)::integer AS no_balls,
+            COALESCE(SUM(r.f_catches) FILTER (WHERE r.kind = 'f'), 0)::integer AS catches,
+            COALESCE(SUM(r.f_catches_wk) FILTER (WHERE r.kind = 'f'), 0)::integer AS catches_wk,
+            COALESCE(SUM(r.f_run_outs) FILTER (WHERE r.kind = 'f'), 0)::integer AS run_outs,
+            COALESCE(SUM(r.f_stumpings) FILTER (WHERE r.kind = 'f'), 0)::integer AS stumpings
+        FROM rolled r
+        GROUP BY r.player_id, r.season_id, r.grade_id
     ) ca_agg
 
     UNION ALL
@@ -1386,7 +1351,7 @@ from app.services.game_status import abandoned_without_play_sql as _awp  # noqa:
 from app.services.game_status import looks_unplayed_sql as _lus  # noqa: E402
 
 STATEMENTS = tuple(
-    st.replace("__EMPTY_g__", _lus("g"))
+    st.replace("__EMPTY_eg__", _lus("eg"))
       .replace("__OFF_g__", _awp("g.status", "g.id"))
       .replace("__OFF_xg__", _awp("xg.status", "xg.id"))
       .replace("__OFF_ag__", _awp("ag.status", "ag.game_id"))
