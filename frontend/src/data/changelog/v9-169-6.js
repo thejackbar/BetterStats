@@ -1,8 +1,8 @@
 export default {
   version: 'v9.169.6',
   date: '2026-12-03',
-  // Above v9.169.5's sortKey (2026-12-03T20:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-12-03T21:00:00Z',
+  // Above v9.169.5.1's sortKey (2026-12-03T21:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-12-03T21:30:00Z',
   title: 'BetterPosts: figures no longer break onto the next line in a downloaded post',
   items: [
     'A downloaded post could show a figure split over two lines, with the second half sitting on the player below, such as "38" with "(40)" under it on the Results with top performers layout. This mostly happened when the post was downloaded on a phone. Each line now sizes itself to its text when the picture is made, so it stays on one line.',
