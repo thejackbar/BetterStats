@@ -1,4 +1,4 @@
-"""kept_stats_cache: the Milestones in reach list and the home page boards, kept across restarts
+"""kept_stats_cache and kept_player_pages: the home page lists and the top players' pages, kept across restarts
 
 Runs services/kept_cache_ddl.STATEMENTS, which the main.py lifespan also runs. Every statement is idempotent.
 The downgrade drops only the table this migration added.

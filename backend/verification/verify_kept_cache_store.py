@@ -7,7 +7,8 @@ row types the caches really hold, ordering of writes, version isolation, cascade
 the never-raises rule. The cache decisions (what is fresh, what is rebuilt) are in verify_milestone_cache.py
 and verify_leaderboard_cache.py.
 
-Needs its own scratch database (it creates and drops one organisations stub table):
+Needs its own scratch database, EMPTY, whose name contains 'kept' (it refuses to run elsewhere; it creates and
+drops an organisations stub table and the two kept tables):
 
   createdb sv_kept
   DATABASE_URL=postgresql+asyncpg://root@/sv_kept?host=/var/run/postgresql \
@@ -59,6 +60,12 @@ ORG_A, ORG_B = uuid.uuid4(), uuid.uuid4()
 
 
 async def main():
+    # This suite DROPS tables to test the DDL, so it only runs against a database made for it.
+    name = await scalar("SELECT current_database()")
+    if "kept" not in name:
+        print(f"refusing to run against database {name!r}: it drops tables. Use a scratch database whose name contains 'kept'.")
+        sys.exit(2)
+    await sql("DROP TABLE IF EXISTS kept_player_pages")
     await sql("DROP TABLE IF EXISTS kept_stats_cache")
     await sql("DROP TABLE IF EXISTS organisations")
     await sql("CREATE TABLE organisations (id UUID PRIMARY KEY)")
@@ -69,7 +76,8 @@ async def main():
     for _ in range(2):  # the lifespan re-runs every statement on every boot
         for stmt in STATEMENTS:
             await sql(stmt)
-    check("table exists after two runs of the shared DDL", await scalar("SELECT to_regclass('kept_stats_cache') IS NOT NULL"))
+    check("both tables exist after two runs of the shared DDL", await scalar(
+        "SELECT to_regclass('kept_stats_cache') IS NOT NULL AND to_regclass('kept_player_pages') IS NOT NULL"))
 
     print("round trip with the row types the caches hold")
     rows = [{
@@ -133,6 +141,33 @@ async def main():
     check("writing for a club that no longer exists returns False (not raised)",
           await kept_store.save("board", ORG_B, "late", 1, 1.0, [1], {}), False)
 
+    print("player pages")
+    PA, PB = uuid.uuid4(), uuid.uuid4()
+    body = b'{"runs": 1234, "name": "A Player"}' * 50
+    import zlib
+    check("a page is written", await kept_store.save_page("k1", ORG_A, PA, "/{player_id}/stats", "season_id=s1", "", 1, 500.0,
+                                                          "application/json", zlib.compress(body)), True)
+    got = await kept_store.load_page("k1", 1)
+    check("and read back byte for byte", (got[0], got[1], zlib.decompress(got[2])), (500.0, "application/json", body))
+    await kept_store.save_page("k1", ORG_A, PA, "/{player_id}/stats", "season_id=s1", "", 1, 400.0, "application/json", zlib.compress(b"old"))
+    check("an older build does not replace a newer page", zlib.decompress((await kept_store.load_page("k1", 1))[2]), body)
+    await kept_store.save_page("k1", ORG_A, PA, "/{player_id}/stats", "season_id=s1", "", 1, 600.0, "application/json", zlib.compress(b"new"))
+    check("a newer build replaces it", zlib.decompress((await kept_store.load_page("k1", 1))[2]), b"new")
+    check("another version is not read", await kept_store.load_page("k1", 2), None)
+    check("a missing page is not found", await kept_store.load_page("nope", 1), None)
+    await kept_store.save_page("k2", ORG_A, PB, "/{player_id}/seasons", "", "", 1, 600.0, "application/json", zlib.compress(b"b"))
+    await kept_store.save_page("k3", ORG_A, PA, "/{player_id}/seasons", "", "", 1, 600.0, "application/json", zlib.compress(b"a2"))
+    check("pruning keeps the named players and removes the rest", (await kept_store.prune_pages(ORG_A, [str(PA)]),
+          await kept_store.load_page("k2", 1), (await kept_store.load_page("k3", 1)) is not None), (1, None, True))
+    check("pruning with nobody named removes the club's pages", (await kept_store.prune_pages(ORG_A, []),
+          await kept_store.load_page("k1", 1)), (2, None))
+    await kept_store.save_page("k4", ORG_A, PA, "/{player_id}", "", "", 1, 1.0, "application/json", zlib.compress(b"x"))
+    await sql("DELETE FROM organisations WHERE id = CAST(:o AS uuid)", o=str(ORG_A))
+    check("a deleted club's pages go with it", await scalar("SELECT count(*) FROM kept_player_pages"), 0)
+    check("writing a page for a club that no longer exists returns False",
+          await kept_store.save_page("k5", ORG_A, PA, "/{player_id}", "", "", 1, 1.0, "application/json", b"x"), False)
+    await sql("INSERT INTO organisations (id) VALUES (CAST(:o AS uuid))", o=str(ORG_A))   # for the sections below
+
     print("never raises")
     check("a value the codec cannot keep is skipped, returns False",
           await kept_store.save("board", ORG_A, "bad", 1, 1.0, [{"x": object()}], {}), False)
@@ -146,6 +181,10 @@ async def main():
                  VALUES ('board', 'damaged', CAST(:o AS uuid), 1, 1, '{}', CAST('[{"__t":"uuid","v":"not-a-uuid"}]' AS jsonb))""",
                o=str(ORG_A))
     check("a damaged row reads as nothing there", await kept_store.load("board", "damaged", 1), None)
+    await sql("DROP TABLE kept_player_pages")
+    check("with the pages table missing, load_page returns None and save_page / prune_pages do not raise",
+          (await kept_store.load_page("k1", 1), await kept_store.save_page("k6", ORG_A, PA, "t", "", "", 1, 1.0, "m", b"x"),
+           await kept_store.prune_pages(ORG_A, [])), (None, False, 0))
     await sql("DROP TABLE kept_stats_cache")
     check("with the table missing, load returns None", await kept_store.load("board", "a2", 1), None)
     check("with the table missing, save returns False", await kept_store.save("board", ORG_A, "x", 1, 1.0, [1], {}), False)
@@ -158,7 +197,7 @@ async def main():
         await sql(stmt)
     for stmt in DOWNGRADE_405:
         await sql(stmt)
-    check("the table is gone", await scalar("SELECT to_regclass('kept_stats_cache') IS NULL"))
+    check("both tables are gone", await scalar("SELECT to_regclass('kept_stats_cache') IS NULL AND to_regclass('kept_player_pages') IS NULL"))
     check("organisations (an earlier migration's table) is untouched", await scalar("SELECT to_regclass('organisations') IS NOT NULL"))
     await sql("DROP TABLE organisations")
 

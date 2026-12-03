@@ -171,6 +171,21 @@ def _start_refresh(org: str, *, again: bool = False) -> bool:
     return True
 
 
+def top_player_ids(org_id, n: int) -> list[str]:
+    """Player ids of the first `n` rows of the kept list, or [] when there is none in memory."""
+    entry = _entries.get(str(org_id))
+    return [str(r["player_id"]) for r in (entry.rows[:n] if entry else []) if r.get("player_id")]
+
+
+async def wait_idle(org_id, timeout: float = 600.0) -> None:
+    """Return once no rebuild of this club's list is running or queued (or after `timeout`). Never raises."""
+    org = str(org_id)
+    waited = 0.0
+    while (org in _refreshing or org in _rerun) and waited < timeout:
+        await asyncio.sleep(0.2)
+        waited += 0.2
+
+
 def schedule_rebuild(org_id) -> bool:
     """Rebuild a club's list in the background. Called when a sync has finished. Never raises."""
     if TTL_SECONDS <= 0:
@@ -182,4 +197,4 @@ def schedule_rebuild(org_id) -> bool:
         return False
 
 
-__all__ = ["upcoming_career_milestones", "schedule_rebuild", "clear", "TTL_SECONDS"]
+__all__ = ["upcoming_career_milestones", "schedule_rebuild", "top_player_ids", "wait_idle", "clear", "TTL_SECONDS"]

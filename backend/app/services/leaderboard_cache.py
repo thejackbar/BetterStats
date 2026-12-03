@@ -338,6 +338,29 @@ async def _rebuild_org(org: str) -> None:
             schedule_rebuild(org)
 
 
+def top_player_ids(org_id, n: int) -> list[str]:
+    """Player ids of the first `n` rows of every kept board of this club (batting and bowling, every scope a
+    viewer's club hides differently), in first-seen order. [] when the club has no board in memory."""
+    org = str(org_id)
+    seen: dict[str, None] = {}
+    for key, entry in list(_entries.items()):
+        if key[1] != org:
+            continue
+        for row in entry.rows[:n]:
+            if row.get("player_id"):
+                seen.setdefault(str(row["player_id"]), None)
+    return list(seen)
+
+
+async def wait_idle(org_id, timeout: float = 900.0) -> None:
+    """Return once no rebuild of this club's boards is running or queued (or after `timeout`). Never raises."""
+    org = str(org_id)
+    waited = 0.0
+    while (org in _org_rebuilding or org in _org_rerun or any(k[1] == org for k in _refreshing)) and waited < timeout:
+        await asyncio.sleep(0.2)
+        waited += 0.2
+
+
 def schedule_rebuild(org_id) -> bool:
     """Rebuild every board this club has been asked for, in the background. Called when a sync has finished.
     A sync that ends while a rebuild runs queues one more, since that rebuild may predate its data. Never raises."""
@@ -358,4 +381,4 @@ def schedule_rebuild(org_id) -> bool:
         return False
 
 
-__all__ = ["board", "cacheable", "schedule_rebuild", "clear", "Uncached", "TTL_SECONDS", "MAX_LIMIT"]
+__all__ = ["board", "cacheable", "schedule_rebuild", "top_player_ids", "wait_idle", "clear", "Uncached", "TTL_SECONDS", "MAX_LIMIT"]

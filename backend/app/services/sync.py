@@ -1420,6 +1420,13 @@ async def _sync_organisation_impl(
             leaderboard_cache.schedule_rebuild(org_id)
         except Exception:
             logger.exception("leaderboard cache rebuild not scheduled for %s", org_id_str)
+        # And the pages of the players those lists send visitors to (player_page_cache). It waits for the two
+        # rebuilds above, since the players it keeps are the ones those lists put first.
+        try:
+            from app.services import player_page_cache
+            player_page_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("player page cache rebuild not scheduled for %s", org_id_str)
 
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)

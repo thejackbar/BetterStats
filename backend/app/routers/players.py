@@ -51,7 +51,7 @@ from app.services import player_form
 from app.services.session_safety import rollback_keeping
 from app.services import milestone_totals
 from app.services import grade_scope, junior_hiding, player_privacy
-from app.services import fielding_pairings, player_visibility
+from app.services import fielding_pairings, player_visibility, player_page_cache
 from app.services.player_aliases import normalise_name_key, seed_alias_on_rename
 from app.services.player_age import age_on, dob_error, visible_age
 from app.services.player_kit import clean_shirt_number
@@ -139,6 +139,10 @@ async def _gate_junior_hidden_player(
     if not row or not row[0]:
         return
     org_id = row[0]
+    # Read by the kept-page cache, which runs after this gate: which club the player is in, and (set below once
+    # known) which junior grades this viewer's club hides, which is part of what a kept page was built for.
+    request.state.player_org = org_id
+    request.state.player_hidden = ""
     # A person who asked to be removed (migration 316) has NO public profile for
     # anyone: not the public, not a signed-in club admin, not Better staff. The
     # admin escape below exists so a club can see its own hidden players, but
@@ -160,10 +164,22 @@ async def _gate_junior_hidden_player(
     if str(pid).lower() in hiding.player_ids:
         raise HTTPException(status_code=404, detail="Player not found")
     _PUBLIC_HIDING.set(hiding)
+    request.state.player_hidden = repr(sorted(str(g) for g in hiding.grade_ids))
+
+
+async def _kept_player_page(
+    request: Request,
+    viewer: User | None = Depends(get_optional_user),
+):
+    """Answers an anonymous read of a top player's page from the kept copy (services/player_page_cache.py).
+    Declared AFTER the gate, so a hidden or removed player has already read as absent by the time this runs."""
+    await player_page_cache.serve(request, viewer)
 
 
 router = APIRouter(
-    prefix="/players", tags=["players"], dependencies=[Depends(_gate_junior_hidden_player)]
+    prefix="/players", tags=["players"],
+    dependencies=[Depends(_gate_junior_hidden_player), Depends(_kept_player_page)],
+    route_class=player_page_cache.KeptPlayerRoute,
 )
 
 

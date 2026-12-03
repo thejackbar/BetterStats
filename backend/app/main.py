@@ -6728,6 +6728,10 @@ app.add_middleware(UsageTrackingMiddleware)
 from app.services.privacy_scrub import PrivacyScrubMiddleware
 app.add_middleware(PrivacyScrubMiddleware)
 
+# A kept player page answers by raising this from the players router's cache dependency (services/player_page_cache).
+from app.services import player_page_cache as _player_page_cache
+app.add_exception_handler(_player_page_cache.KeptPage, _player_page_cache.exception_handler)
+
 app.include_router(auth.router)
 app.include_router(clubs.router)
 app.include_router(website.public_router)   # Front-end Website (public, Core)

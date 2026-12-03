@@ -184,4 +184,65 @@ async def forget(cache: str, key: str) -> None:
         logger.exception("kept cache: could not delete %s %s", cache, key)
 
 
-__all__ = ["spawn", "encode", "decode", "load", "save", "load_meta", "forget"]
+# ── player pages (table kept_player_pages) ───────────────────────────────────────────────────────
+
+async def save_page(page_key: str, org_id, player_id, template: str, query: str, hidden: str, version: int,
+                    built_epoch: float, media_type: str, body: bytes) -> bool:
+    """Write one kept response (`body` already compressed). An older build never replaces a newer row."""
+    from app.models.db import async_session_maker
+    try:
+        async with async_session_maker() as session:
+            await session.execute(text("""
+                INSERT INTO kept_player_pages
+                    (page_key, organisation_id, player_id, template, query, hidden, version, built_epoch,
+                     media_type, body)
+                VALUES (:k, CAST(:o AS uuid), CAST(:p AS uuid), :t, :q, :h, :v, :e, :m, :b)
+                ON CONFLICT (page_key) DO UPDATE SET
+                    version = EXCLUDED.version, built_epoch = EXCLUDED.built_epoch,
+                    media_type = EXCLUDED.media_type, body = EXCLUDED.body
+                WHERE kept_player_pages.built_epoch <= EXCLUDED.built_epoch
+            """), {"k": page_key, "o": str(org_id), "p": str(player_id), "t": template, "q": query, "h": hidden,
+                   "v": version, "e": built_epoch, "m": media_type, "b": body})
+            await session.commit()
+        return True
+    except Exception:
+        logger.exception("kept cache: could not write player page %s", template)
+        return False
+
+
+async def load_page(page_key: str, version: int) -> Optional[tuple[float, str, bytes]]:
+    """`(built_epoch, media_type, compressed body)`, or None if there is none, it is another version or it
+    cannot be read."""
+    from app.models.db import async_session_maker
+    try:
+        async with async_session_maker() as session:
+            row = (await session.execute(text(
+                "SELECT built_epoch, media_type, body FROM kept_player_pages WHERE page_key = :k AND version = :v"),
+                {"k": page_key, "v": version})).first()
+        if row is None:
+            return None
+        return float(row[0]), row[1], bytes(row[2])
+    except Exception:
+        logger.exception("kept cache: could not read a player page")
+        return None
+
+
+async def prune_pages(org_id, keep_player_ids: list[str]) -> int:
+    """Delete a club's kept responses for every player not in `keep_player_ids`. Returns rows removed (0 on a
+    failure). Never raises."""
+    from app.models.db import async_session_maker
+    try:
+        async with async_session_maker() as session:
+            res = await session.execute(text(
+                "DELETE FROM kept_player_pages WHERE organisation_id = CAST(:o AS uuid) "
+                "AND NOT (player_id = ANY(CAST(:ids AS uuid[])))"),
+                {"o": str(org_id), "ids": list(keep_player_ids)})
+            await session.commit()
+            return res.rowcount or 0
+    except Exception:
+        logger.exception("kept cache: could not prune player pages for org %s", org_id)
+        return 0
+
+
+__all__ = ["spawn", "encode", "decode", "load", "save", "load_meta", "forget", "save_page", "load_page",
+           "prune_pages"]
