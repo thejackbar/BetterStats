@@ -144,6 +144,9 @@ async def _resume_interrupted_syncs(rows: list[dict]) -> None:
 async def lifespan(app: FastAPI):
     from sqlalchemy import text
     from app.models.db import engine
+    # Lock timeout + watchdog for the boot DDL below (services/boot_guard.py); ended just before `yield`.
+    from app.services import boot_guard as _boot_guard
+    _boot_guard.begin()
     async with engine.begin() as conn:
         await conn.execute(text(
             "ALTER TABLE organisations ADD COLUMN IF NOT EXISTS playhq_id TEXT"
@@ -6614,6 +6617,7 @@ async def lifespan(app: FastAPI):
         reschedule_crm_sweeps(incremental_seconds=_inc, global_minutes=_glob)
     except Exception:
         logger.exception("could not apply persisted CRM sweep intervals")
+    _boot_guard.end()
     logger.info("BetterStats API started")
     yield
     if _teaser_task is not None:
@@ -6623,6 +6627,9 @@ async def lifespan(app: FastAPI):
     if _cache_schedule_task is not None:
         _cache_schedule_task.cancel()
     stop_scheduler()
+    # Cancelling requests and tasks does not stop their queries in Postgres; end this app's own sessions so a
+    # leftover read cannot hold up the next container's boot (services/boot_guard.py).
+    await _boot_guard.end_own_sessions()
     logger.info("BetterStats API stopped")
 
 

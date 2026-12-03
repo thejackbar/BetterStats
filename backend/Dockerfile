@@ -20,4 +20,5 @@ COPY alembic/ ./alembic/
 COPY alembic.ini .
 COPY scripts/ ./scripts/
 
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# scripts/start.sh: migrations, then the API, with the stop signal forwarded and a failed start-up retried.
+CMD ["sh", "/app/scripts/start.sh"]

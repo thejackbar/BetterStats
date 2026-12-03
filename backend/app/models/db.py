@@ -1,3 +1,4 @@
+from sqlalchemy import event
 from sqlalchemy import (
     Column, Boolean, Integer, BigInteger, Numeric, Date, Text, ForeignKey,
     TIMESTAMP, JSON, UniqueConstraint, LargeBinary, Index, text
@@ -32,9 +33,34 @@ engine = create_async_engine(
     # under a second. Only the record book had turned it off, for itself. This
     # is OLTP-sized work against a 370 MB database; there is nothing here JIT
     # can win back. A startup parameter, so no pooled connection can lack it.
-    connect_args={"server_settings": {"jit": "off"}},
+    # application_name names this app's sessions in pg_stat_activity, so a person can tell them from a backup or a
+    # psql session, and services/boot_guard.end_own_sessions can end exactly these on a clean stop.
+    connect_args={"server_settings": {"jit": "off", "application_name": "betterstats-api"}},
 )
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+# ── Start-up lock timeout ───────────────────────────────────────────────────────────────────────
+# The lifespan re-runs ~37 blocks of idempotent DDL on every boot. Each `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+# and `CREATE OR REPLACE VIEW` takes an ACCESS EXCLUSIVE lock even when it changes nothing, so one long read left
+# running by the previous container (a killed container does not stop its queries) makes boot wait behind it, and
+# every later reader of that table queues behind the waiting ALTER. With a lock timeout the wait ends with a clear
+# error instead of an open-ended hang, and the container entrypoint (scripts/start.sh) starts the API again.
+#
+# Only transactions opened while `BOOT_LOCK_TIMEOUT_MS[0]` is non-zero get it, and as SET LOCAL, so it ends with
+# the transaction and never reaches a pooled connection that serves a request. The lifespan sets it at its top and
+# clears it just before `yield`. The application_name lets the boot watchdog find our waiting boot statements.
+BOOT_LOCK_TIMEOUT_MS = [0]
+BOOT_APPLICATION_NAME = "betterstats-boot"
+APP_APPLICATION_NAME = "betterstats-api"      # keep in step with the engine's server_settings above
+
+
+@event.listens_for(engine.sync_engine, "begin")
+def _boot_lock_timeout(conn):
+    ms = BOOT_LOCK_TIMEOUT_MS[0]
+    if ms:
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {int(ms)}")
+        conn.exec_driver_sql(f"SET LOCAL application_name = '{BOOT_APPLICATION_NAME}'")
 
 
 async def get_db():
