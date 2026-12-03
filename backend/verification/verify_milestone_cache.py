@@ -11,12 +11,13 @@ Run:  python verification/verify_milestone_cache.py
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.services import milestone_cache as mc, milestone_scan  # noqa: E402
+from app.services import kept_store, milestone_cache as mc, milestone_scan  # noqa: E402
 
 FAIL = 0
 
@@ -50,6 +51,43 @@ class Stub:
         return [{"player_id": "p1", "gen": self.gen, "counts": {"runs": 90}}]
 
 
+class FakeStore:
+    """An in-memory kept_store: same contract (never raises, an older write never replaces a newer row),
+    and values go through the real codec so a type it cannot keep shows up here."""
+    def __init__(self):
+        self.rows = {}
+        self.saves = 0
+        self.loads = 0
+        self.fail_saves = False
+
+    async def load(self, cache, key, version):
+        self.loads += 1
+        r = self.rows.get((cache, key))
+        if r is None or r["version"] != version:
+            return None
+        return r["built"], kept_store.decode(r["payload"]), json.loads(r["meta"])
+
+    async def save(self, cache, org_id, key, version, built_epoch, payload, meta):
+        if self.fail_saves:
+            return False
+        old = self.rows.get((cache, key))
+        if old is not None and old["built"] > built_epoch:
+            return False
+        self.saves += 1
+        self.rows[(cache, key)] = {"org": str(org_id), "version": version, "built": built_epoch,
+                                   "payload": kept_store.encode(payload), "meta": json.dumps(meta)}
+        return True
+
+    async def load_meta(self, cache, org_id, version):
+        got = [(k[1], r) for k, r in self.rows.items()
+               if k[0] == cache and r["org"] == str(org_id) and r["version"] == version]
+        got.sort(key=lambda t: -t[1]["built"])
+        return [(k, json.loads(r["meta"])) for k, r in got]
+
+    async def forget(self, cache, key):
+        self.rows.pop((cache, key), None)
+
+
 class FakeSession:
     pass
 
@@ -64,11 +102,10 @@ class _FakeMaker:
 
 
 async def settle():
-    for _ in range(50):
-        await asyncio.sleep(0)
-        if not mc._tasks:
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if not mc._tasks and not kept_store._tasks:
             return
-    await asyncio.sleep(0.05)
 
 
 async def main():
@@ -82,10 +119,18 @@ async def main():
     import app.models.db as dbmod
     orig_maker = dbmod.async_session_maker
     dbmod.async_session_maker = _FakeMaker()
+    fake = FakeStore()
+    orig_store = (kept_store.load, kept_store.save)
+    kept_store.load, kept_store.save = fake.load, fake.save
     s = FakeSession()
+
+    async def reset():
+        """Memory and table both empty, after any write still on its way has landed (as in a fresh process)."""
+        await settle()
+        mc.clear(); fake.rows.clear(); fake.loads = 0
     try:
         print("first read builds, later reads do not")
-        mc.clear()
+        await reset()
         a = await mc.upcoming_career_milestones(s, "org-A")
         check("first read built once", stub.builds, 1)
         b = await mc.upcoming_career_milestones(s, "org-A")
@@ -98,14 +143,14 @@ async def main():
         check("another club builds its own", stub.builds, 2)
 
         print("ten readers on a cold club share one build")
-        mc.clear(); stub.builds = 0; stub.delay = 0.05
+        await reset(); stub.builds = 0; stub.delay = 0.05
         res = await asyncio.gather(*[mc.upcoming_career_milestones(s, "org-A") for _ in range(10)])
         check("one build for ten readers", stub.builds, 1)
         check("all ten got rows", all(r and r[0]["player_id"] == "p1" for r in res))
         stub.delay = 0.0
 
         print("past the TTL a reader gets the old list at once and one rebuild runs behind it")
-        mc.clear(); stub.builds = 0; stub.gen = 0
+        await reset(); stub.builds = 0; stub.gen = 0
         await mc.upcoming_career_milestones(s, "org-A")
         stub.gen = 1
         now[0] += 301
@@ -122,7 +167,7 @@ async def main():
         stub.delay = 0.0
 
         print("a sync finishing rebuilds in the background")
-        mc.clear(); stub.builds = 0; stub.gen = 0
+        await reset(); stub.builds = 0; stub.gen = 0
         await mc.upcoming_career_milestones(s, "org-A")
         stub.gen = 7
         check("schedule_rebuild started one", mc.schedule_rebuild("org-A"), True)
@@ -132,7 +177,7 @@ async def main():
         check("and built nothing itself", stub.builds, 2)
 
         print("a sync that finishes during a rebuild queues one more")
-        mc.clear(); stub.builds = 0; stub.gen = 0; stub.delay = 0.05
+        await reset(); stub.builds = 0; stub.gen = 0; stub.delay = 0.05
         await mc.upcoming_career_milestones(s, "org-A")
         stub.builds = 0
         mc.schedule_rebuild("org-A")
@@ -146,7 +191,7 @@ async def main():
         stub.delay = 0.0
 
         print("a changed scheme is never served from a list built under the old one")
-        mc.clear(); stub.builds = 0; stub.gen = 0
+        await reset(); stub.builds = 0; stub.gen = 0
         await mc.upcoming_career_milestones(s, "org-A")
         stub.scheme = ("steps", 50); stub.gen = 2
         r = await mc.upcoming_career_milestones(s, "org-A")
@@ -154,7 +199,7 @@ async def main():
         stub.scheme = ("steps", 100)
 
         print("failures")
-        mc.clear(); stub.builds = 0; stub.fail = True
+        await reset(); stub.builds = 0; stub.fail = True
         try:
             await mc.upcoming_career_milestones(s, "org-A")
             raised = False
@@ -179,8 +224,61 @@ async def main():
         check("a read after the back-off retries", stub.builds, 2)
         stub.fail = False
 
+        print("kept on disk: a restart does not empty it")
+        mc.TTL_SECONDS = 300.0
+        await reset(); stub.builds = 0; stub.gen = 4; now[0] = 5000.0
+        built = await mc.upcoming_career_milestones(s, "org-A")
+        await settle()
+        check("a build is written behind itself", len(fake.rows), 1)
+        check("the stored list carries the scheme it was built under",
+              json.loads(next(iter(fake.rows.values()))["meta"])["scheme"], repr(stub.scheme))
+        mc.clear()   # a restart: memory gone, the table stays
+        stub.builds = 0
+        after = await mc.upcoming_career_milestones(s, "org-A")
+        check("after a restart the read builds nothing", stub.builds, 0)
+        check("and returns the same rows", after, built)
+        loads = fake.loads
+        await mc.upcoming_career_milestones(s, "org-A")
+        check("once loaded it is in memory: a read after that does not touch the table", fake.loads, loads)
+
+        print("a stored list is only used when it can be trusted")
+        stub.gen = 5
+        saved = dict(next(iter(fake.rows.values())))
+        key = next(iter(fake.rows))
+        mc.clear(); stub.builds = 0
+        fake.rows[key] = {**saved, "version": mc.VERSION + 1}
+        r = await mc.upcoming_career_milestones(s, "org-A"); await settle()
+        check("another version is ignored: the read builds", (stub.builds, r[0]["gen"]), (1, 5))
+        fake.rows[key] = {**saved}
+        mc.clear(); stub.builds = 0; stub.scheme = ("steps", 50)
+        r = await mc.upcoming_career_milestones(s, "org-A"); await settle()
+        check("a list built under another scheme is ignored", stub.builds, 1)
+        stub.scheme = ("steps", 100)
+        fake.rows[key] = {**saved}
+        mc.clear(); stub.builds = 0
+        now[0] += mc.PERSISTED_MAX_AGE_SECONDS + 10
+        r = await mc.upcoming_career_milestones(s, "org-A"); await settle()
+        check("a list older than the stored-age cap is ignored", stub.builds, 1)
+
+        print("a stored list past the TTL is served once and rebuilt behind the read")
+        await reset(); stub.builds = 0; stub.gen = 6; now[0] = 9000.0
+        await mc.upcoming_career_milestones(s, "org-A"); await settle()
+        mc.clear(); stub.gen = 7; stub.builds = 0; now[0] += 400
+        old = await mc.upcoming_career_milestones(s, "org-A")
+        check("the stored list is served at once", old[0]["gen"], 6)
+        await settle()
+        check("one rebuild ran behind it", stub.builds, 1)
+        check("the next read has the new list", (await mc.upcoming_career_milestones(s, "org-A"))[0]["gen"], 7)
+
+        print("a store that cannot be written does not touch the reads")
+        await reset(); stub.builds = 0; fake.fail_saves = True
+        a = await mc.upcoming_career_milestones(s, "org-A"); await settle()
+        b = await mc.upcoming_career_milestones(s, "org-A")
+        check("reads still work from memory", (stub.builds, a == b), (1, True))
+        fake.fail_saves = False
+
         print("switched off")
-        mc.clear(); stub.builds = 0; mc.TTL_SECONDS = 0
+        await reset(); stub.builds = 0; mc.TTL_SECONDS = 0
         await mc.upcoming_career_milestones(s, "org-A")
         await mc.upcoming_career_milestones(s, "org-A")
         check("TTL 0 builds on every read", stub.builds, 2)
@@ -188,6 +286,7 @@ async def main():
     finally:
         milestone_scan.load_scheme, milestone_scan.upcoming_career_milestones, mc._clock, mc.TTL_SECONDS = orig
         dbmod.async_session_maker = orig_maker
+        kept_store.load, kept_store.save = orig_store
     print(f"\n{'ALL OK' if not FAIL else str(FAIL) + ' FAILED'}")
     sys.exit(1 if FAIL else 0)
 
