@@ -53,7 +53,28 @@ export function CreditMark({ ink = '#ffffff', h = 46, style = {} }) {
 // the measure runs synchronously via useLayoutEffect before the capture clones
 // the DOM (the computed fontSize is inlined on the node).
 // ─────────────────────────────────────────────────────────────────────────────
-export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, style = {}, measureDeps = [], ...rest }) {
+// The widest line of glyphs inside a node: text rects grouped by line, left of
+// the first to right of the last. Block children span the whole width, so the
+// node's own box (or a Range over it) is no measure of how long the words are.
+function widestTextLine(node) {
+  const lines = []
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+  const r = document.createRange()
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!/\S/.test(t.data)) continue
+    r.selectNodeContents(t)
+    for (const b of r.getClientRects()) {
+      if (b.width < 0.5) continue
+      const l = lines.find((x) => Math.abs(x.mid - (b.top + b.bottom) / 2) < b.height / 2)
+      if (l) { l.left = Math.min(l.left, b.left); l.right = Math.max(l.right, b.right) } else lines.push({ mid: (b.top + b.bottom) / 2, left: b.left, right: b.right })
+    }
+  }
+  return lines.reduce((w, l) => Math.max(w, l.right - l.left), 0)
+}
+
+// `slack` keeps that share of the width free (0.04 = 4%) for a line that must
+// survive a device drawing it wider when the PNG is made; 0 fits to the edge.
+export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, slack = 0, style = {}, measureDeps = [], ...rest }) {
   const ref = useRef(null)
   const [size, setSize] = useState(max)
 
@@ -87,7 +108,11 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         // wider than its parent is still caught the way it always was.
         const nodeW = node.clientWidth > 0 ? node.clientWidth : parent.clientWidth
         const boxW = Math.min(nodeW, parent.clientWidth)
-        const overflowW = node.scrollWidth > boxW + 0.5
+        // Headroom is measured on the text itself: a block's scrollWidth never
+        // drops below its own width, so it cannot show the text is 4% short.
+        let textW = 0
+        if (slack > 0) textW = widestTextLine(node)
+        const overflowW = node.scrollWidth > boxW + 0.5 || textW > (boxW - (pad || 0)) * (1 - slack) + 0.5
         // For multi-line, `lines` is a HARD clamp — the render never shows more
         // than `lines` lines, so the text must be shrunk until it WRAPS to at
         // most that many. During measurement the node is a plain (unclamped)
@@ -120,7 +145,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, ...measureDeps])
 
   return (
     <div
@@ -1999,7 +2024,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
         {/* Fitted rather than set at a fixed size: two long surnames side by
             side already ran off the square, and giving the billing more room on
             a portrait poster would have made that worse rather than better. */}
-        <AutoFitText max={t1} min={40} lines={1} pad={12} measureDeps={[tier1.length]}
+        <AutoFitText max={t1} min={40} lines={1} pad={12} slack={0.04} measureDeps={[tier1.length]}
           style={{ marginBottom: 6, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier1Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier1.map((p, i) => (
             <span key={i}>
@@ -2008,7 +2033,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
             </span>
           ))}</span>
         </AutoFitText>
-        <AutoFitText max={t2} min={28} lines={1} pad={12} measureDeps={[tier2.length]}
+        <AutoFitText max={t2} min={28} lines={1} pad={12} slack={0.04} measureDeps={[tier2.length]}
           style={{ marginTop: Math.round(16 * tierGap), opacity: 0.95, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier2Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier2.map((p, i) => (
             <span key={i}>
@@ -2017,7 +2042,10 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
             </span>
           ))}</span>
         </AutoFitText>
-        <div style={{ fontSize: t3Size, marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
+        {/* One fitted block, so every support line shares one size and none
+            breaks a surname at its hyphen on a narrow or story post. */}
+        <AutoFitText max={t3Size} min={18} lines={1} slack={0.04} measureDeps={[t3Lines.length, tier3.length]}
+          style={{ marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
           {t3Lines.map((line, li) => (
             <div key={li} style={{ marginTop: li === 0 ? 0 : Math.round(6 * tierGap) }}>
               {line.map((p, i, arr) => (
@@ -2028,7 +2056,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
               ))}
             </div>
           ))}
-        </div>
+        </AutoFitText>
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: T9_FOOT_H, boxSizing: 'border-box', background: footBg, color: footInk, padding: '0 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
