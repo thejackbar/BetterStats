@@ -46,6 +46,8 @@ from fastapi.routing import APIRoute
 
 from app.services import kept_store, leaderboard_cache, milestone_cache
 
+from app.services import rebuild_progress  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 # Seconds before a kept page is refreshed behind the next read. 0 or less switches the cache off.
@@ -434,6 +436,8 @@ async def _rebuild_org(org: str) -> int:
         await kept_store.prune_pages(org, sorted(warm.ids))
         if not PREWARM:
             return 0
+        rebuild_progress.begin(org, "players", min(
+            sum(len(SEED_TEMPLATES) + len(warm.recipes.get(pid, ())) for pid in ids), REBUILD_MAX_REQUESTS))
         for pid in ids:
             wanted = [(t, "") for t in SEED_TEMPLATES] + list(warm.recipes.get(pid, ()))
             dead = []
@@ -446,6 +450,7 @@ async def _rebuild_org(org: str) -> int:
                     logger.exception("player page cache: could not ask for %s", template)
                     status = 0
                 asked += 1
+                rebuild_progress.tick(org, "players")
                 if status == 404:
                     break          # a hidden or removed player: the rest would 404 too
                 if query and status != 200 and status != 0:

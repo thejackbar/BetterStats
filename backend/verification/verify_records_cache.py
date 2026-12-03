@@ -312,6 +312,11 @@ async def main():
         check("a rebuild was scheduled", rcache.schedule_rebuild("org-A"), True)
         await settle()
         check("org-A's three requests were rebuilt, org-B's was not", stub.builds, 3)
+        from app.services import rebuild_progress as rp
+        snap = {x["key"]: x for x in rp.snapshot("org-A")["parts"]}
+        check("the rebuild reported its three requests to the progress panel, all done",
+              (snap["records"]["total"], snap["records"]["done"]), (3, 3))
+        check("and told nothing about org-B", rp.snapshot("org-B")["parts"][2]["total"], 0)
         check("the most recently read first", [c[0] for c in stub.calls], ["milestones", "records", "records"])
         check("a read sees the post-sync payload", (await read())["batting"]["top_career_runs"][0]["gen"], 7)
         check("and built nothing", stub.builds, 3)

@@ -440,6 +440,65 @@ for (const role of ['club_admin', 'super_admin']) {
   await ctx.close()
 }
 
+// ── One big club moves the bar inside the club ────────────────────────────────
+// The reported case: one club selected, 0 clubs finished, and the bar sat at 0% for the whole build. The server now
+// sends the fraction of the club's own work, the parts that are mid-way and how long since anything moved.
+for (const width of [1440, 390]) {
+  const ctx = await browser.newContext({ viewport: { width, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const state = makeState()
+  state.polls = -100
+  state.frozen = true
+  await stubSuper(page, state)
+  await page.goto(`${BASE}/admin/super/clubs`)
+  await page.getByRole('button', { name: 'REBUILD PUBLIC PAGES' }).click()
+  await page.getByTestId('rebuild-schedule').waitFor()
+  const parts = (over = {}) => [
+    { key: 'milestone', label: 'Milestones in reach', state: 'done', done: 1, total: 1 },
+    { key: 'board', label: 'Leaderboard', state: 'done', done: 4, total: 4 },
+    { key: 'records', label: 'Records', state: 'building', done: 3, total: 5, ...over },
+    { key: 'players', label: 'Player pages', state: 'waiting', done: 0, total: 0 },
+  ]
+  state.bulk = { running: true, cancel: false, total: 1, done: 0, failed: 0, current: 'charlie', ids: ['charlie'],
+    started_at: Date.now() / 1000, finished_at: null, results: [],
+    step: { label: 'Building Records', index: 3, of: 8, seconds: 30 }, club_seconds: 95,
+    parts: parts(), club_fraction: 0.37, since_progress: 1.2 }
+  await page.getByTestId('rebuild-progress').waitFor({ timeout: 20000 })
+  await page.getByText(/37% done/).waitFor({ timeout: 8000 })
+  const txt = await page.getByTestId('rebuild-progress').innerText()
+  ck(`${width}: one club, none finished, still shows its own progress (37%, not 0%)`, /Building 1 of 1: Charlie CC/.test(txt) && /37% done/.test(txt), txt)
+  const bar = page.getByRole('progressbar', { name: 'Rebuild progress' })
+  ck(`${width}: the bar is 37% wide`, await bar.locator('div').evaluate((el) => Math.abs(el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width - 0.37) < 0.02))
+  ck(`${width}: it names the part that is mid-way, with counts`, /Records 3 of 5/.test(await page.getByTestId('rebuild-parts').innerText()))
+  ck(`${width}: finished and waiting parts are not listed as building`, !/Leaderboard \d/.test(await page.getByTestId('rebuild-parts').innerText()))
+  ck(`${width}: it says it is moving`, /Moving now/.test(await page.getByTestId('rebuild-heartbeat').innerText()))
+
+  // the next poll: a few more queries done inside Records, bar moves with no club finishing
+  state.bulk = { ...state.bulk, club_fraction: 0.41, parts: parts({ done: 4 }), since_progress: 7 }
+  await page.getByText(/41% done/).waitFor({ timeout: 8000 })
+  ck(`${width}: the bar moves again on the next poll`, /Records 4 of 5/.test(await page.getByTestId('rebuild-parts').innerText()))
+  ck(`${width}: and says how long since the last movement`, /Last progress 7 s ago/.test(await page.getByTestId('rebuild-heartbeat').innerText()))
+
+  state.bulk = { ...state.bulk, since_progress: 200 }
+  await page.getByText(/Last progress 3 min 20 s ago/).waitFor({ timeout: 8000 })
+  ck(`${width}: a long quiet spell is said plainly and points at the logs`, /check the backend logs/.test(await page.getByTestId('rebuild-heartbeat').innerText()))
+
+  await page.getByTestId('rebuild-progress').screenshot({ path: `${SHOTS}/rebuild-granular-${width}.png` })
+
+  // a server without the new fields still works: falls back to the step, then to whole clubs
+  const { parts: _p, club_fraction: _c, since_progress: _s, ...old } = state.bulk
+  state.bulk = old
+  await page.getByText(/25% done/).waitFor({ timeout: 8000 })
+  ck(`${width}: no fine fields falls back to the step (2 of 8 steps done)`, (await page.getByTestId('rebuild-parts').count()) === 0 && (await page.getByTestId('rebuild-heartbeat').count()) === 0)
+
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  ck(`${width}: no sideways overflow`, over <= 0, String(over))
+  ck(`${width}: no script errors`, errors.length === 0, errors.join(' | ').slice(0, 200))
+  await ctx.close()
+}
+
 await browser.close()
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

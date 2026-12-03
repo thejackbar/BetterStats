@@ -263,6 +263,10 @@ async def main():
         check("a rebuild was scheduled", lc.schedule_rebuild("org-A"), True)
         await settle()
         check("both of org-A's boards were rebuilt, org-B's was not", stub.builds, 2)
+        from app.services import rebuild_progress as rp
+        snap = {x["key"]: x for x in rp.snapshot("org-A")["parts"]}
+        check("the rebuild reported its two boards to the progress panel, all done",
+              (snap["board"]["total"], snap["board"]["done"]), (2, 2))
         check("a batting read sees the post-sync board", (await read("batting"))[0]["gen"], 7)
         check("a bowling read sees the post-sync board", (await read("bowling"))[0]["gen"], 7)
         check("org-B is still its old board", (await read("batting", org="org-B"))[0]["gen"], 0)

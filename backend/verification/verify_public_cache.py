@@ -72,6 +72,7 @@ class World:
         self.active = 0                # jobs running at once
         self.peak = 0
         self.job_delay = 0.0
+        self.store_delay = 0.0         # how long each of the four stores takes to go idle
         self.runs = []                 # (org, time)
 
 
@@ -88,6 +89,8 @@ class FakeCache:
 
     async def wait_idle(self, org, timeout=1800.0):
         W.events.append((self.name, "idle", org))
+        if self.name != "players" and W.store_delay:
+            await asyncio.sleep(W.store_delay)
         if self.name == "players":
             W.active += 1
             W.peak = max(W.peak, W.active)
@@ -592,6 +595,151 @@ async def t_bulk():
     await wait_bulk()
 
 
+async def t_bulk_step():
+    """Inside the club being built, the status says which step it is on and for how long, so one big club is not a bar
+    stuck at 0% until it finishes."""
+    install()
+    W.store_delay = 0.08
+    W.job_delay = 0.2
+    pc.start_bulk([ORG, ORG2])
+    seen, t = [], time.monotonic()
+    while pc.bulk_status()["running"] and time.monotonic() - t < 10:
+        st = pc.bulk_status().get("step")
+        if st and (st["index"], st["label"]) not in seen:
+            seen.append((st["index"], st["label"]))
+        await asyncio.sleep(0.01)
+    labels = [x[1] for x in seen]
+    check("the steps are reported in order, one to six",
+          [x[0] for x in seen if x[0] <= 6][:6], [1, 2, 3, 4, 5, 6])
+    check("each is named", labels[:6], ["Building Milestones in reach", "Building Leaderboard", "Building Records",
+                                       "Building StatLab reports", "Default filter pages", "Player pages"])
+    install()
+    W.job_delay = 0.4
+    pc.start_bulk([ORG])
+    await asyncio.sleep(0.15)
+    s = pc.bulk_status()
+    st = s.get("step") or {}
+    check("a club in its last step says step 6 of 6", (st.get("index"), st.get("of")), (6, 6))
+    check("with how long that step and the club have been running",
+          st.get("seconds", -1) >= 0 and s.get("club_seconds", -1) >= st.get("seconds", 0), True)
+    await wait_bulk()
+    s = pc.bulk_status()
+    check("a finished run has no step", "step" not in s and "club_seconds" not in s, True)
+    check("and the club's own state has none left either", pc._state(ORG).step, None)
+    # a reset run has one more step (clearing the old answers) and names it first
+    install()
+    W.store_delay = 0.05
+
+    async def slow_reset(org):
+        await asyncio.sleep(0.15)
+    pc._reset = slow_reset
+    task = asyncio.create_task(pc._job(ORG, ["manual"], reset=True))
+    first = None
+    for _ in range(100):
+        await asyncio.sleep(0.005)
+        if pc._state(ORG).step:
+            first = dict(pc._state(ORG).step)
+            break
+    await task
+    check("a reset run is one step longer and starts with clearing", (first or {}).get("label"), "Clearing the old answers")
+    check("seven steps in all", (first or {}).get("of"), 7)
+
+
+async def t_progress_parts():
+    """The panel's bar moves inside a club: each part reports its own units, the bar is their weighted sum, and it never
+    goes backwards."""
+    from app.services import rebuild_progress as rp
+    rp.forget("o1")
+    snap = rp.snapshot("o1")
+    check("a club nothing has reported on is at 0 with every part waiting",
+          (snap["fraction"], {p["state"] for p in snap["parts"]}, snap["since_progress"]), (0.0, {"waiting"}, None))
+    rp.begin("o1", "records", 4)
+    rp.tick("o1", "records")
+    snap = rp.snapshot("o1")
+    rec = {p["key"]: p for p in snap["parts"]}["records"]
+    check("one of four records requests done is a quarter of the Records share",
+          (rec["done"], rec["total"], rec["state"], snap["fraction"]), (1, 4, "building", round(0.20 * 0.25, 4)))
+    check("and the time since progress is reported", snap["since_progress"] is not None and snap["since_progress"] >= 0, True)
+    # sub-progress inside the unit being worked on
+    with rp.unit("o1", "records"):
+        rp.hint(19, 38)
+        half = rp.snapshot("o1")["fraction"]
+        rp.hint(2, 38)          # never goes back
+        check("queries inside a request move the bar between ticks", half, round(0.20 * (1 + 0.5) / 4, 4))
+        check("and a smaller hint does not move it back", rp.snapshot("o1")["fraction"], half)
+        rp.hint(999, 38)
+        part = {p["key"]: p for p in rp.snapshot("o1")["parts"]}["records"]
+        check("a hint can never complete a unit (only a tick does)", rp.part_fraction(rp._parts[("o1", "records")]) < 0.5, True)
+    rp.hint(30, 38)
+    check("a hint outside any unit is ignored", rp._parts[("o1", "records")]["partial"] < 1.0 and rp.snapshot("o1")["fraction"] <= 0.2 * 0.5, True)
+    rp.tick("o1", "records")
+    check("a tick clears the sub-progress", rp._parts[("o1", "records")]["partial"], 0.0)
+    for _ in range(10):
+        rp.tick("o1", "records")
+    check("ticks past the total do not overshoot", rp._parts[("o1", "records")]["done"], 4)
+    rp.end("o1", "records")
+    check("ending a part makes it whole", rp.part_fraction(rp._parts[("o1", "records")]), 1.0)
+    for kind in rp.PARTS:
+        rp.end("o1", kind)
+    check("every part ended is 100%", rp.snapshot("o1")["fraction"], 1.0)
+    check("the shares add up to the whole bar", round(sum(sh for _, sh in rp.PARTS.values()), 6), 1.0)
+    rp.forget("o1")
+    check("forget empties it", rp.snapshot("o1")["fraction"], 0.0)
+    check("a part with no units that never began is not 'done'", rp.part_fraction({"done": 0, "total": 0, "partial": 0.0, "finished": False}), 0.0)
+
+    # through the bulk status of a running club, with caches that report as the real ones do
+    install()
+    W.job_delay = 0.0
+    # the last run's finished parts must not show as the next club's bar in the instant before its job starts
+    for kind in rp.PARTS:
+        rp.end(ORG, kind)
+    pc.start_bulk([ORG])
+    await asyncio.sleep(0)
+    early = pc.bulk_status()
+    check("a club just picked up shows 0%, not the previous run's full bar",
+          (early.get("current") == ORG, early.get("club_fraction", 0.0) < 0.5), (True, True))
+    await pc.wait_idle(ORG)
+    t = time.monotonic()
+    while pc.bulk_status()["running"] and time.monotonic() - t < 10:
+        await asyncio.sleep(0.02)
+    seen = []
+
+    class Reporting(FakeCache):
+        async def wait_idle(self, org, timeout=1800.0):
+            kind = {"milestone": "milestone", "board": "board", "records": "records", "statlab": "statlab",
+                    "players": "players"}[self.name]
+            if self.name in ("records", "players") and not getattr(self, "_reported", False):
+                self._reported = True      # the job waits on a store more than once; the real cache begins once per rebuild
+                rp.begin(org, kind, 3)
+                for _ in range(3):
+                    await asyncio.sleep(0.12)
+                    rp.tick(org, kind)
+            return await super().wait_idle(org, timeout)
+    for n in ("records", "players"):
+        CACHES[n] = Reporting(n)
+    pc._caches = lambda: (CACHES["milestone"], CACHES["board"], CACHES["records"], CACHES["statlab"], CACHES["players"])
+    pc.start_bulk([ORG])
+    fractions, since, parts_seen = [], [], set()
+    t = time.monotonic()
+    while pc.bulk_status()["running"] and time.monotonic() - t < 10:
+        s = pc.bulk_status()
+        if "club_fraction" in s:
+            fractions.append(s["club_fraction"])
+            since.append(s["since_progress"])
+            for p in s["parts"]:
+                if p["state"] == "building":
+                    parts_seen.add((p["key"], p["done"], p["total"]))
+        await asyncio.sleep(0.02)
+    check("the bar only ever moves forward during a club", fractions == sorted(fractions), True)
+    check("and it moves in more than the three jumps of whole phases", len(set(fractions)) > 6, True)
+    check("Records and Player pages were each seen part way (some units done, some not)",
+          any(k == "records" and 0 < d < 3 for k, d, _ in parts_seen) and any(k == "players" and 0 < d < 3 for k, d, _ in parts_seen), True)
+    check("the time since the last progress stays short while it moves", max(x for x in since if x is not None) < 1.0, True)
+    check("a finished bulk run carries no parts", "parts" not in pc.bulk_status() and "club_fraction" not in pc.bulk_status(), True)
+    for n in ("records", "players"):
+        CACHES[n] = FakeCache(n)
+
+
 async def t_bulk_cancel():
     install()
     W.job_delay = 0.2
@@ -801,7 +949,7 @@ SECTIONS = [
     ("two clubs at once", t_two_clubs_overlap_allowed), ("off switch / no loop", t_off_switch_and_no_loop),
     ("hold and release", t_hold_release), ("reset", t_reset),
     ("rebuild_after", t_rebuild_after), ("rebuild_after swallows", t_rebuild_after_swallows),
-    ("bulk", t_bulk), ("bulk cancel", t_bulk_cancel), ("bulk de-dupe and cap", t_bulk_dedupe_cap), ("bulk failures", t_bulk_failures),
+    ("bulk", t_bulk), ("bulk steps", t_bulk_step), ("progress parts", t_progress_parts), ("bulk cancel", t_bulk_cancel), ("bulk de-dupe and cap", t_bulk_dedupe_cap), ("bulk failures", t_bulk_failures),
     ("bulk waits for a busy club", t_bulk_waits_for_busy_club), ("bulk status copy", t_bulk_status_is_a_copy), ("bulk without a loop", t_bulk_no_loop),
     ("built-at read", t_built_at_failure),
 ]

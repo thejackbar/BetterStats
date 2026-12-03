@@ -57,6 +57,8 @@ from typing import Any
 
 from app.services import kept_store
 
+from app.services import rebuild_progress  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 TTL_SECONDS = float(os.environ.get("BETTERSTATS_LEADERBOARD_CACHE_TTL", "300"))
@@ -610,9 +612,12 @@ async def _rebuild_org(org: str) -> None:
         # The home page's boards first: the player pages are worked out from them.
         todo = [k for k in mine if k in _specs]
         todo.sort(key=lambda k: (not _is_home(_specs[k]), -_last_read.get(k, 0.0)))
+        rebuild_progress.begin(org, "board", len(todo))
         for key in todo:
             if key in _specs:
-                await _refresh_key(key)
+                with rebuild_progress.unit(org, "board"):
+                    await _refresh_key(key)
+            rebuild_progress.tick(org, "board")
     finally:
         _org_rebuilding.discard(org)
         if org in _org_rerun:

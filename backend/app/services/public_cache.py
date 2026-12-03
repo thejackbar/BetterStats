@@ -46,6 +46,8 @@ from urllib.parse import urlencode
 from fastapi import Depends, Request   # module level: `from __future__ import annotations` makes `request: Request`
 #                                        a string FastAPI resolves in THIS module's globals, not a function's locals
 
+from app.services import rebuild_progress  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 ENABLED = os.environ.get("BETTERSTATS_PUBLIC_CACHE_PRIME", "1") not in ("0", "false", "no")
@@ -74,6 +76,7 @@ class _Org:
     held_since: float | None = None
     held_dirty: bool = False           # a trigger arrived while the club was held
     last: dict = field(default_factory=dict)
+    step: dict | None = None           # what the running job is on now: {label, index, of, started}
 
 
 _orgs: dict[str, _Org] = {}
@@ -231,7 +234,19 @@ _bulk_task: "asyncio.Task | None" = None
 def bulk_status() -> dict:
     """Where the club-by-club rebuild stands: how many are queued, done, the one being built, and how the last
     twenty ended (club id, seconds, failures)."""
-    return {k: (list(v) if isinstance(v, list) else v) for k, v in _bulk.items()}
+    out = {k: (list(v) if isinstance(v, list) else v) for k, v in _bulk.items()}
+    # Inside the club being built: which of its steps it is on and for how long, so one big club is not a
+    # bar stuck at 0% (a cold build of a large club takes minutes). Absent when nothing is running.
+    st = _orgs.get(str(out.get("current"))) if out.get("running") and out.get("current") else None
+    step = st.step if st is not None else None
+    if step:
+        out["step"] = {"label": step["label"], "index": step["index"], "of": step["of"],
+                       "seconds": round(max(0.0, time.monotonic() - step["started"]), 1)}
+        out["club_seconds"] = round(max(0.0, time.monotonic() - step["club_started"]), 1)
+    if st is not None:
+        snap = rebuild_progress.snapshot(str(out["current"]))
+        out["parts"], out["club_fraction"], out["since_progress"] = snap["parts"], snap["fraction"], snap["since_progress"]
+    return out
 
 
 def start_bulk(org_ids, reason: str = "manual", *, on_club=None, on_finish=None) -> bool:
@@ -288,6 +303,7 @@ async def _bulk_run(ids: list, reason: str, on_club=None, on_finish=None) -> Non
             if _bulk["cancel"]:
                 cancelled = True
                 break
+            rebuild_progress.forget(org)       # the last run's finished parts must not show as this club's bar
             _bulk["current"] = org
             schedule(org, reason, delay=0.0)
             await wait_idle(org)
@@ -356,25 +372,46 @@ async def _job(org: str, reasons: list, *, reset: bool = False) -> dict:
     result = {"reasons": list(reasons), "started_at": started, "requests": 0, "failures": [], "reset": reset}
     st = _state(org)
     st.last = {**result, "finished_at": None}
+    rebuild_progress.forget(org)
     milestone, board, records, statlab, players = _caches()
     stores = (milestone, board, records, statlab)
+    kinds = ("milestone", "board", "records", "statlab")
+    names = ("Milestones in reach", "Leaderboard", "Records", "StatLab reports")
+    total_steps = (1 if reset else 0) + len(stores) + 2
+    done_steps = 0
+
+    def mark(label: str) -> None:
+        nonlocal done_steps
+        done_steps += 1
+        st.step = {"label": label, "index": done_steps, "of": total_steps, "started": time.monotonic(),
+                   "club_started": t0}
     try:
         if reset:
+            mark("Clearing the old answers")
             await _reset(org)
+        rebuild_progress.begin(org, "milestone", 1)    # the milestone list is one unit; the others count their own
         for c in stores:
             c.schedule_rebuild(org)
-        for c in stores:
+        for c, name, kind in zip(stores, names, kinds):
+            mark(f"Building {name}")
             await c.wait_idle(org)
+            rebuild_progress.end(org, kind)            # a part that skipped its work must not hold the bar back
+        mark("Default filter pages")
+        rebuild_progress.begin(org, "defaults", 0)
         await _ensure_defaults(org, result)
+        rebuild_progress.end(org, "defaults")
         for c in stores:
             await c.wait_idle(org)
+        mark("Player pages")
         players.schedule_rebuild(org)
         await players.wait_idle(org)
+        rebuild_progress.end(org, "players")
     except Exception as e:
         logger.exception("public cache: job failed for org %s", org)
         result["failures"].append(f"job: {type(e).__name__}")
     result["seconds"] = round(time.monotonic() - t0, 1)
     result["finished_at"] = time.time()
+    st.step = None
     st.last = result
     logger.info("public cache: org %s rebuilt in %.1fs (%s; %d requests, %d failed)",
                 org, result["seconds"], ",".join(sorted(set(reasons))) or "-", result["requests"],

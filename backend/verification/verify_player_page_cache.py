@@ -405,6 +405,10 @@ async def main():
         r = await get(f"/players/{P[0]}/stats")
         check("a visitor right after the rebuild is served kept", (r.headers.get("x-kept-page"), calls_for(P[0])), ("hit", before))
         check("the rebuild's requests were asked one at a time", PEAK[0], 1)
+        from app.services import rebuild_progress as rp
+        pp = {x["key"]: x for x in rp.snapshot(ORG)["parts"]}["players"]
+        check("the progress panel was told every page asked, one tick each (total = pages, done = total)",
+              (pp["total"] > 0, pp["done"] == pp["total"], pp["total"] == len(want) * len(pc.SEED_TEMPLATES)), (True, True, True))
         check("the warm set was written to the table", sorted(json.loads(fake.rows[("player_warm", ORG)]["payload"])), sorted(want))
 
         print("the rebuild asks for the queries visitors have opened")

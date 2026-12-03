@@ -195,6 +195,19 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
 
   const nameOf = (id) => clubs.find((c) => c.id === id)?.name || id
   const running = !!bulk?.running
+  // Inside the club being built. Best: the server's own fraction (units done across Records, Leaderboard, StatLab and
+  // player pages, plus the queries inside a Records build). Next: which step it is on. Last: whole clubs only.
+  const step = bulk?.running ? bulk.step : null
+  const clubFraction = bulk?.running && typeof bulk.club_fraction === 'number' ? bulk.club_fraction : null
+  const inClub = clubFraction != null
+    ? clubFraction
+    : (step ? Math.max(0, step.index - 1) / Math.max(step.of, 1) : 0)
+  const fraction = bulk ? Math.min(1, (bulk.done + inClub) / Math.max(bulk.total, 1)) : 0
+  const activeParts = bulk?.running && Array.isArray(bulk.parts)
+    ? bulk.parts.filter((p) => p.state === 'building' && p.total > 0) : []
+  const quiet = bulk?.running && typeof bulk.since_progress === 'number' ? Math.floor(bulk.since_progress) : null
+  const pct = Math.floor(fraction * 100)
+  const secs = (n) => (n >= 60 ? `${Math.floor(n / 60)} min ${Math.floor(n % 60)} s` : `${Math.floor(n)} s`)
   const failed = (bulk?.results || []).filter((r) => r.failures > 0)
 
   return (
@@ -214,15 +227,32 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
                   {`Building ${Math.min(bulk.done + 1, bulk.total)} of ${bulk.total}: ${nameOf(bulk.current)}`}
                 </span>
                 <span className="whitespace-nowrap">
-                  {`${Math.round((bulk.done / Math.max(bulk.total, 1)) * 100)}% done`}
+                  {`${pct}% done`}
                   {bulk.failed > 0 ? `, ${bulk.failed} with failed pages` : ''}
                 </span>
               </div>
               <div className="mt-2 h-2 rounded bg-pb-bg overflow-hidden" role="progressbar" aria-label="Rebuild progress"
                 aria-valuemin={0} aria-valuemax={bulk.total} aria-valuenow={bulk.done}>
                 <div className="h-full rounded transition-all duration-500"
-                  style={{ width: `${Math.round((bulk.done / Math.max(bulk.total, 1)) * 100)}%`, background: 'var(--pb-accent)' }} />
+                  style={{ width: `${pct}%`, background: 'var(--pb-accent)' }} />
               </div>
+              {step && (
+                <div className="mt-1.5" data-testid="rebuild-step">
+                  {`Step ${step.index} of ${step.of}: ${step.label} (${secs(step.seconds)}`}
+                  {bulk.club_seconds != null ? `, ${secs(bulk.club_seconds)} on this club)` : ')'}
+                </div>
+              )}
+              {activeParts.length > 0 && (
+                <div className="mt-1" data-testid="rebuild-parts">
+                  {activeParts.map((p) => `${p.label} ${p.done} of ${p.total}`).join(', ')}
+                </div>
+              )}
+              {quiet != null && (
+                <div className="mt-1" data-testid="rebuild-heartbeat">
+                  {quiet < 3 ? 'Moving now.' : `Last progress ${secs(quiet)} ago.`}
+                  {quiet >= 120 ? ' A single big step can take a few minutes; if this keeps climbing, check the backend logs.' : ''}
+                </div>
+              )}
               {bulk.cancel && <div className="mt-1.5">Stopping after the club being built now.</div>}
             </>
           ) : (

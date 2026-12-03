@@ -25,6 +25,7 @@ from app.services import milestone_activity
 from app.services import records_cache
 from app.services import rate_coverage as rc
 from app.services import records_residuals
+from app.services import rebuild_progress
 from app.services.aggregations import _with_rate_coverage, raise_board_games_to_grid
 from app.services.session_safety import rollback_keeping
 
@@ -42,6 +43,9 @@ _APPEARANCE_PLAYED = appearance_counts_as_match("ga")
 # per request into a temp table of this name. See `ensure_club_pss` in
 # get_records.
 _CLUB_PSS = "_club_pss"
+
+# About how many queries one record-book build runs; only used to show progress inside a long build.
+EXPECTED_QUERIES = 38
 
 GRID_STEP_TIMEOUT_SECONDS = 25.0
 
@@ -390,6 +394,7 @@ async def build_records(
                 "ms": round((time.perf_counter() - started) * 1000, 1),
                 "rows": None,
             })
+            rebuild_progress.hint(len(timings), EXPECTED_QUERIES)
 
     # An explicitly picked grade beats the category default: someone who chose
     # "Under 14s" wants the juniors. Resolved to nothing in that case, so every
@@ -693,6 +698,7 @@ async def build_records(
             "ms": round((time.perf_counter() - started) * 1000, 1),
             "rows": len(out),
         })
+        rebuild_progress.hint(len(timings), EXPECTED_QUERIES)
         return out
 
     # Whether to use per-game queries (required for grade_name or finals_only)
