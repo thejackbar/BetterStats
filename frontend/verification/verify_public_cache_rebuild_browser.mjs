@@ -308,6 +308,70 @@ for (const [clock, want, why] of [
   await ctx.close()
 }
 
+
+// ── Progress is visible whenever the panel is open ────────────────────────────
+// A run that starts elsewhere (a schedule coming due, another tab) appears without a reload, the progress sits at
+// the top of the panel (not under the schedule list), carries a bar, and keeps moving.
+for (const width of [1440, 390]) {
+  const ctx = await browser.newContext({ viewport: { width, height: 800 } })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const state = makeState()
+  state.polls = -100
+  state.frozen = true
+  state.schedules = Array.from({ length: 6 }, (_, i) => ({ id: `q${i}`, run_at: new Date(Date.now() + 86400000 * (i + 1)).toISOString(),
+    label: 'Current trials', status: 'pending', clubs: 3, total: 3, done: 0, failed_clubs: 0, note: null }))
+  await stubSuper(page, state)
+  await page.goto(`${BASE}/admin/super/clubs`)
+  await page.getByRole('button', { name: 'REBUILD PUBLIC PAGES' }).click()
+  await page.getByTestId('rebuild-schedule').waitFor()
+  ck(`${width}: nothing shown while idle`, (await page.getByTestId('rebuild-progress').count()) === 0)
+
+  // a scheduled run starts on the server while the panel is open
+  state.bulk = { running: true, cancel: false, total: 4, done: 1, failed: 1, current: 'charlie', ids: ['a', 'b', 'charlie', 'd'],
+    started_at: Date.now() / 1000, finished_at: null, results: [] }
+  await page.getByTestId('rebuild-progress').waitFor({ timeout: 20000 })
+  const txt = await page.getByTestId('rebuild-progress').innerText()
+  ck(`${width}: a run that started elsewhere appears without a reload`, /Building 2 of 4: Charlie CC/.test(txt), txt)
+  ck(`${width}: it says the percentage and the failed count`, /25% done, 1 with failed pages/.test(txt), txt)
+  const bar = page.getByRole('progressbar', { name: 'Rebuild progress' })
+  ck(`${width}: the bar carries the numbers`, (await bar.getAttribute('aria-valuenow')) === '1' && (await bar.getAttribute('aria-valuemax')) === '4')
+  ck(`${width}: and is 25% wide`, await bar.locator('div').evaluate((el) => Math.abs(el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width - 0.25) < 0.02))
+
+  const prog = await page.getByTestId('rebuild-progress').boundingBox()
+  const sched = await page.getByTestId('rebuild-schedule').boundingBox()
+  const btn = await rebuildBtn(page).boundingBox()
+  ck(`${width}: progress sits above the schedule section and the rebuild button`, prog.y + prog.height <= sched.y && prog.y < btn.y, JSON.stringify({ prog, sched, btn }))
+  const panel = await page.getByTestId('public-cache-rebuild').boundingBox()
+  ck(`${width}: and near the top of the panel`, prog.y - panel.y < 140, String(prog.y - panel.y))
+
+  // it keeps moving
+  state.bulk = { ...state.bulk, done: 3, current: 'd', failed: 1 }
+  await page.getByText(/Building 4 of 4: /).waitFor({ timeout: 8000 })
+  ck(`${width}: it follows the run`, /75% done/.test(await page.getByTestId('rebuild-progress').innerText()))
+  state.bulk = { ...state.bulk, cancel: true }
+  await page.getByText('Stopping after the club being built now.').waitFor({ timeout: 8000 })
+  ck(`${width}: a stop is shown as stopping`, true)
+
+  // the schedule list is refreshed while it runs
+  const listCalls = state.calls.filter((c) => c.method === 'GET' && c.p.endsWith('/schedules')).length
+  await page.waitForTimeout(5500)
+  ck(`${width}: the schedule list refreshes during a run`, state.calls.filter((c) => c.method === 'GET' && c.p.endsWith('/schedules')).length > listCalls)
+
+  // it ends
+  state.bulk = { ...state.bulk, running: false, done: 4, current: null, finished_at: Date.now() / 1000, results: [{ org_id: 'charlie', seconds: 2, failures: 1 }] }
+  await page.getByText(/^Finished 4 of 4 clubs/).waitFor({ timeout: 8000 })
+  ck(`${width}: the end is shown, with the club that had failures`, /did not build for: Charlie CC/.test(await page.getByTestId('rebuild-progress').innerText()))
+  ck(`${width}: the bar is gone at the end`, (await page.getByRole('progressbar').count()) === 0)
+  ck(`${width}: nothing pushes the page sideways`, await noOverflow(page))
+  ck(`${width}: no script errors`, errors.length === 0, errors.join(' | ').slice(0, 200))
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.getByTestId('public-cache-rebuild').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${SHOTS}/rebuild-progress-${width}.png`, fullPage: false })
+  await ctx.close()
+}
+
 // A run already going when the page opens is picked up, and it can be cancelled.
 {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })

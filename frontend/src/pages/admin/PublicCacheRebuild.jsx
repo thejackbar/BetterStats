@@ -99,12 +99,21 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
     api.superPublicCachesBulkStatus().then((b) => { if (live) setBulk(b) }).catch(() => {})
     return () => { live = false }
   }, [])
+  // Poll for as long as the panel is open: every 3 s during a run, every 10 s otherwise, so a scheduled run
+  // that starts while the Super Admin is looking appears without a reload.
   useEffect(() => {
-    if (!bulk?.running) return undefined
     const t = setInterval(() => {
       api.superPublicCachesBulkStatus().then(setBulk).catch(() => {})
-    }, 3000)
+    }, bulk?.running ? 3000 : 10000)
     return () => clearInterval(t)
+  }, [bulk?.running])
+  // While a run is going, keep the schedule list's own progress current too.
+  useEffect(() => {
+    if (!bulk?.running) return undefined
+    loadSchedules()
+    const t = setInterval(loadSchedules, 5000)
+    return () => clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bulk?.running])
   useEffect(() => {
     if (wasRunning.current && bulk && !bulk.running) { onFinished?.(); loadSchedules() }
@@ -196,6 +205,37 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
         player pages. Clubs are built one at a time, so a long list is a long background job.
       </p>
 
+      {bulk && (bulk.running || bulk.finished_at) && (
+        <div className="mb-3 p-3 rounded border pb-hairline bg-pb-surface2 font-mono text-[11px] text-pb-faint" data-testid="rebuild-progress">
+          {bulk.running ? (
+            <>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <span className="text-pb-text">
+                  {`Building ${Math.min(bulk.done + 1, bulk.total)} of ${bulk.total}: ${nameOf(bulk.current)}`}
+                </span>
+                <span className="whitespace-nowrap">
+                  {`${Math.round((bulk.done / Math.max(bulk.total, 1)) * 100)}% done`}
+                  {bulk.failed > 0 ? `, ${bulk.failed} with failed pages` : ''}
+                </span>
+              </div>
+              <div className="mt-2 h-2 rounded bg-pb-bg overflow-hidden" role="progressbar" aria-label="Rebuild progress"
+                aria-valuemin={0} aria-valuemax={bulk.total} aria-valuenow={bulk.done}>
+                <div className="h-full rounded transition-all duration-500"
+                  style={{ width: `${Math.round((bulk.done / Math.max(bulk.total, 1)) * 100)}%`, background: 'var(--pb-accent)' }} />
+              </div>
+              {bulk.cancel && <div className="mt-1.5">Stopping after the club being built now.</div>}
+            </>
+          ) : (
+            `Finished ${bulk.done} of ${bulk.total} club${bulk.total === 1 ? '' : 's'} at ${fmtWhen(new Date(bulk.finished_at * 1000).toISOString())}.`
+          )}
+          {failed.length > 0 && (
+            <div className="text-pb-red mt-1">
+              Some pages did not build for: {failed.map((r) => nameOf(r.org_id)).join(', ')}. Run those again later.
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-1.5 mb-3">
         {REBUILD_GROUPS.map((g) => (
           <button key={g.key} type="button" onClick={() => pickGroup(g.key)} title={g.hint || ''}
@@ -285,18 +325,6 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
         )}
       </div>
 
-      {bulk && (bulk.running || bulk.finished_at) && (
-        <div className="mt-3 font-mono text-[11px] text-pb-faint" data-testid="rebuild-progress">
-          {bulk.running
-            ? `Building ${Math.min(bulk.done + 1, bulk.total)} of ${bulk.total}: ${nameOf(bulk.current)}`
-            : `Finished ${bulk.done} of ${bulk.total} club${bulk.total === 1 ? '' : 's'} at ${fmtWhen(new Date(bulk.finished_at * 1000).toISOString())}.`}
-          {failed.length > 0 && (
-            <div className="text-pb-red mt-1">
-              Some pages did not build for: {failed.map((r) => nameOf(r.org_id)).join(', ')}. Run those again later.
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }

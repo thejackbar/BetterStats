@@ -3120,3 +3120,9 @@ Asked for: a multi-select Competition filter in StatLab's Context, three questio
   - Route audit still 69 FAIL (the baseline); `verify_public_cache.py` and `verify_statlab_cache.py` still ALL OK.
 - **Cost.** A schedule is one row and one 30 s query on the loop. The rebuild itself costs what the manual bulk rebuild costs.
 - **Not done.** Recurring schedules ("every night at 2am") are not offered. One backend process is assumed: the start-up `interrupted` pass would mark another worker's live run. There is no email or push when a schedule finishes.
+
+## v9.170.1.1: rebuild progress stays in view on All Clubs
+
+- **Why.** The progress line sat at the bottom of the panel, below the schedule list, so it scrolled out of sight, and the panel only polled once it already knew a run was going, so a scheduled run that started while the panel was open was never noticed.
+- **What changed.** `PublicCacheRebuild.jsx` polls `bulk-status` the whole time the panel is open (3 s during a run, 10 s otherwise) and refreshes the schedule list every 5 s during a run. The progress block moved to the top of the panel and gained a `role="progressbar"` bar, the percentage, the live `failed` count and a Stopping line when `cancel` is set. No backend change.
+- **Proof.** `verify_public_cache_rebuild_browser.mjs` is now 151 checks: a run that starts on the server while the panel is open appears without a reload, the numbers on the bar, its width, that it sits above the schedule section and the rebuild button, that it follows the run, the Stopping line, the schedule list refreshing, and the end state, at 1440 and 390 pixels. A control build with the old polling failed on the first of them (the run never appeared); the bar-width mutant was built into the same control but the script stopped at that first failure, so it was not exercised separately.
