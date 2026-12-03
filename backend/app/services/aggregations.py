@@ -5617,7 +5617,13 @@ async def get_player_rankings(
                        COALESCE(SUM(pss.catches + pss.run_outs + pss.stumpings), 0) AS dism
                 FROM v_effective_player_season_stats pss
                 JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
+                -- The array is what limits the view to this club's players. The join on its own
+                -- cannot: Postgres will not push a join condition into the view's grouped
+                -- rollups, so without it every re-sourced and typed game on the platform was
+                -- rolled up first and then thrown away (19s against 1.4s on a 6,000-player
+                -- test platform). The join stays for the club check and the name columns.
+                WHERE pss.player_id = ANY(ARRAY(SELECT id FROM players WHERE organisation_id = :org_id))
+                  AND p.organisation_id = :org_id{season_clause}
                 GROUP BY pss.player_id
             ),
             flagged AS (
