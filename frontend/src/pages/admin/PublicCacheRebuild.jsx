@@ -31,6 +31,18 @@ export const REBUILD_GROUPS = [
     test: (c) => !!c.last_active_at && Date.now() - new Date(c.last_active_at).getTime() < 30 * DAY },
 ]
 
+// The next 02:00 on the browser's clock that is at least an hour away, as a datetime-local value.
+const pad = (n) => String(n).padStart(2, '0')
+const toLocalInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+export const next2am = (now = new Date()) => {
+  const d = new Date(now)
+  d.setHours(2, 0, 0, 0)
+  if (d.getTime() <= now.getTime() + 3600000) d.setDate(d.getDate() + 1)
+  return toLocalInput(d)
+}
+const ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return '' } })()
+const STATUS_LABEL = { pending: 'Waiting', running: 'Running', done: 'Done', cancelled: 'Cancelled', interrupted: 'Cut short', skipped: 'Missed' }
+
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' }) : 'never')
 
 export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, setShowArchived, onFinished }) {
@@ -40,6 +52,10 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
   const [bulk, setBulk] = useState(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [runAt, setRunAt] = useState(() => next2am())
+  const [schedules, setSchedules] = useState([])
+  const [schedBusy, setSchedBusy] = useState(false)
+  const [schedNote, setSchedNote] = useState('')
   const wasRunning = useRef(false)
 
   const counts = useMemo(() => {
@@ -91,7 +107,7 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
     return () => clearInterval(t)
   }, [bulk?.running])
   useEffect(() => {
-    if (wasRunning.current && bulk && !bulk.running) onFinished?.()
+    if (wasRunning.current && bulk && !bulk.running) { onFinished?.(); loadSchedules() }
     wasRunning.current = !!bulk?.running
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bulk?.running])
@@ -125,6 +141,47 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
     } catch (err) {
       setNote(err.message || 'Could not cancel.')
     }
+  }
+
+  const loadSchedules = () =>
+    api.superListPublicCacheSchedules().then((r) => setSchedules(r?.items || [])).catch(() => {})
+  useEffect(() => {
+    loadSchedules()
+    const t = setInterval(loadSchedules, 30000)
+    return () => clearInterval(t)
+  }, [])
+
+  const groupLabel = () => {
+    const g = REBUILD_GROUPS.find((x) => x.key === group) || REBUILD_GROUPS[0]
+    const q = search.trim()
+    const unticked = candidates.length - chosen.length
+    return `${g.label}${q ? ` matching "${q}"` : ''}${unticked ? `, ${unticked} unticked` : ''}`
+  }
+  const schedule = async () => {
+    if (!chosen.length) return
+    const when = new Date(runAt)
+    if (!runAt || Number.isNaN(when.getTime())) { setSchedNote('Pick a date and time.'); return }
+    if (when.getTime() < Date.now() + 60000) { setSchedNote('Pick a time at least a minute from now.'); return }
+    setSchedBusy(true)
+    setSchedNote('')
+    try {
+      const r = await api.superSchedulePublicCaches(chosen.map((c) => c.id), when.toISOString(), groupLabel())
+      setSchedNote(`Scheduled ${r.clubs} club${r.clubs === 1 ? '' : 's'} for ${fmtWhen(r.run_at)}.`)
+      loadSchedules()
+    } catch (err) {
+      setSchedNote(err.message || 'Could not schedule the rebuild.')
+    } finally {
+      setSchedBusy(false)
+    }
+  }
+  const cancelSchedule = async (id) => {
+    try {
+      await api.superCancelPublicCacheSchedule(id)
+      setSchedNote('Schedule cancelled.')
+    } catch (err) {
+      setSchedNote(err.message || 'Could not cancel that schedule.')
+    }
+    loadSchedules()
   }
 
   const nameOf = (id) => clubs.find((c) => c.id === id)?.name || id
@@ -190,6 +247,42 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
           </button>
         )}
         {note && <span className="font-mono text-[11px]" style={{ color: 'var(--pb-accent)' }}>{note}</span>}
+      </div>
+
+      <div className="mt-4 pt-3 border-t pb-hairline" data-testid="rebuild-schedule">
+        <div className="font-mono text-[10px] text-pb-faint mb-1.5">Or schedule it for later{ZONE ? ` (times are ${ZONE})` : ''}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="datetime-local" value={runAt} onChange={(e) => setRunAt(e.target.value)}
+            aria-label="Rebuild at" className={`${INPUT_CLS} sm:max-w-[14rem]`} />
+          <button type="button" onClick={() => setRunAt(next2am())}
+            className="font-mono text-[10px] text-pb-faint hover:text-pb-text underline">Next 2am</button>
+          <button type="button" onClick={schedule} disabled={schedBusy || chosen.length === 0}
+            className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold border pb-hairline text-pb-text hover:border-pb-faint disabled:opacity-50">
+            {schedBusy ? 'SCHEDULING…' : `SCHEDULE ${chosen.length} CLUB${chosen.length === 1 ? '' : 'S'}`}
+          </button>
+          {schedNote && <span className="font-mono text-[11px]" style={{ color: 'var(--pb-accent)' }}>{schedNote}</span>}
+        </div>
+        {schedules.length > 0 && (
+          <ul className="mt-3 space-y-1.5" data-testid="schedule-list">
+            {schedules.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-pb-faint min-w-0">
+                <span className="text-pb-text whitespace-nowrap">{fmtWhen(s.run_at)}</span>
+                <span className="whitespace-nowrap">{s.clubs} club{s.clubs === 1 ? '' : 's'}</span>
+                <span className="truncate min-w-0 max-w-full" title={s.label}>{s.label}</span>
+                <span className={`px-1.5 py-0.5 rounded border pb-hairline whitespace-nowrap ${s.status === 'running' ? 'text-pb-text' : ''}`}>
+                  {STATUS_LABEL[s.status] || s.status}{s.status === 'running' ? ` ${s.done}/${s.total}` : ''}
+                  {s.status === 'done' && s.total ? ` ${s.done}/${s.total}` : ''}
+                </span>
+                {s.failed_clubs > 0 && <span className="text-pb-red whitespace-nowrap">{s.failed_clubs} with failed pages</span>}
+                {s.note && <span className="w-full text-pb-faintest">{s.note}</span>}
+                {s.status === 'pending' && (
+                  <button type="button" onClick={() => cancelSchedule(s.id)}
+                    className="underline hover:text-pb-text">Cancel</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {bulk && (bulk.running || bulk.finished_at) && (

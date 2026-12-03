@@ -4644,6 +4644,11 @@ async def lifespan(app: FastAPI):
         from app.services.kept_cache_ddl import STATEMENTS as _KEPT_CACHE_DDL
         for _stmt in _KEPT_CACHE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 406: Super Admin scheduled rebuilds of the public-page caches. Same one-copy rule: this list
+        # and alembic's 406 both run services/public_cache_schedule_ddl.STATEMENTS.
+        from app.services.public_cache_schedule_ddl import STATEMENTS as _PC_SCHEDULE_DDL
+        for _stmt in _PC_SCHEDULE_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.
@@ -6584,6 +6589,18 @@ async def lifespan(app: FastAPI):
         _teaser_images_task.add_done_callback(_BACKGROUND_TASKS.discard)
     except Exception:
         logger.exception("could not start the club teaser picture drawer")
+    # Scheduled public-page cache rebuilds (All Clubs): one loop for the life of the process that runs a due
+    # schedule through the one-club-at-a-time runner (services/public_cache_schedule.run_forever). It only reads
+    # its own table and does nothing when there is no due row. Held and cancelled like the crawls above; a
+    # failure to start it is logged and never blocks boot.
+    _cache_schedule_task = None
+    try:
+        from app.services import public_cache_schedule as _pc_schedule
+        _cache_schedule_task = asyncio.create_task(_pc_schedule.run_forever(), name="public_cache_schedule")
+        _BACKGROUND_TASKS.add(_cache_schedule_task)
+        _cache_schedule_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    except Exception:
+        logger.exception("could not start the public cache schedule loop")
     # Apply the super-admin-set CRM sweep cadences (Tier 2 / Tier 3) to the
     # just-started scheduler — the jobs were registered with the defaults, this
     # reconciles them to the persisted values so a restart keeps a custom cadence.
@@ -6603,6 +6620,8 @@ async def lifespan(app: FastAPI):
         _teaser_task.cancel()
     if _teaser_images_task is not None:
         _teaser_images_task.cancel()
+    if _cache_schedule_task is not None:
+        _cache_schedule_task.cancel()
     stop_scheduler()
     logger.info("BetterStats API stopped")
 

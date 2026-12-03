@@ -5687,6 +5687,71 @@ async def rebuild_public_caches_for_clubs(
             "bulk": public_cache.bulk_status()}
 
 
+class BulkPublicCacheSchedule(BaseModel):
+    club_ids: list[str]
+    run_at: _datetime
+    label: str = ""
+
+
+@router.post("/super/public-caches/schedules", status_code=201)
+async def schedule_public_caches_for_clubs(
+    body: BulkPublicCacheSchedule,
+    current_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Schedule a rebuild of the chosen clubs' public-page caches for a later time (Super Admin, All Clubs).
+
+    `run_at` must carry a timezone (the page sends the browser's local time as UTC), be at least a minute ahead
+    and no more than 60 days. The clubs are fixed now, by id. The schedule is stored, so a restart before it is due
+    loses nothing; see services/public_cache_schedule.py for how it runs."""
+    from app.services import public_cache_schedule as sched
+    if body.run_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="run_at needs a timezone.")
+    now = _datetime.now(_timezone.utc)
+    if body.run_at < now + _timedelta(seconds=sched.MIN_LEAD_SECONDS):
+        raise HTTPException(status_code=422, detail="Pick a time at least a minute from now.")
+    if body.run_at > now + _timedelta(days=sched.MAX_LEAD_DAYS):
+        raise HTTPException(status_code=422, detail=f"Pick a time within {sched.MAX_LEAD_DAYS} days.")
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > public_cache.MAX_BULK_CLUBS:
+        raise HTTPException(status_code=422, detail=f"At most {public_cache.MAX_BULK_CLUBS} clubs at a time.")
+    try:
+        uuids = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    found = {str(r[0]) for r in (await db.execute(
+        select(Organisation.id).where(Organisation.id.in_(uuids), Organisation.workspace_kind.is_(None)))).all()}
+    keep = [i for i in ids if i in found]
+    if not keep:
+        raise HTTPException(status_code=404, detail="None of those clubs exist.")
+    row = await sched.create(run_at=body.run_at, club_ids=keep, label=body.label, user_id=current_user.id)
+    return {**row, "skipped": len(ids) - len(keep)}
+
+
+@router.get("/super/public-caches/schedules", dependencies=[Depends(require_super_admin)])
+async def list_public_cache_schedules():
+    """Waiting and running schedules (soonest first), then the most recent finished ones."""
+    from app.services import public_cache_schedule as sched
+    return {"items": await sched.list_schedules()}
+
+
+@router.post("/super/public-caches/schedules/{schedule_id}/cancel")
+async def cancel_public_cache_schedule(
+    schedule_id: str,
+    current_user: User = Depends(require_super_admin),
+):
+    """Cancel a schedule that has not started. The row stays in the list, marked cancelled."""
+    from app.services import public_cache_schedule as sched
+    got = await sched.cancel(schedule_id, current_user.id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="No such schedule.")
+    if got == "not_pending":
+        raise HTTPException(status_code=409, detail="That schedule has already started or finished.")
+    return got
+
+
 @router.get("/super/public-caches/bulk-status", dependencies=[Depends(require_super_admin)])
 async def bulk_public_cache_status():
     """How far the club-by-club rebuild has got: done / total, the club being built, the last twenty results."""

@@ -77,6 +77,19 @@ async function stubSuper(page, state) {
       return json({ started: true, queued: body.club_ids.length, skipped: 0, bulk: state.bulk }, 202)
     }
     if (p === '/club-admin/super/public-caches/bulk-cancel') return json({ cancelled: true, bulk: state.bulk }, 202)
+    if (p === '/club-admin/super/public-caches/schedules' && method === 'GET') return json({ items: state.schedules || [] })
+    if (p === '/club-admin/super/public-caches/schedules' && method === 'POST') {
+      if (state.scheduleError) return json({ detail: state.scheduleError }, 422)
+      const row = { id: 'new1', run_at: body.run_at, label: body.label, status: 'pending', clubs: body.club_ids.length, total: body.club_ids.length,
+        done: 0, failed_clubs: 0, note: null, skipped: 0 }
+      state.schedules = [row, ...(state.schedules || [])]
+      return json(row, 201)
+    }
+    const cancelMatch = p.match(/^\/club-admin\/super\/public-caches\/schedules\/([^/]+)\/cancel$/)
+    if (cancelMatch && method === 'POST') {
+      state.schedules = (state.schedules || []).map((r) => (r.id === cancelMatch[1] ? { ...r, status: 'cancelled' } : r))
+      return json({ id: cancelMatch[1], status: 'cancelled' })
+    }
     return json([], 200)
   })
 }
@@ -177,6 +190,121 @@ for (const width of [1440, 390]) {
   ck(`${width}: nothing pushes the page sideways`, await noOverflow(page))
   ck(`${width}: no script errors`, errors.length === 0, errors.join(' | ').slice(0, 200))
   await page.screenshot({ path: `${SHOTS}/rebuild-allclubs-${width}.png`, fullPage: false })
+  await ctx.close()
+}
+
+
+// ── Scheduling a rebuild (All Clubs) ──────────────────────────────────────────
+// Browser clock and zone are fixed so "next 2am" is exact: Brisbane (no daylight saving), 10pm on 3 Dec 2026.
+const row = (id, status, extra = {}) => ({ id, run_at: new Date('2026-12-04T16:00:00Z').toISOString(), label: 'Current trials', status,
+  clubs: 3, total: 3, done: 0, failed_clubs: 0, note: null, ...extra })
+for (const width of [1440, 390]) {
+  const ctx = await browser.newContext({ viewport: { width, height: 1000 }, timezoneId: 'Australia/Brisbane', locale: 'en-AU' })
+  const page = await ctx.newPage()
+  await page.clock.install({ time: new Date('2026-12-03T22:00:00+10:00') })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const state = makeState()
+  state.schedules = [
+    row('p1', 'pending'),
+    row('r1', 'running', { total: 5, done: 2, clubs: 5, label: 'All clubs in the list' }),
+    row('d1', 'done', { done: 3, failed_clubs: 1 }),
+    row('i1', 'interrupted', { done: 1, note: 'The server restarted during this run. The clubs already built stay built; schedule it again for the rest.' }),
+    row('s1', 'skipped', { total: 3, note: 'Missed: the server was not running at the scheduled time, and it was too late to run without rebuilding at a busy time. Schedule it again.' }),
+    row('c1', 'cancelled'),
+  ]
+  await stubSuper(page, state)
+  await page.goto(`${BASE}/admin/super/clubs`)
+  await page.getByRole('button', { name: 'REBUILD PUBLIC PAGES' }).click()
+  await page.getByTestId('rebuild-schedule').waitFor()
+  const at = page.getByLabel('Rebuild at')
+  ck(`${width}: schedule defaults to the next 2am`, (await at.inputValue()) === '2026-12-04T02:00', await at.inputValue())
+  ck(`${width}: the zone is named so the time is not a guess`, /times are Australia\/Brisbane/.test(await page.getByTestId('rebuild-schedule').innerText()))
+  ck(`${width}: the schedule button counts the ticked clubs`, (await page.getByRole('button', { name: /^SCHEDULE \d+ CLUBS?$/ }).innerText()) === 'SCHEDULE 6 CLUBS')
+
+  // list rendering
+  const list = page.getByTestId('schedule-list')
+  await list.waitFor()
+  const items = await list.locator('li').allInnerTexts()
+  ck(`${width}: every schedule is listed`, items.length === 6, String(items.length))
+  const byId = (needle) => items.find((t) => t.includes(needle)) || ''
+  ck(`${width}: waiting shows as Waiting with a Cancel`, /Waiting/.test(items[0]) && /Cancel/.test(items[0]), items[0])
+  ck(`${width}: running shows its progress`, /Running 2\/5/.test(byId('All clubs in the list')), byId('All clubs in the list'))
+  ck(`${width}: done shows built/total and the failed count`, /Done 3\/3/.test(items[2]) && /1 with failed pages/.test(items[2]), items[2])
+  ck(`${width}: a cut-short run says why`, /Cut short/.test(items[3]) && /restarted during this run/.test(items[3]), items[3])
+  ck(`${width}: a missed run says why`, /Missed/.test(items[4]) && /Schedule it again/.test(items[4]), items[4])
+  ck(`${width}: cancelled shows as Cancelled`, /Cancelled/.test(items[5]), items[5])
+  ck(`${width}: only the waiting one can be cancelled`, (await list.getByRole('button', { name: 'Cancel' }).count()) === 1)
+
+  // choose clubs, then the exact request
+  await chipText(page, 'Current trials').click()
+  await page.getByTestId('rebuild-club-list').getByText('Charlie CC').click()    // untick Charlie
+  ck(`${width}: schedule button follows the ticks`, (await page.getByRole('button', { name: /^SCHEDULE \d+ CLUBS?$/ }).innerText()) === 'SCHEDULE 1 CLUB')
+
+  await at.fill('2026-12-03T22:00')
+  state.calls.length = 0
+  await page.getByRole('button', { name: /^SCHEDULE 1 CLUB$/ }).click()
+  await page.waitForTimeout(200)
+  ck(`${width}: a time under a minute away is refused on screen`, /at least a minute from now/.test(await page.getByTestId('rebuild-schedule').innerText()))
+  ck(`${width}: and sends nothing`, !state.calls.some((c) => c.method === 'POST' && c.p.endsWith('/schedules')))
+  await at.fill('')
+  await page.getByRole('button', { name: /^SCHEDULE 1 CLUB$/ }).click()
+  await page.waitForTimeout(200)
+  ck(`${width}: an empty time is refused on screen`, /Pick a date and time/.test(await page.getByTestId('rebuild-schedule').innerText()))
+  await at.fill('2026-12-05T09:30')
+  await page.getByRole('button', { name: 'Next 2am' }).click()
+  ck(`${width}: Next 2am puts the default back`, (await at.inputValue()) === '2026-12-04T02:00', await at.inputValue())
+
+  state.scheduleError = 'Choose at least one club.'
+  await page.getByRole('button', { name: /^SCHEDULE 1 CLUB$/ }).click()
+  await page.getByText('Choose at least one club.').waitFor({ timeout: 5000 })
+  ck(`${width}: a refusal from the server is shown`, true)
+  state.scheduleError = null
+
+  state.calls.length = 0
+  await page.getByRole('button', { name: /^SCHEDULE 1 CLUB$/ }).click()
+  await page.getByText(/^Scheduled 1 club for /).waitFor({ timeout: 5000 })
+  const post = state.calls.find((c) => c.method === 'POST' && c.p === '/club-admin/super/public-caches/schedules')
+  ck(`${width}: the request carries the ticked clubs, 2am Brisbane as UTC, and what was chosen`,
+    !!post && JSON.stringify(post.body) === JSON.stringify({ club_ids: ['bravo'], run_at: '2026-12-03T16:00:00.000Z', label: 'Current trials, 1 unticked' }),
+    JSON.stringify(post?.body))
+  ck(`${width}: no confirm box and no rebuild started by scheduling`, !state.calls.some((c) => c.p.endsWith('/public-caches/rebuild')))
+  await page.waitForTimeout(200)
+  ck(`${width}: the list is reloaded and shows the new one first`,
+    state.calls.some((c) => c.method === 'GET' && c.p.endsWith('/schedules')) && /Current trials, 1 unticked/.test((await list.locator('li').first().innerText())),
+    await list.locator('li').first().innerText())
+
+  // cancel
+  state.calls.length = 0
+  await list.locator('li').first().getByRole('button', { name: 'Cancel' }).click()
+  await page.getByText('Schedule cancelled.').waitFor({ timeout: 5000 })
+  const cx = state.calls.find((c) => c.method === 'POST' && /\/schedules\/new1\/cancel$/.test(c.p))
+  ck(`${width}: cancel posts to that schedule`, !!cx, JSON.stringify(state.calls.map((c) => c.method + c.p)))
+  await page.waitForTimeout(200)
+  ck(`${width}: and the row now reads Cancelled`, /Cancelled/.test(await list.locator('li').first().innerText()))
+  ck(`${width}: the other waiting row can still be cancelled`, (await list.getByRole('button', { name: 'Cancel' }).count()) === 1)
+
+  ck(`${width}: nothing pushes the page sideways`, await noOverflow(page))
+  ck(`${width}: no script errors`, errors.length === 0, errors.join(' | ').slice(0, 200))
+  await page.getByTestId('rebuild-schedule').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${SHOTS}/rebuild-schedule-${width}.png`, fullPage: false })
+  await ctx.close()
+}
+
+// Close to 2am the default rolls to the following night; an hour or more ahead it stays tonight.
+for (const [clock, want, why] of [
+  ['2026-12-04T01:30:00+10:00', '2026-12-05T02:00', 'half an hour before 2am'],
+  ['2026-12-04T00:30:00+10:00', '2026-12-04T02:00', 'ninety minutes before 2am'],
+  ['2026-12-04T03:00:00+10:00', '2026-12-05T02:00', 'after 2am'],
+]) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: 'Australia/Brisbane' })
+  const page = await ctx.newPage()
+  await page.clock.install({ time: new Date(clock) })
+  await stubSuper(page, makeState())
+  await page.goto(`${BASE}/admin/super/clubs`)
+  await page.getByRole('button', { name: 'REBUILD PUBLIC PAGES' }).click()
+  const v = await page.getByLabel('Rebuild at').inputValue()
+  ck(`default time ${why}`, v === want, `${v} want ${want}`)
   await ctx.close()
 }
 

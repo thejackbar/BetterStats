@@ -223,7 +223,7 @@ def status(org_id) -> dict:
 # ── many clubs, one after another (Super Admin, All Clubs) ──────────────────────────────────────
 
 MAX_BULK_CLUBS = 1000
-_bulk: dict = {"running": False, "cancel": False, "total": 0, "done": 0, "current": None,
+_bulk: dict = {"running": False, "cancel": False, "total": 0, "done": 0, "failed": 0, "current": None,
                "started_at": None, "finished_at": None, "results": []}
 _bulk_task: "asyncio.Task | None" = None
 
@@ -234,10 +234,14 @@ def bulk_status() -> dict:
     return {k: (list(v) if isinstance(v, list) else v) for k, v in _bulk.items()}
 
 
-def start_bulk(org_ids, reason: str = "manual") -> bool:
+def start_bulk(org_ids, reason: str = "manual", *, on_club=None, on_finish=None) -> bool:
     """Rebuild the public answers of many clubs, ONE CLUB AT A TIME, so a hundred clubs are a long background job
     and not a hundred builds at once. Returns False when one is already running (or there is no event loop).
-    Never raises."""
+    Never raises.
+
+    `on_club(done, total, failed)` is awaited after each club and `on_finish(done, total, failed, cancelled)` once
+    at the end, whatever way it ended; a scheduled run uses them to keep its row up to date. A callback that
+    raises is logged and ignored."""
     global _bulk_task
     try:
         ids = list(dict.fromkeys(str(o) for o in org_ids))[:MAX_BULK_CLUBS]
@@ -247,9 +251,9 @@ def start_bulk(org_ids, reason: str = "manual") -> bool:
             asyncio.get_running_loop()
         except RuntimeError:
             return False                   # a script, not the server: nothing to run it on
-        _bulk.update(running=True, cancel=False, total=len(ids), done=0, current=None, started_at=time.time(),
-                     finished_at=None, results=[])
-        _bulk_task = _spawn(_bulk_run(ids, reason))
+        _bulk.update(running=True, cancel=False, total=len(ids), done=0, failed=0, current=None,
+                     started_at=time.time(), finished_at=None, results=[])
+        _bulk_task = _spawn(_bulk_run(ids, reason, on_club, on_finish))
         if _bulk_task is None:
             _bulk["running"] = False
             return False
@@ -268,10 +272,21 @@ def cancel_bulk() -> bool:
     return False
 
 
-async def _bulk_run(ids: list, reason: str) -> None:
+async def _call(cb, *args) -> None:
+    if cb is None:
+        return
+    try:
+        await cb(*args)
+    except Exception:
+        logger.exception("public cache: a bulk callback failed")
+
+
+async def _bulk_run(ids: list, reason: str, on_club=None, on_finish=None) -> None:
+    cancelled = False
     try:
         for org in ids:
             if _bulk["cancel"]:
+                cancelled = True
                 break
             _bulk["current"] = org
             schedule(org, reason, delay=0.0)
@@ -280,10 +295,14 @@ async def _bulk_run(ids: list, reason: str) -> None:
             _bulk["results"] = (_bulk["results"] + [{"org_id": org, "seconds": last.get("seconds"),
                                                       "failures": len(last.get("failures") or [])}])[-20:]
             _bulk["done"] += 1
+            if last.get("failures"):
+                _bulk["failed"] += 1
+            await _call(on_club, _bulk["done"], _bulk["total"], _bulk["failed"])
     except Exception:
         logger.exception("public cache: bulk rebuild stopped")
     finally:
         _bulk.update(running=False, current=None, finished_at=time.time())
+        await _call(on_finish, _bulk["done"], _bulk["total"], _bulk["failed"], cancelled)
 
 
 async def built_at_by_club(db) -> dict:
@@ -320,8 +339,8 @@ def reset_for_tests() -> None:
     if _bulk_task is not None:
         _bulk_task.cancel()
         _bulk_task = None
-    _bulk.update(running=False, cancel=False, total=0, done=0, current=None, started_at=None, finished_at=None,
-                 results=[])
+    _bulk.update(running=False, cancel=False, total=0, done=0, failed=0, current=None, started_at=None,
+                 finished_at=None, results=[])
     for st in _orgs.values():
         if st.timer is not None:
             st.timer.cancel()

@@ -2204,6 +2204,12 @@ export const api = {
   superRebuildPublicCaches: (clubIds) =>
     request('/club-admin/super/public-caches/rebuild', { method: 'POST', body: JSON.stringify({ club_ids: clubIds }) }),
   superPublicCachesBulkStatus: () => request('/club-admin/super/public-caches/bulk-status'),
+  // The same rebuild at a chosen time (an ISO instant), stored on the server so a restart does not lose it.
+  superSchedulePublicCaches: (clubIds, runAtIso, label = '') =>
+    request('/club-admin/super/public-caches/schedules', { method: 'POST', body: JSON.stringify({ club_ids: clubIds, run_at: runAtIso, label }) }),
+  superListPublicCacheSchedules: () => request('/club-admin/super/public-caches/schedules'),
+  superCancelPublicCacheSchedule: (id) =>
+    request(`/club-admin/super/public-caches/schedules/${id}/cancel`, { method: 'POST' }),
   superCancelPublicCachesBulk: () =>
     request('/club-admin/super/public-caches/bulk-cancel', { method: 'POST' }),
   adminListSyncRuns: (limit = 30) =>
