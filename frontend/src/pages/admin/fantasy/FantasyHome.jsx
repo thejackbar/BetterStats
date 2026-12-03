@@ -102,7 +102,10 @@ function StartCard({ season, onChanged, flash, fail }) {
     const words = value
       ? `Start the competition from ${fmtDay(value)}? Round 1 becomes ${r1 ? fmtSpan([r1.start, r1.end]) : 'the first weekend after it'} and every game before it scores for nobody.`
       : 'Run the competition over the whole season again? Round 1 becomes the first weekend of the draw.'
-    if (!window.confirm(`${words}\n\nThe rounds are rebuilt from the draw. Any lock time set by hand goes back to the default.`)) return
+    const cleared = opts.reopens > 0
+      ? `\n\nThe ${plural(opts.reopens, 'round')} confirmed so far had no teams in ${opts.reopens === 1 ? 'it' : 'them'}, so ${opts.reopens === 1 ? 'its points are' : 'their points are'} cleared and the competition is open for teams again.`
+      : ''
+    if (!window.confirm(`${words}${cleared}\n\nThe rounds are rebuilt from the draw. Any lock time set by hand goes back to the default.`)) return
     setBusy(true)
     try {
       const r = await api.fantasySetStart(season.id, value || null)
@@ -120,6 +123,11 @@ function StartCard({ season, onChanged, flash, fail }) {
           : <>Runs over the whole season, from the first weekend of the draw.</>}
         {' '}To run it for the back half of the season only, pick the weekend round 1 should be.
       </p>
+      {!locked && opts.reopens > 0 && (
+        <p className="text-xs text-pb-faint mb-3" data-testid="start-reopens">
+          {plural(opts.reopens, 'round has', 'rounds have')} been confirmed automatically, but no team has played yet. Saving a start clears {opts.reopens === 1 ? 'it' : 'them'} and rebuilds the rounds.
+        </p>
+      )}
       {locked ? (
         <p className="text-xs text-amber-400">
           The start can't be moved now: {opts.blockers.join('; ')}. Moving it renumbers every round.

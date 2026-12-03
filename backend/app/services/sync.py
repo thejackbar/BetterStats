@@ -1406,6 +1406,28 @@ async def _sync_organisation_impl(
             except Exception as e:
                 logger.warning(f"Post-sync ANALYZE failed for {org_id_str}: {e}")
 
+        # The club's "Milestones in reach" list is kept between loads (milestone_cache). Rebuild it now,
+        # after the ANALYZE above so it plans on fresh statistics, in the background, so the first visit
+        # after this sync finds it ready. Never fails a sync.
+        try:
+            from app.services import milestone_cache
+            milestone_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("milestone cache rebuild not scheduled for %s", org_id_str)
+        # Same for the home page's Top Batters and Top Bowlers (leaderboard_cache).
+        try:
+            from app.services import leaderboard_cache
+            leaderboard_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("leaderboard cache rebuild not scheduled for %s", org_id_str)
+        # And the pages of the players those lists send visitors to (player_page_cache). It waits for the two
+        # rebuilds above, since the players it keeps are the ones those lists put first.
+        try:
+            from app.services import player_page_cache
+            player_page_cache.schedule_rebuild(org_id)
+        except Exception:
+            logger.exception("player page cache rebuild not scheduled for %s", org_id_str)
+
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)
         elif run_id:

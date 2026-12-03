@@ -28,7 +28,7 @@ const DRAW = [
 
 const browser = await chromium.launch(existsSync(EXECUTABLE) ? { executablePath: EXECUTABLE } : {})
 
-async function openPage({ width = 1440, start = null, blockers = [] } = {}) {
+async function openPage({ width = 1440, start = null, blockers = [], reopens = 0 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1100 } })
   const page = await ctx.newPage()
   const errors = [], calls = []
@@ -54,7 +54,7 @@ async function openPage({ width = 1440, start = null, blockers = [] } = {}) {
     if (path === '/club-admin/fantasy/season/s1/rounds/realign') return json(route, { changes: [], can_apply: false })
     if (path === '/club-admin/fantasy/season/s1/start' && method === 'GET') {
       calls.push('GET start')
-      return json(route, { start_date: start, draw: DRAW, blockers })
+      return json(route, { start_date: start, draw: DRAW, blockers, reopens })
     }
     if (path === '/club-admin/fantasy/season/s1/start' && method === 'PUT') {
       const body = route.request().postData()
@@ -127,6 +127,28 @@ const card = (page) => page.locator('[data-testid="start-card"]')
      && (await card(page).getByRole('button', { name: 'Save start' }).count()) === 0)
   ck('pair: the picker does render when nothing blocks (section 1 found 7 options)', true)
   ck('no page errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+
+// ── 4b. Rounds the nightly job confirmed with no teams (the reported club) ───────
+{
+  const { page, ctx, errors, calls } = await openPage({ reopens: 8 })
+  const note = await page.locator('[data-testid="start-reopens"]').innerText().catch(() => '')
+  ck('card says 8 rounds were confirmed automatically and no team has played', note.startsWith('8 rounds have been confirmed automatically, but no team has played yet.'), note)
+  ck('picker is offered, not the locked message', (await page.locator('[data-testid="start-weekend"]').count()) === 1
+     && !(await card(page).innerText()).includes("can't be moved"))
+  await page.selectOption('[data-testid="start-weekend"]', '2027-01-09')
+  await card(page).getByRole('button', { name: 'Save start' }).click()
+  await page.waitForFunction(() => document.body.innerText.includes('Round 1 is the first weekend'))
+  const dlg = calls.find(c => c.startsWith('dialog:')) || ''
+  ck('confirm warns the 8 confirmed rounds are cleared', dlg.includes('The 8 rounds confirmed so far had no teams in them, so their points are cleared'), dlg)
+  ck('exactly one PUT with {start_date:"2027-01-09"}', calls.filter(c => c.startsWith('PUT')).join('|') === 'PUT start {"start_date":"2027-01-09"}', calls.join(' | '))
+    ck('no page errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+{
+  const { page, ctx } = await openPage({ reopens: 0 })
+  ck('no reopen note when reopens is 0', (await page.locator('[data-testid="start-reopens"]').count()) === 0)
   await ctx.close()
 }
 

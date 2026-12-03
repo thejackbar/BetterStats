@@ -4639,6 +4639,11 @@ async def lifespan(app: FastAPI):
         from app.services.online_pay_report_ddl import STATEMENTS as _ONLINE_PAY_REPORT_DDL
         for _stmt in _ONLINE_PAY_REPORT_DDL:
             await conn.execute(text(_stmt))
+        # Migration 405: the Milestones in reach list and the home page boards, kept across restarts. Same
+        # one-copy rule: this list and alembic's 405 both run services/kept_cache_ddl.STATEMENTS.
+        from app.services.kept_cache_ddl import STATEMENTS as _KEPT_CACHE_DDL
+        for _stmt in _KEPT_CACHE_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.
@@ -6722,6 +6727,10 @@ app.add_middleware(UsageTrackingMiddleware)
 # every public response, by id and by name. See services/privacy_scrub.py.
 from app.services.privacy_scrub import PrivacyScrubMiddleware
 app.add_middleware(PrivacyScrubMiddleware)
+
+# A kept player page answers by raising this from the players router's cache dependency (services/player_page_cache).
+from app.services import player_page_cache as _player_page_cache
+app.add_exception_handler(_player_page_cache.KeptPage, _player_page_cache.exception_handler)
 
 app.include_router(auth.router)
 app.include_router(clubs.router)

@@ -15,6 +15,7 @@ its public router land in later phases per the spec's phase plan.
 """
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import uuid
@@ -226,6 +227,8 @@ async def start_options(season_id: str, club=Depends(get_current_club), db: Asyn
         "draw": [{"weekend": n, "start": a.isoformat(), "end": b.isoformat()}
                  for n, (a, b) in enumerate(windows, start=1)],
         "blockers": await fantasy_engine.start_change_blockers(db, fs),
+        # Rounds the nightly job confirmed with nobody playing; saving a start reopens them.
+        "reopens": await fantasy_engine.confirmed_round_count(db, fs),
     }
 
 
@@ -235,7 +238,7 @@ class StartUpdate(BaseModel):
 
 @router.put("/season/{season_id}/start")
 async def set_start(season_id: str, body: StartUpdate, club=Depends(get_current_club),
-                    db: AsyncSession = Depends(get_db), _=_require):
+                    user=Depends(get_current_user), db: AsyncSession = Depends(get_db), _=_require):
     """Start the fantasy league on a date (or the first day of a chosen weekend of the draw), then
     rebuild the rounds from it: round 1 is the first weekend on or after it, and games before it score
     for nobody. Refused once a round is confirmed or a manager has points, transfers or a drawn
@@ -268,9 +271,24 @@ async def set_start(season_id: str, body: StartUpdate, club=Depends(get_current_
         UPDATE fantasy_rounds SET lock_manual = false, updated_at = NOW()
         WHERE fantasy_season_id = CAST(:fs AS UUID) AND lock_manual AND status = 'upcoming'
     """), {"fs": str(fs.id)})).rowcount or 0
+    reopened = await fantasy_engine.reset_for_new_start(db, fs)
     res = await fantasy_engine.generate_rounds(db, fs, refresh=False)
+    await db.execute(
+        text("""INSERT INTO audit_logs (org_id, user_id, action, target_type, target_id, details)
+                VALUES (CAST(:o AS UUID), NULL, 'fantasy_set_start', 'fantasy_season', :t, CAST(:d AS JSONB))"""),
+        {"o": str(fs.organisation_id), "t": str(fs.id), "d": json.dumps({
+            "by": getattr(user, "username", None),
+            "before": before.isoformat() if before else None,
+            "after": body.start_date.isoformat() if body.start_date else None,
+            "rounds_reopened": reopened,
+            "undo": "Set the start back to 'before' on the Fantasy Overview; finished rounds are confirmed again overnight."})},
+    )
     await db.commit()
     await db.refresh(fs)
+    if reopened:
+        res["detail"] += (f" The {reopened} round{' was' if reopened == 1 else 's'} confirmed before had no teams in "
+                          f"{'it' if reopened == 1 else 'them'}, so {'it was' if reopened == 1 else 'they were'} cleared.")
+    res["rounds_reopened"] = reopened
     if reset:
         res["detail"] += f" {reset} lock time{' was' if reset == 1 else 's were'} set by hand and went back to the default."
     res["start_date"] = body.start_date.isoformat() if body.start_date else None
