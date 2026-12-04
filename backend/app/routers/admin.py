@@ -2869,3 +2869,358 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
     }
 
     return {"meta": meta, "home": home, "away": away}
+
+
+# ─── Venue merges ──────────────────────────────────────────────────────────────
+# Cricket Australia's cards can spell one ground two ways ("WACA", "W.A.C.A. Ground"). A club
+# merges them here into one name; every venue read (StatLab, the player profile, BetterIQ) folds
+# the spellings through `venue_names.venue_sql`. The games keep the card's own spelling. Undo
+# marks the row, never deletes it.
+
+def _venue_universe_sql() -> str:
+    """Every game the club was a side in, with its ground before any merge (the card's, else the
+    one the club typed): the same "one of the two sides" test StatLab and the venue picker use."""
+    from app.services.venue_names import raw_venue_sql
+    raw = raw_venue_sql("g.venue", "CAST(:org AS UUID)", game_id="g.id")
+    return f"""
+        SELECT spelling FROM (
+            SELECT {raw} AS spelling
+            FROM v_effective_games g
+            JOIN grades gr ON gr.id = g.grade_id
+            JOIN seasons s ON s.id = gr.season_id
+            WHERE (s.organisation_id = CAST(:org AS UUID)
+                   OR g.home_org_id = CAST(:org AS UUID)
+                   OR g.away_org_id = CAST(:org AS UUID))
+        ) x WHERE spelling IS NOT NULL
+    """
+
+
+@router.get("/venues")
+async def list_venues(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's grounds as the cards spell them, with games, and the name each reads as.
+
+    One row per written spelling (trimmed), since that is what the site shows apart until it is
+    merged. A merge is keyed on the spelling's key (case and runs of spaces ignored,
+    `venue_names.venue_key`), so it also covers spellings that differ only that way. `name` is
+    what the site shows; `merge_id` is the live merge that renames it, if any."""
+    from app.services.venue_names import venue_key_sql
+    org = str(club.id)
+    rows = (await db.execute(text(f"""
+        WITH u AS ({_venue_universe_sql()}),
+        k AS (SELECT {venue_key_sql('spelling')} AS key, spelling, COUNT(*)::int AS games
+              FROM u GROUP BY 1, 2)
+        SELECT k.key, k.spelling, k.games, va.id AS merge_id, va.canonical_name
+        FROM k
+        LEFT JOIN venue_aliases va
+               ON va.org_id = CAST(:org AS UUID) AND va.alias_key = k.key AND va.undone_at IS NULL
+        ORDER BY LOWER(COALESCE(va.canonical_name, k.spelling)), k.games DESC, k.spelling
+    """), {"org": org})).mappings().all()
+    return [
+        {
+            "key": r["key"], "spelling": r["spelling"], "games": r["games"],
+            "name": r["canonical_name"] or r["spelling"],
+            "merge_id": r["merge_id"],
+        }
+        for r in rows
+    ]
+
+
+class MergeVenuesRequest(BaseModel):
+    spellings: list[str]
+    name: str
+
+
+@router.post("/merge-venues")
+async def merge_venues(
+    req: MergeVenuesRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Read every spelling in `spellings` as `name` from now on. One spelling with a new name is a
+    rename. A spelling already merged elsewhere moves to this name (the old merge is marked
+    undone), and spellings that were merged INTO one of these follow it to the new name."""
+    from app.services.venue_names import venue_key
+    org = str(club.id)
+    name = re.sub(r"\s+", " ", (req.name or "").strip())
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the ground a name")
+    if len(name) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    # key -> every written form given for it. One merge row covers the key.
+    spellings: dict[str, list[str]] = {}
+    for sp in req.spellings or []:
+        k = venue_key(sp)
+        if k:
+            spellings.setdefault(k, []).append(re.sub(r"\s+", " ", sp.strip()))
+    if not spellings:
+        raise HTTPException(status_code=400, detail="Pick at least one venue")
+    if len(spellings) > 50:
+        raise HTTPException(status_code=400, detail="Merge at most 50 venues at once")
+
+    # Merges that point at one of these spellings follow it to the new name, so nothing is left
+    # pointing at a name that no longer shows anywhere.
+    live = (await db.execute(text(
+        "SELECT id, alias_key, canonical_name FROM venue_aliases "
+        "WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL"), {"org": org})).mappings().all()
+    followers = [r["id"] for r in live
+                 if venue_key(r["canonical_name"]) in spellings and r["alias_key"] not in spellings]
+    if followers:
+        await db.execute(text(
+            "UPDATE venue_aliases SET canonical_name = :name WHERE id = ANY(:ids)"),
+            {"name": name, "ids": followers})
+
+    await db.execute(text(
+        "UPDATE venue_aliases SET undone_at = NOW() "
+        "WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND alias_key = ANY(:keys)"),
+        {"org": org, "keys": list(spellings)})
+    written = []
+    for k, forms in spellings.items():
+        if all(f == name for f in forms) and venue_key(name) == k and len(forms) == 1:
+            # The one spelling given already reads as this name. Spellings of the same key
+            # written another way still need the row, so only a lone exact match is skipped.
+            continue
+        sp = forms[0]
+        row = (await db.execute(text(
+            "INSERT INTO venue_aliases (org_id, alias_key, alias_name, canonical_name, merged_by) "
+            "VALUES (CAST(:org AS UUID), :k, :sp, :name, :by) RETURNING id"),
+            {"org": org, "k": k, "sp": sp, "name": name, "by": current_user.id})).first()
+        written.append({"id": row[0], "spelling": sp})
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="merge_venues", target_type="venue", target_id=name[:120],
+        details={"name": name, "spellings": [f for fs in spellings.values() for f in fs],
+                 "merge_ids": [w["id"] for w in written], "followed": followers},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "merged", "name": name, "merged": written, "followed": len(followers)}
+
+
+@router.get("/venue-merges")
+async def venue_merge_history(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    rows = (await db.execute(text("""
+        SELECT id, merged_at, alias_name, canonical_name, undone_at
+        FROM venue_aliases WHERE org_id = CAST(:org AS UUID)
+        ORDER BY merged_at DESC, id DESC LIMIT 200
+    """), {"org": str(club.id)})).mappings().all()
+    return [
+        {"id": r["id"], "merged_at": r["merged_at"].isoformat() if r["merged_at"] else None,
+         "spelling": r["alias_name"], "name": r["canonical_name"], "undone": r["undone_at"] is not None}
+        for r in rows
+    ]
+
+
+class UndoVenueMergeRequest(BaseModel):
+    merge_id: int
+
+
+@router.post("/undo-venue-merge")
+async def undo_venue_merge(
+    req: UndoVenueMergeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The spelling reads as the card has it again. The row is kept, marked undone."""
+    row = (await db.execute(text("""
+        UPDATE venue_aliases SET undone_at = NOW()
+        WHERE id = :id AND org_id = CAST(:org AS UUID) AND undone_at IS NULL
+        RETURNING alias_name, canonical_name
+    """), {"id": req.merge_id, "org": str(club.id)})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That merge was not found or is already undone")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="undo_merge_venues", target_type="venue_merge", target_id=str(req.merge_id),
+        details={"spelling": row[0], "name": row[1]},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "undone", "spelling": row[0]}
+
+
+# ─── Typed venues for games whose card names none ─────────────────────────────
+# A source can drop a game's ground (Play-Cricket wiped many old ones). The club types it here.
+# Stored in `game_venue_fills`, never on the game row, so a resync or Full Rebuild cannot wipe it,
+# and it only fills a blank: when the card has a ground again, the card wins.
+
+_CLUB_GAME = """(s.organisation_id = CAST(:org AS UUID)
+                 OR g.home_org_id = CAST(:org AS UUID)
+                 OR g.away_org_id = CAST(:org AS UUID))"""
+
+
+@router.get("/venues/games")
+async def games_missing_venue(
+    season_id: str | None = Query(None),
+    include_filled: bool = Query(True),
+    limit: int = Query(200, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's games whose card names no ground, newest first, each with the venue the club
+    typed for it (if any). `season_id` narrows to one of the club's seasons."""
+    org = str(club.id)
+    params: dict = {"org": org, "limit": limit}
+    season_clause = ""
+    if season_id:
+        try:
+            uuid.UUID(season_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Unknown season")
+        params["season"] = season_id
+        season_clause = "AND s.id = CAST(:season AS UUID)"
+    filled_clause = "" if include_filled else "AND f.id IS NULL"
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season,
+               f.id AS fill_id, f.venue AS typed_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE {_CLUB_GAME}
+          AND COALESCE(TRIM(g.venue), '') = ''
+          {season_clause} {filled_clause}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+        LIMIT :limit
+    """), params)).mappings().all()
+    counts = (await db.execute(text(f"""
+        SELECT COUNT(*)::int AS missing, COUNT(f.id)::int AS filled
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE {_CLUB_GAME} AND COALESCE(TRIM(g.venue), '') = '' {season_clause}
+    """), params)).mappings().first()
+    return {
+        "games": [
+            {"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+             "home_team": r["home_team"], "away_team": r["away_team"], "grade": r["grade"],
+             "season": r["season"], "fill_id": r["fill_id"], "venue": r["typed_venue"]}
+            for r in rows
+        ],
+        "no_venue_on_card": counts["missing"],
+        "typed": counts["filled"],
+    }
+
+
+class FillVenuesRequest(BaseModel):
+    game_ids: list[str]
+    venue: str
+
+
+@router.post("/venues/fill")
+async def fill_venues(
+    req: FillVenuesRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Type the ground for one or more games whose card names none. A game the club was not a side
+    in is refused; a game whose card now names a ground is skipped and listed (the card wins)."""
+    org = str(club.id)
+    venue = re.sub(r"\s+", " ", (req.venue or "").strip())
+    if not venue:
+        raise HTTPException(status_code=400, detail="Type the ground's name")
+    if len(venue) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    ids: list[str] = []
+    for gid in req.game_ids or []:
+        try:
+            ids.append(str(uuid.UUID(str(gid))))
+        except ValueError:
+            continue
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one game")
+    if len(ids) > 500:
+        raise HTTPException(status_code=400, detail="Set at most 500 games at once")
+    found = (await db.execute(text(f"""
+        SELECT g.id::text AS id, COALESCE(TRIM(g.venue), '') <> '' AS has_card_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE g.id = ANY(CAST(:ids AS uuid[])) AND {_CLUB_GAME}
+    """), {"ids": ids, "org": org})).mappings().all()
+    ours = {r["id"]: r["has_card_venue"] for r in found}
+    unknown = [i for i in ids if i not in ours]
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"{len(unknown)} of those games are not your club's")
+    skipped = [i for i in ids if ours[i]]
+    todo = [i for i in ids if not ours[i]]
+    if todo:
+        await db.execute(text(
+            "UPDATE game_venue_fills SET cleared_at = NOW() "
+            "WHERE org_id = CAST(:org AS UUID) AND game_id = ANY(CAST(:ids AS uuid[])) AND cleared_at IS NULL"),
+            {"org": org, "ids": todo})
+        await db.execute(text(
+            "INSERT INTO game_venue_fills (org_id, game_id, venue, set_by) "
+            "SELECT CAST(:org AS UUID), x, :venue, :by FROM unnest(CAST(:ids AS uuid[])) AS x"),
+            {"org": org, "ids": todo, "venue": venue, "by": current_user.id})
+        from app.services.audit_log import log_activity
+        await log_activity(
+            db, org_id=org, user_id=current_user.id,
+            action="fill_game_venues", target_type="venue", target_id=venue[:120],
+            details={"venue": venue, "game_ids": todo},
+        )
+    await db.commit()
+    if todo:
+        _refresh_after_venue_change(club.id)
+    return {"status": "saved", "venue": venue, "saved": len(todo), "skipped_card_has_venue": skipped}
+
+
+class ClearVenueFillRequest(BaseModel):
+    game_id: str
+
+
+@router.post("/venues/clear")
+async def clear_venue_fill(
+    req: ClearVenueFillRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take back a typed venue: the game reads as having no ground again. The row is kept."""
+    try:
+        gid = str(uuid.UUID(req.game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game")
+    row = (await db.execute(text("""
+        UPDATE game_venue_fills SET cleared_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL
+        RETURNING venue
+    """), {"org": str(club.id), "g": gid})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That game has no typed venue")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="clear_game_venue", target_type="game", target_id=gid, details={"venue": row[0]},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "cleared"}
+
+
+def _refresh_after_venue_change(org_id) -> None:
+    """Kept StatLab and public payloads name grounds, so rebuild them (in the background)."""
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "venue_merge", delay=0.0)
+    except Exception:  # a cache refresh never fails the merge itself
+        logging.getLogger(__name__).exception("venue merge: cache refresh not scheduled")

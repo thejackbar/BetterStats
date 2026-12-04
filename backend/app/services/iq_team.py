@@ -25,6 +25,7 @@ import uuid as _uuid
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.venue_names import venue_sql
 from app.services.grade_labels import suggest_category
 from app.services import iq_filters
 from app.services import rate_coverage as rc
@@ -284,7 +285,7 @@ async def _per_game(session: AsyncSession, org_id: str, season_id: str | None, g
                 -- is relative to whichever club's sync wrote it first, so the
                 -- result is re-derived from the neutral winning_team against
                 -- OUR side, falling back to g.result when winning_team is NULL.
-                SELECT g.id, g.played_at, g.venue, g.opp_club_name,
+                SELECT g.id, g.played_at, {venue_sql('g.venue', 'CAST(:org AS UUID)', game_id='g.id')} AS venue, g.opp_club_name,
                        g.match_format, gr.fee_format,
                        CASE
                            WHEN g.winning_team IS NULL THEN g.result

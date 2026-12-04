@@ -165,12 +165,179 @@ async def call_route(path, params):
             return r.status_code, r.text
 
 
+async def merge_section() -> None:
+    """Venue merges and typed venues, through the admin route bodies (v9.170.6)."""
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.routers import admin
+    from app.services import aggregations, iq_team
+
+    club = SimpleNamespace(id=ORG)
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    async def call(s, label, name, *args, **kw):
+        fn = getattr(admin, name, None)
+        if fn is None:
+            check(f"{label}: the route exists", False, f"admin.{name} missing")
+            return None
+        return await attempt(s, label, lambda: fn(*args, db=s, club=club, **kw))
+
+    async with base.Session() as s:
+        # A spelling of the home ground that differs only in case and spacing, and a game the
+        # source dropped the ground from.
+        g5 = uuid.uuid4()
+        await s.execute(text(
+            "INSERT INTO games (id, grade_id, played_at, venue, home_team, away_team, winning_team, result, "
+            "match_format) VALUES (:i, :g, '2025-12-06', 'WANNEROO  oval', :us, 'Rivals 1st XI', :us, 'X', 'One Day')"),
+            {"i": g5, "g": GRADE, "us": US})
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, :t)"),
+                        {"g": g5, "p": ANNA, "t": US})
+        await s.commit()
+
+        print("\n— Venue merges (admin) —")
+        v = by_venue(await attempt(s, "record before merge", lambda: derived(s)))
+        check("control: before a merge the case/spacing spelling is its own row",
+              (v.get("WANNEROO  oval") or {}).get("matches") == 1 and (v.get(HOME) or {}).get("matches") == 4,
+              {k: x.get("matches") for k, x in v.items()})
+
+        listed = await call(s, "list venues", "list_venues", _=user) or []
+        spellings = {r["spelling"]: r for r in listed}
+        check("list: one row per written spelling, padded spelling folded in by trimming",
+              spellings.get(HOME, {}).get("games") == 4 and spellings.get("WANNEROO  oval", {}).get("games") == 1
+              and "Faraway Park" not in spellings, {k: x.get("games") for k, x in spellings.items()})
+        check("list: both spellings share one key", spellings.get(HOME, {}).get("key") == spellings.get("WANNEROO  oval", {}).get("key"),
+              [x.get("key") for x in listed])
+
+        r = await call(s, "merge home", "merge_venues",
+                       admin.MergeVenuesRequest(spellings=[HOME, "WANNEROO  oval"], name=HOME) if hasattr(admin, "MergeVenuesRequest") else None,
+                       current_user=user)
+        check("merge: one row covers both spellings of the same key", r and len(r.get("merged") or []) == 1, r)
+        v = by_venue(await attempt(s, "record after merge", lambda: derived(s)))
+        check("after merge: Wanneroo Oval has 5 matches, 3 wins", ((v.get(HOME) or {}).get("matches"), (v.get(HOME) or {}).get("wins")) == (5, 3),
+              v.get(HOME))
+        check("after merge: the other spelling is gone", "WANNEROO  oval" not in v, list(v))
+
+        r = await call(s, "rename ray marshall", "merge_venues",
+                       admin.MergeVenuesRequest(spellings=[RM1, RM2], name="Ray Marshall Park") if hasattr(admin, "MergeVenuesRequest") else None,
+                       current_user=user)
+        v = by_venue(await attempt(s, "record after RM merge", lambda: derived(s)))
+        check("merge two ovals under a new name: 2 matches", (v.get("Ray Marshall Park") or {}).get("matches") == 2
+              and RM1 not in v and RM2 not in v, list(v))
+        rows = await attempt(s, "venue filter by card spelling", lambda: derived(s, {"venue": "oval 2"}))
+        check("the venue filter still answers to a card spelling (oval 2 -> 1 game under the merged name)",
+              [(x.get("venue"), x.get("matches")) for x in rows or []] == [("Ray Marshall Park", 1)],
+              [(x.get("venue"), x.get("matches")) for x in rows or []])
+        rows = await attempt(s, "career at merged name", lambda: query(s, "player_career", "runs", {"venue": "Ray Marshall Park"}))
+        check("player career at the merged name: Ben 150",
+              bool(rows) and rows[0].get("player_name") == "Ben Batter" and rows[0].get("runs") == 150,
+              [(x.get("player_name"), x.get("runs")) for x in rows or []])
+        prof = await attempt(s, "profile by venue", lambda: aggregations.get_player_by_venue(s, str(BEN)))
+        check("player profile by venue: Ben has one ground, the merged name",
+              [x.get("venue") for x in prof or []] == ["Ray Marshall Park"], [x.get("venue") for x in prof or []])
+        pg = await attempt(s, "iq team per game", lambda: iq_team._per_game(s, str(ORG), None))
+        check("BetterIQ team analysis reads the merged names",
+              {x.get("venue") for x in pg or []} >= {HOME, "Ray Marshall Park"} and RM1 not in {x.get("venue") for x in pg or []},
+              sorted({str(x.get("venue")) for x in pg or []}))
+        status, body = await call_route("/statlab/picker-values", {"org_id": str(ORG), "kind": "venue"})
+        vals = [x.get("value") for x in body] if isinstance(body, list) else body
+        check("picker lists merged names once", vals == [HOME, "Ray Marshall Park"], vals)
+
+        listed = await call(s, "list after", "list_venues", _=user) or []
+        rm = [x for x in listed if x["spelling"] == RM1]
+        check("list shows the merged name and its merge id", rm and rm[0]["name"] == "Ray Marshall Park" and rm[0]["merge_id"], rm)
+
+        # A spelling merged INTO a name follows it when that name is merged on.
+        await call(s, "oval2 into oval1", "merge_venues",
+                   admin.MergeVenuesRequest(spellings=[RM2], name=RM1) if hasattr(admin, "MergeVenuesRequest") else None, current_user=user)
+        await call(s, "oval1 into RMP", "merge_venues",
+                   admin.MergeVenuesRequest(spellings=[RM1], name="RMP") if hasattr(admin, "MergeVenuesRequest") else None, current_user=user)
+        v = by_venue(await attempt(s, "record after chain", lambda: derived(s)))
+        check("a merged spelling follows its ground to the new name (RMP has both ovals)",
+              (v.get("RMP") or {}).get("matches") == 2, {k: x.get("matches") for k, x in v.items()})
+
+        hist = await call(s, "history", "venue_merge_history", _=user) or []
+        live_rm1 = [h for h in hist if h["spelling"] == RM1 and not h["undone"]]
+        check("history keeps undone merges", any(h["undone"] for h in hist) and live_rm1, hist[:4])
+        if live_rm1:
+            await call(s, "undo", "undo_venue_merge", admin.UndoVenueMergeRequest(merge_id=live_rm1[0]["id"]), current_user=user)
+        v = by_venue(await attempt(s, "record after undo", lambda: derived(s)))
+        check("undo: oval 1 reads as spelt again, oval 2 still with RMP",
+              (v.get(RM1) or {}).get("matches") == 1 and (v.get("RMP") or {}).get("matches") == 1, list(v))
+        n = (await s.execute(text("SELECT COUNT(*) FROM venue_aliases WHERE org_id = :o"), {"o": ORG})).scalar() if hasattr(admin, "merge_venues") else 0
+        check("undo keeps the rows (nothing deleted)", n and n >= 5, n)
+
+        print("\n— Typed venues for games with none —")
+        miss = await call(s, "missing", "games_missing_venue", season_id=None, include_filled=True, limit=200, _=user) or {}
+        ids = [g["game_id"] for g in miss.get("games") or []]
+        n1 = (await s.execute(text("SELECT id::text FROM games WHERE venue = '' LIMIT 1"))).scalar()
+        check("games with no ground: the one game whose card is blank", ids == [n1] and miss.get("no_venue_on_card") == 1, miss)
+        h1 = (await s.execute(text("SELECT id::text FROM games WHERE venue = :v LIMIT 1"), {"v": HOME})).scalar()
+        o1 = (await s.execute(text("SELECT id::text FROM games WHERE venue = 'Faraway Park'"))).scalar()
+        r = await call(s, "fill", "fill_venues",
+                       admin.FillVenuesRequest(game_ids=[n1, h1], venue="  wanneroo   oval ") if hasattr(admin, "FillVenuesRequest") else None,
+                       current_user=user)
+        check("fill: saved the blank game, skipped the one whose card has a ground",
+              r and r.get("saved") == 1 and r.get("skipped_card_has_venue") == [h1], r)
+        v = by_venue(await attempt(s, "record after fill", lambda: derived(s)))
+        check("a typed ground counts, through the merge (Wanneroo Oval 6, no 'Venue not recorded')",
+              (v.get(HOME) or {}).get("matches") == 6 and NOT_RECORDED not in v, {k: x.get("matches") for k, x in v.items()})
+        rows = await attempt(s, "innings at typed ground", lambda: query(s, "innings_list", "runs", {"venue": "Wanneroo"}))
+        check("the typed game's innings shows at the ground", 7 in [x.get("runs") for x in rows or []],
+              [x.get("runs") for x in rows or []])
+        try:
+            await admin.fill_venues(admin.FillVenuesRequest(game_ids=[o1], venue="X"), db=s, current_user=user, club=club)
+            check("fill: another club's game is refused", False, "accepted")
+        except HTTPException as e:
+            check("fill: another club's game is refused", e.status_code == 404, e.detail)
+        except Exception as e:  # noqa: BLE001
+            check("fill: another club's game is refused", False, f"{type(e).__name__}: {e}")
+            await s.rollback()
+        # A Full Rebuild re-creates the game row with the same id and no venue: the typed one stays.
+        if n1:
+            await s.execute(text("UPDATE games SET venue = NULL WHERE id = CAST(:g AS uuid)"), {"g": n1})
+            await s.commit()
+        v = by_venue(await attempt(s, "record after rebuild", lambda: derived(s)))
+        check("the typed ground survives the card being rewritten blank", (v.get(HOME) or {}).get("matches") == 6, v.get(HOME))
+        # The source sends the ground again: the card wins.
+        if n1:
+            await s.execute(text("UPDATE games SET venue = 'Kingsway' WHERE id = CAST(:g AS uuid)"), {"g": n1})
+            await s.commit()
+        v = by_venue(await attempt(s, "record after card returns", lambda: derived(s)))
+        check("when the card names a ground again, the card wins", (v.get("Kingsway") or {}).get("matches") == 1
+              and (v.get(HOME) or {}).get("matches") == 5, {k: x.get("matches") for k, x in v.items()})
+        if n1:
+            await s.execute(text("UPDATE games SET venue = '' WHERE id = CAST(:g AS uuid)"), {"g": n1})
+            await s.commit()
+        await call(s, "clear", "clear_venue_fill", admin.ClearVenueFillRequest(game_id=n1) if hasattr(admin, "ClearVenueFillRequest") else None,
+                   current_user=user)
+        v = by_venue(await attempt(s, "record after clear", lambda: derived(s)))
+        check("clearing a typed ground puts the game back under 'Venue not recorded'",
+              (v.get(NOT_RECORDED) or {}).get("matches") == 1, list(v))
+        kept = (await s.execute(text("SELECT COUNT(*) FROM game_venue_fills"))).scalar() if hasattr(admin, "fill_venues") else 0
+        check("clearing keeps the row", kept == 1, kept)
+        acts = (await s.execute(text("SELECT action FROM audit_logs ORDER BY id"))).scalars().all()
+        check("every change is in the activity log",
+              {"merge_venues", "undo_merge_venues", "fill_game_venues", "clear_game_venue"} <= set(acts), acts)
+
+
 async def main() -> int:
     await base.build_schema()
     from app.services.kept_cache_ddl import STATEMENTS as KEPT_DDL
     async with base.engine.begin() as conn:
         for stmt in KEPT_DDL:
             await conn.execute(text(stmt))
+        # Lifespan-only tables the venue merge reads and writes (main.py copies, column for column).
+        try:
+            from app.services.venue_alias_ddl import STATEMENTS as VENUE_DDL
+        except ImportError:  # the control commit has no venue merges; its checks report that
+            VENUE_DDL = []
+        for stmt in VENUE_DDL:
+            await conn.execute(text(stmt))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id SERIAL PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW(),
+                org_id UUID NOT NULL, user_id UUID, action TEXT NOT NULL,
+                target_type TEXT, target_id TEXT, details JSONB DEFAULT '{}')"""))
     async with base.Session() as s:
         await seed(s)
         await s.commit()
@@ -285,6 +452,7 @@ async def main() -> int:
     check("IQ: most runs at Ray Marshall is Ben with 150",
           top.get("player_name") == "Ben Batter" and top.get("runs") == 150, top)
 
+    await merge_section()
     print(f"\n{base.PASS} passed, {base.FAIL} failed")
     for f in base.FAILURES:
         print(f"  - {f}")

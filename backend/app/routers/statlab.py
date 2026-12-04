@@ -409,17 +409,20 @@ async def picker_values(
         # Every ground on a card of a game the club was a side in, busiest first. The same
         # "one of the two sides" test StatLab's game universe applies, so a shared fixture
         # filed under the other club's season still lists its ground here.
-        sql = """
-            SELECT TRIM(g.venue) AS value
-            FROM v_effective_games g
-            JOIN grades gr ON gr.id = g.grade_id
-            JOIN seasons s ON s.id = gr.season_id
-            WHERE (s.organisation_id = CAST(:org_id AS UUID)
-                   OR g.home_org_id = CAST(:org_id AS UUID)
-                   OR g.away_org_id = CAST(:org_id AS UUID))
-              AND COALESCE(TRIM(g.venue), '') <> ''
-              AND LOWER(g.venue) LIKE :q
-            GROUP BY TRIM(g.venue)
+        # Named as the club reads it: merged spellings list once, under the merged name.
+        from app.services.venue_names import venue_sql
+        sql = f"""
+            SELECT value FROM (
+                SELECT {venue_sql('g.venue', game_id='g.id')} AS value
+                FROM v_effective_games g
+                JOIN grades gr ON gr.id = g.grade_id
+                JOIN seasons s ON s.id = gr.season_id
+                WHERE (s.organisation_id = CAST(:org_id AS UUID)
+                       OR g.home_org_id = CAST(:org_id AS UUID)
+                       OR g.away_org_id = CAST(:org_id AS UUID))
+            ) v
+            WHERE value IS NOT NULL AND LOWER(value) LIKE :q
+            GROUP BY value
             ORDER BY COUNT(*) DESC, value
             LIMIT 50
         """
