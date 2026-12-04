@@ -40,6 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import Organisation
+from app.services.venue_names import raw_venue_sql, venue_sql
 from app.services import grassroots_scores_client
 from app.services import scouting_intel
 from app.services.club_match import side_is_club
@@ -1065,16 +1066,16 @@ async def _venues_vs(
     res = await session.execute(
         text(
             f"""
-            SELECT g.venue,
+            SELECT {venue_sql('g.venue', game_id='g.id')} AS venue,
                    COUNT(*) FILTER (WHERE g.result IS NOT NULL) AS played,
                    COUNT(*) FILTER (WHERE g.result = 'WIN') AS wins,
                    COUNT(*) FILTER (WHERE g.result = 'LOSS') AS losses
             FROM v_effective_games g{_ORG_SCOPE}
             WHERE s.organisation_id = CAST(:org_id AS UUID)
               AND {_OPP_KEY} = :opp_key
-              AND g.venue IS NOT NULL AND g.venue <> ''
+              AND {raw_venue_sql('g.venue', game_id='g.id')} IS NOT NULL
               {scope}
-            GROUP BY g.venue
+            GROUP BY 1
             HAVING COUNT(*) FILTER (WHERE g.result IS NOT NULL) >= 2
             ORDER BY played DESC
             LIMIT 8

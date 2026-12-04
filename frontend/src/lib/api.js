@@ -669,6 +669,19 @@ export const api = {
       body: JSON.stringify({ merge_log_id: mergeLogId, org_id: orgId }),
     }),
 
+  // Venue merges (one ground spelt two ways on the cards)
+  listVenues: () => request('/admin/venues'),
+  mergeVenues: (spellings, name) =>
+    request('/admin/merge-venues', { method: 'POST', body: JSON.stringify({ spellings, name }) }),
+  venueMergeHistory: () => request('/admin/venue-merges'),
+  undoVenueMerge: (mergeId) =>
+    request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
+  gamesMissingVenue: () => request('/admin/venues/games?limit=1000'),
+  fillGameVenues: (gameIds, venue) =>
+    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
+  clearGameVenue: (gameId) =>
+    request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
     request('/admin/grades/classify', {

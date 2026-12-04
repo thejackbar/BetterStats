@@ -4,6 +4,7 @@ from typing import Optional
 from datetime import date as date_cls
 import uuid
 
+from app.services.venue_names import raw_venue_sql, venue_sql
 from app.services import milestone_cache, milestone_rules, milestone_scan
 from app.services.club_grades import club_game_clause, club_game_sql
 from app.services.summary_only_seasons import (
@@ -5130,6 +5131,10 @@ async def get_player_by_venue(
     scope_clause += await _club_game_clause(session, player_id, params)
     if _scoped(scope):
         scope.bind(params)
+    # The ground as the player's club reads it (its venue merges, services/venue_names).
+    _ORG = "(SELECT p0.organisation_id FROM players p0 WHERE p0.id = CAST(:pid AS UUID))"
+    _V = venue_sql("g.venue", _ORG, game_id="g.id")
+    _RAW = raw_venue_sql("g.venue", _ORG, game_id="g.id")
     result = await session.execute(
         text(f"""
             WITH player_game_ids AS (
@@ -5148,20 +5153,20 @@ async def get_player_by_venue(
                 -- venue sum aligned with the career total. Abandoned games are
                 -- still recorded but don't show up in venue/opposition counts.
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) AS games,
                     COUNT(*) FILTER (WHERE g.result = 'WIN') AS wins,
                     COUNT(*) FILTER (WHERE g.result = 'LOSS') AS losses
                 FROM player_game_ids pgi
                 JOIN v_effective_games g ON g.id = pgi.game_id
-                WHERE g.venue IS NOT NULL
+                WHERE {_RAW} IS NOT NULL
                   AND g.result IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             batting_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) FILTER (WHERE bi.did_not_bat IS NOT TRUE AND bi.runs IS NOT NULL) AS innings,
                     COALESCE(SUM(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE), 0) AS total_runs,
                     MAX(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE) AS high_score,
@@ -5176,35 +5181,35 @@ async def get_player_by_venue(
                 FROM v_effective_batting_innings bi
                 JOIN v_effective_games g ON g.id = bi.game_id
                 WHERE bi.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             bowling_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(bs.wickets), 0) AS wickets,
                     COALESCE(SUM(bs.runs), 0) AS bowling_runs,
                     COALESCE(SUM(bs.overs), 0) AS bowling_overs
                 FROM v_effective_bowling_spells bs
                 JOIN v_effective_games g ON g.id = bs.game_id
                 WHERE bs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             fielding_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(fs.catches), 0) AS catches,
                     COALESCE(SUM(fs.catches_wk), 0) AS catches_wk,
                     COALESCE(SUM(fs.stumpings), 0) AS stumpings
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id
                 WHERE fs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             )
             SELECT
                 gv.venue,

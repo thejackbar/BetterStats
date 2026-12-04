@@ -34,6 +34,7 @@ import uuid
 # (an imported season, a manual season/career adjustment) — see its own
 # docstring in aggregations.py. Shared so the two modules can't drift on
 # what counts as a residual.
+from app.services.venue_names import raw_venue_sql, venue_sql
 from app.services.aggregations import _RESIDUAL_SOURCES, grid_matches_for_players
 from app.services.game_status import appearance_counts_as_match
 from app.services import rate_coverage as rc
@@ -323,10 +324,12 @@ MATCH_CONTEXT_FILTERS: dict[str, dict] = {
     "grade_id":     {"sql": "gr.id = CAST(:ctx_grade_id AS UUID)",                    "value_kind": "uuid"},
     "grade_name":   {"sql": f"({_GRADE_NAME_MATCH_SQL.format(p=':ctx_grade_name')})", "value_kind": "text"},
     "opposition":   {"sql": "LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)", "value_kind": "text_like"},
-    # The ground, as the scorecard names it ("Ray Marshall Park Oval 1"). Part of a name is
-    # enough, so "Ray Marshall" takes in every oval at that ground. A game with no venue on
-    # its card never matches a picked venue.
-    "venue":        {"sql": "LOWER(COALESCE(g.venue, '')) LIKE LOWER(:ctx_venue)",       "value_kind": "text_like"},
+    # The ground ("Ray Marshall Park Oval 1"). Part of a name is enough, so "Ray Marshall"
+    # takes in every oval at that ground. Matches the card's spelling OR the name the club
+    # merged it under (venue_names), so a merged ground answers to either. A ground the club
+    # typed for a game whose card had none counts as its card venue. A game with no ground
+    # never matches a picked venue.
+    "venue":        {"sql": f"(LOWER(COALESCE({raw_venue_sql('g.venue', game_id='g.id')}, '')) LIKE LOWER(:ctx_venue) OR LOWER(COALESCE({venue_sql('g.venue', game_id='g.id')}, '')) LIKE LOWER(:ctx_venue))", "value_kind": "text_like"},
     "finals_only":  {"sql": "g.is_final = TRUE",                                       "value_kind": "flag"},
     "result":       {"sql": f"{_RESULT_CASE_SQL} = :ctx_result",                       "value_kind": "result"},
     "on_this_day":  {"sql": "EXTRACT(MONTH FROM g.played_at) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(DAY FROM g.played_at) = EXTRACT(DAY FROM CURRENT_DATE)", "value_kind": "flag"},
@@ -1323,7 +1326,8 @@ def _game_universe_sql(ctx_clauses: list[str]) -> str:
                 g.home_team                                   AS home_team,
                 g.away_team                                   AS away_team,
                 g.winning_team                                AS winning_team,
-                NULLIF(TRIM(g.venue), '')                     AS venue,
+                -- The club's name for the ground (its venue merges), else the card's.
+                {venue_sql('g.venue', game_id='g.id')} AS venue,
                 -- The game's own match type text, for per-spell checks
                 -- (spell_check: a 20-over spell in a One Day game).
                 g.match_format                                AS match_format

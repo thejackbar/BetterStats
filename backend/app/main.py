@@ -1335,6 +1335,10 @@ async def lifespan(app: FastAPI):
                 UNIQUE (org_id, player_a_id, player_b_id)
             )
         """))
+        # Mirrors migration 408: venue merges. The ONE copy lives in the service.
+        from app.services.venue_alias_ddl import STATEMENTS as _VENUE_ALIAS_DDL
+        for _stmt in _VENUE_ALIAS_DDL:
+            await conn.execute(text(_stmt))
         # Mirrors migration 291 — the ONE copy lives in the service.
         from app.services.grade_ignore_ddl import STATEMENTS as _GRADE_IGNORE_DDL
         for _stmt in _GRADE_IGNORE_DDL:
