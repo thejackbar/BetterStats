@@ -505,6 +505,35 @@ async def main() -> int:
     check("imported, the 94 for 5 is our innings and the 84 for 8 is theirs, each once",
           err is None and [(r[0], r[1], r[2], r[3]) for r in sides] == [(1, "us", 94, 5), (2, "opposition", 84, 8)], f"{err} {sides}")
 
+    print("\n-- redacted players the club has labelled with a number (stored name ********, shown as 1 to 19)")
+    await wipe_manual()
+    num = {n: uuid.uuid4() for n in ("1", "3", "12", "13")}
+    gnum = uuid.uuid4()
+    async with Session() as s:
+        for n, pid in num.items():
+            s.add(Player(id=pid, organisation_id=ORG, name="********", display_name_override=n))
+        await s.flush()
+        s.add(Game(id=gnum, grade_id=GRADE, played_at=date(2022, 3, 5), home_team="Payneham Gold", away_team="Lions N",
+                   home_org_id=ORG, opp_club_name="Lions N", result="WIN", is_final=False, match_format="One Day"))
+        await s.flush()
+        await s.execute(text("UPDATE games SET innings_totals = CAST(:t AS JSONB) WHERE id = :g"), {"g": gnum,
+            "t": '[{"innings_number":1,"runs_scored":100,"wickets":4,"extras":0},{"innings_number":2,"runs_scored":50,"wickets":10,"extras":0}]'})
+        for i, pid in enumerate(num.values(), start=1):
+            s.add(GameAppearance(game_id=gnum, player_id=pid, team_name="Payneham Gold"))
+            s.add(BattingInnings(game_id=gnum, player_id=pid, innings_number=1, batting_position=i, runs=10 * i,
+                                 balls=5 * i, dismissal_type="b", not_out=False, did_not_bat=False))
+        await s.commit()
+    players_before = (await table_counts())["players"]
+    async with Session() as s:
+        rows_n, _sn, _wn = await exp.export_rows(s, str(ORG), [str(gnum)])
+    res, done, err = await run_import(exp.to_csv(rows_n))
+    got_n = {}
+    for n, pid in num.items():
+        got_n[n] = (await effective([gnum], pid))["bat"]
+    check("numbered players (including 3 against 13 and 1 against 12) each keep their own batting, and none is created",
+          err is None and (await table_counts())["players"] == players_before
+          and all(got_n[n] == [("1", str(10 * i), str(5 * i))] for i, n in enumerate(num, start=1)), f"{err} {got_n}")
+
     print(f"\n{PASS} passed, {FAIL} failed")
     if FAIL:
         for f in FAILURES:
