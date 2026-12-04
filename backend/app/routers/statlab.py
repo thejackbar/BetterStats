@@ -75,7 +75,7 @@ def _serialise(rows: list[dict]) -> list[dict]:
 # Keys we extract from the query string into the StatLab context dict.
 # Anything not in this list is silently ignored.
 _CTX_KEYS_TEXT = {
-    "season_id", "grade_id", "grade_name", "opposition", "date_from", "date_to",
+    "season_id", "grade_id", "grade_name", "opposition", "venue", "date_from", "date_to",
     "result", "dismissal",
     "gender", "player_role", "overseas",
     "award_category", "award_subcategory", "award_name", "office_bearer",
@@ -335,13 +335,13 @@ async def build_derived(db: AsyncSession, org_id, *, name, limit, page, ctx, cat
 @router.get("/picker-values")
 async def picker_values(
     org_id: str,
-    kind: str = Query(..., pattern="^(player_role|gender|award_category|award_subcategory|award_name|office_bearer)$"),
+    kind: str = Query(..., pattern="^(player_role|gender|award_category|award_subcategory|award_name|office_bearer|venue)$"),
     search: str = Query("", max_length=80),
     db: AsyncSession = Depends(get_db),
 ):
     """Return distinct values for an attribute picker. Used by the StatLab
     Context panel for autocomplete dropdowns (gender, player role, awards,
-    office bearers)."""
+    office bearers, the grounds the club has played at)."""
     q = (search or "").strip().lower()
     params = {"org_id": org_id, "q": f"%{q}%" if q else "%"}
     if kind == "player_role":
@@ -403,6 +403,24 @@ async def picker_values(
               AND COALESCE(achievement, '') <> ''
               AND LOWER(achievement) LIKE :q
             ORDER BY value
+            LIMIT 50
+        """
+    elif kind == "venue":
+        # Every ground on a card of a game the club was a side in, busiest first. The same
+        # "one of the two sides" test StatLab's game universe applies, so a shared fixture
+        # filed under the other club's season still lists its ground here.
+        sql = """
+            SELECT TRIM(g.venue) AS value
+            FROM v_effective_games g
+            JOIN grades gr ON gr.id = g.grade_id
+            JOIN seasons s ON s.id = gr.season_id
+            WHERE (s.organisation_id = CAST(:org_id AS UUID)
+                   OR g.home_org_id = CAST(:org_id AS UUID)
+                   OR g.away_org_id = CAST(:org_id AS UUID))
+              AND COALESCE(TRIM(g.venue), '') <> ''
+              AND LOWER(g.venue) LIKE :q
+            GROUP BY TRIM(g.venue)
+            ORDER BY COUNT(*) DESC, value
             LIMIT 50
         """
     else:

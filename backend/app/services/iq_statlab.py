@@ -80,6 +80,9 @@ _FULL_GUIDE = {"player": False, "attrs": True, "innings": True, "match": "all"}
 _PAIR_GUIDE = {"player": True, "attrs": False, "innings": False, "match": "all"}
 _PAIR_DERIVED = {"games_together", "win_rate_together", "bowler_fielder_dismissals",
                  "opening_bowling_pairs", "opening_batting_pairs"}
+# Derived reports with a guide of their own (DERIVED_GUIDE in StatLab.jsx).
+# Record by venue reads match filters and one player, like the pair reports.
+_DERIVED_GUIDE = {"record_by_venue": _PAIR_GUIDE}
 
 _PLAYER_KEYS = ("player_id", "player_name")
 _ATTR_KEYS = ("captain_only", "keeper_only")
@@ -92,7 +95,8 @@ _KEY_WORDS = {
     "player_id": "the player", "captain_only": "as captain", "keeper_only": "as keeper",
     "dismissals": "the dismissal", "position_min": "the batting position",
     "position_max": "the batting position", "season_ids": "the season",
-    "grade_names": "the grade", "opposition": "the opposition", "results": "the result",
+    "grade_names": "the grade", "opposition": "the opposition", "venue": "the venue",
+    "results": "the result",
     "finals_only": "finals only", "date_from": "the dates", "date_to": "the dates",
     "min_year": "the years", "max_year": "the years", "on_this_day": "on this day",
     "first_n_matches": "first N matches", "milestone_runs": "the runs milestone",
@@ -107,6 +111,8 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def guide_for(target: str | None, derived: str | None) -> dict:
     if derived:
+        if derived in _DERIVED_GUIDE:
+            return _DERIVED_GUIDE[derived]
         return _PAIR_GUIDE if derived in _PAIR_DERIVED else _FULL_GUIDE
     return _GUIDE.get(target or "", _FULL_GUIDE)
 
@@ -167,7 +173,12 @@ TOOL = {
         "floor like wickets >= 20 or batting_innings >= 20). per_player keeps each player's top N rows "
         "under the sort, after the filters (player_season, player_grade, innings_list, spell_list): "
         "each player's first hundred is innings_list, runs >= 100, sort_by played_at asc, per_player 1; "
-        "each player's highest score is innings_list sorted by runs with per_player 1."
+        "each player's highest score is innings_list sorted by runs with per_player 1. "
+        "Venues: the club's won/lost record at each ground is the record_by_venue derived report "
+        "(pass venue for one ground, player for the side's record there with them in it). Who "
+        "performs at a ground is player_career (or innings_list, spell_list) with venue set, e.g. "
+        "most runs at a ground is player_career sorted by runs with venue; best bowling average there "
+        "adds a wickets floor."
     ),
     "input_schema": {
         "type": "object",
@@ -197,6 +208,8 @@ TOOL = {
             "seasons": {"type": "array", "items": {"type": "string"}, "description": "season labels like '2024/25'"},
             "grades": {"type": "array", "items": {"type": "string"}, "description": "grade names exactly as the grades tool gives them"},
             "opposition": {"type": "string", "description": "part of an opponent's name"},
+            "venue": {"type": "string", "description": "part of a ground's name as the scorecard gives it, "
+                      "e.g. 'Ray Marshall' takes in every oval there"},
             "results": {"type": "array", "items": {"type": "string", "enum": list(RESULTS)}},
             "finals_only": {"type": "boolean"},
             "captain_only": {"type": "boolean"},
@@ -412,6 +425,9 @@ async def build(session: AsyncSession, org_id: str, args: dict, *, resolve_playe
     opp = strip_em_dashes(str(args.get("opposition") or "").strip())[:80]
     if opp:
         ctx["opposition"] = opp
+    venue = strip_em_dashes(str(args.get("venue") or "").strip())[:80]
+    if venue:
+        ctx["venue"] = venue
     results = [r for r in RESULTS if r in set(args.get("results") or [])]
     if results:
         ctx["results"] = results
@@ -627,6 +643,8 @@ def describe(*, target, derived, sort_by, sort_dir, filter_tree, context, season
         out.append("season: " + (", ".join(seasons) if seasons else f"{len(context['season_ids'])} picked"))
     if context.get("opposition"):
         out.append(f"against {context['opposition']}")
+    if context.get("venue"):
+        out.append(f"at grounds matching '{context['venue']}'")
     if context.get("results"):
         out.append("result: " + ", ".join(context["results"]))
     for flag, word in (("finals_only", "finals only"), ("captain_only", "as captain"), ("keeper_only", "as keeper")):

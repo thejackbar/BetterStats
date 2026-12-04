@@ -323,6 +323,10 @@ MATCH_CONTEXT_FILTERS: dict[str, dict] = {
     "grade_id":     {"sql": "gr.id = CAST(:ctx_grade_id AS UUID)",                    "value_kind": "uuid"},
     "grade_name":   {"sql": f"({_GRADE_NAME_MATCH_SQL.format(p=':ctx_grade_name')})", "value_kind": "text"},
     "opposition":   {"sql": "LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)", "value_kind": "text_like"},
+    # The ground, as the scorecard names it ("Ray Marshall Park Oval 1"). Part of a name is
+    # enough, so "Ray Marshall" takes in every oval at that ground. A game with no venue on
+    # its card never matches a picked venue.
+    "venue":        {"sql": "LOWER(COALESCE(g.venue, '')) LIKE LOWER(:ctx_venue)",       "value_kind": "text_like"},
     "finals_only":  {"sql": "g.is_final = TRUE",                                       "value_kind": "flag"},
     "result":       {"sql": f"{_RESULT_CASE_SQL} = :ctx_result",                       "value_kind": "result"},
     "on_this_day":  {"sql": "EXTRACT(MONTH FROM g.played_at) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(DAY FROM g.played_at) = EXTRACT(DAY FROM CURRENT_DATE)", "value_kind": "flag"},
@@ -400,7 +404,7 @@ CONTEXT_FILTERS: dict[str, dict] = {**MATCH_CONTEXT_FILTERS, **INNINGS_CONTEXT_F
 # before 2008/09 disappear once a merged grade is filtered" report, fixed by
 # _RESIDUAL_GRADE_MATCH below instead of disqualifying the residual outright.
 _RESIDUAL_DISQUALIFYING_MATCH_KEYS = (
-    "date_from", "date_to", "opposition", "finals_only", "result", "on_this_day",
+    "date_from", "date_to", "opposition", "venue", "finals_only", "result", "on_this_day",
 )
 # The multi-select forms of the same unanswerable questions, mapped to the
 # value_kind their single-value twin declares. Held separately because they
@@ -1319,6 +1323,7 @@ def _game_universe_sql(ctx_clauses: list[str]) -> str:
                 g.home_team                                   AS home_team,
                 g.away_team                                   AS away_team,
                 g.winning_team                                AS winning_team,
+                NULLIF(TRIM(g.venue), '')                     AS venue,
                 -- The game's own match type text, for per-spell checks
                 -- (spell_check: a 20-over spell in a One Day game).
                 g.match_format                                AS match_format
@@ -2604,6 +2609,7 @@ async def query_innings_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 bi.runs                                     AS runs,
                 bi.balls                                    AS balls,
@@ -2675,6 +2681,7 @@ async def query_spell_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 bs.overs                                    AS overs,
                 bs.maidens                                  AS maidens,
@@ -2800,6 +2807,7 @@ async def query_match_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 gu.is_final                                 AS is_final,
                 COALESCE(ours.exact_runs, bat_scores.team_runs, 0)::int  AS team_runs,
@@ -5252,6 +5260,83 @@ async def derived_opening_batting_pairs(
     return [dict(r) for r in result.mappings()]
 
 
+# Venue label for a game whose card names no ground. Counted, never dropped, so the
+# venues add up to the club's matches under the same filters (guide rule 6).
+VENUE_NOT_RECORDED = "Venue not recorded"
+
+
+async def derived_record_by_venue(
+    session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
+) -> list[dict]:
+    """The club's won/lost/drawn record at each ground, one row per venue.
+
+    Reads the same `game_universe` as the match list, so every match filter (season,
+    grade, opposition, result, dates, finals, the club's grade and match type scope, and
+    `venue` itself) narrows it the same way, and a venue's matches equal the match list's
+    rows for that venue. A result needs the side we fielded: a game with no roster line
+    (hand-typed, or imported with no team named) counts as a match but under `unknown`,
+    never as a draw. `context.player_id` keeps the games that player played in, so the
+    row reads as the side's record at that ground with them in it.
+    """
+    mc, mp, _ic, _ip, _pc, _pp, _ = _build_context_filters(context)
+    params = {"org_id": org_id, "limit": min(max(1, limit), 500), "offset": offset,
+              "not_recorded": VENUE_NOT_RECORDED, **mp}
+    universe = _game_universe_sql(mc)
+    player_where = ""
+    pid = _context_player_id(context)
+    if pid:
+        params["ctx_player_id"] = pid
+        player_where = "WHERE " + _MATCH_PLAYER_CLAUSE.replace("game_id IN", "gu.game_id::text IN", 1)
+    sql = f"""
+        WITH {universe},
+        picked AS (
+            SELECT gu.game_id, gu.club_team, gu.result, gu.played_at,
+                   COALESCE(gu.venue, :not_recorded) AS venue
+            FROM game_universe gu
+            {player_where}
+        ),
+        games AS (
+            SELECT venue, game_id, MIN(played_at) AS played_at,
+                   BOOL_OR(club_team IS NOT NULL) AS sided
+            FROM picked GROUP BY venue, game_id
+        ),
+        sides AS (
+            SELECT DISTINCT venue, game_id, club_team, result
+            FROM picked WHERE club_team IS NOT NULL
+        ),
+        counts AS (
+            SELECT venue,
+                   (COUNT(*) FILTER (WHERE result = 'won'))::int   AS wins,
+                   (COUNT(*) FILTER (WHERE result = 'lost'))::int  AS losses,
+                   (COUNT(*) FILTER (WHERE result = 'drawn'))::int AS draws
+            FROM sides GROUP BY venue
+        ),
+        agg AS (
+            SELECT venue,
+                   COUNT(*)::int                                 AS matches,
+                   (COUNT(*) FILTER (WHERE NOT sided))::int      AS unknown,
+                   MIN(played_at)                                AS first_game,
+                   MAX(played_at)                                AS last_game
+            FROM games GROUP BY venue
+        )
+        SELECT agg.venue, agg.matches,
+               COALESCE(c.wins, 0)   AS wins,
+               COALESCE(c.losses, 0) AS losses,
+               COALESCE(c.draws, 0)  AS draws,
+               agg.unknown,
+               CASE WHEN COALESCE(c.wins + c.losses + c.draws, 0) > 0
+                    THEN ROUND(100.0 * c.wins / (c.wins + c.losses + c.draws), 1) END AS win_pct,
+               agg.first_game, agg.last_game,
+               (agg.venue = :not_recorded) AS venue_unknown
+        FROM agg
+        LEFT JOIN counts c ON c.venue = agg.venue
+        ORDER BY (agg.venue = :not_recorded), agg.matches DESC, agg.venue
+        LIMIT :limit OFFSET :offset
+    """
+    result = await session.execute(text(sql), params)
+    return [dict(r) for r in result.mappings()]
+
+
 async def derived_top_opening_bowlers(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
@@ -6184,6 +6269,22 @@ DERIVED_QUERIES: dict[str, dict] = {
             {"key": "wins", "label": "W", "decimal": False},
             {"key": "losses", "label": "L", "decimal": False},
             {"key": "draws", "label": "D", "decimal": False},
+        ],
+    },
+    "record_by_venue": {
+        "label": "Record by venue",
+        "description": "The club's wins, losses and draws at each ground, most played first. Every match filter applies, so pick a grade, season or opposition to narrow it, or type a venue to see one ground. Pick a player to see the side's record there with them in it. Unknown counts games we hold with no team named (hand-typed or imported), so their result cannot be read. Win % is over games with a known result.",
+        "fn": derived_record_by_venue,
+        "columns": [
+            {"key": "venue", "label": "VENUE"},
+            {"key": "matches", "label": "MATCHES", "short": "M", "decimal": False},
+            {"key": "wins", "label": "W", "decimal": False},
+            {"key": "losses", "label": "L", "decimal": False},
+            {"key": "draws", "label": "D", "decimal": False},
+            {"key": "unknown", "label": "UNKNOWN", "short": "?", "decimal": False},
+            {"key": "win_pct", "label": "WIN %", "decimal": True},
+            {"key": "first_game", "label": "FIRST"},
+            {"key": "last_game", "label": "LAST"},
         ],
     },
     "opening_bowling_pairs": {

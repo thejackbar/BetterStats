@@ -387,6 +387,7 @@ const PRESET_GROUPS = [
   {
     key: 'match', label: 'Match', defaultOpen: false,
     items: [
+      { type: 'derived', key: 'record_by_venue',                     label: 'Record by venue',            description: 'Wins, losses and draws at each ground. Type a venue to see one ground.' },
       { type: 'preset', label: 'Biggest successful chases',          target: 'team_innings_list', sortBy: 'target', sortDir: 'desc', filters: [{ field: 'is_ours', op: 'eq', value: '1' }, { field: 'is_chase', op: 'eq', value: '1' }], context: {} },
       { type: 'preset', label: 'Biggest chases against us',          target: 'team_innings_list', sortBy: 'target', sortDir: 'desc', filters: [{ field: 'is_ours', op: 'eq', value: '0' }, { field: 'is_chase', op: 'eq', value: '1' }], context: {} },
       { type: 'preset', label: 'Lowest totals we defended',          target: 'team_innings_list', sortBy: 'runs',   sortDir: 'asc',  filters: [{ field: 'is_ours', op: 'eq', value: '1' }, { field: 'is_defended', op: 'eq', value: '1' }, { field: 'runs', op: 'gt', value: '0' }], context: {} },
@@ -482,7 +483,7 @@ function columnSetFor(target, sortBy) {
 }
 
 const CONTEXT_KEYS = [
-  'season_id','season_ids','grade_id','grade_name','grade_names','opposition','date_from','date_to',
+  'season_id','season_ids','grade_id','grade_name','grade_names','opposition','venue','date_from','date_to',
   'min_year','max_year','finals_only','captain_only','keeper_only','result','results',
   'dismissal','dismissals','position_min','position_max',
   'first_n_matches','milestone_runs','on_this_day','per_player',
@@ -607,7 +608,15 @@ const DERIVED_GUIDE = {
   opening_batting_pairs: PAIR_GUIDE,
   // Batting minutes only exist as a season total (statlab.derived_most_minutes_in_season).
   most_minutes_in_season: { ...FULL_GUIDE, noCompetition: true },
+  // One row per ground: match filters and one player (the side's record there with them in it).
+  record_by_venue: { player: true, attrs: false, innings: false, match: 'all' },
 }
+// Derived reports whose rows are not players or pairs: the identity column they lead with.
+const DERIVED_DIMS = {
+  record_by_venue: [{ key: 'venue', label: 'VENUE' }],
+}
+const DERIVED_UNITS = { record_by_venue: 'VENUES' }
+const DERIVED_PLAYER_HINT = { record_by_venue: 'Only the matches this player played in.' }
 const guideFor = (target, derived) => (derived ? (DERIVED_GUIDE[derived] || FULL_GUIDE) : (TARGET_GUIDE[target] || FULL_GUIDE))
 const PAIR_PLAYER_HINT = 'Only pairs this player is in.'
 // The controls only one report reads. Dropped when another report is picked so no hidden
@@ -699,6 +708,7 @@ function summarizeContextChips(ctx, seasons, grades, competitions) {
   }
   pushMulti('grade_names', 'grade_name', 'Grade', 'Grades')
   if (ctx.opposition) push('opposition', `Vs: ${ctx.opposition}`)
+  if (ctx.venue)      push('venue', `At: ${ctx.venue}`)
   if (ctx.date_from)  push('date_from', `From: ${ctx.date_from}`)
   if (ctx.date_to)    push('date_to', `To: ${ctx.date_to}`)
   if (ctx.min_year)   push('min_year', `Min year: ${ctx.min_year}`)
@@ -1217,6 +1227,14 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
       <div>
         <Label>Opposition</Label>
         <input className={`${inputCls} mt-1 ${isFieldActive(ctx.opposition) ? activeFieldCls : ''}`} value={ctx.opposition || ''} placeholder="e.g. Bayswater" onChange={e => set('opposition', e.target.value)} />
+      </div>
+      <div data-testid="statlab-venue-filter">
+        <Label>Venue</Label>
+        <div className="mt-1">
+          <PickerInput orgId={orgId} kind="venue" value={ctx.venue || ''}
+                       placeholder="Any ground (part of a name works)"
+                       onChange={v => set('venue', v)} />
+        </div>
       </div>
       <div>
         <Label>Result</Label>
@@ -1953,7 +1971,8 @@ export default function StatLab() {
   const tableColumns = useMemo(() => {
     if (activeDerived && schema?.derived?.[activeDerived]) {
       // Skip player identity columns — those are rendered as the dim column already.
-      const dimKeys = new Set(['player_id', 'player_name', 'player_a_id', 'player_a_name', 'player_b_id', 'player_b_name', 'pair'])
+      const dimKeys = new Set(['player_id', 'player_name', 'player_a_id', 'player_a_name', 'player_b_id', 'player_b_name', 'pair',
+        ...(DERIVED_DIMS[activeDerived] || []).map(c => c.key)])
       return schema.derived[activeDerived].columns.filter(c => !dimKeys.has(c.key))
     }
     const set = columnSetFor(query.target, query.sortBy)
@@ -1973,7 +1992,7 @@ export default function StatLab() {
     if (!sortedRows.length) return
     const dimCols = entityHeader(query.target, activeDerived)
     const cols = activeDerived
-      ? schema.derived[activeDerived].columns
+      ? schema.derived[activeDerived].columns.filter(c => !dimCols.some(d => d.key === c.key))
       : tableColumns
     const header = [...dimCols.map(c => c.label), ...cols.map(c => c.label || c.key)]
     const lines = [header.join(',')]
@@ -2231,7 +2250,7 @@ export default function StatLab() {
                       playerId={query.context?.player_id}
                       playerName={query.context?.player_name}
                       onChange={setPlayer}
-                      hint={activeDerived ? PAIR_PLAYER_HINT : PLAYER_FILTER_HINT[query.target]}
+                      hint={activeDerived ? (DERIVED_PLAYER_HINT[activeDerived] || PAIR_PLAYER_HINT) : PLAYER_FILTER_HINT[query.target]}
                     />
                   )}
                   {/* Sort + Direction + Per player + Limit on one row */}
@@ -2342,7 +2361,7 @@ export default function StatLab() {
                     <div className="flex items-center gap-3">
                       <Label>
                         {(() => {
-                          const unit = activeDerived ? ((PAIR_DERIVED.has(activeDerived) || DUO_DERIVED[activeDerived]) ? 'PAIRS' : 'PLAYERS') : (targetMeta.shape === 'list' ? 'ROWS' : 'GROUPS')
+                          const unit = activeDerived ? (DERIVED_UNITS[activeDerived] || ((PAIR_DERIVED.has(activeDerived) || DUO_DERIVED[activeDerived]) ? 'PAIRS' : 'PLAYERS')) : (targetMeta.shape === 'list' ? 'ROWS' : 'GROUPS')
                           const reportName = activeDerived
                             ? schema?.derived?.[activeDerived]?.label
                             : (openReport ? openReport.title : activePreset)
@@ -2527,6 +2546,7 @@ export default function StatLab() {
 // ─── Results table ────────────────────────────────────────────────────────────
 
 function entityHeader(target, activeDerived) {
+  if (activeDerived && DERIVED_DIMS[activeDerived]) return DERIVED_DIMS[activeDerived]
   if (activeDerived && DUO_DERIVED[activeDerived]) {
     const [a, b] = DUO_DERIVED[activeDerived]
     return [{ key: 'player_a_name', label: a }, { key: 'player_b_name', label: b }]
@@ -2573,6 +2593,7 @@ function entityHeader(target, activeDerived) {
     case 'match_list':
       return [
         { key: 'opposition', label: 'VS' },
+        { key: 'venue',      label: 'VENUE' },
         { key: 'grade_name', label: 'GRADE' },
         { key: 'played_at',  label: 'DATE' },
         { key: 'result',     label: 'RESULT' },
@@ -2622,7 +2643,7 @@ function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort
   const navigate = useNavigate()
   const opensScorecard = !activeDerived && SCORECARD_TARGETS.has(target)
   const dimCols = activeDerived
-    ? (DUO_DERIVED[activeDerived]
+    ? (DERIVED_DIMS[activeDerived] || DUO_DERIVED[activeDerived]
         ? entityHeader(target, activeDerived)
         : PAIR_DERIVED.has(activeDerived)
             ? [{ key: 'pair', label: 'PAIR' }]

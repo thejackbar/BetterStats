@@ -60,7 +60,7 @@ MAX_LIMIT = 500                # the route's own cap
 MAX_PAGE = 50
 
 # The stored copy's shape. Bump it when the shape of a payload, a key or a stored request changes (rule 17).
-VERSION = 1
+VERSION = 2  # 2: venue column on the match, innings and spell lists (v9.170.5)
 PERSISTED_MAX_AGE_SECONDS = 24 * 3600
 _STORE = "statlab"
 
