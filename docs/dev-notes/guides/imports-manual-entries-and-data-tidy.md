@@ -56,6 +56,7 @@
 
 **Captains (v9.170.7)**
 - Missing captains are picked at `/admin/captains` (`MANAGE_MERGES`). A synced game's pick goes in `game_captain_fills` (no FK to games, one live row per org and game, clear marks `cleared_at`); a manual game's pick goes on `manual_game_roles` through `manual_entries._set_roles`. Only the club's players on that card can be picked, and a game whose card names our captain is refused. The rule for reads is in `stats-figures-records-and-filters` 37m.
+- Both screens find one game from a pasted link through `GET /admin/match-lookup?link=&purpose=captain|venue` (v9.170.11). It reads only games we hold, never Cricket Australia or PlayHQ. A GUID link (play.cricket.com.au, BetterCricket, bare id) finds the game by `_CLUB_GAME`; a PlayHQ code maps to no game, so it lists the club's games whose grade slug and season year fit the link. A found game whose card names a captain or ground is shown, not offered for editing.
 
 **Grade duplicate suggestions**
 28. Never point `admin._fuzzy_name_pairs` at grade names: a discriminator (number, bare letter, colour, announced format) IS the meaning, and edit distance ranks different grades above real duplicates. `grade_duplicates.py` requires discriminating tokens IDENTICAL (`same_name`, `extra_words`, `word_typo` only after that). Format is read off the RAW name via `suggest_formats`. Synonyms EXPAND abbreviations, never contract.

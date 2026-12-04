@@ -3273,35 +3273,37 @@ async def _our_players_in_games(db: AsyncSession, org: str, game_ids: list[str])
     return out
 
 
-@router.get("/captains/games")
-async def games_missing_captain(
-    limit: int = Query(2000, ge=1, le=5000),
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_cap(MANAGE_MERGES)),
-    club: Organisation = Depends(get_current_club),
-):
-    """The club's games whose card names no captain for the club's side, newest first.
-
-    Each carries the captain the club typed (if any), the captain on the BetterSelect team sheet for
-    that fixture (a suggestion, if one was saved), and how many of the club's players are on the card.
-    A game with none of the club's players on its card (a washout with no team sheet) is left out, as
-    there is nobody to pick; `no_players` counts those."""
-    org = str(club.id)
+async def _captain_rows(db: AsyncSession, org: str, game_id: str | None = None) -> list[dict]:
+    """The rows of the Captains screen. With no `game_id`: every club game whose card names no
+    captain for the club, newest first. With one: just that game (if it is the club's), whatever its
+    card says, carrying `card_captain` so the screen can say the card already names one."""
+    one = game_id is not None
+    params: dict = {"org": org}
+    if one:
+        params["gid"] = game_id
+        where = "AND g.id = CAST(:gid AS UUID)"
+    else:
+        where = f"AND NOT {_our_card_captain_sql('g.id')}"
+    card_col = """, (SELECT COALESCE(cp.display_name_override, cp.name)
+                     FROM (SELECT ga.player_id FROM game_appearances ga WHERE ga.game_id = g.id AND ga.is_captain
+                           UNION SELECT mr.player_id FROM manual_game_roles mr
+                                 WHERE mr.manual_game_id = g.id AND mr.is_captain) c
+                     JOIN players cp ON cp.id = c.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                     ORDER BY 1 LIMIT 1) AS card_captain""" if one else ", NULL AS card_captain"
     rows = (await db.execute(text(f"""
         SELECT g.id::text AS game_id, g.source, g.played_at, g.home_team, g.away_team,
                COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season, s.year AS season_year,
                f.id AS fill_id, f.player_id::text AS fill_player_id,
-               COALESCE(fp.display_name_override, fp.name) AS fill_name
+               COALESCE(fp.display_name_override, fp.name) AS fill_name {card_col}
         FROM v_effective_games g
         JOIN grades gr ON gr.id = g.grade_id
         JOIN seasons s ON s.id = gr.season_id
         LEFT JOIN game_captain_fills f
                ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
         LEFT JOIN players fp ON fp.id = f.player_id
-        WHERE {_CLUB_GAME}
-          AND NOT {_our_card_captain_sql('g.id')}
+        WHERE {_CLUB_GAME} {where}
         ORDER BY g.played_at DESC NULLS LAST, g.id
-    """), {"org": org})).mappings().all()
+    """), params)).mappings().all()
     ids = [r["game_id"] for r in rows]
     players = await _our_players_in_games(db, org, ids)
     # The BetterSelect team sheet's captain for the same fixture, when the club saved one.
@@ -3316,16 +3318,12 @@ async def games_missing_captain(
               AND (fx.playhq_id = ANY(CAST(:tids AS text[])) OR fx.id = ANY(CAST(:ids AS uuid[])))
         """), {"org": org, "ids": ids, "tids": ids})).mappings().all():
             sheet[r["game_id"]] = r["player_id"]
-
-    games, no_players = [], 0
+    out = []
     for r in rows:
         ours = players.get(r["game_id"]) or []
-        if not ours:
-            no_players += 1
-            continue
         names = {p["id"]: p["name"] for p in ours}
         sug = sheet.get(r["game_id"])
-        games.append({
+        out.append({
             "game_id": r["game_id"],
             "source": r["source"],
             "played_at": r["played_at"].isoformat() if r["played_at"] else None,
@@ -3336,7 +3334,30 @@ async def games_missing_captain(
             # Only offered when that player is on the card, so picking it can never be refused.
             "suggested": ({"id": sug, "name": names[sug], "from": "team_sheet"} if sug in names else None),
             "players": ours,
+            "card_captain": r["card_captain"],
         })
+    return out
+
+
+@router.get("/captains/games")
+async def games_missing_captain(
+    limit: int = Query(2000, ge=1, le=5000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's games whose card names no captain for the club's side, newest first.
+
+    Each carries the captain the club typed (if any), the captain on the BetterSelect team sheet for
+    that fixture (a suggestion, if one was saved), and how many of the club's players are on the card.
+    A game with none of the club's players on its card (a washout with no team sheet) is left out, as
+    there is nobody to pick; `no_players` counts those."""
+    games, no_players = [], 0
+    for g in await _captain_rows(db, str(club.id)):
+        if not g["players"]:
+            no_players += 1
+            continue
+        games.append(g)
     return {
         "games": games[:limit],
         "missing": len(games),
@@ -3448,6 +3469,124 @@ def _refresh_after_captain_change(org_id) -> None:
         public_cache.schedule(org_id, "captain_fill")
     except Exception:  # a cache refresh never fails the save itself
         logging.getLogger(__name__).exception("captain fill: cache refresh not scheduled")
+
+
+# ── Find one game from a pasted match link (v9.170.11) ──────────────────────
+# The Captains and Venues screens list every game that needs fixing, which is a long scroll for a
+# club with years of history. A pasted match link jumps straight to one game. A play.cricket.com.au
+# or BetterCricket link carries the match id; a PlayHQ game-centre link does not (a different id
+# namespace, see services/social_match_lookup), so it offers the club's games in that grade and
+# season to pick from. Read from games we hold only: no call to Cricket Australia or PlayHQ.
+
+_LOOKUP_CHOICES = 60
+
+
+async def _venue_row(db: AsyncSession, org: str, game_id: str) -> dict | None:
+    """One club game as a Venues screen row, with the ground its card names (`card_venue`)."""
+    r = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team, g.venue AS card_venue,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season,
+               f.id AS fill_id, f.venue AS typed_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE g.id = CAST(:gid AS UUID) AND {_CLUB_GAME}
+    """), {"org": org, "gid": game_id})).mappings().first()
+    if r is None:
+        return None
+    return {"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+            "home_team": r["home_team"], "away_team": r["away_team"], "grade": r["grade"],
+            "season": r["season"], "fill_id": r["fill_id"], "venue": r["typed_venue"],
+            "card_venue": (r["card_venue"] or "").strip() or None}
+
+
+async def _playhq_choices(db: AsyncSession, org: str, ref: dict) -> list[dict]:
+    """The club's games that fit a PlayHQ link's grade and season slugs, newest first."""
+    from app.services.social_match_lookup import _slug
+    years = [int(y) for y in re.findall(r"(?<!\d)(20\d\d)(?!\d)", ref.get("season_slug") or "")]
+    params: dict = {"org": org}
+    year_clause = ""
+    if years:
+        # PlayHQ names a summer "2025-26" or by its calendar year; a season's `year` is the year it
+        # starts, so either year in the slug may be it.
+        params["years"] = years
+        year_clause = "AND s.year = ANY(CAST(:years AS int[]))"
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team, g.venue,
+               gr.name AS raw_grade, gr.display_name_override AS grade_override, s.name AS season
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE {_CLUB_GAME} {year_clause}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+    """), params)).mappings().all()
+    want = ref.get("grade_slug") or ""
+
+    def fits(r, loose: bool) -> bool:
+        if not want:
+            return True
+        for name in (r["raw_grade"], r["grade_override"]):
+            sl = _slug(name or "")
+            if not sl:
+                continue
+            if sl == want or (loose and (want.startswith(sl) or sl.startswith(want))):
+                return True
+        return False
+
+    picked = [r for r in rows if fits(r, False)] or [r for r in rows if fits(r, True)]
+    return [{"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+             "home_team": r["home_team"], "away_team": r["away_team"],
+             "grade": r["grade_override"] or r["raw_grade"], "season": r["season"],
+             "venue": (r["venue"] or "").strip() or None}
+            for r in picked[:_LOOKUP_CHOICES]]
+
+
+@router.get("/match-lookup")
+async def match_lookup(
+    link: str = Query(..., max_length=1000),
+    purpose: str = Query(..., pattern="^(captain|venue)$"),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Find the club game a pasted match link points at, as a row of the Captains or Venues screen.
+
+    ``{"kind": "game", "game": {...}}``: the game, whatever its card says (the row says when the
+    card already names a captain or a ground). ``{"kind": "choose", "matches": [...]}``: a PlayHQ
+    link, with the club's games in that grade and season to pick from. ``{"kind": "unknown"}``:
+    nothing found, with a message saying why."""
+    from app.services.social_match_lookup import parse_reference
+    org = str(club.id)
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        game = None
+        if purpose == "captain":
+            found = await _captain_rows(db, org, game_id=gid)
+            game = found[0] if found else None
+        else:
+            game = await _venue_row(db, org, gid)
+        if game is not None:
+            return {"kind": "game", "game": game}
+        held = (await db.execute(text("SELECT 1 FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                 {"g": gid})).first()
+        return {"kind": "unknown", "message": (
+            "That match isn't one of your club's games." if held else
+            "We don't hold that match yet. If it was played recently, it comes in with the next sync.")}
+
+    choices = await _playhq_choices(db, org, ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
 
 
 # ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
