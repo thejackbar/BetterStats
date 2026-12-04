@@ -3,6 +3,7 @@ import { api } from '../../lib/api'
 import { useToast } from '../../contexts/ToastContext'
 import { PbSpinner } from '../../lib/presskit'
 import BetterStatsLayout from '../../components/admin/BetterStatsLayout'
+import MatchLinkFinder from '../../components/admin/MatchLinkFinder'
 import { Button, Badge, Note, SearchInput, TextInput, SectionHeading, SegButtons, Select } from '../../components/admin/ui'
 
 const when = iso => {
@@ -95,6 +96,42 @@ function GameRow({ g, ticked, onTick, onSave, onClear, busy, knownNames }) {
            data-testid="game-link" aria-label={`Open the game on ${g.played_at || 'an unknown date'} in a new tab`}>Open ↗</a>
       </td>
     </tr>
+  )
+}
+
+// The one game a pasted link found. A card that names a ground is shown, not edited: a typed ground
+// only fills a blank, and the card wins.
+function FoundVenueGame({ g, knownNames, onChanged, reload }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(null)
+  async function save(x, v) {
+    setBusy(x.game_id)
+    try {
+      const r = await api.fillGameVenues([x.game_id], v)
+      if (!r.saved) { toast.error('The scorecard already names a ground for this game'); return false }
+      toast.success('Ground saved'); reload(); onChanged(); return true
+    } catch (e) { toast.error(e.message); return false } finally { setBusy(null) }
+  }
+  async function clear(x) {
+    setBusy(x.game_id)
+    try { await api.clearGameVenue(x.game_id); toast.success('Typed ground cleared'); reload(); onChanged() }
+    catch (e) { toast.error(e.message) } finally { setBusy(null) }
+  }
+  return (
+    <>
+      <p className="text-[13px] text-pb-text mb-2" data-testid="found-title">
+        {g.played_at || '—'} · {g.grade} · {g.home_team || '?'} v {g.away_team || '?'}
+        {' '}<a href={`/games/${g.game_id}`} target="_blank" rel="noopener noreferrer" className="text-[12.5px] text-pb-dim hover:text-pb-accent">Open ↗</a>
+      </p>
+      {g.card_venue
+        ? <Note toneKey="calm">The scorecard names the ground as {g.card_venue}, so there is nothing to fill in. To show it under a different name, use the Spellings tab.</Note>
+        : (
+          <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-ground">
+            <span className="text-pb-dim">Ground:</span>
+            <GroundCell g={g} knownNames={knownNames} onSave={save} onClear={clear} busy={busy} />
+          </div>
+        )}
+    </>
   )
 }
 
@@ -192,7 +229,6 @@ function MissingVenues({ knownNames, onChanged, mode = 'missing' }) {
             ground again, the scorecard wins.</>}
         {(data.games || []).length < data.no_venue_on_card ? ` Showing the newest ${(data.games || []).length} games.` : ''}
       </p>
-      <datalist id="known-venues">{knownNames.map(n => <option key={n} value={n} />)}</datalist>
       <div className="flex flex-wrap items-center gap-2 mb-2" data-testid="nogame-filters">
         {pick('Grade', 'grade', grades, 'filter-grade')}
         {pick('Home', 'home', homes, 'filter-home')}
@@ -455,6 +491,7 @@ function VenuesPage({ defaultTab = 'missing' }) {
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(null)
   const [tab, setTab] = useState(defaultTab)
+  const [listKey, setListKey] = useState(0)
 
   const load = useCallback(() => {
     setLoading(true)
@@ -497,6 +534,7 @@ function VenuesPage({ defaultTab = 'missing' }) {
     } catch (e) { toast.error(e.message) } finally { setBusy(null) }
   }
 
+  const knownNames = useMemo(() => [...new Set(rows.map(r => r.name))].sort(), [rows])
   const verb = pickedRows.length === 1 ? 'Rename' : 'Merge'
   const live = history.filter(h => !h.undone)
 
@@ -507,7 +545,16 @@ function VenuesPage({ defaultTab = 'missing' }) {
           tabs={[{ key: 'missing', label: 'Games with no ground' }, { key: 'typed', label: 'Games with a ground' }, { key: 'spellings', label: 'Spellings' }]}
           value={tab} onChange={setTab} />
       </div>
-      {(tab === 'missing' || tab === 'typed') && <MissingVenues key={tab} mode={tab} knownNames={[...new Set(rows.map(r => r.name))].sort()} onChanged={load} />}
+      {(tab === 'missing' || tab === 'typed') && (
+        <>
+          <datalist id="known-venues">{knownNames.map(n => <option key={n} value={n} />)}</datalist>
+          <MatchLinkFinder purpose="venue">
+            {(g, reload) => <FoundVenueGame g={g} knownNames={knownNames} reload={reload}
+                                            onChanged={() => { load(); setListKey(k => k + 1) }} />}
+          </MatchLinkFinder>
+          <MissingVenues key={`${tab}-${listKey}`} mode={tab} knownNames={knownNames} onChanged={load} />
+        </>
+      )}
       {tab === 'spellings' && <>
       <p className="max-w-[760px] text-[13.5px] text-pb-dim mb-4">
         Scorecards sometimes spell the same ground two ways, and venue records then count it twice. Tick the spellings that are

@@ -4,6 +4,7 @@ import { api } from '../../lib/api'
 import { useToast } from '../../contexts/ToastContext'
 import { PbSpinner } from '../../lib/presskit'
 import BetterStatsLayout from '../../components/admin/BetterStatsLayout'
+import MatchLinkFinder from '../../components/admin/MatchLinkFinder'
 import { Button, Badge, Note, Select, Checkbox } from '../../components/admin/ui'
 
 const uniq = xs => [...new Set(xs.filter(Boolean))]
@@ -76,6 +77,34 @@ function GameRow({ g, onSave, onClear, busy }) {
   )
 }
 
+// The one game a pasted link found. A card that already names a captain is shown, not edited: the
+// card wins, and the save is refused on purpose.
+function FoundGame({ g, onSave, onClear, busy, reload }) {
+  const head = (
+    <p className="text-[13px] text-pb-text mb-2" data-testid="found-title">
+      {g.played_at || '—'} · {g.grade} · {g.home_team || '?'} v {g.away_team || '?'}
+      {' '}<Link to={`/games/${g.game_id}`} target="_blank" rel="noopener" className="text-[12.5px] text-pb-faint hover:text-pb-accent-ink underline">View game</Link>
+    </p>
+  )
+  if (g.card_captain) {
+    return <>{head}<Note toneKey="calm">The scorecard names {g.card_captain} as captain for this game, so there is nothing to fix here. The scorecard always wins.</Note></>
+  }
+  if (!g.players.length) {
+    return <>{head}<Note toneKey="warn">None of your players are on this game's scorecard (usually a washout with no team sheet), so there is nobody to pick.</Note></>
+  }
+  return (
+    <>
+      {head}
+      <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-captain">
+        <span className="text-pb-dim">Captain:</span>
+        <CaptainCell g={g} busy={busy === g.game_id}
+                     onSave={async (x, p) => { const ok = await onSave(x, p); if (ok) reload(); return ok }}
+                     onClear={async x => { await onClear(x); reload() }} />
+      </div>
+    </>
+  )
+}
+
 // Games whose scorecard names no captain for the club. Older cards often have no captain flag, so
 // captain records, StatLab's captain filter and BetterIQ's captaincy table leave those games out
 // until a captain is picked here.
@@ -122,6 +151,9 @@ export default function AdminCaptains() {
 
   return (
     <BetterStatsLayout title="Captains" caption="A captain for every game">
+      <MatchLinkFinder purpose="captain">
+        {(g, reload) => <FoundGame g={g} onSave={save} onClear={clear} busy={busy} reload={reload} />}
+      </MatchLinkFinder>
       {error && <Note toneKey="block">{error}</Note>}
       {!error && !data && <PbSpinner message="Finding games with no captain…" />}
       {data && !data.missing && (

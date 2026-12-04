@@ -694,6 +694,9 @@ export const api = {
     request('/admin/captains/set', { method: 'POST', body: JSON.stringify({ game_id: gameId, player_id: playerId }) }),
   clearGameCaptain: (gameId) =>
     request('/admin/captains/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // One game found from a pasted match link (purpose 'captain' or 'venue')
+  matchLookup: (link, purpose) =>
+    request(`/admin/match-lookup?link=${encodeURIComponent(link)}&purpose=${purpose}`),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
