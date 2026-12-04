@@ -88,9 +88,13 @@ function NewRegistrationForm({ eventId, onAdded }) {
     <div className="flex flex-wrap gap-2 mt-2">
       <input className={`${inp} flex-1 min-w-[120px]`} placeholder="Name" value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} />
       <input className={`${inp} w-40`} placeholder="Email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
+      {/* A visible label: the boxes start at 1 and 0, so a placeholder never shows. */}
       {[['adults', 'Adults'], ['kids', 'Kids']].map(([key, text]) => (
-        <input key={key} type="number" min="0" title={text} aria-label={text} placeholder={text} className={`${inp} w-20`}
-          value={form[key]} onChange={e => setForm(f => ({ ...f, [key]: Math.max(0, Math.floor(Number(e.target.value)) || 0) }))} />
+        <label key={key} className="flex items-center gap-1.5">
+          <span className="font-mono text-[11px] text-pb-faint">{text}</span>
+          <input type="number" min="0" className={`${inp.replace("w-full", "")} w-20`}
+            value={form[key]} onChange={e => setForm(f => ({ ...f, [key]: Math.max(0, Math.floor(Number(e.target.value)) || 0) }))} />
+        </label>
       ))}
       <button onClick={submit} disabled={busy || !form.full_name.trim() || people < 1} className="pb-btn pb-btn-sm pb-btn-secondary">
         + Add (manual RSVP)
