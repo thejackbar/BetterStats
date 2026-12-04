@@ -3193,3 +3193,11 @@ Storage: migration 409 adds `game_captain_fills` (org, game, player, set_at, set
 `iq_team._captaincy` read `game_appearances` directly, so it also missed hand-entered games' captains; it now reads `v_game_roles`. Its `our_games` still scopes by the season owner, like the other 19 reads in that file (pre-existing, flagged by the ownership audit baseline, not changed here).
 
 Proof: `verify_captain_fills.py` 31 passed; against the previous commit 4 passed and 41 failed (the routes and table missing, BetterIQ counting 3 games instead of 4). `verify_admin_captains_browser.mjs` 17 passed. `verify_captain_stats_manual` 18, `verify_captain_availability` 44, `verify_board_games_match_profile` 66, `verify_statlab_venue` 62, `verify_merge_carry` 31 all pass. Route access audit passes; the ownership audit output is identical to main.
+
+### StatLab's opposition filter follows opposition merges (v9.170.10.1)
+
+- **Asked.** Make StatLab's opposition filter use the merges from Admin > Opposition (v9.170.8 left it on card team names).
+- **Change.** `MATCH_CONTEXT_FILTERS["opposition"]` keeps its team-name LIKE and ORs `opposition_names.merge_group_match_sql(':ctx_opposition')`: true when the game's opponent (by `profile_key_sql`, the key the admin list and merges use) has a live merge row whose group (same `canonical_key`) has a `canonical_name` or any `alias_name` matching the typed text. So the kept name, or any name merged in, finds every game of the group. An opponent with no merge reads as before. Ask BetterIQ's `opposition` argument runs through the same filter. The VS column is unchanged (card team name).
+- **Not covered.** Typing a card team name that is neither the kept name nor a merged admin name (say "Curtin VP 5th XI") still finds only the games whose card says so.
+- **Proof.** `verify_opposition_merge.py` 35 (8 new StatLab `match_list` checks: before, after merge, after a two-step merge, the shown name, after undo). The previous `statlab.py` fails exactly the 4 merge-dependent ones. `verify_statlab_cache` and `verify_statlab_venue` pass; `verify_manual_games_import` fails the same one check as on main.
+

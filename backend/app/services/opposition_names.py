@@ -40,3 +40,19 @@ def profile_name_sql(org: str = "CAST(:org AS UUID)") -> str:
         CASE WHEN g.home_org_id = {org} THEN g.away_club
              WHEN g.away_org_id = {org} THEN g.home_club END,
         g.opp_club_name)"""
+
+
+def merge_group_match_sql(param: str, org: str = "CAST(:org_id AS UUID)") -> str:
+    """True when the game's opponent sits in a live merge group any of whose names, or the name
+    the group shows as, matches `param` (a bound LIKE pattern, with its colon). So a StatLab
+    opposition filter typed as the kept name, or as any name merged into it, takes in every game
+    of the group. False for an opponent with no merge: the caller's own name match covers those."""
+    key = profile_key_sql(org)
+    return f"""EXISTS (
+        SELECT 1 FROM opposition_merges om
+        WHERE om.org_id = {org} AND om.undone_at IS NULL AND om.alias_key = ({key})
+          AND (LOWER(om.canonical_name) LIKE LOWER({param})
+               OR EXISTS (SELECT 1 FROM opposition_merges om2
+                          WHERE om2.org_id = om.org_id AND om2.undone_at IS NULL
+                            AND om2.canonical_key = om.canonical_key
+                            AND LOWER(om2.alias_name) LIKE LOWER({param}))))"""
