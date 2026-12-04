@@ -124,20 +124,6 @@ BASELINE: dict[tuple[str, str], str] = {
     ("services/iq_phases.py", "team_phases"): CONFIRMED,
     ("services/iq_phases.py", "opponent_phases"): CONFIRMED,
     ("services/iq_team.py", "team_grades"): DELIBERATE + ": a dropdown of the club's own grades",
-    ("services/iq_team.py", "_partnerships"): CONFIRMED,
-    ("services/iq_team.py", "_team_fielding"): CONFIRMED,
-    ("services/iq_team.py", "_all_rounders"): CONFIRMED,
-    ("services/iq_team.py", "_batting_pairs"): CONFIRMED,
-    ("services/iq_team.py", "_attack_structure"): CONFIRMED,
-    ("services/iq_team.py", "_collapses"): CONFIRMED,
-    ("services/iq_team.py", "_combinations"): CONFIRMED,
-    ("services/iq_team.py", "pair_synergy"): CONFIRMED,
-    ("services/iq_team.py", "_discipline"): CONFIRMED,
-    ("services/iq_team.py", "_wickets_quality"): CONFIRMED,
-    ("services/iq_team.py", "_collapse_bowlers"): CONFIRMED,
-    ("services/iq_team.py", "_team_starts"): CONFIRMED,
-    ("services/iq_team.py", "_role_ratings"): CONFIRMED,
-    ("services/iq_team.py", "_batting_extra"): CONFIRMED,
 }
 
 
