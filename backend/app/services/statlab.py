@@ -35,6 +35,7 @@ import uuid
 # docstring in aggregations.py. Shared so the two modules can't drift on
 # what counts as a residual.
 from app.services.venue_names import raw_venue_sql, venue_sql
+from app.services.opposition_names import merge_group_match_sql
 from app.services.aggregations import _RESIDUAL_SOURCES, grid_matches_for_players
 from app.services.game_status import appearance_counts_as_match
 from app.services import rate_coverage as rc
@@ -323,7 +324,12 @@ MATCH_CONTEXT_FILTERS: dict[str, dict] = {
     "max_year":     {"sql": "COALESCE(s.year, 9999) <= :ctx_max_year",                "value_kind": "int"},
     "grade_id":     {"sql": "gr.id = CAST(:ctx_grade_id AS UUID)",                    "value_kind": "uuid"},
     "grade_name":   {"sql": f"({_GRADE_NAME_MATCH_SQL.format(p=':ctx_grade_name')})", "value_kind": "text"},
-    "opposition":   {"sql": "LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)", "value_kind": "text_like"},
+    # The opposing team's name on the card, OR any name in an opposition merge the club made
+    # (Admin > Opposition, v9.170.10.1), so "Curtin Victoria Park" takes in the games the cards
+    # call "Curtin Victoria Park CC 5th XI (OD3 Red)" once the two are merged, and either name
+    # finds the whole group.
+    "opposition":   {"sql": "(LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)"
+                            f" OR {merge_group_match_sql(':ctx_opposition')})", "value_kind": "text_like"},
     # The ground ("Ray Marshall Park Oval 1"). Part of a name is enough, so "Ray Marshall"
     # takes in every oval at that ground. Matches the card's spelling OR the name the club
     # merged it under (venue_names), so a merged ground answers to either. A ground the club
