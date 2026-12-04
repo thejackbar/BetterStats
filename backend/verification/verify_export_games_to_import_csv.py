@@ -254,6 +254,14 @@ async def table_counts() -> dict:
         return {n: (await s.execute(text(f'SELECT COUNT(*) FROM "{n}"'))).scalar() for n in sorted(names)}
 
 
+async def _raises_exit(fn, **kw) -> bool:
+    try:
+        await fn(**kw)
+    except SystemExit as e:
+        return "No club matches" in str(e)
+    return False
+
+
 async def main() -> int:
     await setup()
     if ABSENT:
@@ -386,6 +394,35 @@ async def main() -> int:
           [(g["game_id"], str(g["played_at"]), g["opposition"]) for g in listed] == [
               (str(G1), "2020-12-06", "Reynella"), (str(G2), "2020-12-20", "Gepps Cross (2) Blue")], str(listed))
     check("games honours a date range", [g["game_id"] for g in ranged] == [str(G2)], str(ranged))
+
+    print("\n-- the command itself (the entry point the club runs), in all three modes")
+    import argparse
+    import contextlib
+    import tempfile
+    from datetime import date as _d
+
+    async def cli(**kw) -> tuple[int, str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = await exp._main(argparse.Namespace(**kw))
+        return code, buf.getvalue()
+
+    code, out_find = await cli(mode="find", club="pay-export", name="Freeman")
+    check("`find` runs from the club's slug and prints both ids",
+          code == 0 and str(PETER) in out_find and str(AMY) in out_find, out_find[:200])
+    code, out_games = await cli(mode="games", club=str(ORG), player=str(PETER), date_from=None, date_to=None)
+    check("`games` runs from the club id and lists both games with their ids",
+          code == 0 and str(G1) in out_games and str(G2) in out_games, out_games[:200])
+    path = tempfile.mktemp(suffix=".csv")
+    code, out_exp = await cli(mode="export", club="pay-export", games=[str(G1)], out=path)
+    written = rows_of(open(path, encoding="utf-8-sig").read()) if os.path.exists(path) else []
+    check("`export` writes the file, prints the summary and says nothing was changed",
+          code == 0 and len(written) > 0 and "Nothing in the database was changed" in out_exp and "Reynella" in out_exp,
+          out_exp[-300:])
+    check("an unknown club stops with a message and no traceback",
+          await _raises_exit(cli, mode="find", club="no-such-club", name="x"))
+    if os.path.exists(path):
+        os.remove(path)
 
     print("\n-- why the whole side is exported: a card with only Amy's row hides the teammates")
     await wipe_manual()

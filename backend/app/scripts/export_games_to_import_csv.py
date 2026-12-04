@@ -78,7 +78,7 @@ def _opposition(r: dict, org: str) -> str:
 
 async def _club(db, ref: str):
     row = (await db.execute(text(
-        "SELECT id::text AS id, name FROM organisations WHERE id::text = :o OR slug = :o"), {"o": ref})).first()
+        "SELECT id::text AS id, name FROM organisations WHERE id::text = :o OR slug = :o"), {"o": ref})).mappings().first()
     if not row:
         raise SystemExit(f"No club matches {ref!r}")
     return row
