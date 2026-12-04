@@ -436,6 +436,33 @@ async def main() -> int:
     check("with only Amy's row, Sam's batting for the match is gone (the swap replaces the whole card)",
           err is None and sam_now["bat"] == [] and base[SAM]["bat"] != [], f"{err} {sam_now}")
 
+    print("\n-- a called-off game (nothing recorded) is warned about, because a club card for it would make it count")
+    await wipe_manual()
+    g3 = uuid.uuid4()
+    async with Session() as s:
+        s.add(Game(id=g3, grade_id=GRADE, played_at=date(2021, 10, 30), home_team="Adelaide Thunder", away_team="Payneham Gold",
+                   away_org_id=ORG, opp_club_name="Adelaide Thunder", result=None, is_final=False, match_format="One Day"))
+        await s.flush()
+        for pid in (PETER, SAM):
+            s.add(GameAppearance(game_id=g3, player_id=pid, team_name="Payneham Gold"))
+        await s.commit()
+    async with Session() as s:
+        rows3, _summ, warn3 = await exp.export_rows(s, str(ORG), [str(g3)])
+        rows1, _s1, warn1 = await exp.export_rows(s, str(ORG), [str(G1)])
+    check("the export warns that a game with nothing recorded looks called off and should be left out",
+          len(warn3) == 1 and "called off" in warn3[0] and "Leave it out" in warn3[0], str(warn3))
+    check("and does not warn about a game that was played", warn1 == [], str(warn1))
+    async with Session() as s:
+        rows_played, _s2, _w2 = await exp.export_rows(s, str(ORG), [str(G1), str(G2)])
+    await wipe_manual()
+    res, done, err1 = await run_import(exp.to_csv(rows_played))
+    with_played = await season_matches()
+    res, done, err2 = await run_import(exp.to_csv(rows3))
+    with_called_off = await season_matches()
+    check("the hazard is real: adding a club card for the called-off game raises Sam's Matches by exactly one",
+          err1 is None and err2 is None and with_called_off.get(SAM, 0) == with_played.get(SAM, 0) + 1,
+          f"{with_played} -> {with_called_off} ({err1} {err2})")
+
     print(f"\n{PASS} passed, {FAIL} failed")
     if FAIL:
         for f in FAILURES:

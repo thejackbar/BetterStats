@@ -28,7 +28,8 @@ WHAT A ROW HOLDS
   the fall of wickets), and anything PlayHQ holds about the opposition's batters.
 
 WARNINGS
-  Printed for a game the script cannot lay out cleanly: a season or grade the club has no row for,
+  Printed for a game that looks called off (nothing recorded: a club card for it would make it count as
+  played for every player named, so leave it out) and for a game the script cannot lay out cleanly: a season or grade the club has no row for,
   more than two sides of the club on the card, or a fall of wicket for a batter with no row in that
   innings. Check the preview the import shows for these games before committing.
 
@@ -217,6 +218,11 @@ async def export_rows(db, org: str, game_ids: list[str]) -> tuple[list[dict], di
                           | {n for n in tot if n and n not in our_inns})
         if not our_inns:
             our_inns = [1]
+        if not (bats or bowls or fields) and not any((t or {}).get("runs_scored") for t in totals):
+            warnings.append(
+                f"{gid} ({tag}): nothing was played or recorded in this game (no batting, bowling, fielding or "
+                "innings totals), so it looks called off. A club card for it would make it COUNT as played for "
+                "every player named. Leave it out.")
 
         key = f"playhq-{g['played_at']}-{gid[:8]}"
         head = {
