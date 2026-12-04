@@ -125,6 +125,11 @@ async def build_schema() -> None:
         await conn.execute(text("CREATE SCHEMA public"))
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
         await conn.run_sync(Base.metadata.create_all)
+        # Lifespan DDL (v9.170.6/8): venue and opponent reads look up the club's merges.
+        from app.services.venue_alias_ddl import STATEMENTS as VENUE_ALIAS_DDL
+        from app.services.opposition_merge_ddl import STATEMENTS as OPP_MERGE_DDL
+        for stmt in [*VENUE_ALIAS_DDL, *OPP_MERGE_DDL]:
+            await conn.execute(text(stmt))
         await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS innings_totals JSONB"))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS grade_merge_logs (

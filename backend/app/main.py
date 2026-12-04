@@ -1339,6 +1339,10 @@ async def lifespan(app: FastAPI):
         from app.services.venue_alias_ddl import STATEMENTS as _VENUE_ALIAS_DDL
         for _stmt in _VENUE_ALIAS_DDL:
             await conn.execute(text(_stmt))
+        # Mirrors migration 410: opposition merges. The ONE copy lives in the service.
+        from app.services.opposition_merge_ddl import STATEMENTS as _OPP_MERGE_DDL
+        for _stmt in _OPP_MERGE_DDL:
+            await conn.execute(text(_stmt))
         # Mirrors migration 291 — the ONE copy lives in the service.
         from app.services.grade_ignore_ddl import STATEMENTS as _GRADE_IGNORE_DDL
         for _stmt in _GRADE_IGNORE_DDL:

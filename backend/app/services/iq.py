@@ -52,7 +52,11 @@ from app.services.iq_filters import (
 
 # The opponent key + display name for a game, from our club's perspective.
 # Used in several queries below, so defined once.
-_OPP_KEY = "COALESCE(g.opp_org_id, g.opp_club_name)"
+# Both read through the club's opposition merges (v9.170.8, `opposition_names`): a merged
+# opponent groups, filters and is named as one club. Every query using them binds :org_id.
+from app.services.opposition_names import opp_key_sql as _opp_key_sql, opp_name_sql as _opp_name_sql  # noqa: E402
+_OPP_KEY = _opp_key_sql()
+_OPP_NAME = _opp_name_sql()
 
 # Standard org-scoping join for the effective games view (records.py pattern).
 _ORG_SCOPE = (
@@ -231,7 +235,7 @@ async def list_opponents(
                 -- Most-frequent club name for this opponent key (not MAX, which
                 -- alphabetically prefers a rare association label like "West
                 -- Australian Suburban Turf Cricket Assoc" over the real club).
-                mode() WITHIN GROUP (ORDER BY g.opp_club_name) AS name,
+                mode() WITHIN GROUP (ORDER BY {_OPP_NAME}) AS name,
                 COUNT(*) AS meetings,
                 MAX(g.played_at) AS last_played
             FROM v_effective_games g{_ORG_SCOPE}
@@ -587,7 +591,7 @@ async def _resolve_opp_key(session: AsyncSession, org_id: str, *, opponent: str 
         nm_res = await session.execute(
             text(
                 f"""
-                SELECT mode() WITHIN GROUP (ORDER BY g.opp_club_name) AS name
+                SELECT mode() WITHIN GROUP (ORDER BY {_OPP_NAME}) AS name
                 FROM v_effective_games g{_ORG_SCOPE}
                 WHERE s.organisation_id = CAST(:org_id AS UUID)
                   AND {_OPP_KEY} = :opp_key
@@ -636,7 +640,7 @@ async def _resolve_opp_key(session: AsyncSession, org_id: str, *, opponent: str 
                 SELECT {_OPP_KEY} AS opp_key, MAX(g.opp_club_name) AS name
                 FROM v_effective_games g{_ORG_SCOPE}
                 WHERE s.organisation_id = CAST(:org_id AS UUID)
-                  AND LOWER(g.opp_club_name) = LOWER(:name)
+                  AND (LOWER(g.opp_club_name) = LOWER(:name) OR LOWER({_OPP_NAME}) = LOWER(:name))
                 GROUP BY {_OPP_KEY}
                 ORDER BY COUNT(*) DESC
                 LIMIT 1
@@ -659,7 +663,7 @@ async def _resolve_opp_key(session: AsyncSession, org_id: str, *, opponent: str 
             text(
                 f"""
                 SELECT {_OPP_KEY} AS opp_key,
-                       mode() WITHIN GROUP (ORDER BY g.opp_club_name) AS name
+                       mode() WITHIN GROUP (ORDER BY {_OPP_NAME}) AS name
                 FROM v_effective_games g{_ORG_SCOPE}
                 WHERE s.organisation_id = CAST(:org_id AS UUID)
                   AND g.opp_club_name IS NOT NULL AND g.opp_club_name <> ''
@@ -1020,7 +1024,7 @@ async def search_opponent_players(session: AsyncSession, org_id: str, q: str) ->
             f"""
             SELECT bw.batter_name AS name,
                    {_OPP_KEY} AS opp_key,
-                   mode() WITHIN GROUP (ORDER BY g.opp_club_name) AS club_name,
+                   mode() WITHIN GROUP (ORDER BY {_OPP_NAME}) AS club_name,
                    COUNT(*) AS times_out,
                    COALESCE(SUM(bw.batter_runs), 0) AS runs,
                    MAX(bw.batter_runs) AS top_score,

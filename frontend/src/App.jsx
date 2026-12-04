@@ -526,7 +526,8 @@ export default function App() {
           <Route path="/admin/member-portal" element={<ProtectedRoute requireRole="super_admin"><AdminMemberPortal /></ProtectedRoute>} />
           <Route path="/admin/club-diary" element={<ProtectedRoute><ClubManagerApp initialScreen="diary" /></ProtectedRoute>} />
           <Route path="/admin/grades" element={<ProtectedRoute requireCore><AdminGrades /></ProtectedRoute>} />
-          <Route path="/admin/venues" element={<ProtectedRoute requireCore><AdminVenues /></ProtectedRoute>} />
+          <Route path="/admin/opposition" element={<ProtectedRoute requireCore><AdminVenues key="opposition" defaultTab="opposition" /></ProtectedRoute>} />
+          <Route path="/admin/venues" element={<ProtectedRoute requireCore><AdminVenues key="venues" defaultTab="missing" /></ProtectedRoute>} />
           <Route path="/admin/sync" element={<ProtectedRoute requireCore><AdminSync /></ProtectedRoute>} />
           <Route path="/admin/partnerships" element={<ProtectedRoute requireCore><AdminPartnershipRecords /></ProtectedRoute>} />
           <Route path="/admin/premierships" element={<ProtectedRoute requireCore><AdminPremierships /></ProtectedRoute>} />

@@ -93,6 +93,10 @@ async def build_schema() -> None:
         from app.services.venue_alias_ddl import STATEMENTS as VENUE_ALIAS_DDL
         for stmt in VENUE_ALIAS_DDL:
             await conn.execute(text(stmt))
+        # v9.170.8: every opponent read looks up the club's opposition merges.
+        from app.services.opposition_merge_ddl import STATEMENTS as OPP_MERGE_DDL
+        for stmt in OPP_MERGE_DDL:
+            await conn.execute(text(stmt))
         await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS innings_totals JSONB"))
         await conn.execute(text(
             "ALTER TABLE organisations ADD COLUMN IF NOT EXISTS amalgamate_seasons BOOLEAN NOT NULL DEFAULT false"))

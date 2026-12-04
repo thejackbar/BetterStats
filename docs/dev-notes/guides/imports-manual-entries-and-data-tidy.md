@@ -52,7 +52,7 @@
 27. Merge Duplicates tiers: exact, fuzzy (`FUZZY_MERGE_THRESHOLD` 0.90), `name_variant` (`_name_variant_pairs`, blocked on surname plus first initial, `_name_parts`/`_middles_compatible` IMPORTED from `import_ingest`). Edit distance degrades multiplicatively (short form plus middle initial is 0.78): never lower the threshold, no nickname list, 2 characters is too short. File a player under BOTH `name` and `display_name` (`_name_keys`). Bulk Approve is an allowlist (`isExactPair`); a new tier is manual-confirm by default.
 
 **Venues (v9.170.6)**
-- Venue spellings are merged and missing grounds typed in at `/admin/venues`; the rule and the read helpers are in `stats-figures-records-and-filters` 37l. A typed ground fills a blank card only and is never written onto `games`.
+- Venue spellings are merged and missing grounds typed in at `/admin/venues`; the rule and the read helpers are in `stats-figures-records-and-filters` 37l. A typed ground fills a blank card only and is never written onto `games`. The screen loads the club's whole list (limit up to 10,000) and filters it in the browser (grade, home, away, years); the tabs are Games with no ground, Games with a ground, Spellings. Opposition names are merged at `/admin/opposition` (stats guide 37m).
 
 **Grade duplicate suggestions**
 28. Never point `admin._fuzzy_name_pairs` at grade names: a discriminator (number, bare letter, colour, announced format) IS the meaning, and edit distance ranks different grades above real duplicates. `grade_duplicates.py` requires discriminating tokens IDENTICAL (`same_name`, `extra_words`, `word_typo` only after that). Format is read off the RAW name via `suggest_formats`. Synonyms EXPAND abbreviations, never contract.

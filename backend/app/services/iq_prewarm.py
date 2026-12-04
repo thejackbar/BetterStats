@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import OppositionDossier, async_session_maker
 from app.services import grade_scope, iq_filters, iq_opponent
+from app.services.opposition_names import opp_key_sql as _opp_key_sql, opp_name_sql as _opp_name_sql
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +49,13 @@ _GRADES_SQL = text("""
     ORDER BY COUNT(DISTINCT COALESCE(g.opp_org_id, NULLIF(g.opp_club_name, ''))) DESC, gr.name
 """)
 
-# Distinct opponents across the chosen grades, most recently met first.
-_OPPONENTS_SQL = text("""
-    SELECT COALESCE(g.opp_org_id, g.opp_club_name) AS opp_key,
-           mode() WITHIN GROUP (ORDER BY g.opp_club_name) AS name,
+# Distinct opponents across the chosen grades, most recently met first. Merged opponents read as
+# one club (v9.170.8).
+_OPP_KEY = _opp_key_sql()
+_OPP_NAME = _opp_name_sql()
+_OPPONENTS_SQL = text(f"""
+    SELECT {_OPP_KEY} AS opp_key,
+           mode() WITHIN GROUP (ORDER BY {_OPP_NAME}) AS name,
            MAX(g.played_at) AS last_played
     FROM v_effective_games g
     JOIN grades gr ON gr.id = g.grade_id
@@ -59,7 +63,7 @@ _OPPONENTS_SQL = text("""
     WHERE s.organisation_id = CAST(:org_id AS UUID)
       AND gr.id IN :grade_ids
       AND g.opp_club_name IS NOT NULL AND g.opp_club_name <> ''
-    GROUP BY COALESCE(g.opp_org_id, g.opp_club_name)
+    GROUP BY {_OPP_KEY}
     ORDER BY MAX(g.played_at) DESC NULLS LAST
 """).bindparams(bindparam("grade_ids", expanding=True))
 
