@@ -463,6 +463,48 @@ async def main() -> int:
           err1 is None and err2 is None and with_called_off.get(SAM, 0) == with_played.get(SAM, 0) + 1,
           f"{with_played} -> {with_called_off} ({err1} {err2})")
 
+    print("\n-- a played game with nobody's batting recorded: which innings was ours (Payneham 05/02/2022)")
+    made = {}
+    async with Session() as s:
+        for tag, result, totals in (
+                ("win", "WIN", '[{"innings_number":1,"runs_scored":94,"wickets":5,"extras":3},{"innings_number":2,"runs_scored":84,"wickets":8,"extras":2}]'),
+                ("loss", "LOSS", '[{"innings_number":1,"runs_scored":94,"wickets":5,"extras":3},{"innings_number":2,"runs_scored":84,"wickets":8,"extras":2}]'),
+                ("draw", "DRAW", '[{"innings_number":1,"runs_scored":94,"wickets":5,"extras":3},{"innings_number":2,"runs_scored":84,"wickets":8,"extras":2}]')):
+            gid_ = uuid.uuid4()
+            made[tag] = gid_
+            s.add(Game(id=gid_, grade_id=GRADE, played_at=date(2022, 2, {"win": 5, "loss": 12, "draw": 19}[tag]),
+                       home_team="Payneham Gold", away_team=f"Lions {tag}", home_org_id=ORG, opp_club_name=f"Lions {tag}",
+                       result=result, is_final=False, match_format="One Day"))
+            await s.flush()
+            await s.execute(text("UPDATE games SET innings_totals = CAST(:t AS JSONB) WHERE id = :g"), {"g": gid_, "t": totals})
+            for pid in (PETER, SAM):
+                s.add(GameAppearance(game_id=gid_, player_id=pid, team_name="Payneham Gold"))
+        await s.commit()
+    async with Session() as s:
+        out = {t: await exp.export_rows(s, str(ORG), [str(g)]) for t, g in made.items()}
+    wsum = out["win"][1][str(made["win"])]
+    check("a win with no lines: our innings is the higher score (1), the opposition's is 2, and the export says it inferred it",
+          wsum["our_innings"] == [1] and wsum["opposition_innings"] == [2]
+          and any("INFERRED" in w for w in out["win"][2]), str((wsum["our_innings"], wsum["opposition_innings"], out["win"][2])))
+    lsum = out["loss"][1][str(made["loss"])]
+    check("a loss with no lines: our innings is the lower score (2), the opposition's is 1",
+          lsum["our_innings"] == [2] and lsum["opposition_innings"] == [1], str((lsum["our_innings"], lsum["opposition_innings"])))
+    dsum = out["draw"][1][str(made["draw"])]
+    drows = [r for r in out["draw"][0] if r.get("innings_total") or r.get("opp_total")]
+    check("a draw with no lines: nothing is guessed, no totals are written, and the export says they were left out",
+          drows == [] and dsum["opposition_innings"] == [] and any("left out" in w for w in out["draw"][2]),
+          str((drows, dsum["opposition_innings"], out["draw"][2])))
+    # And the imported card puts each total on the right side.
+    await wipe_manual()
+    res, done, err = await run_import(exp.to_csv(out["win"][0]))
+    async with Session() as s:
+        sides = (await s.execute(text(
+            "SELECT i.innings_number, i.batting_side, i.total_runs, i.total_wickets FROM manual_innings i "
+            "JOIN manual_games g ON g.id = i.manual_game_id WHERE g.organisation_id = :o ORDER BY i.innings_number"),
+            {"o": ORG})).all()
+    check("imported, the 94 for 5 is our innings and the 84 for 8 is theirs, each once",
+          err is None and [(r[0], r[1], r[2], r[3]) for r in sides] == [(1, "us", 94, 5), (2, "opposition", 84, 8)], f"{err} {sides}")
+
     print(f"\n{PASS} passed, {FAIL} failed")
     if FAIL:
         for f in FAILURES:

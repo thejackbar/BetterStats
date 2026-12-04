@@ -214,10 +214,27 @@ async def export_rows(db, org: str, game_ids: list[str]) -> tuple[list[dict], di
             totals = json.loads(totals)
         tot = {int(t.get("innings_number") or 0): t for t in totals}
         our_inns = sorted({b["innings_number"] for b in bats if b["innings_number"]})
-        opp_inns = sorted({w["innings_number"] for w in bowls if w["innings_number"]}
-                          | {n for n in tot if n and n not in our_inns})
         if not our_inns:
-            our_inns = [1]
+            # No batting line of ours: the card cannot say which innings was ours. Fall back to the
+            # result of a two-innings match (the side that won scored more), and say so. Never guess
+            # from a draw, a tie or an unreadable result: leave the totals out instead.
+            scored = {n: t.get("runs_scored") for n, t in tot.items() if n and t.get("runs_scored") is not None}
+            res = (g["result"] or "").strip().upper()
+            won = res.startswith("WIN") or res.startswith("WON")
+            lost = res.startswith("LOSS") or res.startswith("LOST")
+            if len(scored) == 2 and len(set(scored.values())) == 2 and (won or lost):
+                pick = max(scored, key=scored.get) if won else min(scored, key=scored.get)
+                our_inns = [pick]
+                warnings.append(
+                    f"{gid} ({tag}): no batting line of ours is recorded, so which innings was ours is INFERRED from "
+                    f"the result ({'won' if won else 'lost'}): innings {pick} ({scored[pick]}). Check it on the match page.")
+            elif scored:
+                warnings.append(
+                    f"{gid} ({tag}): no batting line of ours is recorded and the result does not say which innings "
+                    "was ours, so the innings totals are left out. Enter them on the match page afterwards.")
+        opp_inns = sorted({w["innings_number"] for w in bowls if w["innings_number"]}
+                          | ({n for n in tot if n and n not in our_inns} if our_inns else set()))
+        first_inn = our_inns[0] if our_inns else 1
         if not (bats or bowls or fields) and not any((t or {}).get("runs_scored") for t in totals):
             warnings.append(
                 f"{gid} ({tag}): nothing was played or recorded in this game (no batting, bowling, fielding or "
@@ -241,7 +258,7 @@ async def export_rows(db, org: str, game_ids: list[str]) -> tuple[list[dict], di
                 bat = B[r] if r < len(B) else None
                 bowl = W[r] if r < len(W) else None
                 row = {**head, "player_name": names[pid],
-                       "innings_number": bat["innings_number"] if bat else our_inns[min(r, len(our_inns) - 1)]}
+                       "innings_number": bat["innings_number"] if bat else (our_inns[min(r, len(our_inns) - 1)] if our_inns else first_inn)}
                 if bat:
                     row.update({
                         "batting_position": bat["batting_position"] if bat["batting_position"] is not None else "",
@@ -311,7 +328,7 @@ async def export_rows(db, org: str, game_ids: list[str]) -> tuple[list[dict], di
                 c.update({"opp_innings_number": n, "opp_total": t["runs_scored"],
                           "opp_wickets": "" if t.get("wickets") is None else t["wickets"],
                           "opp_extras": "" if t.get("extras") is None else t["extras"]})
-                c.setdefault("innings_number", our_inns[0])
+                c.setdefault("innings_number", first_inn)
 
         rows_out.extend(rows)
         summaries[gid] = {
