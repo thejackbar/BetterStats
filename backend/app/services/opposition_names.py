@@ -11,6 +11,34 @@ Both take the raw key as SQL and the club as SQL (a bound `CAST(:org AS UUID)` o
 IQ_RAW_KEY = "COALESCE(g.opp_org_id, g.opp_club_name)"
 
 
+def side_raw_key_sql(org: str = "CAST(:org AS UUID)") -> str:
+    """`IQ_RAW_KEY` read from the club's own side. A shared fixture is one games row whose
+    `opp_org_id`/`opp_club_name` are stamped by whichever club synced it first, so on a game the OTHER
+    club synced first they name us. When the row records which side is ours, the opponent is the
+    other side's org id: the same Cricket Australia org id `opp_org_id` holds on the club's own games,
+    so a key reads the same whoever synced the game. Otherwise it is `IQ_RAW_KEY` unchanged."""
+    return f"""COALESCE(
+        CASE WHEN g.home_org_id = {org} THEN g.away_org_id::text
+             WHEN g.away_org_id = {org} THEN g.home_org_id::text END,
+        g.opp_org_id, g.opp_club_name)"""
+
+
+def side_opp_org_sql(org: str = "CAST(:org AS UUID)") -> str:
+    """The opponent's org id from the club's side (see `side_raw_key_sql`), else `g.opp_org_id`."""
+    return f"""COALESCE(
+        CASE WHEN g.home_org_id = {org} THEN g.away_org_id::text
+             WHEN g.away_org_id = {org} THEN g.home_org_id::text END,
+        g.opp_org_id)"""
+
+
+def side_opp_name_sql(org: str = "CAST(:org AS UUID)") -> str:
+    """The opponent's club name from the club's side, else `g.opp_club_name`."""
+    return f"""COALESCE(
+        CASE WHEN g.home_org_id = {org} THEN g.away_club
+             WHEN g.away_org_id = {org} THEN g.home_club END,
+        g.opp_club_name)"""
+
+
 def _merge(col: str, raw_key: str, org: str) -> str:
     return (f"(SELECT om.{col} FROM opposition_merges om WHERE om.org_id = {org}"
             f" AND om.alias_key = ({raw_key}) AND om.undone_at IS NULL LIMIT 1)")

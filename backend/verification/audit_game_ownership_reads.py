@@ -98,7 +98,9 @@ BASELINE: dict[tuple[str, str], str] = {
     ("routers/yearbooks.py", "get_grade_breakdown"): CONFIRMED,
     ("routers/yearbooks.py", "_generate_narrative_core"): CONFIRMED + " (the auto-published narrative)",
     # ---- records, aggregations, grade labels, milestones
-    ("routers/records.py", "get_records_milestones"): CONFIRMED + " (renamed-grade match copied from aggregations._GRADE_MATCH)",
+    ("routers/records.py", "build_milestones"): DELIBERATE + ": games are never scoped by owner here (only the player is);"
+        " the season owner only resolves the club's own grade names (renames, merges, and since v9.170.10 a shared"
+        " fixture in the other club's grade row) and the active-player list from season totals",
     ("services/aggregations.py", "get_batting_by_grade"): TO_CHECK + " (reviewer: scoped by player only; gr.is_public may hide our half)",
     ("services/aggregations.py", "get_bowling_by_grade"): TO_CHECK + " (reviewer: scoped by player only; gr.is_public may hide our half)",
     ("services/aggregations.py", "get_player_team_breakdown"): DELIBERATE + ": its own folding pass (guide rule 31)",
