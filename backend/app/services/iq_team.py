@@ -755,7 +755,8 @@ async def _collapses(session: AsyncSession, org_id: str, season_id: str | None, 
 async def _captaincy(session: AsyncSession, org_id: str, season_id: str | None, grade_id: str | None = None) -> list[dict]:
     """Captaincy & leadership (brief §4) — each captain's W/L record, finals
     record and the team's average score under them. Captains come from
-    ``game_appearances.is_captain``; the team score is reconstructed the same way
+    ``v_game_roles`` (the card's captain, a hand-entered game's own roles, or the captain the club
+    typed for a game whose card named none); the team score is reconstructed the same way
     as ``_per_game`` (SUM of our batting). Toss-decision analysis isn't reachable
     — we don't store the toss."""
     season_clause = _scope(season_id, grade_id)
@@ -793,7 +794,7 @@ async def _captaincy(session: AsyncSession, org_id: str, season_id: str | None, 
                    -- innings in the game, so a two-day game's two innings read
                    -- as one total — close, not exact, kept for continuity.
                    AVG(sc.our_runs) AS avg_score
-            FROM game_appearances ga
+            FROM v_game_roles ga
             JOIN our_games og ON og.id = ga.game_id
             JOIN players p ON p.id = ga.player_id AND p.organisation_id = CAST(:org AS UUID)
             LEFT JOIN scores sc ON sc.game_id = ga.game_id

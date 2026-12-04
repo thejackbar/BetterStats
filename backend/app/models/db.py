@@ -2640,6 +2640,28 @@ class ManualGameRole(Base):
     is_wicket_keeper = Column(Boolean, nullable=False, server_default="false", default=False)
 
 
+class GameCaptainFill(Base):
+    """A captain the club typed for a game whose card names none for its side (migration 409).
+
+    The DDL lives in ``services/manual_game_roles_ddl.CAPTAIN_FILL_STATEMENTS``; mapped here so
+    ``create_all`` harnesses have it and an ORM read does not fail. No FK to games, so a resync or a
+    Full Rebuild keeps it. ``v_game_roles`` counts it only while the card has no captain for the club.
+    """
+    __tablename__ = "game_captain_fills"
+    __table_args__ = (
+        Index("uq_game_captain_fills_live", "org_id", "game_id",
+              unique=True, postgresql_where=text("cleared_at IS NULL")),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    org_id = Column(UUID(as_uuid=True), nullable=False)
+    game_id = Column(UUID(as_uuid=True), nullable=False)
+    player_id = Column(UUID(as_uuid=True), ForeignKey("players.id", ondelete="CASCADE"), nullable=False)
+    set_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    set_by = Column(UUID(as_uuid=True), nullable=True)
+    cleared_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class ManualBowlerWicket(Base):
     __tablename__ = "manual_bowler_wickets"
 

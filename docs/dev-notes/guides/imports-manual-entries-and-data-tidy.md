@@ -54,6 +54,9 @@
 **Venues (v9.170.6)**
 - Venue spellings are merged and missing grounds typed in at `/admin/venues`; the rule and the read helpers are in `stats-figures-records-and-filters` 37l. A typed ground fills a blank card only and is never written onto `games`.
 
+**Captains (v9.170.7)**
+- Missing captains are picked at `/admin/captains` (`MANAGE_MERGES`). A synced game's pick goes in `game_captain_fills` (no FK to games, one live row per org and game, clear marks `cleared_at`); a manual game's pick goes on `manual_game_roles` through `manual_entries._set_roles`. Only the club's players on that card can be picked, and a game whose card names our captain is refused. The rule for reads is in `stats-figures-records-and-filters` 37m.
+
 **Grade duplicate suggestions**
 28. Never point `admin._fuzzy_name_pairs` at grade names: a discriminator (number, bare letter, colour, announced format) IS the meaning, and edit distance ranks different grades above real duplicates. `grade_duplicates.py` requires discriminating tokens IDENTICAL (`same_name`, `extra_words`, `word_typo` only after that). Format is read off the RAW name via `suggest_formats`. Synonyms EXPAND abbreviations, never contract.
 29. Association (`grades.association_id`) is a VETO; category clash and coexisting in a season are CAUTIONS. Only `same_name` is bulk-safe (`BULK_SAFE_KINDS`). Direction is a suggestion. Pairs come from `list_grades_with_stats`. `grade_merge_pair_ignores` (294) keys on NAMES, sorted; `grade_ignore_ddl.py` is the one DDL copy. The CA grade GUID cannot link grades.

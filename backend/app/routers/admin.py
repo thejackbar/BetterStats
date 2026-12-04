@@ -3224,3 +3224,225 @@ def _refresh_after_venue_change(org_id) -> None:
         public_cache.schedule(org_id, "venue_merge", delay=0.0)
     except Exception:  # a cache refresh never fails the merge itself
         logging.getLogger(__name__).exception("venue merge: cache refresh not scheduled")
+
+
+# ─── Typed captains for games whose card names none ───────────────────────────
+# Older cards (and some sources) carry no captain flag, so captain records, the captain filter in
+# StatLab and BetterIQ's captaincy figures miss those games. The club picks the captain here, one
+# game at a time, from the players on that game's card.
+#
+# A synced game's pick goes in `game_captain_fills`, never on the game, so a resync or Full Rebuild
+# keeps it, and `v_game_roles` counts it only while the card names no captain for the club: the card
+# wins when it has one. A hand-entered game's pick is set on the game itself (`manual_game_roles`),
+# the same field its editor sets.
+
+def _our_card_captain_sql(game: str) -> str:
+    """True when the card (or a manual game's own roles) names a captain from the club's side."""
+    return f"""(
+        EXISTS (SELECT 1 FROM game_appearances ga
+                JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                WHERE ga.game_id = {game} AND ga.is_captain)
+        OR EXISTS (SELECT 1 FROM manual_game_roles mr
+                   JOIN players cp ON cp.id = mr.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                   WHERE mr.manual_game_id = {game} AND mr.is_captain))"""
+
+
+async def _our_players_in_games(db: AsyncSession, org: str, game_ids: list[str]) -> dict[str, list[dict]]:
+    """{game id: [{id, name}]} for the club's players on each game's card: anyone named on the team
+    sheet, or who batted, bowled or fielded. Scoped to the club's own players, so a shared fixture's
+    other side never appears."""
+    if not game_ids:
+        return {}
+    rows = (await db.execute(text("""
+        SELECT src.game_id::text AS game_id, p.id::text AS id,
+               COALESCE(p.display_name_override, p.name) AS name
+        FROM (
+            SELECT game_id, player_id FROM game_appearances WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_batting_innings WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_bowling_spells WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_fielding_stats WHERE game_id = ANY(CAST(:ids AS uuid[]))
+        ) src
+        JOIN players p ON p.id = src.player_id AND p.organisation_id = CAST(:org AS UUID)
+        ORDER BY 3
+    """), {"ids": game_ids, "org": org})).mappings().all()
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["game_id"], []).append({"id": r["id"], "name": r["name"]})
+    return out
+
+
+@router.get("/captains/games")
+async def games_missing_captain(
+    limit: int = Query(2000, ge=1, le=5000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's games whose card names no captain for the club's side, newest first.
+
+    Each carries the captain the club typed (if any), the captain on the BetterSelect team sheet for
+    that fixture (a suggestion, if one was saved), and how many of the club's players are on the card.
+    A game with none of the club's players on its card (a washout with no team sheet) is left out, as
+    there is nobody to pick; `no_players` counts those."""
+    org = str(club.id)
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.source, g.played_at, g.home_team, g.away_team,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season, s.year AS season_year,
+               f.id AS fill_id, f.player_id::text AS fill_player_id,
+               COALESCE(fp.display_name_override, fp.name) AS fill_name
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_captain_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        LEFT JOIN players fp ON fp.id = f.player_id
+        WHERE {_CLUB_GAME}
+          AND NOT {_our_card_captain_sql('g.id')}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+    """), {"org": org})).mappings().all()
+    ids = [r["game_id"] for r in rows]
+    players = await _our_players_in_games(db, org, ids)
+    # The BetterSelect team sheet's captain for the same fixture, when the club saved one.
+    sheet = {}
+    if ids:
+        for r in (await db.execute(text("""
+            SELECT DISTINCT ON (COALESCE(fx.playhq_id, fx.id::text))
+                   COALESCE(fx.playhq_id, fx.id::text) AS game_id, fl.player_id::text AS player_id
+            FROM fixtures fx
+            JOIN fixture_lineups fl ON fl.fixture_id = fx.id AND fl.is_captain
+            WHERE fx.organisation_id = CAST(:org AS UUID)
+              AND (fx.playhq_id = ANY(CAST(:tids AS text[])) OR fx.id = ANY(CAST(:ids AS uuid[])))
+        """), {"org": org, "ids": ids, "tids": ids})).mappings().all():
+            sheet[r["game_id"]] = r["player_id"]
+
+    games, no_players = [], 0
+    for r in rows:
+        ours = players.get(r["game_id"]) or []
+        if not ours:
+            no_players += 1
+            continue
+        names = {p["id"]: p["name"] for p in ours}
+        sug = sheet.get(r["game_id"])
+        games.append({
+            "game_id": r["game_id"],
+            "source": r["source"],
+            "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+            "home_team": r["home_team"], "away_team": r["away_team"],
+            "grade": r["grade"], "season": r["season"], "season_year": r["season_year"],
+            "fill_id": r["fill_id"],
+            "captain": ({"id": r["fill_player_id"], "name": r["fill_name"]} if r["fill_id"] else None),
+            # Only offered when that player is on the card, so picking it can never be refused.
+            "suggested": ({"id": sug, "name": names[sug], "from": "team_sheet"} if sug in names else None),
+            "players": ours,
+        })
+    return {
+        "games": games[:limit],
+        "missing": len(games),
+        "typed": sum(1 for g in games if g["captain"]),
+        "no_players": no_players,
+    }
+
+
+class SetCaptainRequest(BaseModel):
+    game_id: str
+    player_id: str
+
+
+@router.post("/captains/set")
+async def set_game_captain(
+    req: SetCaptainRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Name the captain of one game whose card names none for the club. The player must be one of
+    the club's own on that game's card. A game whose card now names a captain is refused (the card
+    wins); a game the club was not a side in is refused."""
+    org = str(club.id)
+    try:
+        gid = str(uuid.UUID(req.game_id))
+        pid = str(uuid.UUID(req.player_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game or player")
+    game = (await db.execute(text(f"""
+        SELECT g.source, {_our_card_captain_sql('g.id')} AS has_card_captain
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE g.id = CAST(:g AS UUID) AND {_CLUB_GAME}
+    """), {"g": gid, "org": org})).mappings().first()
+    if game is None:
+        raise HTTPException(status_code=404, detail="That game is not your club's")
+    if game["has_card_captain"]:
+        raise HTTPException(status_code=409, detail="The scorecard already names a captain for this game")
+    ours = (await _our_players_in_games(db, org, [gid])).get(gid) or []
+    pick = next((p for p in ours if p["id"] == pid), None)
+    if pick is None:
+        raise HTTPException(status_code=400, detail="That player is not on this game's scorecard")
+
+    if game["source"] == "manual":
+        # A hand-entered game's captain is a field of the game: set it where its editor does, keeping
+        # the wicket keeper as it is.
+        from app.routers.manual_entries import _set_roles
+        await _set_roles(db, uuid.UUID(gid), club.id, captains=[pid], keepers=None)
+        previous = None
+    else:
+        previous = (await db.execute(text(
+            "UPDATE game_captain_fills SET cleared_at = NOW() "
+            "WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL "
+            "RETURNING player_id::text"), {"org": org, "g": gid})).scalar()
+        await db.execute(text(
+            "INSERT INTO game_captain_fills (org_id, game_id, player_id, set_by) "
+            "VALUES (CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), :by)"),
+            {"org": org, "g": gid, "p": pid, "by": current_user.id})
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="set_game_captain", target_type="game", target_id=gid,
+        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous},
+    )
+    await db.commit()
+    _refresh_after_captain_change(club.id)
+    return {"status": "saved", "game_id": gid, "captain": pick, "source": game["source"]}
+
+
+class ClearCaptainRequest(BaseModel):
+    game_id: str
+
+
+@router.post("/captains/clear")
+async def clear_game_captain(
+    req: ClearCaptainRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take back a typed captain: the game reads as having no captain again. The row is kept."""
+    try:
+        gid = str(uuid.UUID(req.game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game")
+    row = (await db.execute(text("""
+        UPDATE game_captain_fills SET cleared_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL
+        RETURNING player_id::text
+    """), {"org": str(club.id), "g": gid})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That game has no typed captain")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="clear_game_captain", target_type="game", target_id=gid, details={"player_id": row[0]},
+    )
+    await db.commit()
+    _refresh_after_captain_change(club.id)
+    return {"status": "cleared"}
+
+
+def _refresh_after_captain_change(org_id) -> None:
+    """Captain records and kept StatLab answers count captains, so rebuild them (in the background)."""
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "captain_fill")
+    except Exception:  # a cache refresh never fails the save itself
+        logging.getLogger(__name__).exception("captain fill: cache refresh not scheduled")

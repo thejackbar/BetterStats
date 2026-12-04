@@ -681,6 +681,12 @@ export const api = {
     request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
   clearGameVenue: (gameId) =>
     request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // Captains for games whose scorecard names none
+  gamesMissingCaptain: () => request('/admin/captains/games'),
+  setGameCaptain: (gameId, playerId) =>
+    request('/admin/captains/set', { method: 'POST', body: JSON.stringify({ game_id: gameId, player_id: playerId }) }),
+  clearGameCaptain: (gameId) =>
+    request('/admin/captains/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
