@@ -162,6 +162,15 @@ async def main() -> int:
         return prof_rows(await attempt(s, "profile by opposition",
                                        lambda: aggregations.get_player_by_opposition(s, str(BEN))))
 
+    from app.services import statlab
+
+    async def statlab_vs(s, typed):
+        """Games StatLab's match list returns with the opposition filter set to `typed`."""
+        out = await attempt(s, f"statlab vs {typed}", lambda: statlab.run_query(
+            s, org_id=str(ORG), target="match_list", sort_by="team_runs", sort_dir="desc", limit=100,
+            page=1, metric_filters=None, filter_tree=None, context={"opposition": typed}))
+        return len((out or {}).get("rows") or []) if out is not None else None
+
     async def iq_opps(s):
         out = await attempt(s, "iq list_opponents", lambda: iq.list_opponents(s, str(ORG)))
         return (out or {}).get("opponents") or []
@@ -173,6 +182,10 @@ async def main() -> int:
               and (p.get(CVP_TEAM) or {}).get("games") == 1, {k: v.get("games") for k, v in p.items()})
         curt = [o for o in await iq_opps(s) if "curtin" in (o.get("name") or "").lower()]
         check("BetterIQ lists Curtin twice", len(curt) == 2, curt)
+        n = await statlab_vs(s, CVP)
+        check("StatLab vs 'Curtin Victoria Park' finds only the team-named game (1)", n == 1, n)
+        n = await statlab_vs(s, "One Day 3s")
+        check("StatLab vs 'One Day 3s' finds its one game", n == 1, n)
 
         rows = await route(s, "list", "list_opposition", _=None) or []
         by_name = {r["name"]: r for r in rows}
@@ -199,6 +212,12 @@ async def main() -> int:
         check("BetterIQ lists Curtin once, 3 meetings, under its club id",
               len(curt) == 1 and curt[0].get("meetings") == 3 and curt[0].get("opp_key") == str(CURTIN), curt)
         resolved = await attempt(s, "iq resolve", lambda: iq._resolve_opp_key(s, str(ORG), opponent=str(CURTIN), fixture_id=None))
+        n = await statlab_vs(s, CVP)
+        check("StatLab vs 'Curtin Victoria Park' takes in all 3 Curtin games", n == 3, n)
+        n = await statlab_vs(s, "OD3 Red")
+        check("StatLab vs a merged name finds the whole group (3)", n == 3, n)
+        n = await statlab_vs(s, "Sorrento")
+        check("StatLab: an unmerged club still reads by its card name (3)", n == 3, n)
         check("BetterIQ names the kept club", (resolved or (None, None))[1] == CVP, resolved)
         vs = await attempt(s, "iq vs opponent", lambda: iq_selection._vs_opponent(s, str(ORG), str(CURTIN)))
         check("selection: Ben's runs vs Curtin take in both names (100)",
@@ -228,6 +247,10 @@ async def main() -> int:
         check("profile: Sorrento Mullaloo holds all six games, kept under Sorrento",
               (p.get("Sorrento Mullaloo") or {}).get("games") == 6 and "SMCC" not in p and "SMCC One Day 3s" not in p,
               {k: v.get("games") for k, v in p.items()})
+        n = await statlab_vs(s, "One Day 3s")
+        check("StatLab vs a name merged in two steps finds all six games", n == 6, n)
+        n = await statlab_vs(s, "Mullaloo")
+        check("StatLab vs the name the group shows as (6)", n == 6, n)
         res = await route(s, "rename", "merge_opposition",
                           body("MergeOppositionRequest", keys=[str(CURTIN)], name="Curtin VP"), current_user=user)
         p = await profile(s)
@@ -281,6 +304,8 @@ async def main() -> int:
               (res or {}).get("whole_merge") is True and (p.get("SMCC") or {}).get("games") == 2
               and (p.get("SMCC One Day 3s") or {}).get("games") == 1 and (p.get("Sorrento") or {}).get("games") == 3,
               {k: v.get("games") for k, v in p.items()})
+        n = await statlab_vs(s, "Mullaloo")
+        check("StatLab: after undo the group's name finds nothing", n == 0, n)
         after = await merge_rows()
         check("undo keeps the rows (nothing deleted)", before and after == before, (before, after))
         acts = set((await s.execute(text("SELECT action FROM audit_logs WHERE org_id = :o"), {"o": ORG})).scalars().all())
