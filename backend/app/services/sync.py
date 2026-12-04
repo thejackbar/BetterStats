@@ -1406,6 +1406,18 @@ async def _sync_organisation_impl(
             except Exception as e:
                 logger.warning(f"Post-sync ANALYZE failed for {org_id_str}: {e}")
 
+        # Everything the club's public pages keep (the home page's boards and milestones, the Leaderboard, the
+        # Records page, saved StatLab reports and the top players' pages) is rebuilt behind the sync, after the
+        # ANALYZE above so it plans on fresh statistics; a club with nothing kept yet (its first sync) has the
+        # default pages built, so the first visitor finds them ready. A caller that does more work after this
+        # function returns (`organisations._sync_safe`) holds the club, so the run starts once, after it.
+        # Never fails a sync.
+        try:
+            from app.services import public_cache
+            public_cache.schedule(org_id, "sync")
+        except Exception:
+            logger.exception("public cache rebuild not scheduled for %s", org_id_str)
+
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)
         elif run_id:

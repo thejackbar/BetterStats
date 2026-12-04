@@ -144,6 +144,9 @@ async def _resume_interrupted_syncs(rows: list[dict]) -> None:
 async def lifespan(app: FastAPI):
     from sqlalchemy import text
     from app.models.db import engine
+    # Lock timeout + watchdog for the boot DDL below (services/boot_guard.py); ended just before `yield`.
+    from app.services import boot_guard as _boot_guard
+    _boot_guard.begin()
     async with engine.begin() as conn:
         await conn.execute(text(
             "ALTER TABLE organisations ADD COLUMN IF NOT EXISTS playhq_id TEXT"
@@ -1332,6 +1335,14 @@ async def lifespan(app: FastAPI):
                 UNIQUE (org_id, player_a_id, player_b_id)
             )
         """))
+        # Mirrors migration 408: venue merges. The ONE copy lives in the service.
+        from app.services.venue_alias_ddl import STATEMENTS as _VENUE_ALIAS_DDL
+        for _stmt in _VENUE_ALIAS_DDL:
+            await conn.execute(text(_stmt))
+        # Mirrors migration 410: opposition merges. The ONE copy lives in the service.
+        from app.services.opposition_merge_ddl import STATEMENTS as _OPP_MERGE_DDL
+        for _stmt in _OPP_MERGE_DDL:
+            await conn.execute(text(_stmt))
         # Mirrors migration 291 — the ONE copy lives in the service.
         from app.services.grade_ignore_ddl import STATEMENTS as _GRADE_IGNORE_DDL
         for _stmt in _GRADE_IGNORE_DDL:
@@ -4639,6 +4650,21 @@ async def lifespan(app: FastAPI):
         from app.services.online_pay_report_ddl import STATEMENTS as _ONLINE_PAY_REPORT_DDL
         for _stmt in _ONLINE_PAY_REPORT_DDL:
             await conn.execute(text(_stmt))
+        # Migration 405: the Milestones in reach list and the home page boards, kept across restarts. Same
+        # one-copy rule: this list and alembic's 405 both run services/kept_cache_ddl.STATEMENTS.
+        from app.services.kept_cache_ddl import STATEMENTS as _KEPT_CACHE_DDL
+        for _stmt in _KEPT_CACHE_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 406: Super Admin scheduled rebuilds of the public-page caches. Same one-copy rule: this list
+        # and alembic's 406 both run services/public_cache_schedule_ddl.STATEMENTS.
+        from app.services.public_cache_schedule_ddl import STATEMENTS as _PC_SCHEDULE_DDL
+        for _stmt in _PC_SCHEDULE_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 407: an event registration records adults and kids separately. Same one-copy rule: this
+        # list and alembic's 407 both run services/event_headcount_ddl.STATEMENTS.
+        from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
+        for _stmt in _EVENT_HEADCOUNT_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.
@@ -6579,6 +6605,18 @@ async def lifespan(app: FastAPI):
         _teaser_images_task.add_done_callback(_BACKGROUND_TASKS.discard)
     except Exception:
         logger.exception("could not start the club teaser picture drawer")
+    # Scheduled public-page cache rebuilds (All Clubs): one loop for the life of the process that runs a due
+    # schedule through the one-club-at-a-time runner (services/public_cache_schedule.run_forever). It only reads
+    # its own table and does nothing when there is no due row. Held and cancelled like the crawls above; a
+    # failure to start it is logged and never blocks boot.
+    _cache_schedule_task = None
+    try:
+        from app.services import public_cache_schedule as _pc_schedule
+        _cache_schedule_task = asyncio.create_task(_pc_schedule.run_forever(), name="public_cache_schedule")
+        _BACKGROUND_TASKS.add(_cache_schedule_task)
+        _cache_schedule_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    except Exception:
+        logger.exception("could not start the public cache schedule loop")
     # Apply the super-admin-set CRM sweep cadences (Tier 2 / Tier 3) to the
     # just-started scheduler — the jobs were registered with the defaults, this
     # reconciles them to the persisted values so a restart keeps a custom cadence.
@@ -6592,13 +6630,19 @@ async def lifespan(app: FastAPI):
         reschedule_crm_sweeps(incremental_seconds=_inc, global_minutes=_glob)
     except Exception:
         logger.exception("could not apply persisted CRM sweep intervals")
+    _boot_guard.end()
     logger.info("BetterStats API started")
     yield
     if _teaser_task is not None:
         _teaser_task.cancel()
     if _teaser_images_task is not None:
         _teaser_images_task.cancel()
+    if _cache_schedule_task is not None:
+        _cache_schedule_task.cancel()
     stop_scheduler()
+    # Cancelling requests and tasks does not stop their queries in Postgres; end this app's own sessions so a
+    # leftover read cannot hold up the next container's boot (services/boot_guard.py).
+    await _boot_guard.end_own_sessions()
     logger.info("BetterStats API stopped")
 
 
@@ -6722,6 +6766,10 @@ app.add_middleware(UsageTrackingMiddleware)
 # every public response, by id and by name. See services/privacy_scrub.py.
 from app.services.privacy_scrub import PrivacyScrubMiddleware
 app.add_middleware(PrivacyScrubMiddleware)
+
+# A kept player page answers by raising this from the players router's cache dependency (services/player_page_cache).
+from app.services import player_page_cache as _player_page_cache
+app.add_exception_handler(_player_page_cache.KeptPage, _player_page_cache.exception_handler)
 
 app.include_router(auth.router)
 app.include_router(clubs.router)

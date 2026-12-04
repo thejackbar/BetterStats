@@ -55,6 +55,15 @@ from app.services.sync import (
     _norm_name,
     _parse_bowler_and_fielder,
 )
+from app.services.club_grades import club_game_sql
+from app.services.opposition_names import opp_key_sql as _opp_key_sql
+from app.services.opposition_names import side_opp_name_sql as _side_opp_name
+from app.services.opposition_names import side_opp_org_sql as _side_opp_org
+from app.services.opposition_names import side_raw_key_sql as _side_raw_key
+
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")  # merged opponents read as one (v9.170.8)
+# The same, with the raw key read from our side of a shared fixture (v9.170.10).
+_OPP_KEY_SIDE = _opp_key_sql(_side_raw_key("CAST(:org AS UUID)"), org="CAST(:org AS UUID)")
 
 VS_US_VERSION = 1
 MAX_VS_US_GAMES = 60   # our most recent games against their club that we check
@@ -613,12 +622,15 @@ async def _scan_candidates(session: AsyncSession, org_id: str, name: str) -> lis
     res = await session.execute(
         text(
             f"""
-            SELECT g.id::text AS id, g.opp_org_id, g.opp_club_name,
-                   COALESCE(g.opp_org_id, g.opp_club_name) AS opp_key
+            SELECT g.id::text AS id, {_side_opp_org("CAST(:org AS UUID)")} AS opp_org_id,
+                   {_side_opp_name("CAST(:org AS UUID)")} AS opp_club_name,
+                   {_OPP_KEY_SIDE} AS opp_key
             FROM v_effective_games g
-            WHERE g.organisation_id = CAST(:org AS UUID)
+            -- Ours whoever synced it (CLAUDE.md rule 2), and the opponent read from OUR side: on a
+            -- shared game the other club synced first, opp_org_id and opp_club_name name us.
+            WHERE {club_game_sql("g", "org")}
               AND g.played_at >= CURRENT_DATE - {FIND_SCAN_DAYS}
-              AND COALESCE(g.opp_org_id, g.opp_club_name) IS NOT NULL
+              AND {_side_raw_key("CAST(:org AS UUID)")} IS NOT NULL
             ORDER BY g.played_at DESC
             LIMIT {FIND_SCAN_GAMES}
             """

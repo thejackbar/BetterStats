@@ -120,6 +120,7 @@ async def list_registrations(event_id: str, _: User = _require, club: Organisati
     return {
         "registrations": [events_service._registration_dict(r) for r in rows],
         "registered_count": await events_service.registered_count(db, e.id),
+        "headcount": await events_service.headcount(db, e.id),
         "capacity": e.capacity,
         # Income, not profit — an event has no cost side yet.
         "financials": await events_service.financials(db, e.id),
@@ -131,6 +132,8 @@ class RegistrationCreate(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     quantity: int = 1
+    adults: Optional[int] = None
+    kids: Optional[int] = None
     notes: Optional[str] = None
 
 
@@ -152,6 +155,8 @@ class RegistrationPatch(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     quantity: Optional[int] = None
+    adults: Optional[int] = None
+    kids: Optional[int] = None
     amount_cents: Optional[int] = None
     payment_status: Optional[str] = None
     notes: Optional[str] = None
@@ -162,7 +167,10 @@ async def update_registration(event_id: str, reg_id: str, data: RegistrationPatc
                               club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
     e = await _event_or_404(db, club, event_id)
     r = await _registration_or_404(db, e, reg_id)
-    await events_service.update_registration(db, r, **data.model_dump(exclude_unset=True))
+    try:
+        await events_service.update_registration(db, r, **data.model_dump(exclude_unset=True))
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
     await db.commit()
     return events_service._registration_dict(r)
 
@@ -205,6 +213,10 @@ class PublicRegistrationCreate(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     quantity: int = 1
+    # The form asks adults and kids separately; quantity becomes their sum.
+    # Sending only quantity (an older cached page) still works.
+    adults: Optional[int] = None
+    kids: Optional[int] = None
 
 
 @public_router.post("/{event_id}/register")
@@ -232,7 +244,7 @@ async def public_register(event_id: str, data: PublicRegistrationCreate, db: Asy
     if r.amount_cents <= 0:
         await db.commit()
         return {"id": str(r.id), "full_name": r.full_name, "quantity": r.quantity,
-                "amount_cents": r.amount_cents, "payment_status": r.payment_status}
+                "adults": r.adults, "kids": r.kids, "amount_cents": r.amount_cents, "payment_status": r.payment_status}
 
     org = await db.get(Organisation, e.organisation_id)
     if not org or not org.stripe_connect_account_id or not org.stripe_connect_charges_enabled:
@@ -240,7 +252,7 @@ async def public_register(event_id: str, data: PublicRegistrationCreate, db: Asy
         # behaviour, unchanged.
         await db.commit()
         return {"id": str(r.id), "full_name": r.full_name, "quantity": r.quantity,
-                "amount_cents": r.amount_cents, "payment_status": r.payment_status}
+                "adults": r.adults, "kids": r.kids, "amount_cents": r.amount_cents, "payment_status": r.payment_status}
 
     registration_id, amount_cents = r.id, r.amount_cents
     success_url = f"{settings.public_base_url}/events/{e.id}?paid=1"
@@ -254,7 +266,7 @@ async def public_register(event_id: str, data: PublicRegistrationCreate, db: Asy
     except stripe_connect_client.StripeNotConfigured:
         await db.commit()
         return {"id": str(r.id), "full_name": r.full_name, "quantity": r.quantity,
-                "amount_cents": r.amount_cents, "payment_status": r.payment_status}
+                "adults": r.adults, "kids": r.kids, "amount_cents": r.amount_cents, "payment_status": r.payment_status}
 
     r.stripe_checkout_session_id = checkout_session.id
     await db.commit()

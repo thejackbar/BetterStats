@@ -1104,6 +1104,17 @@ const TABS = [
   { key: 'team',         label: 'TEAM' },
 ]
 
+// A plain-words reason for a failed record-book request. A gateway timeout is the usual one for a club with a long
+// history on a cold build: the server is still working, so asking again a moment later normally succeeds.
+function describeRecordsFailure(err) {
+  const status = err && err.status
+  if (status === 502 || status === 503 || status === 504 || status === 524) {
+    return `The server took too long to answer (HTTP ${status}). It may still be building this club's records, so try again in a minute.`
+  }
+  if (status) return `The server answered with an error (HTTP ${status}).`
+  return 'The server could not be reached. Check the connection and try again.'
+}
+
 export default function Records() {
   const { clubSlug } = useParams()
   const sec = useSectionNames(clubSlug)
@@ -1129,6 +1140,10 @@ export default function Records() {
   const [tab, setTab] = useState('batting')
   const [records, setRecords] = useState(null)
   const [loading, setLoading] = useState(true)
+  // Why the record book did not load, so a failed request is not shown as "no data" (a gateway timeout, a 500 and
+  // a dropped connection all used to read "No records data available"). `retryTick` re-asks for the same filters.
+  const [recordsError, setRecordsError] = useState(null)
+  const [retryTick, setRetryTick] = useState(0)
   const [milestones, setMilestones] = useState(null)
   const [milestonesLoading, setMilestonesLoading] = useState(true)
   const [clubRecords, setClubRecords] = useState(null)
@@ -1153,12 +1168,17 @@ export default function Records() {
     if (!orgId || !filtersReady) return
     let cancelled = false
     setLoading(true)
+    setRecordsError(null)
     api.getRecords(orgId, { seasonId: selectedSeason, gradeName: selectedGradeName, finalsOnly, captainOnly, gender, categories: categoriesParam, formats: formatsParam, competitions: competitionsParam })
       .then(r => { if (!cancelled) setRecords(r) })
-      .catch(() => { if (!cancelled) setRecords(null) })
+      .catch(err => {
+        if (cancelled) return
+        setRecords(null)
+        setRecordsError(describeRecordsFailure(err))
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [orgId, filtersReady, selectedSeason, selectedGradeName, finalsOnly, captainOnly, gender, categoriesParam, formatsParam, competitionsParam])
+  }, [orgId, filtersReady, selectedSeason, selectedGradeName, finalsOnly, captainOnly, gender, categoriesParam, formatsParam, competitionsParam, retryTick])
 
   useEffect(() => {
     if (!orgId || !filtersReady || tab !== 'club') return
@@ -1266,7 +1286,18 @@ export default function Records() {
                   finalsOnly={finalsOnly}
                 />
         ) : loading ? <PbSpinner message="Loading records…" /> : !records ? (
-          <p className="text-pb-faint text-sm py-8 text-center">No records data available.</p>
+          recordsError ? (
+            <div className="py-8 text-center" role="alert" data-testid="records-error">
+              <p className="text-pb-text text-sm">The records could not be loaded.</p>
+              <p className="text-pb-faint text-sm mt-1">{recordsError}</p>
+              <button type="button" onClick={() => setRetryTick(n => n + 1)}
+                className="mt-3 px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold border pb-hairline text-pb-text hover:border-pb-faint">
+                TRY AGAIN
+              </button>
+            </div>
+          ) : (
+            <p className="text-pb-faint text-sm py-8 text-center">No records data available.</p>
+          )
         ) : (
           <>
             {tab === 'batting'      && <BattingTab      data={records.batting}       latestSeason={latestSeason} fmt={fmt} slug={clubSlug} />}

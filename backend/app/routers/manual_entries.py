@@ -55,7 +55,7 @@ from app.models.db import (
     get_db,
 )
 from app.routers.auth import get_current_club, get_current_user
-from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, scorebook_innings
+from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, public_cache, scorebook_innings
 from app.services import import_ingest as ingest
 from app.services.grade_labels import suggest_categories, suggest_category
 from app.services.season_resolve import (
@@ -69,7 +69,10 @@ from app.services.sync import _compute_milestones
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"])
+# Every write here changes what the club's public pages show (a typed game or adjustment, an import), so the
+# pages' kept answers are rebuilt after it (services/public_cache.py). Previews and checks are skipped there.
+router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"],
+                   dependencies=[Depends(public_cache.rebuild_after("manual_entry"))])
 
 
 # ─── Pydantic schemas ────────────────────────────────────────────────────────

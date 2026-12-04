@@ -42,12 +42,16 @@ from app.models.db import (
 from app.routers.auth import get_current_club, get_current_user
 from app.routers.manual_entries import _log_edit, _recompute_milestones
 from app.services import import_cleanup as cleanup
+from app.services import public_cache
 from app.services import import_ingest as ingest
 from app.services import import_reconcile as recon
 from app.services.grade_labels import suggest_categories, suggest_category
 from app.services.season_resolve import season_start_year, season_year_for_date
 
-router = APIRouter(prefix="/club-admin/imports", tags=["imports"])
+# A committed import (and the undo of one) changes what the club's public pages show: rebuild their kept
+# answers after it (services/public_cache.py). The preview and resolve steps are skipped there.
+router = APIRouter(prefix="/club-admin/imports", tags=["imports"],
+                   dependencies=[Depends(public_cache.rebuild_after("import"))])
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 

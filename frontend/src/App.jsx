@@ -119,6 +119,8 @@ const AdminAwardDefinitions = lazy(() => import('./pages/admin/AdminAwardDefinit
 const AdminMerge = lazy(() => import('./pages/admin/AdminMerge'))
 const AdminFamilies = lazy(() => import('./pages/admin/AdminFamilies'))
 const AdminGrades = lazy(() => import('./pages/admin/AdminGrades'))
+const AdminVenues = lazy(() => import('./pages/admin/AdminVenues'))
+const AdminCaptains = lazy(() => import('./pages/admin/AdminCaptains'))
 const AdminSync = lazy(() => import('./pages/admin/AdminSync'))
 const AdminPartnershipRecords = lazy(() => import('./pages/admin/AdminPartnershipRecords'))
 const AdminPremierships = lazy(() => import('./pages/admin/AdminPremierships'))
@@ -525,6 +527,9 @@ export default function App() {
           <Route path="/admin/member-portal" element={<ProtectedRoute requireRole="super_admin"><AdminMemberPortal /></ProtectedRoute>} />
           <Route path="/admin/club-diary" element={<ProtectedRoute><ClubManagerApp initialScreen="diary" /></ProtectedRoute>} />
           <Route path="/admin/grades" element={<ProtectedRoute requireCore><AdminGrades /></ProtectedRoute>} />
+          <Route path="/admin/opposition" element={<ProtectedRoute requireCore><AdminVenues key="opposition" defaultTab="opposition" /></ProtectedRoute>} />
+          <Route path="/admin/venues" element={<ProtectedRoute requireCore><AdminVenues key="venues" defaultTab="missing" /></ProtectedRoute>} />
+          <Route path="/admin/captains" element={<ProtectedRoute requireCore><AdminCaptains /></ProtectedRoute>} />
           <Route path="/admin/sync" element={<ProtectedRoute requireCore><AdminSync /></ProtectedRoute>} />
           <Route path="/admin/partnerships" element={<ProtectedRoute requireCore><AdminPartnershipRecords /></ProtectedRoute>} />
           <Route path="/admin/premierships" element={<ProtectedRoute requireCore><AdminPremierships /></ProtectedRoute>} />

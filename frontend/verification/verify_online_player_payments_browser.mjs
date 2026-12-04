@@ -37,7 +37,7 @@ const ME_PUBLIC = {
   dates: [{ date: iso(5), fixtures: [{ id: 'f1', opponent_name: 'Rovers', home_away: 'HOME', role: 'single', start_time: '13:00', venue: 'Main Oval', team_name: '1st XI', mine: true }] }],
   availability: { [iso(5)]: { status: 'AVAILABLE' } },
 }
-const FINES = [{ team_id: 't1', squad: '1st XI', fined: 27, paid: 7, owing: 20, pot: 35, weeks: [{ date: iso(-1), total: 20, items: [{ reason: 'Dropped catch', amount: 20 }] }], payments: [], how_to_pay: {} }]
+const FINES = [{ team_id: 't1', squad: '1st XI', fined: 27, paid: 7, owing: 20, pot: 35, weeks: [{ date: iso(-1), total: 20, items: [{ reason: 'Dropped catch', amount: 20 }] }], payments: [], how_to_pay: { account_name: 'Applecross Cricket Club', bsb: '066 102', account_number: '0090 4374' } }]
 const OFFER = {
   providers: { stripe: true, square: true }, minimum: 1, total: 80,
   lines: [{ key: 'membership', kind: 'membership', label: 'Membership', amount: 60 }, { key: 'fines:t1', kind: 'fines', team_id: 't1', label: 'Fines: 1st XI', amount: 20 }],
@@ -45,7 +45,7 @@ const OFFER = {
 const profileFor = (over = {}) => ({
   club: CLUB, player: { id: 'p1', display_name: 'Sam Sledge' }, squads: ['1st XI'], squads_visible: true,
   selected: [], training: { upcoming: [], attended_8_weeks: 0, last_attended: null }, season: null,
-  fees: { on_record: true, season: 'Summer 26/27', total_outstanding: 60, membership_outstanding: 60, match_fee_outstanding: 0, total_paid: 40, credit: 0, payments: [], how_to_pay: {} },
+  fees: { on_record: true, season: 'Summer 26/27', total_outstanding: 60, membership_outstanding: 60, match_fee_outstanding: 0, total_paid: 40, credit: 0, payments: [], how_to_pay: { account_name: 'Applecross Cricket Club', bsb: '066 102', account_number: '0090 4374' } },
   fines: FINES, modules: ['fees', 'fines'], pay_online: OFFER, ...over,
 })
 
@@ -161,7 +161,7 @@ const run = async () => {
     const amt = page.locator('[data-pay-amount]')
     check('the amount to pay now starts at the whole of what is owing', (await amt.inputValue()) === '80.00', await amt.inputValue())
     check('with both merchants on, one button each', (await page.locator('[data-pay-provider]').count()) === 2)
-    check('the button carries the total', /Pay by card \$80\.00/.test(await page.locator('[data-pay-provider="stripe"]').innerText()), await page.locator('[data-pay-provider="stripe"]').innerText())
+    check('the button carries the total', /Pay \$80\.00 by card/.test(await page.locator('[data-pay-provider="stripe"]').innerText()) && /Pay \$80\.00 with Square/.test(await page.locator('[data-pay-provider="square"]').innerText()), await page.locator('[data-pay-buttons]').innerText())
     await page.locator('[data-pay-line="fines:t1"] input').uncheck()
     check('unticking fines moves the total to 60.00 and the amount follows it', /Total owing \$60\.00/.test(norm(await page.locator('[data-pay-total]').innerText())) && (await amt.inputValue()) === '60.00', await amt.inputValue())
     await amt.fill('0.50')
@@ -171,7 +171,7 @@ const run = async () => {
     await amt.fill('abc')
     check('letters are not accepted into the box, and an emptied box is not the full amount', (await amt.inputValue()) === '' && (await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /Enter an amount/.test(await page.locator('[data-pay-problem]').innerText()), await amt.inputValue())
     await amt.fill('25')
-    check('25.00 is accepted and the button says so', !(await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /Pay by card \$25\.00/.test(await page.locator('[data-pay-provider="stripe"]').innerText()), await page.locator('[data-pay-provider="stripe"]').innerText())
+    check('25.00 is accepted and the button says so', !(await page.locator('[data-pay-provider="stripe"]').isDisabled()) && /Pay \$25\.00 by card/.test(await page.locator('[data-pay-provider="stripe"]').innerText()), await page.locator('[data-pay-provider="stripe"]').innerText())
     check('and it says what will still be owing', /still owe \$35\.00/.test(await page.locator('[data-pay-online]').innerText()))
     await page.locator('[data-pay-full]').click()
     check('Pay it all puts the full amount back', (await amt.inputValue()) === '60.00')
@@ -183,6 +183,50 @@ const run = async () => {
     check('the tap sends the provider, the ticked keys and the amount the player chose', JSON.stringify(wire[0]?.body) === JSON.stringify({ provider: 'stripe', keys: ['membership'], amount: 25 }), JSON.stringify(wire));
     check('and the browser is sent to the payment page', page.url().endsWith('/__stub/pay-page'), page.url())
     check('no script errors', errors.length === 0, errors.join('; '))
+    await ctx.close()
+  })
+
+  await safe('A. how to pay: two options', async () => {
+    console.log('\n── A. How to pay: pay online, or manual bank transfer ──')
+    const { ctx, page, errors } = await playerPage(browser, { profile: profileFor() })
+    await page.locator('[data-pay-online]').waitFor()
+    const sec = norm(await page.locator('[data-pay-online]').locator('xpath=ancestor::section[1]').innerText())
+    check('one section called How to pay, with Pay online by card first', /^HOW TO PAY/i.test(sec) && /Pay online by card/.test(sec), sec.slice(0, 160))
+    check('the manual transfer is a closed row with a caret, and says what it is', (await page.locator('[data-manual-toggle]').getAttribute('aria-expanded')) === 'false' && /Pay by manual bank transfer/.test(await page.locator('[data-manual-toggle]').innerText()))
+    check('the bank details are NOT shown by default', !(await page.locator('[data-manual-panel]').isVisible()) && !(await page.getByText('0090 4374').first().isVisible().catch(() => false)))
+    check('and the fees and fines modules no longer carry their own bank boxes', (await page.locator('[data-fees-how-to-pay]:visible, [data-how-to-pay]:visible').count()) === 0)
+    await page.locator('[data-manual-toggle]').click()
+    check('the caret opens it', (await page.locator('[data-manual-toggle]').getAttribute('aria-expanded')) === 'true' && (await page.locator('[data-manual-panel]').isVisible()))
+    const panel = norm(await page.locator('[data-manual-panel]').innerText())
+    check('it shows the bank details with Copy, named for what they pay (fees, and each squad\'s fines)', /Applecross Cricket Club/.test(panel) && /066 102/.test(panel) && /0090 4374/.test(panel) && /Fines: 1st XI/i.test(panel) && /Fees/i.test(panel) && /Copy/.test(panel), panel)
+    await page.locator('[data-manual-toggle]').click()
+    check('and the caret closes it again', !(await page.locator('[data-manual-panel]').isVisible()))
+    check('no script errors', errors.length === 0, errors.join('; '))
+    await ctx.close()
+  })
+
+  await safe('A. buttons far enough apart on a phone', async () => {
+    const { ctx, page } = await playerPage(browser, { width: 390, profile: profileFor() })
+    await page.locator('[data-pay-online]').waitFor()
+    const a = await page.locator('[data-pay-provider="stripe"]').boundingBox()
+    const b = await page.locator('[data-pay-provider="square"]').boundingBox()
+    const gap = b.y - (a.y + a.height)
+    check('two buttons: one under the other, each at least 48px tall and nearly the full width', a.height >= 48 && b.height >= 48 && a.width >= 280 && b.width >= 280 && Math.abs(a.x - b.x) < 2, JSON.stringify({ a, b }))
+    check('with at least 36px clear between them (so a thumb cannot hit the wrong one)', gap >= 36, String(gap))
+    check('and an "or" between them', /\bor\b/.test(norm(await page.locator('[data-pay-buttons]').innerText())))
+    check('390px: no sideways overflow', (await overflow(page)) <= 0, String(await overflow(page)))
+    await page.locator('[data-pay-online]').screenshot({ path: `${SHOT}/how-to-pay-390.png` })
+    await ctx.close()
+  })
+
+  await safe('A. one thing owing: no tick box', async () => {
+    const one = { ...OFFER, total: 60, lines: [{ key: 'match_day', kind: 'match_day', label: 'Match fees', amount: 60 }] }
+    const { ctx, page } = await playerPage(browser, { profile: profileFor({ pay_online: one, fines: [], modules: ['fees'] }) })
+    await page.locator('[data-pay-online]').waitFor()
+    check('a single line has no tick box, and is named once with its figure', (await page.locator('[data-pay-line] input').count()) === 0 && /Match fees\s*\$60\.00/.test(norm(await page.locator('[data-pay-total]').innerText())))
+    check('and says nothing about what is paid first', !/membership first/i.test(norm(await page.locator('[data-pay-online]').innerText())))
+    await page.locator('[data-pay-amount]').fill('25')
+    check('lowering the amount still works: what you will still owe, without the ordering sentence', /still owe \$35\.00/.test(await page.locator('[data-pay-online]').innerText()) && !/membership first/i.test(await page.locator('[data-pay-online]').innerText()))
     await ctx.close()
   })
 
@@ -198,7 +242,7 @@ const run = async () => {
     const one = { ...OFFER, providers: { stripe: false, square: true }, total: 0.5, lines: [{ key: 'fines:t1', kind: 'fines', team_id: 't1', label: 'Fines: 1st XI', amount: 0.5 }] }
     const { ctx, page, wire, state } = await playerPage(browser, { profile: profileFor({ pay_online: one }) })
     await page.locator('[data-pay-online]').waitFor()
-    check('one merchant: one button, plainly "Pay by card"', (await page.locator('[data-pay-provider]').count()) === 1 && /Pay by card/.test(await page.locator('[data-pay-provider="square"]').innerText()))
+    check('one merchant: one button, plainly "by card"', (await page.locator('[data-pay-provider]').count()) === 1 && /by card/.test(await page.locator('[data-pay-provider="square"]').innerText()))
     check('under $1 the button is off and the page says why', (await page.locator('[data-pay-provider="square"]').isDisabled()) && /start at \$1\.00/.test(await page.locator('[data-pay-online]').innerText()))
     check('and nothing was sent', wire.length === 0)
     await ctx.close()
@@ -216,6 +260,7 @@ const run = async () => {
     const { ctx, page } = await playerPage(browser, { profile: profileFor({ pay_online: null }) })
     await page.locator('[data-fines-squad]').first().waitFor()
     check('the fines are shown (so the page did load) but there is no Pay online block', (await page.locator('[data-fines-squad]').count()) > 0 && (await page.locator('[data-pay-online]').count()) === 0)
+    check('without card payment the bank details stay on show where they always were (no caret)', (await page.locator('[data-fees-how-to-pay]:visible').count()) === 1 && (await page.locator('[data-how-to-pay]:visible').count()) === 1 && (await page.locator('[data-manual-toggle]').count()) === 0)
     await ctx.close()
   })
 
@@ -251,6 +296,11 @@ const run = async () => {
     await fresh.page.locator('[data-merchant="stripe"]').waitFor()
     const t = norm(await fresh.page.locator('[data-payments]').innerText())
     check('nothing connected says so, for both', /Stripe\s*NOT CONNECTED/i.test(t) && /Square\s*NOT CONNECTED/i.test(t) && /No merchant connected/i.test(norm(await fresh.page.locator('body').innerText())), t.slice(0, 300))
+    const notes = norm(await fresh.page.locator('[data-payments-notes]').innerText())
+    check('the screen says fees may apply under the club\'s own agreement with Stripe or Square, and says nothing about BetterCricket fees',
+      /Fees may apply under the club's own agreement with Stripe or Square, and are deducted from the payments they process for you\./.test(notes) && !/no fee|may introduce|per transaction|fee per payment/i.test(notes), notes)
+    check('and explains that Stripe\'s page mentions BetterSports, the brand name behind BetterCricket, while the payments go to the club\'s account', /its page mentions BetterSports, which is the brand name behind BetterCricket/.test(notes) && /go to your account, not to BetterSports/.test(notes), notes)
+    check('each panel mentions the processor\'s own fees', /fees Stripe charges under the club's own agreement/.test(t) && /fees Square charges under the club's own agreement/.test(t), t.slice(0, 600))
     check('the Stripe panel says it is the club\'s own account: you log in and approve', /own Stripe account/i.test(t) && /log in to Stripe/i.test(t), t.slice(0, 400))
     await fresh.page.getByRole('button', { name: 'Connect Stripe' }).click()
     await fresh.page.waitForURL('**/__stub/stripe-onboarding')
@@ -304,8 +354,8 @@ const run = async () => {
   })
 
   await safe('C. stripe refused', async () => {
-    const bad = await paymentsPage(browser, { status: paymentsStatus(), search: '?stripe_error=Authorization%20code%20expired' })
-    await bad.page.getByText('Stripe did not link the account: Authorization code expired').waitFor()
+    const bad = await paymentsPage(browser, { status: paymentsStatus(), search: '?stripe_error=The%20user%20cancelled%20the%20Stripe%20Connect%20process.' })
+    await bad.page.getByText('Stripe did not link your account: The user cancelled the Stripe Connect process.').waitFor()
     check('Stripe refusing the login comes back as a message on the screen, and the address bar is cleaned', !bad.page.url().includes('stripe_error'), bad.page.url())
     await bad.ctx.close()
     const gone = await paymentsPage(browser, { status: paymentsStatus({ stripe: { configured: false, connected: false, details_submitted: false, charges_enabled: false, payouts_enabled: false } }) })

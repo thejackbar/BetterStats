@@ -45,6 +45,13 @@ from app.services import iq_phrases
 from app.services import rate_coverage as rc
 from app.services.iq_filters import grade_canonical_label, grade_match_clause, grade_scope_fragment
 from app.services.sync import _caught_by_keeper, _innings_keeper_names
+from app.services.club_grades import club_game_sql
+from app.services.opposition_names import opp_key_sql as _opp_key_sql
+from app.services.opposition_names import side_raw_key_sql as _side_raw_key
+
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")  # merged opponents read as one (v9.170.8)
+# The same, with the raw key read from our side of a shared fixture (v9.170.10).
+_OPP_KEY_SIDE = _opp_key_sql(_side_raw_key("CAST(:org AS UUID)"), org="CAST(:org AS UUID)")
 
 logger = logging.getLogger(__name__)
 
@@ -941,8 +948,10 @@ async def _our_games_vs(session: AsyncSession, org_id: str, opp_key: str,
                    gr.name AS grade_name
             FROM v_effective_games g
             LEFT JOIN grades gr ON gr.id = g.grade_id
-            WHERE g.organisation_id = CAST(:org AS UUID)
-              AND COALESCE(g.opp_org_id, g.opp_club_name) = :opp_key
+            -- Ours whoever synced it (CLAUDE.md rule 2), with the opponent read from OUR side, so a
+            -- shared game the other club synced first is in their head-to-head (v9.170.10).
+            WHERE {club_game_sql("g", "org")}
+              AND {_OPP_KEY_SIDE} = :opp_key
               {extra}
             ORDER BY g.played_at DESC NULLS LAST
             """
@@ -1029,13 +1038,13 @@ async def _target_season_id(session: AsyncSession, org_id: str, opp_key: str | N
     if opp_key:
         res = await session.execute(
             text(
-                """
+                f"""
                 SELECT gr.season_id::text AS sid
                 FROM v_effective_games g
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
                 WHERE s.organisation_id = CAST(:org AS UUID)
-                  AND COALESCE(g.opp_org_id, g.opp_club_name) = :opp
+                  AND {_OPP_KEY_ORG} = :opp
                 ORDER BY g.played_at DESC NULLS LAST
                 LIMIT 1
                 """

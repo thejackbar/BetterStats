@@ -37,6 +37,7 @@ const COLLECTION = {
   total: 3, need: 3, owned: 1, percent: 33, complete: false,
   members: [{ key: 'p:p2', name: 'Zed, Alan', tier: 'common', held: true }, { key: 'p:p3', name: 'Adams, Brian', tier: 'epic', held: false }, { key: 'p:p4', name: 'Hill, Tom', tier: 'rare', held: false }],
 }
+const PRESIDENTS = { ...COLLECTION, id: 'c3', title: 'Collect 10 Presidents', total: 23, need: 10, owned: 12, percent: 100, complete: true, group: 'Presidents', requirement: 'Collect any 10 of 23 Presidents', members: [] }
 const MY_SET = { id: 's1', title: 'My favourites', owned: 1, total: 2, percent: 50, complete: false, members: [{ key: 'p:p2', name: 'Zed, Alan', tier: 'common', held: true }, { key: 'p:p3', name: 'Adams, Brian', tier: 'epic', held: false }] }
 
 const run = async () => {
@@ -62,7 +63,7 @@ const run = async () => {
       if (/\/me\/cards\/challenge/.test(url) || /\/me\/cards\/my-sets/.test(url)) calls.push({ method, path, body })
       if (path === '/challenges' && method === 'GET') {
         const earned = state.earned; state.earned = []
-        return json({ challenges: [EXCHANGE, COLLECTION], my_sets: state.mySets, max_my_sets: 20, earned })
+        return json({ challenges: [EXCHANGE, COLLECTION, PRESIDENTS], my_sets: state.mySets, max_my_sets: 20, earned })
       }
       if (path === '/challenge-options') return json({ players: [{ id: 'p2', name: 'Zed, Alan' }, { id: 'p3', name: 'Adams, Brian' }], premierships: [{ season: '2019', grade: 'A Grade', players: 3, label: '2019 A Grade premiers' }], tiers: [{ key: 'rare', label: 'Rare' }], special_kinds: [{ key: 'century', label: 'Century card' }] })
       if (path === '/my-sets' && method === 'POST') { state.mySets = [...state.mySets, { ...MY_SET, id: 's2', title: body.title || 'Zed fans' }]; return json({ ok: true }) }
@@ -95,6 +96,7 @@ const run = async () => {
     const { ctx, page } = await player(1280, '/challenges', '[data-screen="challenges"]')
     check('the earned banner says what was paid, once', /Ton Up is finished/.test(await page.locator('[data-earned]').innerText()) && /Boosted reward pack/.test(await page.locator('[data-earned]').innerText()))
     check('an exchange shows its rules and reward, with a way in', (await page.locator('[data-challenge="c1"] [data-requirements] li').count()) === 3 && /2 packs/.test(await page.locator('[data-challenge="c1"] [data-reward]').innerText()) && (await page.locator('[data-challenge="c1"] [data-challenge-go]').count()) === 1)
+    check('a collection of any 10 from 23 says so and counts to 10, never past it', /Collect any 10 of 23 Presidents/.test(await page.locator('[data-challenge="c3"] [data-challenge-requirement]').innerText()) && /^10 of 10/i.test(await page.locator('[data-challenge="c3"] [data-challenge-progress]').innerText()) && (await page.locator('[data-challenge="c2"] [data-challenge-requirement]').count()) === 0)
     check('a collection shows progress and no way to hand in', /1 of 3/i.test(await page.locator('[data-challenge="c2"] [data-challenge-progress]').innerText()) && (await page.locator('[data-challenge="c2"] [data-challenge-go]').count()) === 0)
     await page.locator('[data-challenge="c2"] [data-members-toggle]').click()
     check('the collection lists its cards with the held one marked', (await page.locator('[data-challenge="c2"] [data-member]').count()) === 3 && (await page.locator('[data-member="p:p2"]').getAttribute('data-held')) === 'yes' && (await page.locator('[data-member="p:p3"]').getAttribute('data-held')) === 'no')
@@ -231,7 +233,7 @@ const run = async () => {
   const payload = () => ({
     challenges: admin.list,
     premierships: [{ season: '2019', grade: 'A Grade', players: 3, label: '2019 A Grade premiers' }],
-    players: [{ id: 'p2', name: 'Zed, Alan' }, { id: 'p3', name: 'Adams, Brian' }],
+    players: [{ id: 'p2', name: 'Zed, Alan' }, { id: 'p3', name: 'Adams, Brian' }, { id: 'p5', name: "O'Brien, Kevin" }, { id: 'p6', name: 'Smith, John' }, { id: 'p7', name: 'Smith, John' }, { id: 'p8', name: 'Old, Gerald', no_card: true }],
     tiers: ['common', 'rare', 'epic', 'legendary', 'special'].map((k) => ({ key: k, label: k[0].toUpperCase() + k.slice(1) })),
     special_kinds: [{ key: 'century', label: 'Century card' }],
     roles: [{ key: 'BAT', label: 'Batter' }, { key: 'BOWL', label: 'Bowler' }, { key: 'AR', label: 'All Rounder' }, { key: 'WK', label: 'Wicketkeeper' }],
@@ -283,6 +285,7 @@ const run = async () => {
   await page.fill('[aria-label="Challenge name"]', 'Rare squad')
   await page.fill('[aria-label="Cards in the squad"]', '11')
   await page.selectOption('[aria-label="Kind of card"]', 'players')
+  await page.click('[data-more-rules]')
   await page.fill('[data-min-tier="rare"]', '3')
   await page.click('[data-checks="roles"] [data-check="BOWL"]')
   await page.click('[data-checks="roles"] [data-check="AR"]')
@@ -295,6 +298,7 @@ const run = async () => {
   await page.selectOption('[aria-label="Reward pack quality"]', 'special')
   await page.fill('[aria-label="Reward packs"]', '2')
   await page.fill('[aria-label="Cards in each reward pack"]', '7')
+  await page.click('[data-more-options]')
   await page.fill('[aria-label="Reward pack name"]', 'Squad reward')
   await page.fill('[aria-label="Times it can be completed"]', '3')
   await page.fill('[aria-label="Closes on"]', '2026-12-31')
@@ -320,12 +324,36 @@ const run = async () => {
   // Change an exchange that was limited to a list of players: the list is kept unless another side is picked.
   await page.click('[data-challenge-edit="a1"] button')
   await page.waitForSelector('[data-challenge-form]')
-  check('the form opens filled in, with the kept list of players shown', (await page.inputValue('[aria-label="Challenge name"]')) === 'Old exchange' && /2019 A Grade premiers/.test(await page.locator('[aria-label="Premiership side"] option').first().innerText()))
+  check('the form opens filled in, with the kept list of players shown as a picked list', (await page.inputValue('[aria-label="Challenge name"]')) === 'Old exchange' && (await page.inputValue('[aria-label="Premiership side"]')) === '__pick__' && (await page.locator('[data-challenge-player="p2"]').isChecked()) && (await page.inputValue('[aria-label="Group name"]')) === '2019 A Grade premiers')
   await page.fill('[aria-label="Challenge name"]', 'Old exchange v2')
   await page.locator('[data-challenge-save] button').click()
   await page.waitForSelector('text=Old exchange v2')
   const put = adminCalls.find((c) => c.method === 'PUT')
   check('saving sends a PUT for that challenge and keeps the list of players', put?.path === '/player-cards/challenges/a1' && JSON.stringify(put.body.rules.players) === '["p2"]' && put.body.rules.players_label === '2019 A Grade premiers' && !put.body.rules.premiership, JSON.stringify(put?.body?.rules))
+
+  // Collect any 10 of a hand-picked list (the club's presidents): quick start, paste names, a group name, how many are needed.
+  await page.click('[data-challenge-new] button')
+  await page.click('[data-challenge-preset="list"]')
+  check('the list quick start opens a collection of hand-picked players', (await page.locator('[data-collection-rules]').count()) === 1 && (await page.locator('[data-challenge-players]').count()) === 1 && (await page.inputValue('[aria-label="What to collect"]')) === 'players')
+  await page.fill('[aria-label="Group name"]', 'presidents')
+  await page.fill('[aria-label="Paste names"]', 'alan zed\nAdams, Brian\n  KEVIN O BRIEN \nJohn Smith\nGerald Old\nNobody Here')
+  await page.click('[data-paste-add] button')
+  const res = await page.locator('[data-paste-result]').innerText()
+  check('pasted names are matched either way round, ignoring case and punctuation', /Added 3 players/.test(res) && (await page.locator('[data-challenge-player="p2"]').isChecked()) && (await page.locator('[data-challenge-player="p3"]').isChecked()) && (await page.locator('[data-challenge-player="p5"]').isChecked()), res)
+  check('a name two players share picks neither and says so', /More than one player.*John Smith/.test(res) && !(await page.locator('[data-challenge-player="p6"]').isChecked()) && !(await page.locator('[data-challenge-player="p7"]').isChecked()), res)
+  check('a name with no card is reported, not added, and one not found is listed', /No card yet.*Old, Gerald/.test(res) && /Not found.*Nobody Here/.test(res) && (await page.locator('[data-challenge-player="p8"]').isDisabled()), res)
+  check('a player with no card is shown in the list and marked', (await page.locator('[data-no-card="p8"]').count()) === 1)
+  await page.click('[data-challenge-player="p6"]')
+  await page.fill('[aria-label="Cards needed"]', '3')
+  check('the name is suggested from the group and the number needed, and Publish is on without typing one', /Collect 3 Presidents/.test(await page.locator('[data-title-suggested]').innerText()) && !(await page.locator('[data-challenge-save] button').isDisabled()))
+  check('the summary says any 3 of these 4 and what it pays', /Players collect any 3 of these 4 presidents\. Pays 1 Special pack of 5\./.test(await page.locator('[data-challenge-summary]').innerText()), await page.locator('[data-challenge-summary]').innerText())
+  await page.fill('[aria-label="Cards needed"]', '9')
+  check('asking for more cards than the list has is flagged before saving', /Only 4 of those have a card/.test(await page.locator('[data-challenge-summary]').innerText()))
+  await page.fill('[aria-label="Cards needed"]', '3')
+  await page.locator('[data-challenge-save] button').click()
+  await page.waitForFunction(() => !document.querySelector('[data-challenge-form]'))
+  const pres = adminCalls.filter((c) => c.method === 'POST').pop()
+  check('the collection is sent with the picked players, the group name, the number needed and the suggested name', pres?.body?.kind === 'collection' && pres.body.title === 'Collect 3 Presidents' && pres.body.need === 3 && JSON.stringify(pres.body.selector) === JSON.stringify({ type: 'players', player_ids: ['p2', 'p3', 'p5', 'p6'], label: 'presidents' }), JSON.stringify(pres?.body))
 
   // A refusal.
   admin.refuse = 'Nobody from that premiership has a card yet.'

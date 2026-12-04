@@ -53,7 +53,28 @@ export function CreditMark({ ink = '#ffffff', h = 46, style = {} }) {
 // the measure runs synchronously via useLayoutEffect before the capture clones
 // the DOM (the computed fontSize is inlined on the node).
 // ─────────────────────────────────────────────────────────────────────────────
-export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, style = {}, measureDeps = [], ...rest }) {
+// The widest line of glyphs inside a node: text rects grouped by line, left of
+// the first to right of the last. Block children span the whole width, so the
+// node's own box (or a Range over it) is no measure of how long the words are.
+function widestTextLine(node) {
+  const lines = []
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+  const r = document.createRange()
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!/\S/.test(t.data)) continue
+    r.selectNodeContents(t)
+    for (const b of r.getClientRects()) {
+      if (b.width < 0.5) continue
+      const l = lines.find((x) => Math.abs(x.mid - (b.top + b.bottom) / 2) < b.height / 2)
+      if (l) { l.left = Math.min(l.left, b.left); l.right = Math.max(l.right, b.right) } else lines.push({ mid: (b.top + b.bottom) / 2, left: b.left, right: b.right })
+    }
+  }
+  return lines.reduce((w, l) => Math.max(w, l.right - l.left), 0)
+}
+
+// `slack` keeps that share of the width free (0.04 = 4%) for a line that must
+// survive a device drawing it wider when the PNG is made; 0 fits to the edge.
+export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, slack = 0, style = {}, measureDeps = [], ...rest }) {
   const ref = useRef(null)
   const [size, setSize] = useState(max)
 
@@ -87,7 +108,11 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         // wider than its parent is still caught the way it always was.
         const nodeW = node.clientWidth > 0 ? node.clientWidth : parent.clientWidth
         const boxW = Math.min(nodeW, parent.clientWidth)
-        const overflowW = node.scrollWidth > boxW + 0.5
+        // Headroom is measured on the text itself: a block's scrollWidth never
+        // drops below its own width, so it cannot show the text is 4% short.
+        let textW = 0
+        if (slack > 0) textW = widestTextLine(node)
+        const overflowW = node.scrollWidth > boxW + 0.5 || textW > (boxW - (pad || 0)) * (1 - slack) + 0.5
         // For multi-line, `lines` is a HARD clamp — the render never shows more
         // than `lines` lines, so the text must be shrunk until it WRAPS to at
         // most that many. During measurement the node is a plain (unclamped)
@@ -120,7 +145,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, ...measureDeps])
 
   return (
     <div
@@ -272,7 +297,7 @@ export function RoleChip({ kind, accent = '#ffc233', ink = '#0b1530' }) {
       // Never squeezed by a long name beside it in a flex row — a chip
       // narrower than its own label reads as a rendering fault, and the name
       // it sits next to is auto-fitted precisely so it can give way instead.
-      flexShrink: 0,
+      flexShrink: 0, whiteSpace: 'nowrap',
       minWidth: 32, height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 16, fontWeight: 400,
@@ -289,7 +314,7 @@ export function DebutTag({ accent = '#ffc233', ink = '#0b1530', style = {} }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      flexShrink: 0, height: 24, padding: '0 8px',
+      flexShrink: 0, whiteSpace: 'nowrap', height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, fontWeight: 400,
       letterSpacing: 1.2, lineHeight: 1, borderRadius: 2, verticalAlign: 'middle',
@@ -731,7 +756,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={palette.accent} size={76} shape="shield" />
           </div>
-          <div style={{ flexShrink: 0, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
+          <div style={{ flexShrink: 0, whiteSpace: 'nowrap', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={52} shape="shield" />
           </div>
@@ -1999,7 +2024,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
         {/* Fitted rather than set at a fixed size: two long surnames side by
             side already ran off the square, and giving the billing more room on
             a portrait poster would have made that worse rather than better. */}
-        <AutoFitText max={t1} min={40} lines={1} pad={12} measureDeps={[tier1.length]}
+        <AutoFitText max={t1} min={40} lines={1} pad={12} slack={0.04} measureDeps={[tier1.length]}
           style={{ marginBottom: 6, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier1Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier1.map((p, i) => (
             <span key={i}>
@@ -2008,7 +2033,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
             </span>
           ))}</span>
         </AutoFitText>
-        <AutoFitText max={t2} min={28} lines={1} pad={12} measureDeps={[tier2.length]}
+        <AutoFitText max={t2} min={28} lines={1} pad={12} slack={0.04} measureDeps={[tier2.length]}
           style={{ marginTop: Math.round(16 * tierGap), opacity: 0.95, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier2Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier2.map((p, i) => (
             <span key={i}>
@@ -2017,7 +2042,10 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
             </span>
           ))}</span>
         </AutoFitText>
-        <div style={{ fontSize: t3Size, marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
+        {/* One fitted block, so every support line shares one size and none
+            breaks a surname at its hyphen on a narrow or story post. */}
+        <AutoFitText max={t3Size} min={18} lines={1} slack={0.04} measureDeps={[t3Lines.length, tier3.length]}
+          style={{ marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
           {t3Lines.map((line, li) => (
             <div key={li} style={{ marginTop: li === 0 ? 0 : Math.round(6 * tierGap) }}>
               {line.map((p, i, arr) => (
@@ -2028,7 +2056,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
               ))}
             </div>
           ))}
-        </div>
+        </AutoFitText>
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: T9_FOOT_H, boxSizing: 'border-box', background: footBg, color: footInk, padding: '0 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
@@ -2730,7 +2758,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
   const Perf = ({ p, accent }) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: `1px solid ${pc(parts, 'dividerColor', `${palette.ink}1a`)}`, padding: '9px 0', fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, color: pc(parts, 'nameColor', palette.ink), lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden' }}>
       <span style={{ fontSize: 30, letterSpacing: 0.5, minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip', paddingRight: 8 }}>{p.last}</span>
-      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0 }}>{p.line}</span>
+      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0, whiteSpace: 'nowrap' }}>{p.line}</span>
     </div>
   )
   // The season rides on the date ("SAT 1 JAN · 2025-26") and the venue is its
@@ -2828,9 +2856,9 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
             )}
             {motm && (
               <div style={{ alignSelf: 'stretch', boxSizing: 'border-box', display: 'flex', alignItems: 'baseline', gap: 12, padding: '6px 16px', marginTop: 4, background: pc(parts, 'c4MotmBg', `${palette.ink}10`), border: `1px solid ${pc(parts, 'c4MotmBorder', palette.accent)}`, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0 }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
                 <span style={{ fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, fontSize: 30, letterSpacing: 0.5, lineHeight: 1.05, color: pc(parts, 'c4MotmName', onBand), minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip' }}>{motmName}</span>
-                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0 }}>{motmFigures}</span>}
+                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0, whiteSpace: 'nowrap' }}>{motmFigures}</span>}
               </div>
             )}
           </div>
@@ -2995,7 +3023,7 @@ function ScMatchup({ m, ink, dim, size = 28, style = {} }) {
     <div data-testid="sc-matchup" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: Math.round(size * 0.55), marginBottom: 10, minWidth: 0, ...style }}>
       <ClubLogo monogram={h.mono} color={ink} src={h.logo} size={Math.round(size * 1.35)} shape="shield" />
       {name(h.name, 'right')}
-      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0 }}>V</span>
+      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0, whiteSpace: 'nowrap' }}>V</span>
       {name(a.name, 'left')}
       <ClubLogo monogram={a.mono} color={ink} src={a.logo} size={Math.round(size * 1.35)} shape="shield" />
     </div>

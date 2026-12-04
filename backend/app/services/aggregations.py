@@ -4,7 +4,8 @@ from typing import Optional
 from datetime import date as date_cls
 import uuid
 
-from app.services import milestone_rules, milestone_scan
+from app.services.venue_names import raw_venue_sql, venue_sql
+from app.services import milestone_cache, milestone_rules, milestone_scan
 from app.services.club_grades import club_game_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
@@ -2000,17 +2001,40 @@ def _grid_shadow_cte(player_cond: str) -> str:
     `shadow` lists, per player, the hidden game, its grade and the card that hides it, only
     where that card does not contain the player. A card of the player's within a few days
     is then the same match (see `_GRID_SHADOW_JOIN`). Small: only displaced games.
-    Needs the `appearances` CTE ahead of it."""
+    Needs the `appearances` CTE ahead of it.
+
+    MATERIALIZED, and that is load-bearing. `shadow` is read once, from the correlated LATERAL in
+    `_GRID_SHADOW_JOIN`, so Postgres 12+ folds a plain CTE into that subquery and runs the whole
+    thing (a scan of `games`, joins to `manual_games` and `game_appearances`, an anti-join against
+    `appearances`) once per appearance row: `loops=12307` in the plan, 4.5 s for 400 players on the
+    perf database, 258 s for Shoalwater Bay's Records page. Materialised, it runs once.
+
+    The grade and season joins that keep only the club's own seasons are inside the CTE for the same
+    reason. Left in the LATERAL they were hash-joined on every one of those loops even when `shadow`
+    was empty (a Records request runs with nested loops off, so there is no index probe to fall back
+    on), and that cost grows with the size of `grades` and `seasons`. Same rows either way: the
+    joins were inner."""
     return f""",
-            shadow AS (
+            shadow AS MATERIALIZED (
                 SELECT DISTINCT gas.player_id, sh.id AS game_id, sh.grade_id,
                        sh.played_at::date AS d, sc.id AS card_id
                 FROM games sh
                 JOIN manual_games sc ON sc.superseded_by_game_id = sh.id AND sc.pair_prefers_import
                 JOIN game_appearances gas ON gas.game_id = sh.id AND gas.player_id {player_cond}
                                          AND gas.is_reserve IS NOT TRUE
+                JOIN grades sdg ON sdg.id = sh.grade_id
+                JOIN seasons sds ON sds.id = sdg.season_id
+                                AND sds.organisation_id = CAST(:org_id AS UUID)
                 WHERE NOT EXISTS (SELECT 1 FROM appearances a2
                                   WHERE a2.player_id = gas.player_id AND a2.game_id = sc.id)
+            ),
+            shadow_pick AS MATERIALIZED (
+                SELECT DISTINCT ON (ap2.player_id, mg2.id) ap2.player_id, mg2.id AS game_id, sd.grade_id
+                FROM appearances ap2
+                JOIN manual_games mg2 ON mg2.id = ap2.game_id
+                JOIN shadow sd ON sd.player_id = ap2.player_id AND sd.card_id <> mg2.id
+                              AND ABS(sd.d - mg2.played_at::date) <= 3
+                ORDER BY ap2.player_id, mg2.id, ABS(sd.d - mg2.played_at::date), sd.game_id
             )"""
 
 
@@ -2031,19 +2055,13 @@ _GRID_GR_JOIN = (_GRID_TWIN_JOINS
 
 # Where the player's own side of a same-club fixture has no link (its game is hidden behind
 # the other side's card), the card is still that game: a card of theirs within three days of a
-# game in `shadow` is filed under that game's grade, ahead of its own link. Reads `ap` and
-# `shadow`, so only the queries built on the appearances CTE use it.
+# game in `shadow` is filed under that game's grade, ahead of its own link. `shadow_pick` has
+# already chosen, once per (player, card), the nearest such game (closest date, then game id),
+# so this is a keyed join; it used to be a correlated LATERAL over `shadow`, run for every
+# appearance row. Reads `ap` and `shadow_pick`, so only the queries built on the appearances CTE
+# use it.
 _GRID_SHADOW_JOIN = """
-            LEFT JOIN LATERAL (
-                SELECT sd.grade_id FROM shadow sd
-                JOIN grades sdg ON sdg.id = sd.grade_id
-                JOIN seasons sds ON sds.id = sdg.season_id
-                                AND sds.organisation_id = CAST(:org_id AS UUID)
-                WHERE g.source = 'manual' AND sd.player_id = ap.player_id AND sd.card_id <> g.id
-                  AND ABS(sd.d - g.played_at::date) <= 3
-                ORDER BY ABS(sd.d - g.played_at::date), sd.game_id
-                LIMIT 1
-            ) sh_tw ON TRUE"""
+            LEFT JOIN shadow_pick sh_tw ON sh_tw.player_id = ap.player_id AND sh_tw.game_id = g.id"""
 _GRID_GR_JOIN_AP = (_GRID_TWIN_JOINS + _GRID_SHADOW_JOIN
                     + "\n            JOIN grades gr ON gr.id = CASE WHEN sh_tw.grade_id IS NOT NULL"
                     " THEN sh_tw.grade_id WHEN ts_tw.id IS NOT NULL THEN tg_tw.id ELSE g.grade_id END")
@@ -3505,7 +3523,8 @@ async def get_upcoming_milestones_for_org(
     nginx's 60s ``/api/`` limit for at least one club — where the panel then
     rendered "No upcoming milestones" rather than an error. See that module.
     """
-    rows = await milestone_scan.upcoming_career_milestones(session, org_id)
+    # Kept per club and rebuilt after each sync (`milestone_cache`); the figures are the same ones.
+    rows = await milestone_cache.upcoming_career_milestones(session, org_id)
 
     # Score formula: milestone_value² / needed.
     # Heavily weights milestone size so 500-from-9000 beats 1-from-100.
@@ -4997,8 +5016,18 @@ async def get_player_by_opposition(
                   AND {_kept_sql("pgi.game_id", "CAST(:pid AS UUID)")}
             ),
             player_games AS (
-                SELECT * FROM player_games_raw
-                WHERE opp_key IS NULL OR opp_key NOT IN (SELECT oid FROM excluded_orgs)
+                -- The club's opposition merges (v9.170.8, `opposition_names`): a merged name
+                -- reads as the club it was merged into, under that club's key and name. Applied
+                -- after the own-club exclusion, so a merge never brings our own games back.
+                SELECT pgr.game_id, pgr.played_at, pgr.result,
+                       COALESCE(om.canonical_key, pgr.opp_key) AS opp_key,
+                       COALESCE(om.canonical_name, pgr.opp_name) AS opp_name
+                FROM player_games_raw pgr
+                CROSS JOIN player_org po
+                LEFT JOIN opposition_merges om
+                       ON om.org_id = po.organisation_id AND om.alias_key = pgr.opp_key
+                      AND om.undone_at IS NULL
+                WHERE pgr.opp_key IS NULL OR pgr.opp_key NOT IN (SELECT oid FROM excluded_orgs)
             ),
             opp_display AS (
                 -- Most recently seen display name for each opp_key.
@@ -5112,6 +5141,10 @@ async def get_player_by_venue(
     scope_clause += await _club_game_clause(session, player_id, params)
     if _scoped(scope):
         scope.bind(params)
+    # The ground as the player's club reads it (its venue merges, services/venue_names).
+    _ORG = "(SELECT p0.organisation_id FROM players p0 WHERE p0.id = CAST(:pid AS UUID))"
+    _V = venue_sql("g.venue", _ORG, game_id="g.id")
+    _RAW = raw_venue_sql("g.venue", _ORG, game_id="g.id")
     result = await session.execute(
         text(f"""
             WITH player_game_ids AS (
@@ -5130,20 +5163,20 @@ async def get_player_by_venue(
                 -- venue sum aligned with the career total. Abandoned games are
                 -- still recorded but don't show up in venue/opposition counts.
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) AS games,
                     COUNT(*) FILTER (WHERE g.result = 'WIN') AS wins,
                     COUNT(*) FILTER (WHERE g.result = 'LOSS') AS losses
                 FROM player_game_ids pgi
                 JOIN v_effective_games g ON g.id = pgi.game_id
-                WHERE g.venue IS NOT NULL
+                WHERE {_RAW} IS NOT NULL
                   AND g.result IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             batting_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) FILTER (WHERE bi.did_not_bat IS NOT TRUE AND bi.runs IS NOT NULL) AS innings,
                     COALESCE(SUM(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE), 0) AS total_runs,
                     MAX(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE) AS high_score,
@@ -5158,35 +5191,35 @@ async def get_player_by_venue(
                 FROM v_effective_batting_innings bi
                 JOIN v_effective_games g ON g.id = bi.game_id
                 WHERE bi.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             bowling_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(bs.wickets), 0) AS wickets,
                     COALESCE(SUM(bs.runs), 0) AS bowling_runs,
                     COALESCE(SUM(bs.overs), 0) AS bowling_overs
                 FROM v_effective_bowling_spells bs
                 JOIN v_effective_games g ON g.id = bs.game_id
                 WHERE bs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             fielding_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(fs.catches), 0) AS catches,
                     COALESCE(SUM(fs.catches_wk), 0) AS catches_wk,
                     COALESCE(SUM(fs.stumpings), 0) AS stumpings
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id
                 WHERE fs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             )
             SELECT
                 gv.venue,
@@ -5617,7 +5650,13 @@ async def get_player_rankings(
                        COALESCE(SUM(pss.catches + pss.run_outs + pss.stumpings), 0) AS dism
                 FROM v_effective_player_season_stats pss
                 JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
+                -- The array is what limits the view to this club's players. The join on its own
+                -- cannot: Postgres will not push a join condition into the view's grouped
+                -- rollups, so without it every re-sourced and typed game on the platform was
+                -- rolled up first and then thrown away (19s against 1.4s on a 6,000-player
+                -- test platform). The join stays for the club check and the name columns.
+                WHERE pss.player_id = ANY(ARRAY(SELECT id FROM players WHERE organisation_id = :org_id))
+                  AND p.organisation_id = :org_id{season_clause}
                 GROUP BY pss.player_id
             ),
             flagged AS (

@@ -46,6 +46,11 @@ from app.services.iq_filters import (
     season_member_clause,
     season_member_clause_cross_club,
 )
+from app.services.opposition_names import opp_key_sql as _opp_key_sql, opp_name_sql as _opp_name_sql
+
+# Merged opponents read as one (v9.170.8).
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")
+_OPP_NAME_ORG = _opp_name_sql(org="CAST(:org AS UUID)")
 
 # A "mover" needs enough of a recent sample to be real, and enough prior history
 # to have a baseline — otherwise a hot week looks like a breakout.
@@ -862,7 +867,7 @@ async def player_deep_dive(
             f"""
             SELECT bi.runs, bi.balls, bi.fours, bi.sixes, bi.not_out, bi.dismissal_type,
                    bi.caught_behind, bi.batting_position, bi.innings_number, g.result,
-                   COALESCE(g.opp_org_id, g.opp_club_name) AS opp_key, g.opp_club_name AS opp_name
+                   {_OPP_KEY_ORG} AS opp_key, {_OPP_NAME_ORG} AS opp_name
             FROM v_effective_batting_innings bi
             JOIN v_effective_games g ON g.id = bi.game_id
             LEFT JOIN grades gr ON gr.id = g.grade_id

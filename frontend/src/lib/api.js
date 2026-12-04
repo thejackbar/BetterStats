@@ -669,6 +669,32 @@ export const api = {
       body: JSON.stringify({ merge_log_id: mergeLogId, org_id: orgId }),
     }),
 
+  // Venue merges (one ground spelt two ways on the cards)
+  listVenues: () => request('/admin/venues'),
+  mergeVenues: (spellings, name) =>
+    request('/admin/merge-venues', { method: 'POST', body: JSON.stringify({ spellings, name }) }),
+  venueMergeHistory: () => request('/admin/venue-merges'),
+  undoVenueMerge: (mergeId) =>
+    request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
+  gamesMissingVenue: () => request('/admin/venues/games?limit=10000'),
+  fillGameVenues: (gameIds, venue) =>
+    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
+  clearGameVenue: (gameId) =>
+    request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // Opposition merges (v9.170.8): two names of one opposition club read as one.
+  listOpposition: () => request('/admin/opposition'),
+  mergeOpposition: (keys, name) =>
+    request('/admin/merge-opposition', { method: 'POST', body: JSON.stringify({ keys, name }) }),
+  oppositionMergeHistory: () => request('/admin/opposition-merges'),
+  undoOppositionMerge: (key) =>
+    request('/admin/undo-opposition-merge', { method: 'POST', body: JSON.stringify({ key }) }),
+  // Captains for games whose scorecard names none
+  gamesMissingCaptain: () => request('/admin/captains/games'),
+  setGameCaptain: (gameId, playerId) =>
+    request('/admin/captains/set', { method: 'POST', body: JSON.stringify({ game_id: gameId, player_id: playerId }) }),
+  clearGameCaptain: (gameId) =>
+    request('/admin/captains/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
     request('/admin/grades/classify', {
@@ -2193,6 +2219,25 @@ export const api = {
     request('/club-admin/hard-refresh', { method: 'POST' }),
   adminBackfillAggregates: () =>
     request('/club-admin/backfill-aggregates', { method: 'POST' }),
+  // The pages visitors read (home, Leaderboard, Records, StatLab reports, player pages) keep their answers;
+  // these rebuild them now, say how the last rebuild went, and (Super Admin) forget them first.
+  adminPublicCachesStatus: () => request('/club-admin/public-caches/status'),
+  adminRebuildPublicCaches: () =>
+    request('/club-admin/public-caches/rebuild', { method: 'POST' }),
+  adminResetPublicCaches: () =>
+    request('/club-admin/public-caches/reset', { method: 'POST' }),
+  // Super Admin, All Clubs: rebuild the chosen clubs' public-page caches one club at a time.
+  superRebuildPublicCaches: (clubIds) =>
+    request('/club-admin/super/public-caches/rebuild', { method: 'POST', body: JSON.stringify({ club_ids: clubIds }) }),
+  superPublicCachesBulkStatus: () => request('/club-admin/super/public-caches/bulk-status'),
+  // The same rebuild at a chosen time (an ISO instant), stored on the server so a restart does not lose it.
+  superSchedulePublicCaches: (clubIds, runAtIso, label = '') =>
+    request('/club-admin/super/public-caches/schedules', { method: 'POST', body: JSON.stringify({ club_ids: clubIds, run_at: runAtIso, label }) }),
+  superListPublicCacheSchedules: () => request('/club-admin/super/public-caches/schedules'),
+  superCancelPublicCacheSchedule: (id) =>
+    request(`/club-admin/super/public-caches/schedules/${id}/cancel`, { method: 'POST' }),
+  superCancelPublicCachesBulk: () =>
+    request('/club-admin/super/public-caches/bulk-cancel', { method: 'POST' }),
   adminListSyncRuns: (limit = 30) =>
     request(`/club-admin/sync-runs?limit=${limit}`),
   adminGetSyncRun: (runId) => request(`/club-admin/sync-runs/${runId}`),
@@ -4520,6 +4565,9 @@ export const api = {
     request(`/club-admin/fantasy/season/${seasonId}/build-pool${reset ? '?reset=true' : ''}`, { method: 'POST' }),
   fantasyGenerateRounds: (seasonId) =>
     request(`/club-admin/fantasy/season/${seasonId}/generate-rounds`, { method: 'POST' }),
+  fantasyGetStart: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/start`),
+  fantasySetStart: (seasonId, startDate) =>
+    request(`/club-admin/fantasy/season/${seasonId}/start`, { method: 'PUT', body: JSON.stringify({ start_date: startDate }) }),
   fantasyListPool: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/pool`),
   fantasyPatchPool: (poolId, data) =>
     request(`/club-admin/fantasy/pool/${poolId}`, { method: 'PATCH', body: JSON.stringify(data) }),

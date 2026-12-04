@@ -40,6 +40,7 @@ from app.auth.modules import (
     BILLABLE_MODULES, BILLABLE_MODULE_NAMES, billing_key_for, STATUS_PRIORITY,
 )
 from app.services import junior_hiding
+from app.services import public_cache
 from app.services.side_size import valid_side_size
 from app.services.milestone_rules import (
     DEFAULT_STEPS as MILESTONE_DEFAULT_STEPS, PRESET_STEPS as MILESTONE_PRESETS,
@@ -604,7 +605,7 @@ class SeasonMergeRequest(BaseModel):
     alias_season_id: str
 
 
-@router.post("/season-merges")
+@router.post("/season-merges", dependencies=[Depends(public_cache.rebuild_after("merge"))])
 async def create_season_merge(
     req: SeasonMergeRequest,
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
@@ -688,7 +689,7 @@ async def create_season_merge(
     return {"status": "merged", "canonical_id": resolved_canonical, "alias_id": str(alias_uuid)}
 
 
-@router.post("/season-merges/{merge_id}/undo")
+@router.post("/season-merges/{merge_id}/undo", dependencies=[Depends(public_cache.rebuild_after("merge"))])
 async def undo_season_merge(
     merge_id: int,
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
@@ -801,7 +802,7 @@ class GradeRenamePatch(BaseModel):
     display_name_override: Optional[str] = None
 
 
-@router.patch("/grades/rename", dependencies=[Depends(require_cap(MANAGE_MERGES))])
+@router.patch("/grades/rename", dependencies=[Depends(require_cap(MANAGE_MERGES)), Depends(public_cache.rebuild_after("merge"))])
 async def rename_grade(
     data: GradeRenamePatch,
     current_user: User = Depends(get_current_user),
@@ -2236,6 +2237,7 @@ def _club_payload(
     engagement_tier: str | None = None,
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
+    public_pages_built_at=None,
 ) -> dict:
     return {
         "id": str(org.id),
@@ -2312,6 +2314,10 @@ def _club_payload(
         # trial activity) — cheap bulk approximations of _engagement()'s own
         # attribution, for the All Clubs action sub-filter.
         "engagement_actions": engagement_actions or {},
+        # When the club's newest kept public-page answer (home boards, Leaderboard, Records, StatLab,
+        # player pages) was built, epoch seconds as an ISO time. NULL = nothing kept yet. Drives the
+        # All Clubs "not built yet / older than a day" filter for the bulk rebuild.
+        "public_pages_built_at": public_pages_built_at,
     }
 
 
@@ -2349,6 +2355,7 @@ async def list_all_clubs(
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
 
+    built_at_by_org: dict = {}         # org_id -> ISO time of the newest kept public-page answer
     engagement_by_org: dict = {}       # org_id -> (score, tier, scored_at)
     mc_trial_signal_by_org: dict = {}  # org_id -> True when the marketing row carries trial interest
     web_count_by_org: dict = {}
@@ -2405,6 +2412,10 @@ async def list_all_clubs(
             .group_by(Season.organisation_id)
         )
         grades_by_org = {row[0]: row[1] for row in grades_rows.all()}
+
+        for _oid, _epoch in (await public_cache.built_at_by_club(db)).items():
+            if _epoch:
+                built_at_by_org[_oid] = _datetime.fromtimestamp(float(_epoch), _timezone.utc).isoformat()
 
         wizard_state_rows = await db.execute(
             select(OnboardingWizardState).where(OnboardingWizardState.organisation_id.in_(org_ids))
@@ -2554,6 +2565,7 @@ async def list_all_clubs(
             engagement_score=eng[0] if eng else None,
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
+            public_pages_built_at=built_at_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
                 "email_engagement": email_count_by_org.get(o.id, 0),
@@ -5405,6 +5417,10 @@ async def hard_refresh_org(
 
     async def _run():
         _logger.info(f"HardRefresh: starting for org {org_id_str} (run_id={run_id})")
+        # The sync asks for the club's public answers to be rebuilt as it finishes; hold the club so that run
+        # starts once, after the ANALYZE below (services/public_cache.py).
+        from app.services import public_cache as _public_cache
+        _public_cache.hold(org_id_str)
         try:
             from app.models.db import async_session_maker
             from sqlalchemy import text as _t
@@ -5585,6 +5601,7 @@ async def hard_refresh_org(
         finally:
             _hard_refresh_running.discard(org_id_str)
             _background_tasks.discard(asyncio.current_task())
+            _public_cache.release(org_id_str)
 
     task = asyncio.create_task(_run())
     _background_tasks.add(task)
@@ -5606,6 +5623,154 @@ async def backfill_aggregates(
     from app.services.sync import _backfill_missing_season_stats
     inserted = await _backfill_missing_season_stats(str(club.id))
     return {"inserted": inserted, "org_id": str(club.id)}
+
+
+@router.post("/public-caches/rebuild", status_code=202)
+async def rebuild_public_caches(
+    current_user: User = Depends(require_cap(RUN_SYNC)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Rebuild everything the club's public pages keep, now.
+
+    The home page's boards and milestones, the Leaderboard, the Records page, the club's shared StatLab
+    reports and the pages of the players the home page links to (services/public_cache.py). It runs in the
+    background and visitors keep getting the old answers until each new one lands, so it is safe at any time.
+    A sync, a typed game and an import already do this by themselves; this is for the club that wants it now."""
+    queued = public_cache.schedule(club.id, "manual", delay=0.0)
+    return {"queued": bool(queued), "status": public_cache.status(club.id)}
+
+
+@router.post("/public-caches/reset", status_code=202)
+async def reset_public_caches(
+    current_user: User = Depends(require_super_admin),
+    club: Organisation = Depends(get_current_club),
+):
+    """Forget the club's kept public-page answers, then build them all again (Super Admin).
+
+    Unlike the rebuild, visitors wait for a page's first build while this runs. For a club whose kept
+    answers are wrong in a way a rebuild does not fix."""
+    queued = public_cache.schedule(club.id, "manual", delay=0.0, reset=True)
+    return {"queued": bool(queued), "status": public_cache.status(club.id)}
+
+
+class BulkPublicCacheRebuild(BaseModel):
+    club_ids: list[str]
+
+
+@router.post("/super/public-caches/rebuild", status_code=202)
+async def rebuild_public_caches_for_clubs(
+    body: BulkPublicCacheRebuild,
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rebuild the public-page caches of the chosen clubs, one club at a time (Super Admin, All Clubs).
+
+    The page picks the clubs (its filters and search); this takes the ids. Only ids that are real clubs
+    count; archived clubs are allowed because rebuilding one is a deliberate choice. One run at a time:
+    a second request while one is going is answered `started: false` and changes nothing."""
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > public_cache.MAX_BULK_CLUBS:
+        raise HTTPException(status_code=422, detail=f"At most {public_cache.MAX_BULK_CLUBS} clubs at a time.")
+    try:
+        uuids = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    found = {str(r[0]) for r in (await db.execute(
+        select(Organisation.id).where(Organisation.id.in_(uuids), Organisation.workspace_kind.is_(None)))).all()}
+    keep = [i for i in ids if i in found]
+    if not keep:
+        raise HTTPException(status_code=404, detail="None of those clubs exist.")
+    started = public_cache.start_bulk(keep, "manual")
+    return {"started": started, "queued": len(keep) if started else 0, "skipped": len(ids) - len(keep),
+            "bulk": public_cache.bulk_status()}
+
+
+class BulkPublicCacheSchedule(BaseModel):
+    club_ids: list[str]
+    run_at: _datetime
+    label: str = ""
+
+
+@router.post("/super/public-caches/schedules", status_code=201)
+async def schedule_public_caches_for_clubs(
+    body: BulkPublicCacheSchedule,
+    current_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Schedule a rebuild of the chosen clubs' public-page caches for a later time (Super Admin, All Clubs).
+
+    `run_at` must carry a timezone (the page sends the browser's local time as UTC), be at least a minute ahead
+    and no more than 60 days. The clubs are fixed now, by id. The schedule is stored, so a restart before it is due
+    loses nothing; see services/public_cache_schedule.py for how it runs."""
+    from app.services import public_cache_schedule as sched
+    if body.run_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="run_at needs a timezone.")
+    now = _datetime.now(_timezone.utc)
+    if body.run_at < now + _timedelta(seconds=sched.MIN_LEAD_SECONDS):
+        raise HTTPException(status_code=422, detail="Pick a time at least a minute from now.")
+    if body.run_at > now + _timedelta(days=sched.MAX_LEAD_DAYS):
+        raise HTTPException(status_code=422, detail=f"Pick a time within {sched.MAX_LEAD_DAYS} days.")
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > public_cache.MAX_BULK_CLUBS:
+        raise HTTPException(status_code=422, detail=f"At most {public_cache.MAX_BULK_CLUBS} clubs at a time.")
+    try:
+        uuids = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    found = {str(r[0]) for r in (await db.execute(
+        select(Organisation.id).where(Organisation.id.in_(uuids), Organisation.workspace_kind.is_(None)))).all()}
+    keep = [i for i in ids if i in found]
+    if not keep:
+        raise HTTPException(status_code=404, detail="None of those clubs exist.")
+    row = await sched.create(run_at=body.run_at, club_ids=keep, label=body.label, user_id=current_user.id)
+    return {**row, "skipped": len(ids) - len(keep)}
+
+
+@router.get("/super/public-caches/schedules", dependencies=[Depends(require_super_admin)])
+async def list_public_cache_schedules():
+    """Waiting and running schedules (soonest first), then the most recent finished ones."""
+    from app.services import public_cache_schedule as sched
+    return {"items": await sched.list_schedules()}
+
+
+@router.post("/super/public-caches/schedules/{schedule_id}/cancel")
+async def cancel_public_cache_schedule(
+    schedule_id: str,
+    current_user: User = Depends(require_super_admin),
+):
+    """Cancel a schedule that has not started. The row stays in the list, marked cancelled."""
+    from app.services import public_cache_schedule as sched
+    got = await sched.cancel(schedule_id, current_user.id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="No such schedule.")
+    if got == "not_pending":
+        raise HTTPException(status_code=409, detail="That schedule has already started or finished.")
+    return got
+
+
+@router.get("/super/public-caches/bulk-status", dependencies=[Depends(require_super_admin)])
+async def bulk_public_cache_status():
+    """How far the club-by-club rebuild has got: done / total, the club being built, the last twenty results."""
+    return public_cache.bulk_status()
+
+
+@router.post("/super/public-caches/bulk-cancel", status_code=202, dependencies=[Depends(require_super_admin)])
+async def cancel_bulk_public_cache_rebuild():
+    """Stop after the club being built now. The clubs already done stay done."""
+    return {"cancelled": public_cache.cancel_bulk(), "bulk": public_cache.bulk_status()}
+
+
+@router.get("/public-caches/status", dependencies=[Depends(require_cap(RUN_SYNC))])
+async def public_caches_status(
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """Whether a rebuild is waiting or running, how the last one ended, and what the club has kept."""
+    return {**public_cache.status(club.id), "inventory": await public_cache.inventory(db, club.id)}
 
 
 @router.get("/sync-drift", dependencies=[Depends(require_any_cap(RUN_SYNC, MANAGE_MERGES))])

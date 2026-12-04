@@ -128,6 +128,39 @@ function AutoFit({ children, max, min = 24, style = {}, deps = [] }) {
   return <div ref={ref} style={{ fontSize: size, whiteSpace: 'nowrap', ...style }}>{children}</div>
 }
 
+// A label that may wrap onto a second line but must never cut a word: steps the
+// size down until the longest word fits the column ("TWENTY20" in a wide club
+// font is wider than a 150px grade column, and was clipped to "TWENTY2").
+function WordFit({ children, max, min = 12, style = {} }) {
+  const ref = useRef(null)
+  const [size, setSize] = useState(max)
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const fit = () => {
+      let next = max; node.style.fontSize = next + 'px'; let guard = 0
+      while (guard++ < 200 && next > min && node.scrollWidth > node.clientWidth + 0.5) {
+        next -= 1; node.style.fontSize = next + 'px'
+      }
+      setSize(next)
+    }
+    fit()
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(fit)
+  }, [max, min, children])
+  return <div ref={ref} style={{ ...style, fontSize: size, overflow: 'hidden', overflowWrap: 'normal' }}>{children}</div>
+}
+
+// "BY 7 WICKETS" as "7 WKTS", "BY 23 RUNS" as "23 RUNS", for a column too narrow
+// for the long form. Anything else is left as it came.
+export function compactMargin(m) {
+  const s = String(m || '').trim()
+  const k = s.match(/^(?:won\s+)?by\s+(\d+)\s+(wickets?|wkts?|runs?)\b(.*)$/i)
+  if (!k) return s
+  const n = Number(k[1])
+  const unit = /^w/i.test(k[2]) ? (n === 1 ? 'WKT' : 'WKTS') : (n === 1 ? 'RUN' : 'RUNS')
+  return `${k[1]} ${unit}${k[3]}`.trim()
+}
+
 // ── Designing this family for 4:5 and 9:16 ───────────────────────────────────
 // All nineteen are the same three parts: a masthead, a body of rows or cards,
 // and the sponsor strip. Reflowed, the body absorbs the WHOLE of the extra
@@ -224,7 +257,7 @@ function neutralSide(r, side, o) {
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span style={{ fontFamily: DISPLAY, fontSize: o.nameF, letterSpacing: 0.5, lineHeight: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: won ? o.win : o.nameColor }}>{name}</span>
-          {won ? <span style={{ fontFamily: DISPLAY, fontSize: Math.round(o.nameF * 0.62), letterSpacing: 1, padding: '3px 8px', background: o.win, color: o.onWin, flexShrink: 0, lineHeight: 1 }}>WIN</span> : null}
+          {won ? <span style={{ fontFamily: DISPLAY, fontSize: Math.round(o.nameF * 0.62), letterSpacing: 1, padding: '3px 8px', background: o.win, color: o.onWin, flexShrink: 0, whiteSpace: 'nowrap', lineHeight: 1 }}>WIN</span> : null}
         </div>
         <div style={{ fontFamily: DISPLAY, fontSize: o.scoreF, letterSpacing: -0.5, lineHeight: 1, marginTop: 4, color: o.scoreColor }}>{score}</div>
       </div>
@@ -474,7 +507,7 @@ export function FixtureHype({ palette: pal, width = 1080, height = 1080, meta = 
               <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 1, color: pc(parts, 'numColor', pal.accent) }}>{String(i + 1).padStart(2, '0')}</div>
               <div style={{ fontFamily: DISPLAY, fontSize: t(30), letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
               <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 14 }}>
-                <span style={{ fontFamily: DISPLAY, fontSize: 22, letterSpacing: 1, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0 }}>{home || meta.allVs ? 'V' : '@'}</span>
+                <span style={{ fontFamily: DISPLAY, fontSize: 22, letterSpacing: 1, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>{home || meta.allVs ? 'V' : '@'}</span>
                 <div style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: t(38), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</div><RowForm past={r.past} size={24} />
               </div>
               <div style={{ textAlign: 'right' }}>
@@ -542,7 +575,7 @@ export function FixtureGrid({ palette: pal, width = 1080, height = 1080, meta = 
             <div key={i} style={{ position: 'relative', background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${pc(parts, 'cardBorder', pal.accent)}`, padding: '20px 24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ fontFamily: DISPLAY, fontSize: t(30), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
-                {r.neutral ? null : <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.5, padding: '4px 9px', borderRadius: 3, background: tagBg, color: tagInk, fontWeight: 700, flexShrink: 0 }}>{home ? 'HOME' : 'AWAY'}</span>}
+                {r.neutral ? null : <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.5, padding: '4px 9px', borderRadius: 3, background: tagBg, color: tagInk, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{home ? 'HOME' : 'AWAY'}</span>}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                 {r.neutral
@@ -713,15 +746,15 @@ export function FixtureHeadline({ palette: pal, width = 1080, height = 1080, met
       </div>
       <div style={{ position: 'absolute', left: 56, right: 56, top: headB + panelH + 28, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
         <Kicker color={pc(parts, 'fx5AlsoColor', pal.ink)} size={12} style={{ opacity: 0.55, marginBottom: 12 }}>{`// ${alsoLabel ? alsoLabel + ' ' : ''}${meta.date}`}</Kicker>
-        <div style={{ ...(S.A === 'square' ? null : { flex: 1, minHeight: 0, gridAutoRows: '1fr' }), display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 34px' }}>
+        <div style={{ ...(S.A === 'square' ? null : { flex: 1, minHeight: 0, gridAutoRows: '1fr' }), display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '6px 34px' }}>
           {rest.map((r, i) => {
             const home = r.ha === 'H'
             return (
               <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '7px 0', borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}14`)}` }}>
                 <span style={{ fontFamily: DISPLAY, fontSize: t(19), width: 104, flexShrink: 0, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</span>
-                <span style={{ fontFamily: MONO, fontSize: 11, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0 }}>{home || meta.allVs ? 'v' : '@'}</span>
+                <span style={{ fontFamily: MONO, fontSize: 11, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>{home || meta.allVs ? 'v' : '@'}</span>
                 <span style={{ fontFamily: DISPLAY, fontSize: t(20), flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={16} />
-                <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'fx5ListTimeColor', pal.accent), flexShrink: 0 }}>{r.time}</span>
+                <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'fx5ListTimeColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>{r.time}</span>
               </div>
             )
           })}
@@ -1182,7 +1215,7 @@ export function ResultStar({ palette: pal, width = 1080, height = 1080, result: 
         <div style={{ flex: 1, minWidth: 0 }}>
           <Slab bg={starBg} fg={pc(parts, 'rs4StarColor', partPicked(parts, 'rs4StarBg') ? inkOn(starBg) : pal.primary)} size={17} style={{ padding: '6px 12px' }}>{pt(parts, 'rs4StarWord', '★ STAR OF THE DAY')}</Slab>
           <div style={{ fontFamily: DISPLAY, fontSize: 44, letterSpacing: 1, opacity: 0.7, lineHeight: 1, marginTop: 18, color: pc(parts, 'firstColor', undefined) }}>{(p.first || '').toUpperCase()}</div>
-          <div style={{ fontFamily: DISPLAY, fontSize: b(116), letterSpacing: -1, lineHeight: 0.86, whiteSpace: 'nowrap', color: pc(parts, 'nameColor', undefined) }}>{p.last}</div>
+          <AutoFit max={b(116)} min={48} deps={[p.last]} style={{ fontFamily: DISPLAY, letterSpacing: -1, lineHeight: 0.86, color: pc(parts, 'nameColor', undefined) }}>{p.last}</AutoFit>
           <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, color: pc(parts, 'rs4RoleColor', pal.accent), marginTop: 8 }}>{p.role}</div>
         </div>
       </div>
@@ -1258,9 +1291,9 @@ export function ResultInningsBars({ palette: pal, width = 1080, height = 1080, r
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, flex: 1 }}>
           <Monogram text={t.mono} logo={t.logo} size={58} fg={pc(parts, 'markColor', pal.ink)} bg={`${pal.ink}14`} ring={win ? winC : `${lossC}40`} />
           <span style={{ fontFamily: DISPLAY, fontSize: nameF, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{t.name}</span>
-          {win && <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 11px', flexShrink: 0 }}>{pt(parts, 'winTagWord', 'WON')}</span>}
+          {win && <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 11px', flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'winTagWord', 'WON')}</span>}
         </div>
-        <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -1, lineHeight: 1, flexShrink: 0, marginLeft: 16, color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
+        <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -1, lineHeight: 1, flexShrink: 0, whiteSpace: 'nowrap', marginLeft: 16, color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
       </div>
       <div style={{ height: grow(height, 104, 0.14), background: `${pc(parts, 'rs5Track', pal.ink)}10`, position: 'relative', overflow: 'hidden' }}>
         <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${Math.max((val / maxR) * 100, 14)}%`, background: fill, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
@@ -1364,8 +1397,8 @@ export function ResultTicket({ palette: pal, width = 1080, height = 1080, result
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
               <Monogram text={t.mono} logo={t.logo} size={62} fg={pc(parts, 'markColor', pal.ink)} bg={`${pal.ink}14`} ring={win ? winC : `${lossC}40`} />
               <span style={{ fontFamily: DISPLAY, fontSize: tName, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: win ? 1 : 0.85, color: pc(parts, 'nameColor', undefined) }}>{t.name}</span>
-              {win && <span style={{ fontFamily: DISPLAY, fontSize: 14, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 10px', flexShrink: 0 }}>{pt(parts, 'winTagWord', 'WON')}</span>}
-              <span style={{ fontFamily: DISPLAY, fontSize: tScore, letterSpacing: -1, lineHeight: 1, flexShrink: 0, color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
+              {win && <span style={{ fontFamily: DISPLAY, fontSize: 14, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 10px', flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'winTagWord', 'WON')}</span>}
+              <span style={{ fontFamily: DISPLAY, fontSize: tScore, letterSpacing: -1, lineHeight: 1, flexShrink: 0, whiteSpace: 'nowrap', color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
             </div>
           ))}
           <div style={{ marginTop: 8, paddingTop: 18, borderTop: `1px solid ${pc(parts, 'dividerColor', pal.ink)}1a`, textAlign: 'center' }}>
@@ -1573,15 +1606,15 @@ export function ResultsList({ palette: pal, width = 1080, height = 1080, meta = 
             return (
               <div key={i} style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'grid', gridTemplateColumns: '6px 172px minmax(0,1fr) 210px', alignItems: 'center', gap: 14, borderBottom: i < rows.length - 1 ? `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '1a')}` : 'none' }}>
                 <div style={{ width: 6, height: bar, background: c }} />
-                <div style={{ fontFamily: DISPLAY, fontSize: gradeF, letterSpacing: 0.5, lineHeight: 0.95, overflow: 'hidden', color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <WordFit max={gradeF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</WordFit>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0 }}>{r.us}</span>
-                  <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: c, fontWeight: 700, flexShrink: 0 }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
+                  <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: c, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
                   <span style={{ fontFamily: DISPLAY, fontSize: oppF, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</span><RowForm past={r.past} size={18} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'flex-end' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.margin}</span>
-                  <span style={{ fontFamily: DISPLAY, fontSize: badgeF, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, padding: '5px 12px', minWidth: 64, textAlign: 'center', flexShrink: 0 }}>{lv ? 'LIVE' : w ? 'WON' : 'LOST'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{compactMargin(r.margin)}</span>
+                  <span style={{ fontFamily: DISPLAY, fontSize: badgeF, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, padding: '5px 12px', minWidth: 64, textAlign: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'LIVE' : w ? 'WON' : 'LOST'}</span>
                 </div>
               </div>
             )
@@ -1685,15 +1718,15 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
               ) : (
               <div style={{ display: 'grid', gridTemplateColumns: '6px 150px minmax(0,1fr) 190px', alignItems: 'center', gap: 12 }}>
                 <div style={{ width: 6, height: bar, background: c }} />
-                <div style={{ fontFamily: DISPLAY, fontSize: gradeF, letterSpacing: 0.5, lineHeight: 0.95, overflow: 'hidden', color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <WordFit max={gradeF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</WordFit>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0 }}>{r.us}</span>
-                  <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.2, color: c, fontWeight: 700, flexShrink: 0 }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
+                  <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.2, color: c, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
                   <span style={{ fontFamily: DISPLAY, fontSize: oppF, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</span><RowForm past={r.past} size={18} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.margin}</span>
-                  <span style={{ fontFamily: DISPLAY, fontSize: badgeF, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, padding: '5px 12px', minWidth: 60, textAlign: 'center', flexShrink: 0 }}>{lv ? 'LIVE' : w ? 'WON' : 'LOST'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{compactMargin(r.margin)}</span>
+                  <span style={{ fontFamily: DISPLAY, fontSize: badgeF, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, padding: '5px 12px', minWidth: 60, textAlign: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'LIVE' : w ? 'WON' : 'LOST'}</span>
                 </div>
               </div>
               )}
@@ -1703,18 +1736,18 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     {bats.map((p, k) => (
                       <div key={k} style={{ display: 'flex', alignItems: r.neutral ? 'center' : 'baseline', gap: 6, minWidth: 0 }}>
-                        {tagOf(p) || <span style={{ fontFamily: MONO, fontSize: lineF - 1, color: pc(parts, 'rr7BulletColor', pal.accent), flexShrink: 0 }}>▸</span>}
+                        {tagOf(p) || <span style={{ fontFamily: MONO, fontSize: lineF - 1, color: pc(parts, 'rr7BulletColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>▸</span>}
                         <span style={{ fontFamily: DISPLAY, fontSize: nameF, letterSpacing: 0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'rr7PlayerColor', undefined) }}>{p.name}</span>
-                        <span style={{ fontFamily: MONO, fontSize: lineF, color: pc(parts, 'rr7LineColor', pal.ink), opacity: 0.7, flexShrink: 0 }}>{p.line}</span>
+                        <span style={{ fontFamily: MONO, fontSize: lineF, color: pc(parts, 'rr7LineColor', pal.ink), opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{p.line}</span>
                       </div>
                     ))}
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     {bowls.map((p, k) => (
                       <div key={k} style={{ display: 'flex', alignItems: r.neutral ? 'center' : 'baseline', gap: 6, minWidth: 0 }}>
-                        {tagOf(p) || <span style={{ fontFamily: MONO, fontSize: lineF - 1, color: pc(parts, 'rr7BulletColor', pal.accent), flexShrink: 0 }}>▸</span>}
+                        {tagOf(p) || <span style={{ fontFamily: MONO, fontSize: lineF - 1, color: pc(parts, 'rr7BulletColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>▸</span>}
                         <span style={{ fontFamily: DISPLAY, fontSize: nameF, letterSpacing: 0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'rr7PlayerColor', undefined) }}>{p.name}</span>
-                        <span style={{ fontFamily: MONO, fontSize: lineF, color: pc(parts, 'rr7LineColor', pal.ink), opacity: 0.7, flexShrink: 0 }}>{p.line}</span>
+                        <span style={{ fontFamily: MONO, fontSize: lineF, color: pc(parts, 'rr7LineColor', pal.ink), opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{p.line}</span>
                       </div>
                     ))}
                   </div>
@@ -1782,7 +1815,7 @@ export function ResultsScoreboard({ palette: pal, width = 1080, height = 1080, m
               {texture ? <div style={{ position: 'absolute', right: 14, bottom: 8, fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: c, opacity: 0.09, letterSpacing: -6, userSelect: 'none' }}>{lv || r.neutral ? '' : w ? 'W' : 'L'}</div> : null}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, position: 'relative' }}>
                 <div style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, lineHeight: 0.95, minWidth: 0, overflow: 'hidden', paddingRight: 2, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
-                <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 1.5, padding: '4px 11px', background: c, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), flexShrink: 0 }}>{lv ? 'LIVE' : r.neutral ? neutralTag(r) : w ? 'WON' : 'LOST'}</span>
+                <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 1.5, padding: '4px 11px', background: c, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'LIVE' : r.neutral ? neutralTag(r) : w ? 'WON' : 'LOST'}</span>
               </div>
               <div style={{ position: 'relative' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1868,7 +1901,7 @@ export function ResultsRecord({ palette: pal, width = 1080, height = 1080, meta 
                 <div style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: t(24), letterSpacing: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>
                   <span style={{ color: w ? pc(parts, 'defColor', pal.ink) : c }}>{lv || r.neutral ? 'V' : w ? 'DEF' : 'LOST TO'}</span> {r.opp}<RowForm past={r.past} size={18} />
                 </div>
-                <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, flexShrink: 0 }}>{r.us} v {r.them}</div>
+                <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us} v {r.them}</div>
                 <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1, color: c, width: 130, textAlign: 'right', flexShrink: 0 }}>{r.margin}</div>
               </div>
             )
@@ -2101,7 +2134,7 @@ export function ResultsSplit({ palette: pal, width = 1080, height = 1080, meta =
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 4, minWidth: 0 }}>
               <span style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={18} />
-              <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, flexShrink: 0 }}>{r.us} v {r.them}</span>
+              <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us} v {r.them}</span>
             </div>
           </div>
         ))}
@@ -2249,8 +2282,8 @@ export function ResultSummary({ palette: pal, width = 1080, height = 1080, resul
       <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, padding: '12px 20px', background: barBg, borderLeft: winner ? `8px solid ${pc(parts, 'winColor', pal.accent)}` : `8px solid ${pal.ink}22` }}>
         <Monogram text={team.mono} logo={team.logo} size={t(58)} fg={barInk} bg="transparent" ring={`${barInk}55`} />
         <span style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: t(String(team.name || '').length > 26 ? 30 : 40), letterSpacing: 0.5, lineHeight: 1, color: barInk, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{team.name}</span>
-        {team.overs ? <span style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 1.5, color: barInk, opacity: 0.7, flexShrink: 0 }}>{team.overs} OVERS</span> : null}
-        <span style={{ fontFamily: DISPLAY, fontSize: t(48), letterSpacing: -0.5, lineHeight: 1, color: scoreInk, flexShrink: 0 }}>{team.score}</span>
+        {team.overs ? <span style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 1.5, color: barInk, opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{team.overs} OVERS</span> : null}
+        <span style={{ fontFamily: DISPLAY, fontSize: t(48), letterSpacing: -0.5, lineHeight: 1, color: scoreInk, flexShrink: 0, whiteSpace: 'nowrap' }}>{team.score}</span>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 36, padding: '0 6px' }}>
         <div style={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

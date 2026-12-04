@@ -149,7 +149,7 @@ export function EVL_Agenda({ team, event = {}, list = {}, width = 1080, height =
                 </div>
                 {sub(it) ? <div style={{ fontFamily: MONO, fontSize: small, letterSpacing: 1.5, color: pc(parts, 'subColor', 'rgba(255,255,255,0.62)'), marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub(it)}</div> : null}
               </div>
-              {it.price ? <div style={{ fontFamily: SPORT, fontWeight: 800, fontSize: Math.round(title * 0.9), color: pc(parts, 'priceColor', P.accent), flexShrink: 0, letterSpacing: 0.5 }}>{it.price}</div> : null}
+              {it.price ? <div style={{ fontFamily: SPORT, fontWeight: 800, fontSize: Math.round(title * 0.9), color: pc(parts, 'priceColor', P.accent), flexShrink: 0, whiteSpace: 'nowrap', letterSpacing: 0.5 }}>{it.price}</div> : null}
             </div>
           ))}
         </div>

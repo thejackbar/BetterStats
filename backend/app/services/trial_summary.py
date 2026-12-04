@@ -301,6 +301,13 @@ async def _history(db: AsyncSession, ids: list) -> dict:
         FROM seasons s
         WHERE s.organisation_id = ANY(CAST(:ids AS uuid[]))
           AND (EXISTS (SELECT 1 FROM games g JOIN grades gr ON gr.id = g.grade_id WHERE gr.season_id = s.id)
+               -- A shared fixture the other club synced first is filed under THEIR row of the same
+               -- Cricket Australia season, with our side recorded on home_org_id / away_org_id.
+               OR (s.grassroots_id IS NOT NULL AND EXISTS (
+                   SELECT 1 FROM games g JOIN grades gr ON gr.id = g.grade_id
+                   JOIN seasons gs ON gs.id = gr.season_id
+                   WHERE gs.grassroots_id = s.grassroots_id
+                     AND (g.home_org_id = s.organisation_id OR g.away_org_id = s.organisation_id)))
                OR EXISTS (SELECT 1 FROM manual_games mg WHERE mg.season_id = s.id)
                OR EXISTS (SELECT 1 FROM manual_season_adjustments a WHERE a.season_id = s.id)
                OR EXISTS (SELECT 1 FROM player_season_stats ps WHERE ps.season_id = s.id)

@@ -166,7 +166,7 @@ export function ResultHighlights({
                 style={{ color: pc(parts, 'clubColor', ink), lineHeight: 1.1, letterSpacing: 0.5, fontWeight: row.won ? 800 : 400 }} />
             </div>
             {row.won && <Trophy size={Math.round(24 * f)} color={pc(parts, 'winColor', accent)} />}
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexShrink: 0, whiteSpace: 'nowrap' }}>
               <span style={{ fontSize: rowFont, lineHeight: 1.1, fontWeight: row.won ? 800 : 500, color: pc(parts, 'statColor', undefined) }}>{row.score || '—'}</span>
               {row.overs && <span style={{ fontSize: Math.round(14 * f), opacity: 0.8, color: pc(parts, 'subColor', undefined) }}>{row.overs}</span>}
             </div>

@@ -4,6 +4,7 @@ import CricketStatzImport from '../../components/admin/CricketStatzImport'
 import BetterStatsLayout from '../../components/admin/BetterStatsLayout'
 import LoadingBar, { ProgressBar } from '../../components/ProgressBar'
 import { useToast } from '../../contexts/ToastContext'
+import { useAuth } from '../../contexts/AuthContext'
 import SyncRunCard, { syncProgressLabel } from '../../components/admin/SyncRunCard'
 
 export default function AdminSync() {
@@ -20,8 +21,19 @@ export default function AdminSync() {
   const [backfilling, setBackfilling] = useState(false)
   const [syncWarnings, setSyncWarnings] = useState({})
   const [drift, setDrift] = useState(null)
+  const { user } = useAuth()
+  const isSuperAdmin = user?.role === 'super_admin'
+  // The public pages' kept answers: whether a rebuild is waiting or running, and what is kept.
+  const [pageCaches, setPageCaches] = useState(null)
+  const [cacheBusy, setCacheBusy] = useState(false)
 
   const orgId = settings?.id
+
+  const fetchPageCaches = useCallback(async () => {
+    try {
+      setPageCaches(await api.adminPublicCachesStatus())
+    } catch { /* silent: the row still works without its status line */ }
+  }, [])
 
   const fetchLogs = useCallback(async (id) => {
     if (!id) return
@@ -51,7 +63,36 @@ export default function AdminSync() {
     }).catch(() => {})
     fetchSyncRequests()
     fetchDrift()
-  }, [fetchLogs, fetchSyncRequests, fetchDrift])
+    fetchPageCaches()
+  }, [fetchLogs, fetchSyncRequests, fetchDrift, fetchPageCaches])
+
+  // While a rebuild is waiting or running, look again every few seconds so the row says when it is done.
+  const cacheState = pageCaches?.state
+  useEffect(() => {
+    if (cacheState !== 'running' && cacheState !== 'waiting') return undefined
+    const t = setInterval(fetchPageCaches, 4000)
+    return () => clearInterval(t)
+  }, [cacheState, fetchPageCaches])
+
+  const handleRebuildPageCaches = async (reset = false) => {
+    if (cacheBusy) return
+    if (reset && !window.confirm(
+      'This forgets every kept answer for this club, then builds them again. Visitors wait for a page ' +
+      'the first time it is opened until the build catches up. Continue?')) return
+    setCacheBusy(true)
+    try {
+      const res = reset ? await api.adminResetPublicCaches() : await api.adminRebuildPublicCaches()
+      setPageCaches(p => ({ ...(p || {}), ...(res?.status || {}), state: res?.status?.state || 'waiting' }))
+      toast.info(reset
+        ? 'Resetting the public pages. This runs in the background.'
+        : 'Rebuilding the public pages. This runs in the background and visitors keep seeing the old figures until each new one is ready.')
+      setTimeout(fetchPageCaches, 1500)
+    } catch (e) {
+      toast.error(`Could not start the rebuild: ${e.message}`)
+    } finally {
+      setCacheBusy(false)
+    }
+  }
 
   const handleSyncRequestAction = async (id, action, forceNote) => {
     setActionLoading(id)
@@ -284,6 +325,42 @@ export default function AdminSync() {
                 sync-logic change or if data looks broadly wrong. Slow — an hour or more for a club with
                 a lot of history.
               </p>
+            </div>
+          </div>
+
+          {/* The public pages keep their answers between visits. Sync, typed games and imports rebuild them
+              by themselves, so this is for a club that wants them rebuilt right now. */}
+          <div className="flex items-start gap-4 py-3 pb-hairline-t">
+            <button
+              onClick={() => handleRebuildPageCaches(false)}
+              disabled={cacheBusy || cacheState === 'running' || !orgId}
+              className="w-44 shrink-0 px-4 py-2 rounded font-mono text-[11px] tracking-wide2 font-semibold border transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-pb-text"
+              style={{ borderColor: 'var(--pb-hairline)', background: 'transparent' }}
+            >
+              {(cacheBusy || cacheState === 'running') ? (
+                <>
+                  <span className="w-3 h-3 border-2 border-pb-text/30 border-t-pb-text rounded-full animate-spin" />
+                  BUILDING…
+                </>
+              ) : 'REBUILD PUBLIC PAGES'}
+            </button>
+            <div className="flex-1">
+              <p className="text-pb-text text-sm font-medium mb-0.5">Rebuild the figures visitors see</p>
+              <p className="text-pb-faint text-xs leading-relaxed">
+                Rebuilds the home page, Leaderboard, Records, StatLab reports and the top players&apos; pages from the
+                data already here. Visitors keep seeing the old figures until each new one is ready. A sync, a
+                typed game or an import already does this on its own.
+              </p>
+              <PageCacheLine status={pageCaches} />
+              {isSuperAdmin && (
+                <button
+                  onClick={() => handleRebuildPageCaches(true)}
+                  disabled={cacheBusy || cacheState === 'running'}
+                  className="mt-1 font-mono text-[10px] text-pb-faint hover:text-pb-amber transition-colors disabled:opacity-50"
+                >
+                  Reset and rebuild (Super Admin)
+                </button>
+              )}
             </div>
           </div>
 
@@ -553,5 +630,31 @@ function DriftNotice({ findings, checkedAt, onRebuild, onDismiss, busy }) {
         )}
       </div>
     </div>
+  )
+}
+
+
+// One line under the rebuild button: what is happening, and when the kept pages were last built.
+function PageCacheLine({ status }) {
+  if (!status) return null
+  const last = status.last
+  const kept = status.inventory
+  const built = kept?.newest_built_epoch
+    ? new Date(kept.newest_built_epoch * 1000).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : null
+  let text
+  if (status.state === 'running') text = 'Building now.'
+  else if (status.state === 'waiting') text = 'A rebuild is queued and starts shortly.'
+  else if (last?.finished_at) {
+    const bad = (last.failures || []).length
+    text = bad
+      ? `Last rebuild took ${last.seconds} seconds and ${bad} ${bad === 1 ? 'page' : 'pages'} could not be built.`
+      : `Last rebuild took ${last.seconds} seconds.`
+  } else text = built ? null : 'Nothing is kept yet. It builds when a visitor first opens a page, or when you rebuild.'
+  if (!text && !built) return null
+  return (
+    <p className="font-mono text-[10px] text-pb-faint mt-2">
+      {text}{text && built ? ' ' : ''}{built ? `Newest kept page built ${built}.` : ''}
+    </p>
   )
 }

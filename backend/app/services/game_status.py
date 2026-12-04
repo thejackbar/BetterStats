@@ -178,11 +178,17 @@ def looks_unplayed_sql(g: str) -> str:
     real_bat = (f"EXISTS (SELECT 1 FROM batting_innings _rb WHERE _rb.game_id = {g}.id "
                 f"AND NOT COALESCE(_rb.did_not_bat, FALSE))")
     bowl = f"EXISTS (SELECT 1 FROM bowling_spells _rw WHERE _rw.game_id = {g}.id)"
+    # Same four conditions, tried cheapest first. A game with a batting line or a spell (nearly every
+    # game) leaves at the first index probe; the JSONB walk and its regexps run only for a card with
+    # no line at all. A plain AND leaves the order to the planner, which put the JSONB walk first and
+    # made the rollup in `v_effective_player_season_stats` parse every re-sourced game's innings on
+    # every read. All four are never NULL, so the CASE and the AND agree on every row.
     return f"""(
-                ({g}.status IS NULL OR {g}.status IN ({INFERABLE_STATUS_SQL}))
-                AND {_scored_innings_sql(g)} = 0
-                AND NOT {real_bat}
-                AND NOT {bowl}
+                CASE WHEN NOT ({g}.status IS NULL OR {g}.status IN ({INFERABLE_STATUS_SQL})) THEN FALSE
+                     WHEN {real_bat} THEN FALSE
+                     WHEN {bowl} THEN FALSE
+                     ELSE {_scored_innings_sql(g)} = 0
+                END
             )"""
 
 
