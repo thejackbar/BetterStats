@@ -2139,7 +2139,13 @@ async def build_milestones(db: AsyncSession, org_id: str, *, grade_name: str | N
             " AND (gml.canonical_name = :grade_name"
             " OR EXISTS (SELECT 1 FROM grades gr2 JOIN seasons s2 ON s2.id = gr2.season_id"
             " WHERE gr2.name = gml.canonical_name AND s2.organisation_id = CAST(:org_id AS UUID)"
-            " AND gr2.display_name_override = :grade_name))))"
+            " AND gr2.display_name_override = :grade_name)))"
+            # A shared fixture the other club synced first sits in THEIR grade row, which never
+            # carries our rename. Match it when one of our grades of the same raw name is shown as
+            # the picked grade (the rename lives on our row, the game on theirs).
+            " OR EXISTS (SELECT 1 FROM grades ogr JOIN seasons ogs ON ogs.id = ogr.season_id"
+            " WHERE ogs.organisation_id = CAST(:org_id AS UUID) AND ogr.name = gr.name"
+            " AND ogr.display_name_override = :grade_name))"
         )
         params = {"org_id": org_id, "grade_name": grade_name}
 

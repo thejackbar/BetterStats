@@ -29,13 +29,12 @@ from app.services.venue_names import venue_sql
 from app.services.grade_labels import suggest_category
 from app.services import iq_filters
 from app.services import rate_coverage as rc
+from app.services.club_grades import club_game_sql
 from app.services.iq_filters import (
     grade_canonical_label,
     grade_match_clause,
     grade_scope_fragment,
-    season_grade_clause,
     season_ids_cross_club,
-    season_member_clause,
     season_member_clause_cross_club,
 )
 
@@ -218,6 +217,25 @@ async def team_grades(session: AsyncSession, org_id: str, season_id: str | None)
     ]
 
 
+# "This game is ours", for every per-game read below. A fixture two synced clubs played is ONE
+# games row filed under whichever club synced it first, so the season's owner alone dropped our
+# half of every shared fixture the other club synced first. `club_game_sql` adds the home and away
+# sides (CLAUDE.md rule 2). Rows attributed to us must still scope `players.organisation_id`.
+_OURS = club_game_sql("g", "org")
+
+# The game's result from OUR side. `g.result` is relative to whichever club's sync wrote it, so on a
+# shared fixture the other club synced it reads their win as WIN. Re-derived from the neutral
+# `winning_team` against our side, as `_per_game` does, falling back to `g.result` when no winner
+# is recorded or our side is unknown (a game only we hold).
+_OUR_RESULT = """CASE
+    WHEN g.winning_team IS NULL THEN g.result
+    WHEN g.home_org_id = CAST(:org AS UUID) AND g.winning_team = g.home_team THEN 'WIN'
+    WHEN g.home_org_id = CAST(:org AS UUID) AND g.winning_team = g.away_team THEN 'LOSS'
+    WHEN g.away_org_id = CAST(:org AS UUID) AND g.winning_team = g.away_team THEN 'WIN'
+    WHEN g.away_org_id = CAST(:org AS UUID) AND g.winning_team = g.home_team THEN 'LOSS'
+    ELSE g.result END"""
+
+
 # Scope clause for the per-game functions. ``grade`` is a grade NAME (see
 # ``team_grades``) — matching by name collapses the per-season/per-club grade ids
 # so picking "1st Grade" works across a single season, a range, or all-time. The
@@ -228,7 +246,7 @@ def _scope(season_id: str | None, grade_id: str | None) -> str:
     sids = _RANGE_SEASONS.get()
     if sids:
         in_list = ", ".join("'" + s + "'::uuid" for s in sids)
-        parts = [f"AND gr.season_id IN ({in_list})"]
+        parts = [season_ids_cross_club(in_list, "gr.season_id")]
         if grade_id:
             parts.append(f"AND {grade_match_clause(grade_canonical_label('gr', 'org'))}")
         # Compare mode returns early, so the Grade Type / Match Type scope has
@@ -237,7 +255,15 @@ def _scope(season_id: str | None, grade_id: str | None) -> str:
         # because nobody notices it stopped.
         parts.append(grade_scope_fragment("gr.id", grade_id))
         return " ".join(p for p in parts if p)
-    return season_grade_clause(season_id, grade_id)
+    # The season half matches the other club's row of the same CA season too, so a shared fixture
+    # the opponent synced first (filed under THEIR season) is not dropped by our season filter.
+    parts = []
+    if season_id:
+        parts.append(season_member_clause_cross_club("gr.season_id", season_id))
+    if grade_id:
+        parts.append(f"AND {grade_match_clause(grade_canonical_label('gr', 'org'))}")
+    parts.append(grade_scope_fragment("gr.id", grade_id))
+    return " ".join(p for p in parts if p)
 
 
 # ``_scope``, but with the season filter on the games view's OWN ``season_id``
@@ -416,7 +442,7 @@ async def _partnerships(session: AsyncSession, org_id: str, season_id: str | Non
             -- iq_review.game_review's best-partnership query.
             LEFT JOIN players b1 ON b1.id = p.batter1_id AND b1.organisation_id = CAST(:org AS UUID)
             LEFT JOIN players b2 ON b2.id = p.batter2_id AND b2.organisation_id = CAST(:org AS UUID)
-            WHERE s.organisation_id = CAST(:org AS UUID)
+            WHERE {_OURS}
               AND (b1.id IS NOT NULL OR b2.id IS NOT NULL)
               AND p.is_club_innings IS TRUE AND p.wicket_number BETWEEN 1 AND 10 {season_clause}
             GROUP BY p.wicket_number
@@ -452,7 +478,7 @@ async def _team_fielding(session: AsyncSession, org_id: str, season_id: str | No
             JOIN v_effective_games g ON g.id = fs.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+            WHERE {_OURS} {season_clause}
             GROUP BY p.id, p.display_name_override, p.name
             """
         ),
@@ -482,7 +508,7 @@ async def _team_fielding(session: AsyncSession, org_id: str, season_id: str | No
             JOIN v_effective_games g ON g.id = bw.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID) AND bw.fielder_id IS NOT NULL {season_clause}
+            WHERE {_OURS} AND bw.fielder_id IS NOT NULL {season_clause}
             GROUP BY pf.id, fielder, pb.id, bowler
             HAVING COUNT(*) >= 3
             ORDER BY n DESC
@@ -512,7 +538,7 @@ async def _all_rounders(session: AsyncSession, org_id: str, season_id: str | Non
                 JOIN v_effective_games g ON g.id = bi.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID) AND bi.runs IS NOT NULL {season_clause}
+                WHERE {_OURS} AND bi.runs IS NOT NULL {season_clause}
                 GROUP BY bi.player_id
             ),
             bowl AS (
@@ -522,7 +548,7 @@ async def _all_rounders(session: AsyncSession, org_id: str, season_id: str | Non
                 JOIN v_effective_games g ON g.id = bs.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+                WHERE {_OURS} {season_clause}
                 GROUP BY bs.player_id
             )
             SELECT p.id::text AS id, COALESCE(p.display_name_override, p.name) AS name,
@@ -573,7 +599,7 @@ async def _batting_pairs(session: AsyncSession, org_id: str, season_id: str | No
                 JOIN v_effective_games g ON g.id = p.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID)
+                WHERE {_OURS}
                   AND p.is_club_innings IS TRUE
                   AND p.batter1_id IS NOT NULL AND p.batter2_id IS NOT NULL
                   AND p.batter1_id <> p.batter2_id
@@ -632,7 +658,7 @@ async def _attack_structure(session: AsyncSession, org_id: str, season_id: str |
                 JOIN v_effective_games g ON g.id = bs.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID) AND {rc.bowling_covered_sql("bs")} {season_clause}
+                WHERE {_OURS} AND {rc.bowling_covered_sql("bs")} {season_clause}
             )
             SELECT p.id::text AS id, COALESCE(p.display_name_override, p.name) AS name,
                    p.bowling_type AS bt, SUM(sp.balls) AS balls,
@@ -708,7 +734,7 @@ async def _collapses(session: AsyncSession, org_id: str, season_id: str | None, 
             -- wicket maps merged into one phantom innings.
             LEFT JOIN players b1 ON b1.id = p.batter1_id AND b1.organisation_id = CAST(:org AS UUID)
             LEFT JOIN players b2 ON b2.id = p.batter2_id AND b2.organisation_id = CAST(:org AS UUID)
-            WHERE s.organisation_id = CAST(:org AS UUID) AND p.is_club_innings IS TRUE
+            WHERE {_OURS} AND p.is_club_innings IS TRUE
               AND (b1.id IS NOT NULL OR b2.id IS NOT NULL)
               AND p.wicket_number BETWEEN 1 AND 10 AND p.runs IS NOT NULL {season_clause}
             ORDER BY p.game_id, p.innings_number, p.wicket_number
@@ -765,11 +791,11 @@ async def _captaincy(session: AsyncSession, org_id: str, season_id: str | None, 
         text(
             f"""
             WITH our_games AS (
-                SELECT g.id, g.result, g.is_final
+                SELECT g.id, {_OUR_RESULT} AS result, g.is_final
                 FROM v_effective_games g
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+                WHERE {_OURS} {season_clause}
             ),
             scores AS (
                 -- OUR runs, so the batter has to be ours. A shared fixture is one
@@ -841,12 +867,12 @@ async def _combinations(session: AsyncSession, org_id: str, season_id: str | Non
         text(
             f"""
             WITH og AS (
-                SELECT g.id, g.result
+                SELECT g.id, {_OUR_RESULT} AS result
                 FROM v_effective_games g
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID)
-                  AND g.result IN ('WIN', 'LOSS', 'DRAW', 'TIE') {season_clause}
+                WHERE {_OURS}
+                  AND ({_OUR_RESULT}) IN ('WIN', 'LOSS', 'DRAW', 'TIE') {season_clause}
             ),
             app AS (
                 SELECT DISTINCT ga.game_id, ga.player_id
@@ -904,14 +930,14 @@ async def pair_synergy(session: AsyncSession, org_id: str, a_id: str, b_id: str)
     bowling output in their shared games. Org-scoped via grades→seasons."""
     rec = (await session.execute(
         text(
-            """
+            f"""
             WITH og AS (
-                SELECT g.id, g.result
+                SELECT g.id, {_OUR_RESULT} AS result
                 FROM v_effective_games g
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID)
-                  AND g.result IN ('WIN', 'LOSS', 'DRAW', 'TIE')
+                WHERE {_OURS}
+                  AND ({_OUR_RESULT}) IN ('WIN', 'LOSS', 'DRAW', 'TIE')
             ),
             ag AS (SELECT DISTINCT game_id FROM game_appearances WHERE player_id = CAST(:a AS UUID)),
             bg AS (SELECT DISTINCT game_id FROM game_appearances WHERE player_id = CAST(:b AS UUID)),
@@ -943,7 +969,7 @@ async def pair_synergy(session: AsyncSession, org_id: str, a_id: str, b_id: str)
     # Each player's batting & bowling in the games they shared.
     bat = {r["pid"]: r for r in (await session.execute(
         text(
-            """
+            f"""
             WITH shared AS (
                 SELECT ga.game_id
                 FROM game_appearances ga
@@ -951,7 +977,7 @@ async def pair_synergy(session: AsyncSession, org_id: str, a_id: str, b_id: str)
                 JOIN v_effective_games g ON g.id = ga.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE ga.player_id = CAST(:a AS UUID) AND s.organisation_id = CAST(:org AS UUID)
+                WHERE ga.player_id = CAST(:a AS UUID) AND {_OURS}
             )
             SELECT bi.player_id::text AS pid,
                    COALESCE(SUM(bi.runs), 0) AS runs,
@@ -969,7 +995,7 @@ async def pair_synergy(session: AsyncSession, org_id: str, a_id: str, b_id: str)
 
     bowl = {r["pid"]: r for r in (await session.execute(
         text(
-            """
+            f"""
             WITH shared AS (
                 SELECT ga.game_id
                 FROM game_appearances ga
@@ -977,7 +1003,7 @@ async def pair_synergy(session: AsyncSession, org_id: str, a_id: str, b_id: str)
                 JOIN v_effective_games g ON g.id = ga.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE ga.player_id = CAST(:a AS UUID) AND s.organisation_id = CAST(:org AS UUID)
+                WHERE ga.player_id = CAST(:a AS UUID) AND {_OURS}
             )
             SELECT bs.player_id::text AS pid,
                    COALESCE(SUM(bs.wickets), 0) AS wkts,
@@ -1044,7 +1070,7 @@ async def _discipline(session: AsyncSession, org_id: str, season_id: str | None,
                 JOIN v_effective_games g ON g.id = bs.game_id
                 JOIN grades gr ON gr.id = g.grade_id
                 JOIN seasons s ON s.id = gr.season_id
-                WHERE s.organisation_id = CAST(:org AS UUID) AND {rc.bowling_covered_sql("bs")} {season_clause}
+                WHERE {_OURS} AND {rc.bowling_covered_sql("bs")} {season_clause}
             )
             SELECT p.id::text AS id, COALESCE(p.display_name_override, p.name) AS name,
                    SUM(sp.balls) AS balls, SUM(sp.runs) AS runs,
@@ -1114,7 +1140,7 @@ async def _wickets_quality(session: AsyncSession, org_id: str, season_id: str | 
             JOIN v_effective_games g ON g.id = bw.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+            WHERE {_OURS} {season_clause}
             """
         ),
         {"org": org_id, "season": season_id, "grade": grade_id},
@@ -1196,7 +1222,7 @@ async def _collapse_bowlers(session: AsyncSession, org_id: str, season_id: str |
             JOIN v_effective_games g ON g.id = bw.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+            WHERE {_OURS} {season_clause}
             GROUP BY 1, 2, 3, 4
             """
         ),
@@ -1217,7 +1243,7 @@ async def _collapse_bowlers(session: AsyncSession, org_id: str, season_id: str |
             JOIN v_effective_games g ON g.id = bs.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID) {season_clause}
+            WHERE {_OURS} {season_clause}
               AND {rc.bowling_covered_sql("bs")}
             GROUP BY 1
             """
@@ -1265,7 +1291,7 @@ async def _team_starts(session: AsyncSession, org_id: str, season_id: str | None
     res = await session.execute(
         text(
             f"""
-            SELECT p.runs AS stand, g.result
+            SELECT p.runs AS stand, {_OUR_RESULT} AS result
             FROM v_effective_partnerships p
             JOIN v_effective_games g ON g.id = p.game_id
             JOIN grades gr ON gr.id = g.grade_id
@@ -1274,7 +1300,7 @@ async def _team_starts(session: AsyncSession, org_id: str, season_id: str | None
             -- fixture's OPPOSITION opening stand read as one of ours.
             LEFT JOIN players b1 ON b1.id = p.batter1_id AND b1.organisation_id = CAST(:org AS UUID)
             LEFT JOIN players b2 ON b2.id = p.batter2_id AND b2.organisation_id = CAST(:org AS UUID)
-            WHERE s.organisation_id = CAST(:org AS UUID)
+            WHERE {_OURS}
               AND (b1.id IS NOT NULL OR b2.id IS NOT NULL)
               AND p.is_club_innings IS TRUE AND p.wicket_number = 1 AND p.runs IS NOT NULL {season_clause}
             """
@@ -1332,7 +1358,7 @@ async def _role_ratings(session: AsyncSession, org_id: str, season_id: str | Non
             JOIN v_effective_games g ON g.id = bi.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID)
+            WHERE {_OURS}
               AND bi.did_not_bat IS NOT TRUE AND bi.runs IS NOT NULL AND bi.batting_position IS NOT NULL {season_clause}
             GROUP BY bi.player_id, p.display_name_override, p.name, bucket
             """
@@ -1585,7 +1611,7 @@ async def _batting_extra(session: AsyncSession, org_id: str, season_id: str | No
             JOIN v_effective_games g ON g.id = bi.game_id
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s ON s.id = gr.season_id
-            WHERE s.organisation_id = CAST(:org AS UUID)
+            WHERE {_OURS}
               AND bi.did_not_bat IS NOT TRUE AND bi.runs IS NOT NULL {season_clause}
             """
         ),
