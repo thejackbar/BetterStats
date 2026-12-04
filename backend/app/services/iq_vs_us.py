@@ -55,6 +55,9 @@ from app.services.sync import (
     _norm_name,
     _parse_bowler_and_fielder,
 )
+from app.services.opposition_names import opp_key_sql as _opp_key_sql
+
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")  # merged opponents read as one (v9.170.8)
 
 VS_US_VERSION = 1
 MAX_VS_US_GAMES = 60   # our most recent games against their club that we check
@@ -614,7 +617,7 @@ async def _scan_candidates(session: AsyncSession, org_id: str, name: str) -> lis
         text(
             f"""
             SELECT g.id::text AS id, g.opp_org_id, g.opp_club_name,
-                   COALESCE(g.opp_org_id, g.opp_club_name) AS opp_key
+                   {_OPP_KEY_ORG} AS opp_key
             FROM v_effective_games g
             WHERE g.organisation_id = CAST(:org AS UUID)
               AND g.played_at >= CURRENT_DATE - {FIND_SCAN_DAYS}

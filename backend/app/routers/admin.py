@@ -3065,7 +3065,9 @@ _CLUB_GAME = """(s.organisation_id = CAST(:org AS UUID)
 async def games_missing_venue(
     season_id: str | None = Query(None),
     include_filled: bool = Query(True),
-    limit: int = Query(200, ge=1, le=1000),
+    # Up to 10,000 so the screen can filter a club's whole history in the browser (1,943 games
+    # with no ground on one club). Each row is a few short strings.
+    limit: int = Query(200, ge=1, le=10000),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
@@ -3446,3 +3448,229 @@ def _refresh_after_captain_change(org_id) -> None:
         public_cache.schedule(org_id, "captain_fill")
     except Exception:  # a cache refresh never fails the save itself
         logging.getLogger(__name__).exception("captain fill: cache refresh not scheduled")
+
+
+# ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
+# One opposition club can reach us under two names ("Curtin Victoria Park" and "Curtin Victoria
+# Park CC 5th XI (OD3 Red)"), so the player profile's by-opposition table and BetterIQ list it
+# twice. Ticked rows are merged into one club. Games are never rewritten: `opposition_merges` maps
+# each row's keys onto the kept row's key, read through `services/opposition_names`.
+
+def _is_uuid_text(v: str | None) -> bool:
+    try:
+        uuid.UUID(str(v))
+        return True
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+async def _opposition_rows(db: AsyncSession, org: str) -> list[dict]:
+    """The club's opponents, one row per key the player profile groups by (the other side's org,
+    else the stamped opponent org, else the club name), with the BetterIQ key(s) the same games
+    carry, games, last met, the name the cards give and the merge it reads through, if any. Our
+    own club and clubs folded into it are left out, as both readers leave them out."""
+    from app.services.club_grades import club_game_sql
+    from app.services.iq import _self_and_absorbed_org_ids
+    from app.services.opposition_names import IQ_RAW_KEY, profile_key_sql, profile_name_sql
+    excluded = sorted(await _self_and_absorbed_org_ids(db, org))
+    o = "CAST(:org AS UUID)"
+    rows = (await db.execute(text(f"""
+        WITH g0 AS (
+            SELECT {profile_key_sql(o)} AS pkey, NULLIF(TRIM({profile_name_sql(o)}), '') AS pname,
+                   {IQ_RAW_KEY} AS ikey, g.played_at
+            FROM v_effective_games g
+            WHERE {club_game_sql('g', 'org')}
+        )
+        SELECT g0.pkey,
+               (ARRAY_AGG(g0.pname ORDER BY g0.played_at DESC NULLS LAST)
+                    FILTER (WHERE g0.pname IS NOT NULL))[1] AS pname,
+               COUNT(*)::int AS games, MAX(g0.played_at) AS last_played,
+               ARRAY_REMOVE(ARRAY_AGG(DISTINCT g0.ikey), NULL) AS ikeys,
+               MAX(om.id) AS merge_id, MAX(om.canonical_key) AS canonical_key,
+               MAX(om.canonical_name) AS canonical_name, MAX(o2.name) AS org_name
+        FROM g0
+        LEFT JOIN opposition_merges om
+               ON om.org_id = {o} AND om.alias_key = g0.pkey AND om.undone_at IS NULL
+        LEFT JOIN organisations o2 ON o2.id::text = g0.pkey
+        WHERE g0.pkey IS NOT NULL AND TRIM(g0.pkey) <> ''
+          AND g0.pkey <> ALL(CAST(:excluded AS text[]))
+        GROUP BY g0.pkey
+    """), {"org": org, "excluded": excluded})).mappings().all()
+    out = []
+    for r in rows:
+        name = r["pname"] or r["org_name"] or r["pkey"]
+        out.append({
+            "key": r["pkey"], "name": name, "games": r["games"],
+            "last_played": r["last_played"].isoformat() if r["last_played"] else None,
+            "iq_keys": [k for k in (r["ikeys"] or []) if k not in excluded and k != r["pkey"]],
+            "shows_as": r["canonical_name"] or name,
+            "merge_id": r["merge_id"],
+            "merged_into": r["canonical_key"] if r["merge_id"] else None,
+            "kept": bool(r["merge_id"]) and r["canonical_key"] == r["pkey"],
+        })
+    out.sort(key=lambda x: (x["shows_as"].lower(), not x["kept"], -x["games"], x["name"].lower()))
+    return out
+
+
+@router.get("/opposition")
+async def list_opposition(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every opposition name the club's games carry, with games and what it shows as."""
+    return await _opposition_rows(db, str(club.id))
+
+
+class MergeOppositionRequest(BaseModel):
+    keys: list[str]
+    name: str
+
+
+@router.post("/merge-opposition")
+async def merge_opposition(
+    body: MergeOppositionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Read the ticked opposition rows as one club, shown under `name`.
+
+    The club kept is the ticked row with a Cricket Australia club id (so BetterIQ can still scout
+    their current squad), else the one with the most games. One ticked row is a rename. Rows that
+    an earlier merge pointed at any ticked row follow it to the new club. Nothing is deleted:
+    earlier merges of the ticked rows are marked undone and new ones written."""
+    org = str(club.id)
+    name = " ".join((body.name or "").split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the club a name")
+    if len(name) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    keys = list(dict.fromkeys(k for k in (body.keys or []) if k))
+    if not keys:
+        raise HTTPException(status_code=400, detail="Pick at least one opposition")
+    if len(keys) > 50:
+        raise HTTPException(status_code=400, detail="Merge at most 50 at once")
+    by_key = {r["key"]: r for r in await _opposition_rows(db, org)}
+    unknown = [k for k in keys if k not in by_key]
+    if unknown:
+        raise HTTPException(status_code=404, detail="One of those is not an opposition in your games")
+    picked = [by_key[k] for k in keys]
+    keep = sorted(picked, key=lambda r: (not _is_uuid_text(r["key"]), -r["games"]))[0]
+    canonical = keep["key"]
+    # Each row's own key plus the BetterIQ key(s) its games carry, so both readers move.
+    alias_rows = [(r["key"], ak, r["name"]) for r in picked for ak in [r["key"], *r["iq_keys"]]]
+    alias_keys = list(dict.fromkeys(ak for _, ak, _ in alias_rows))
+
+    followers = [dict(m) for m in (await db.execute(text("""
+        UPDATE opposition_merges SET canonical_key = :ck, canonical_name = :cn
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL
+          AND canonical_key = ANY(CAST(:keys AS text[])) AND NOT (alias_key = ANY(CAST(:keys AS text[])))
+        RETURNING id, alias_name
+    """), {"org": org, "ck": canonical, "cn": name, "keys": alias_keys})).mappings().all()]
+    await db.execute(text("""
+        UPDATE opposition_merges SET undone_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND alias_key = ANY(CAST(:keys AS text[]))
+    """), {"org": org, "keys": alias_keys})
+    written, seen = [], set()
+    for row_key, ak, alias_name in alias_rows:
+        if ak in seen:
+            continue
+        seen.add(ak)
+        rid = (await db.execute(text("""
+            INSERT INTO opposition_merges
+                (org_id, row_key, alias_key, alias_name, canonical_key, canonical_name, merged_by)
+            VALUES (CAST(:org AS UUID), :rk, :ak, :an, :ck, :cn, :by) RETURNING id
+        """), {"org": org, "rk": row_key, "ak": ak, "an": alias_name, "ck": canonical,
+               "cn": name, "by": current_user.id})).scalar()
+        written.append({"id": rid, "key": ak, "row_key": row_key})
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="merge_opposition", target_type="opposition", target_id=name[:120],
+        details={"name": name, "kept": canonical, "names": [r["name"] for r in picked],
+                 "keys": alias_keys, "merge_ids": [w["id"] for w in written],
+                 "followed": [f["id"] for f in followers]},
+    )
+    await _expire_opposition_caches(db, org)
+    await db.commit()
+    _refresh_after_opposition_change(club.id)
+    return {"status": "merged", "name": name, "kept": canonical,
+            "merged": written, "followed": len(followers)}
+
+
+@router.get("/opposition-merges")
+async def opposition_merge_history(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every opposition merge the club made, newest first, undone ones included (one line per
+    row merged, not per key behind it)."""
+    rows = (await db.execute(text("""
+        SELECT id, merged_at, alias_name, canonical_name, undone_at
+        FROM opposition_merges
+        WHERE org_id = CAST(:org AS UUID) AND alias_key = row_key
+        ORDER BY merged_at DESC, id DESC
+        LIMIT 200
+    """), {"org": str(club.id)})).mappings().all()
+    return [{"id": r["id"], "merged_at": r["merged_at"].isoformat() if r["merged_at"] else None,
+             "name": r["alias_name"], "shows_as": r["canonical_name"], "undone": r["undone_at"] is not None}
+            for r in rows]
+
+
+class UndoOppositionMergeRequest(BaseModel):
+    key: str
+
+
+@router.post("/undo-opposition-merge")
+async def undo_opposition_merge(
+    body: UndoOppositionMergeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Put one opposition row back as its cards name it. Undoing the club the others were merged
+    into undoes the whole merge, so no row is left pointing at a club that no longer reads as
+    one. Rows are marked undone, never deleted."""
+    org = str(club.id)
+    live = (await db.execute(text("""
+        SELECT canonical_key FROM opposition_merges
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND row_key = :k AND alias_key = :k
+    """), {"org": org, "k": body.key})).first()
+    if not live:
+        raise HTTPException(status_code=404, detail="That opposition is not merged")
+    whole = live[0] == body.key
+    sql = ("canonical_key = :k" if whole else "row_key = :k")
+    undone = (await db.execute(text(f"""
+        UPDATE opposition_merges SET undone_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND {sql}
+        RETURNING id
+    """), {"org": org, "k": body.key})).scalars().all()
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="undo_merge_opposition", target_type="opposition", target_id=body.key[:120],
+        details={"key": body.key, "whole_merge": whole, "merge_ids": list(undone)},
+    )
+    await _expire_opposition_caches(db, org)
+    await db.commit()
+    _refresh_after_opposition_change(club.id)
+    return {"status": "undone", "undone": len(undone), "whole_merge": whole}
+
+
+async def _expire_opposition_caches(db: AsyncSession, org: str) -> None:
+    """A scouting dossier is keyed by opponent, so after a merge the kept club's one is missing
+    the merged games. Expire the club's dossiers (a cache, rebuilt on next view)."""
+    await db.execute(text(
+        "UPDATE opposition_dossiers SET built_at = NULL WHERE organisation_id = CAST(:org AS UUID)"),
+        {"org": org})
+
+
+def _refresh_after_opposition_change(org_id) -> None:
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "opposition_merge", delay=0.0)
+    except Exception:  # a cache refresh never fails the merge itself
+        logging.getLogger(__name__).exception("opposition merge: cache refresh not scheduled")

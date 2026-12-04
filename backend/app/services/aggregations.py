@@ -5016,8 +5016,18 @@ async def get_player_by_opposition(
                   AND {_kept_sql("pgi.game_id", "CAST(:pid AS UUID)")}
             ),
             player_games AS (
-                SELECT * FROM player_games_raw
-                WHERE opp_key IS NULL OR opp_key NOT IN (SELECT oid FROM excluded_orgs)
+                -- The club's opposition merges (v9.170.8, `opposition_names`): a merged name
+                -- reads as the club it was merged into, under that club's key and name. Applied
+                -- after the own-club exclusion, so a merge never brings our own games back.
+                SELECT pgr.game_id, pgr.played_at, pgr.result,
+                       COALESCE(om.canonical_key, pgr.opp_key) AS opp_key,
+                       COALESCE(om.canonical_name, pgr.opp_name) AS opp_name
+                FROM player_games_raw pgr
+                CROSS JOIN player_org po
+                LEFT JOIN opposition_merges om
+                       ON om.org_id = po.organisation_id AND om.alias_key = pgr.opp_key
+                      AND om.undone_at IS NULL
+                WHERE pgr.opp_key IS NULL OR pgr.opp_key NOT IN (SELECT oid FROM excluded_orgs)
             ),
             opp_display AS (
                 -- Most recently seen display name for each opp_key.

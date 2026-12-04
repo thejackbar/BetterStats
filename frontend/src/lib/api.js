@@ -676,11 +676,18 @@ export const api = {
   venueMergeHistory: () => request('/admin/venue-merges'),
   undoVenueMerge: (mergeId) =>
     request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
-  gamesMissingVenue: () => request('/admin/venues/games?limit=1000'),
+  gamesMissingVenue: () => request('/admin/venues/games?limit=10000'),
   fillGameVenues: (gameIds, venue) =>
     request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
   clearGameVenue: (gameId) =>
     request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // Opposition merges (v9.170.8): two names of one opposition club read as one.
+  listOpposition: () => request('/admin/opposition'),
+  mergeOpposition: (keys, name) =>
+    request('/admin/merge-opposition', { method: 'POST', body: JSON.stringify({ keys, name }) }),
+  oppositionMergeHistory: () => request('/admin/opposition-merges'),
+  undoOppositionMerge: (key) =>
+    request('/admin/undo-opposition-merge', { method: 'POST', body: JSON.stringify({ key }) }),
   // Captains for games whose scorecard names none
   gamesMissingCaptain: () => request('/admin/captains/games'),
   setGameCaptain: (gameId, playerId) =>
