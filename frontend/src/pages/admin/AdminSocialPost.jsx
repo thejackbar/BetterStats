@@ -252,18 +252,28 @@ const HERO_FOCUS_TEMPLATES = Object.keys(HERO_CROP_ASPECT)
 const HERO_SLOT_TEMPLATES = ['T1', 'T3', 'T6', 'T7', 'T10', 'T11', 'T13', 'C1', 'C3', 'C5', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24', 'DL6', 'DL7', 'DL26', 'DL27', 'DL10', 'DL11', 'DL12', 'DL13', 'DL14', 'DL15', CUSTOM_LAYOUTS.lineup, CUSTOM_LAYOUTS.result, CUSTOM_LAYOUTS.motm, CUSTOM_LAYOUTS.announcement]
 // The lineups that can mark which listed player is the one in the photo, and
 // the ones whose Hero Player picker names that player. T7 and the announcement
-// layouts have a single player, so there is no list to mark.
-const HERO_MARK_TEMPLATES = ['T1', 'T3', 'T10', 'T11']
+// layouts have a single player, so there is no list to mark. The mark is on by
+// default wherever it can be drawn (`markHero` null reads as on).
+const HERO_MARK_TEMPLATES = ['T1', 'T3', 'T6', 'T10', 'T11', 'DL20', 'DL24']
 const HERO_PLAYER_TEMPLATES = ['T1', 'T3', 'T6', 'T10', 'T11', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24', CUSTOM_LAYOUT_ID]
 // The lineups that draw a DEBUT tag beside a flagged player. The flag is kept
 // on the player either way, so switching layout never loses it.
 const DEBUT_TEMPLATES = ['T1', 'T3', 'T10', 'T11', 'T12']
 const DEBUT_TEMPLATE_NAMES = { T1: 'Hero List', T3: 'Side Numbered', T10: 'Team Sheet', T11: 'Split Poster', T12: 'Match Day Card' }
-// The layouts that draw the gold milestone badge and the Milestone watch strip. Same
-// reasoning as the debut tag: a lineup layout opts in once its rows and footer have been
-// made to hold them at every post size.
-const WATCH_TEMPLATES = ['T1', 'T2', 'T3', 'T10', 'T11', 'T12']
-const WATCH_TEMPLATE_NAMES = { T1: 'Hero List', T2: 'Card Grid', T3: 'Side Numbered', T10: 'Team Sheet', T11: 'Split Poster', T12: 'Match Day Card' }
+// The lineup layouts the Milestone watch is read for: every one with a name list draws the
+// gold badge beside a player close to a milestone, and every one with a hero photo leads
+// with that player when the Hero Player is left on Auto (DL2 and DL8 print no list, so
+// the photo is all they take from it). The watch is on by default.
+const WATCH_TEMPLATES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T8', 'T9', 'T10', 'T11', 'T12', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24']
+const WATCH_TEMPLATE_NAMES = {
+  T1: 'Hero List', T2: 'Card Grid', T3: 'Side Numbered', T4: 'Batting Order', T5: 'Brutalist', T6: 'Diagonal Poster',
+  T8: 'Mosaic', T9: 'Flyer', T10: 'Team Sheet', T11: 'Split Poster', T12: 'Match Day Card',
+  DL1: 'Match Day V', DL2: 'Gameday Echo', DL8: 'Game Day Card', DL20: 'Numbered List', DL24: 'Clean Match Day',
+}
+// Of those, the ones with room for the MILESTONE WATCH strip as well as the badges.
+const WATCH_STRIP_TEMPLATES = ['T1', 'T2', 'T3', 'T10', 'T11', 'T12']
+// And the ones that print no names, so only the photo follows the watch.
+const WATCH_PHOTO_ONLY = ['DL2', 'DL8']
 // A match day the server can read: ISO only. The editor's own date is often a display string.
 const matchDayIso = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : null)
 
@@ -4286,7 +4296,7 @@ export default function AdminSocialPost() {
       : watchState?.status === 'ok' && watchState.data.stale ? (watchState.data.stale_reason || 'Milestone figures are out of date') : null)
     : null
   // Absent when there is nothing to say, so a lineup without milestones is as it was.
-  if (watchItems.length) extraProps.watch = watchItems
+  if (watchItems.length && WATCH_STRIP_TEMPLATES.includes(templateId)) extraProps.watch = watchItems
 
   // Whose photo fills the hero slot. Left on Auto, a player the Milestone watch has badged takes it
   // (certain first, then closest to landing, the strip's own ranking) so the post leads with the
@@ -4304,7 +4314,8 @@ export default function AdminSocialPost() {
     return best ? { id: best.tp._id, name: best.tp._name } : null
   })()
   const heroIdEff = heroPlayerId || milestoneHero?.id || ''
-  const markHeroOn = markHero ?? !!milestoneHero
+  // On unless the club unticks it: the post always shows whose picture it is.
+  const markHeroOn = markHero ?? true
   // A badged player exists but none of them has a photo to lead with: say so on screen.
   const milestoneHeroMissing = !!watchLive && !heroPlayerId && !heroImage.blobUrl && !milestoneHero
     && HERO_PLAYER_TEMPLATES.includes(templateId) && templatePlayers.some((tp) => tp.milestone)
@@ -6632,7 +6643,11 @@ export default function AdminSocialPost() {
                         {watchState?.status === 'ok' && !watchState.data.stale && (
                           <p className="text-pb-faintest">
                             {watchItems.length
-                              ? `${watchItems.length} on the strip, ${Object.keys(watchState.data.badges || {}).length} with a badge. `
+                              ? (WATCH_STRIP_TEMPLATES.includes(templateId)
+                                ? `${watchItems.length} on the strip, ${Object.keys(watchState.data.badges || {}).length} with a badge. `
+                                : WATCH_PHOTO_ONLY.includes(templateId)
+                                  ? `${tmpl.name} has no name list, so the photo leads with the player closest to a milestone. `
+                                  : `${Object.keys(watchState.data.badges || {}).length} with a badge. `)
                               : 'Nobody in this XI is close to a club milestone. '}
                             {watchState.data.freshness === 'unknown'
                               ? 'The club has no sync history to check the figures against, so they are as the club last recorded them. '

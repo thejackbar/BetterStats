@@ -16,7 +16,7 @@
 // Same rules as design-templates.jsx: every root child carries data-layer, each
 // layout keeps its sponsor strip clear (slotOf), photos go through FramedImage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf } from './cricket-templates'
+import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { niceName } from './card-kit'
@@ -461,7 +461,7 @@ export function SplitFinal({ width = 1080, height = 1080, palette = {}, result: 
 SplitFinal.displayName = 'SplitFinal'
 
 // ── DL20 Numbered List ───────────────────────────────────────────────────────
-export function NumberedList({ width = 1080, height = 1080, team = {}, opponent = {}, match = {}, players = [], palette = {}, featuredId, heroImage, parts, past }) {
+export function NumberedList({ width = 1080, height = 1080, team = {}, opponent = {}, match = {}, players = [], palette = {}, featuredId, heroImage, markHero, parts, past }) {
   const g = geo(width, height)
   const { f } = g
   const ground = pc(parts, 'dl20Ground', palette.primary || '#0b1530')
@@ -486,11 +486,12 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
       </div>
       <div data-layer="Team list" style={{ position: 'absolute', left: 48, top, width: width * 0.62 }}>
         {players.map((p, i) => (
-          <div key={p._id || i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(16 * f) }}>
+          <div key={p._id || i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(16 * f), ...heroRowMark(isHeroRow(p, hero, markHero), accent, { bleed: 10 }) }}>
             <span style={{ width: Math.round(rowH * 1.1), fontSize: Math.round(rowH * 0.95), lineHeight: 1, color: 'transparent', WebkitTextStroke: `${Math.max(1.5, Math.round(2 * f))}px ${accent}`, textAlign: 'right' }}>{String(i + 1).padStart(2, '0')}</span>
-            <span style={{ fontSize: Math.round(rowH * 0.58), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span style={{ minWidth: 0, fontSize: Math.round(rowH * 0.58), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {upper(p.first)} <span style={{ color: accent }}>{upper(p.last)}</span>{p.captain ? ' (C)' : ''}{p.keeper ? ' (WK)' : ''}
             </span>
+            {p.milestone && <span style={{ flexShrink: 0, fontSize: Math.round(rowH * 0.58), lineHeight: 1 }}><MilestoneBadge m={p.milestone} em compact /></span>}
           </div>
         ))}
         {!players.length && <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 2, opacity: 0.8 }}>PICK THE TEAM IN PLAYERS</div>}

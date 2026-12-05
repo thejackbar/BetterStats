@@ -21,7 +21,7 @@
 // each layout keeps its sponsor slot clear by calling the function it exports
 // in SPONSOR_SLOTS.
 // ─────────────────────────────────────────────────────────────────────────────
-import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf } from './cricket-templates'
+import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
 import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { niceName } from './card-kit'
@@ -212,7 +212,12 @@ export function MatchDayV({ width = 1080, height = 1080, team = {}, opponent = {
       <PastStrip past={past} x={60} y={panelTop + panelH + Math.round(16 * f)} w={width - 120} f={f * 0.9} color={ink} />
       {names.length > 0 && (
         <div data-layer="Team list" style={{ position: 'absolute', left: 70, right: 70, top: footY - namesH - 6, height: namesH, textAlign: 'center', fontSize: Math.round(23 * f), lineHeight: 1.35, color: ink, overflow: 'hidden' }}>
-          {names.join('  ·  ')}
+          {names.map((n, i) => (
+            <span key={i}>
+              {i > 0 && '  ·  '}
+              <span style={{ whiteSpace: 'nowrap' }}>{n}{players[i]?.milestone && <MilestoneBadge m={players[i].milestone} em compact style={{ marginLeft: '0.25em' }} />}</span>
+            </span>
+          ))}
         </div>
       )}
       <div data-layer="Match details" style={{ position: 'absolute', left: 60, right: 60, top: footY, height: footH, display: 'grid', gridTemplateColumns: '1fr 1.3fr 1fr', alignItems: 'center', borderTop: `2px solid ${ink}26`, paddingTop: Math.round(14 * f) }}>

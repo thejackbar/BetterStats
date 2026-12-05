@@ -20,7 +20,7 @@
 // Same rules as design-templates.jsx: every root child carries data-layer, the
 // sponsor strip stays clear (slotOf), photos go through FramedImage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf } from './cricket-templates'
+import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { niceName } from './card-kit'
@@ -73,7 +73,7 @@ function Photo({ src, x, y, w, h, resolve, team, ink, pos = 'center bottom' }) {
 }
 
 // ── DL24 Clean Match Day ─────────────────────────────────────────────────────
-export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent = {}, match = {}, players = [], palette = {}, featuredId, heroImage, parts, past }) {
+export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent = {}, match = {}, players = [], palette = {}, featuredId, heroImage, markHero, parts, past }) {
   const g = geo(width, height)
   const { f, A } = g
   const ink = palette.ink || '#ffffff'
@@ -106,7 +106,12 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
       </div>
       {list.length > 0 && (
         <div data-layer="Team list" style={{ position: 'absolute', left: 48, top: g.top + crest + Math.round(36 * f), fontFamily: BODY, fontWeight: 600, fontSize: Math.round(19 * f), lineHeight: 1.45, letterSpacing: 1, opacity: 0.9, maxWidth: Math.round(width * 0.3) }}>
-          {list.map((p, i) => <div key={i} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper([p.first, p.last].filter(Boolean).join(' '))}</div>)}
+          {list.map((p, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.3em', ...heroRowMark(isHeroRow(p, hero, markHero), hi, { bleed: 8 }) }}>
+              <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper([p.first, p.last].filter(Boolean).join(' '))}</span>
+              {p.milestone && <MilestoneBadge m={p.milestone} em compact />}
+            </div>
+          ))}
         </div>
       )}
       <div data-layer="Opponent" style={{ position: 'absolute', left: 48, right: 48, top: footY, height: Math.round(96 * f), display: 'flex', alignItems: 'flex-end', gap: Math.round(20 * f) }}>
