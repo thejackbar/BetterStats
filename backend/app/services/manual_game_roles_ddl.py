@@ -62,6 +62,15 @@ CAPTAIN_FILL_STATEMENTS: list[str] = [
         ON game_captain_fills (org_id, game_id) WHERE cleared_at IS NULL
     """,
     "CREATE INDEX IF NOT EXISTS ix_game_captain_fills_player ON game_captain_fills (player_id)",
+    # Migration 411: a pick that corrects a captain the card names wrongly. `replaces_card` is set
+    # when the card named a captain from the club's side at the moment of the save; such a pick wins
+    # over the card, and the card's captain stays only as a keeper if it also kept. A pick made while
+    # the card named nobody keeps FALSE, so a card that later gains a captain still wins over it.
+    "ALTER TABLE game_captain_fills ADD COLUMN IF NOT EXISTS replaces_card BOOLEAN NOT NULL DEFAULT FALSE",
+    """
+    CREATE INDEX IF NOT EXISTS ix_game_captain_fills_live_game
+        ON game_captain_fills (game_id) WHERE cleared_at IS NULL
+    """,
 ]
 
 # Migration 382: ONE place that answers "who captained / kept wicket in this game", for a synced game
@@ -83,8 +92,9 @@ _BASE_ROLES = """
         FROM manual_game_roles r
         WHERE r.is_captain OR r.is_wicket_keeper"""
 
-VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [
-    f"""
+# The view as migration 409 left it: a typed captain only ever filled a gap. Kept so 411's downgrade
+# can put it back.
+_VIEW_409 = f"""
     CREATE OR REPLACE VIEW v_game_roles AS{_BASE_ROLES}
         UNION ALL
         SELECT f.game_id, f.player_id, TRUE AS is_captain, FALSE AS is_wicket_keeper
@@ -99,14 +109,62 @@ VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [
               SELECT 1 FROM manual_game_roles r
               JOIN players cp ON cp.id = r.player_id AND cp.organisation_id = f.org_id
               WHERE r.manual_game_id = f.game_id AND r.is_captain)
-    """,
-]
+    """
+
+# Migration 411: a club can correct a captain the card names wrongly. A live pick with
+# `replaces_card` takes the captain flag off the card's captain from THAT club's side (players are
+# per club, so a shared fixture's other side is never touched), and always counts itself. A card
+# captain who also kept wicket stays in the view as a keeper. A pick without `replaces_card` behaves
+# as 409: it counts only while the card names no captain for the club.
+_VIEW_411 = """
+    CREATE OR REPLACE VIEW v_game_roles AS
+        SELECT x.game_id, x.player_id, x.is_captain, x.is_wicket_keeper
+        FROM (
+            SELECT ga.game_id, ga.player_id,
+                   (ga.is_captain AND NOT EXISTS (
+                        SELECT 1 FROM game_captain_fills f
+                        JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = f.org_id
+                        WHERE f.game_id = ga.game_id AND f.cleared_at IS NULL AND f.replaces_card
+                   )) AS is_captain,
+                   ga.is_wicket_keeper
+            FROM game_appearances ga
+            WHERE ga.is_captain OR ga.is_wicket_keeper
+        ) x
+        WHERE x.is_captain OR x.is_wicket_keeper
+        UNION ALL
+        SELECT r.manual_game_id AS game_id, r.player_id, r.is_captain, r.is_wicket_keeper
+        FROM manual_game_roles r
+        WHERE r.is_captain OR r.is_wicket_keeper
+        UNION ALL
+        SELECT f.game_id, f.player_id, TRUE AS is_captain, FALSE AS is_wicket_keeper
+        FROM game_captain_fills f
+        JOIN players fp ON fp.id = f.player_id AND fp.organisation_id = f.org_id
+        WHERE f.cleared_at IS NULL
+          AND (f.replaces_card OR (
+              NOT EXISTS (
+                  SELECT 1 FROM game_appearances ga
+                  JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = f.org_id
+                  WHERE ga.game_id = f.game_id AND ga.is_captain)
+              AND NOT EXISTS (
+                  SELECT 1 FROM manual_game_roles r
+                  JOIN players cp ON cp.id = r.player_id AND cp.organisation_id = f.org_id
+                  WHERE r.manual_game_id = f.game_id AND r.is_captain)))
+    """
+
+VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [_VIEW_411]
 
 VIEW_DOWNGRADE: list[str] = [
     "DROP VIEW IF EXISTS v_game_roles",
 ]
 
 # Migration 409's downgrade: the view as 382 left it, then the table 409 added.
+# Migration 411's downgrade: the view as 409 left it, then the column 411 added.
+CAPTAIN_CORRECTION_DOWNGRADE: list[str] = [
+    _VIEW_409,
+    "DROP INDEX IF EXISTS ix_game_captain_fills_live_game",
+    "ALTER TABLE game_captain_fills DROP COLUMN IF EXISTS replaces_card",
+]
+
 CAPTAIN_FILL_DOWNGRADE: list[str] = [
     f"CREATE OR REPLACE VIEW v_game_roles AS{_BASE_ROLES}",
     "DROP TABLE IF EXISTS game_captain_fills",

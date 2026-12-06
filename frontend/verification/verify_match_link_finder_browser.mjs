@@ -6,7 +6,8 @@
 //
 // Asks: the box sends the pasted link and the screen's purpose; a found game shows its own captain
 // (or ground) cell, and saving sends that game and then looks it up again so the row updates; a card
-// that already names a captain or ground is shown, with nothing to save; a PlayHQ link lists games
+// that already names a ground is shown, with nothing to save; a card that names a captain shows it
+// with a Change button, and correcting it sends that game and the new player (v9.170.12); a PlayHQ link lists games
 // and picking one looks up its id; a refusal shows its message; no overflow at 390px.
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -27,6 +28,7 @@ const GID = '11111111-2222-3333-4444-555555555555'
 const CAPPED = '99999999-2222-3333-4444-555555555555'
 const base = { played_at: '2019-11-02', home_team: 'Applecross 1st XI', away_team: 'Rivals 1st XI', grade: '1st Grade', season: '2019/20' }
 let typedCaptain = null
+let cappedFix = null
 let typedGround = null
 const lookups = []
 const wire = { set: [], fill: [] }
@@ -39,7 +41,8 @@ function lookup(link, purpose) {
   if (link.includes('junk')) return { kind: 'unknown', message: 'That doesn\'t look like a match link.' }
   if (link.includes(CAPPED)) {
     return purpose === 'captain'
-      ? { kind: 'game', game: { game_id: CAPPED, ...base, source: 'api', fill_id: null, captain: null, suggested: null, players: [ANNA], card_captain: 'Anna Allrounder' } }
+      ? { kind: 'game', game: { game_id: CAPPED, ...base, source: 'api', fill_id: cappedFix ? 2 : null, captain: cappedFix,
+          replaces_card: !!cappedFix, suggested: null, players: [ANNA, BEN], card_captain: 'Anna Allrounder', card_captain_id: ANNA.id } }
       : { kind: 'game', game: { game_id: CAPPED, ...base, fill_id: null, venue: null, card_venue: 'Main Oval' } }
   }
   if (link.includes(GID)) {
@@ -70,7 +73,9 @@ await page.route('**/api/admin/match-lookup**', r => {
 })
 await page.route('**/api/admin/captains/set', r => {
   const b = JSON.parse(r.request().postData() || '{}'); wire.set.push(b)
-  typedCaptain = [ANNA, BEN].find(x => x.id === b.player_id)
+  const p = [ANNA, BEN].find(x => x.id === b.player_id)
+  if (b.game_id === CAPPED) { cappedFix = p; return json(r, { status: 'saved', game_id: b.game_id, captain: p, source: 'api', replaces_card: true }) }
+  typedCaptain = p
   return json(r, { status: 'saved', game_id: b.game_id, captain: typedCaptain, source: 'api' })
 })
 await page.route('**/api/admin/venues/fill', r => {
@@ -108,8 +113,19 @@ ck('and the found row shows the typed captain', /Ben Batter/.test(await page.get
 
 await find(`https://play.cricket.com.au/match/${CAPPED}`)
 const capText = await page.getByTestId('match-found').innerText().catch(() => '')
-ck('a card that names a captain says so, with nothing to save',
-  /names Anna Allrounder as captain/.test(capText) && await page.getByTestId('match-found').getByTestId('captain-add').count() === 0, capText)
+ck('a card that names a captain shows it, marked as the scorecard\'s, with a Change button',
+  /Anna Allrounder/.test(capText) && /Scorecard/i.test(capText) && await page.getByTestId('captain-correct').count() === 1, capText)
+await page.getByTestId('captain-correct').click().catch(() => {})
+const opts = await page.getByTestId('captain-pick').locator('option').allInnerTexts().catch(() => [])
+ck('...Change opens a picker that marks the scorecard\'s captain', opts.some(o => /Anna Allrounder.*\(scorecard\)/.test(o)) && opts.some(o => /Ben Batter/.test(o)), JSON.stringify(opts))
+await page.getByTestId('captain-pick').selectOption(BEN.id).catch(() => {})
+await page.getByTestId('captain-save').click().catch(() => {})
+await page.waitForTimeout(600)
+ck('...saving the correction sends that game and the new player', JSON.stringify(wire.set.at(-1)) === JSON.stringify({ game_id: CAPPED, player_id: BEN.id }), JSON.stringify(wire.set.at(-1)))
+const fixedText = await page.getByTestId('match-found').innerText().catch(() => '')
+ck('...and the row shows Ben as corrected, with the scorecard\'s captain beside him and an Undo',
+  /Ben Batter/.test(fixedText) && /Corrected/i.test(fixedText) && /Scorecard says Anna Allrounder/i.test(fixedText) && /Undo/i.test(fixedText), fixedText)
+if (SHOT) await page.screenshot({ path: `${SHOT}/finder_captain_corrected.png` })
 
 await find('https://www.playhq.com/cricket-australia/org/x/summer-2019-20/1st-grade/game-centre/abecedd5')
 ck('a PlayHQ link lists games to pick', await page.getByTestId('match-choice').count() === 2)

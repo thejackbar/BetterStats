@@ -1,4 +1,4 @@
-"""Verification: a club picks the captain of a game whose card names none (v9.170.7).
+"""Verification: a club picks the captain of a game whose card names none (v9.170.7, corrections v9.170.12).
 
 Captain records, StatLab's captain filter, a player's captain record and BetterIQ's captaincy table
 all read `v_game_roles`, and older cards carry no captain flag, so those games dropped out of every
@@ -183,7 +183,8 @@ async def main() -> None:
         r = await call("pick off-card", "set_game_captain", req("SetCaptainRequest", game_id=str(G_NOFLAG), player_id=str(CARL)), current_user=user)
         check("our player who is not on that card is refused", isinstance(r, HTTPException) and r.status_code == 400, r)
         r = await call("flagged", "set_game_captain", req("SetCaptainRequest", game_id=str(G_FLAGGED), player_id=str(ANNA)), current_user=user)
-        check("a game whose card names our captain is refused (409)", isinstance(r, HTTPException) and r.status_code == 409, r)
+        check("picking the captain the card already names, with nothing to undo, is a 409",
+              isinstance(r, HTTPException) and r.status_code == 409, r)
         r = await call("theirs", "set_game_captain", req("SetCaptainRequest", game_id=str(G_THEIRS), player_id=str(ANNA)), current_user=user)
         check("a game the club was not a side in is refused (404)", isinstance(r, HTTPException) and r.status_code == 404, r)
 
@@ -251,17 +252,102 @@ async def main() -> None:
         ids = {x["game_id"] for x in (out or {}).get("games", [])} if isinstance(out, dict) else set()
         check("and the game leaves the list", isinstance(out, dict) and str(G_NOFLAG) not in ids, ids)
 
+        print("\n— Correcting a captain the card names wrongly (v9.170.12) —")
+        # G_FLAGGED: the card names Anna, but Ben was captain. Ben must be on the card to be picked.
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name, is_wicket_keeper) "
+                             "VALUES (:g, :b, :t, false), (:g, :c, :t, true)"),
+                        {"g": G_FLAGGED, "b": BEN, "c": CARL, "t": US})
+        await s.execute(text("UPDATE game_appearances SET is_wicket_keeper = true WHERE game_id = :g AND player_id = :a"),
+                        {"g": G_FLAGGED, "a": ANNA})
+        await s.commit()
+        check("control: the card's captain (Anna) is the view's captain before a correction",
+              await roles(s, G_FLAGGED) == {ANNA}, await roles(s, G_FLAGGED))
+        r = await call("correct", "set_game_captain", req("SetCaptainRequest", game_id=str(G_FLAGGED), player_id=str(BEN)), current_user=user)
+        check("picking Ben on a game whose card names Anna saves, as a correction",
+              isinstance(r, dict) and r.get("status") == "saved" and r.get("replaces_card") is True, r)
+        check("the view now names Ben, and Anna no longer counts as captain", await roles(s, G_FLAGGED) == {BEN},
+              await roles(s, G_FLAGGED))
+        keep = (await s.execute(text("SELECT player_id FROM v_game_roles WHERE game_id = :g AND is_wicket_keeper"),
+                                {"g": G_FLAGGED})).scalars().all()
+        check("Anna's wicket keeping on the card still counts", ANNA in keep, keep)
+        on_card = (await s.execute(text("SELECT player_id FROM game_appearances WHERE game_id = :g AND is_captain"),
+                                   {"g": G_FLAGGED})).scalars().all()
+        check("the card itself is untouched", on_card == [ANNA], on_card)
+        out = await call("list corrected", "games_missing_captain", limit=2000, _=user)
+        row = next((x for x in (out or {}).get("games", []) if x["game_id"] == str(G_FLAGGED)), None) if isinstance(out, dict) else None
+        check("the corrected game is listed with the card's captain beside the pick",
+              row and row.get("replaces_card") is True and (row.get("captain") or {}).get("id") == str(BEN)
+              and row.get("card_captain") == "Anna Allrounder", row)
+        check("the list counts it as corrected, not as missing",
+              isinstance(out, dict) and out.get("corrected") == 1 and str(G_FLAGGED) in {x["game_id"] for x in out["games"]}
+              and out.get("missing") == sum(1 for x in out["games"] if not x.get("card_captain")), out and {k: out.get(k) for k in ("missing", "corrected")})
+        # A resync rewrites the card with Anna still flagged: the correction stands.
+        await s.execute(text("DELETE FROM game_appearances WHERE game_id = :g"), {"g": G_FLAGGED})
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name, is_captain) "
+                             "VALUES (:g, :a, :t, true), (:g, :b, :t, false)"), {"g": G_FLAGGED, "a": ANNA, "b": BEN, "t": US})
+        await s.commit()
+        check("the correction survives a resync that still flags Anna", await roles(s, G_FLAGGED) == {BEN}, await roles(s, G_FLAGGED))
+        try:
+            from app.services import iq_team
+            cap = await iq_team._captaincy(s, str(ORG), None)
+            anna = next((c for c in cap if c.get("player_id") == str(ANNA)), None)
+            # Before: the two extra games, G_FLAGGED and the hand-entered one (4; G_NOFLAG went to Ben's card).
+            check("BetterIQ no longer credits Anna with the corrected game (3, down from 4)",
+                  anna is not None and int(anna["led"]) == 3, anna)
+        except Exception as e:  # noqa: BLE001
+            check("BetterIQ captaincy runs after a correction", False, f"{type(e).__name__}: {e}")
+            await s.rollback()
+        # Undo by picking the card's own captain: the pick is cleared and kept.
+        r = await call("back to card", "set_game_captain", req("SetCaptainRequest", game_id=str(G_FLAGGED), player_id=str(ANNA)), current_user=user)
+        kept = (await s.execute(text("SELECT COUNT(*) FROM game_captain_fills WHERE game_id = :g AND cleared_at IS NOT NULL"),
+                                {"g": G_FLAGGED})).scalar()
+        check("picking the card's own captain undoes the correction and keeps the row",
+              isinstance(r, dict) and r.get("status") == "card" and await roles(s, G_FLAGGED) == {ANNA} and kept == 1, (r, kept))
+        # Undo with Clear works too.
+        await call("correct again", "set_game_captain", req("SetCaptainRequest", game_id=str(G_FLAGGED), player_id=str(BEN)), current_user=user)
+        r = await call("clear correction", "clear_game_captain", req("ClearCaptainRequest", game_id=str(G_FLAGGED)), current_user=user)
+        check("clearing a correction puts the card's captain back", isinstance(r, dict) and await roles(s, G_FLAGGED) == {ANNA},
+              await roles(s, G_FLAGGED))
+        # Shared fixture: correcting our side never touches the other club's card captain.
+        await s.execute(text("UPDATE game_appearances SET is_captain = true WHERE game_id = :g AND player_id = :b"),
+                        {"g": G_SHARED, "b": BEN})
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :a, :t)"),
+                        {"g": G_SHARED, "a": ANNA, "t": US})
+        await s.commit()
+        await call("clear shared gap pick", "clear_game_captain", req("ClearCaptainRequest", game_id=str(G_SHARED)), current_user=user)
+        r = await call("correct shared", "set_game_captain", req("SetCaptainRequest", game_id=str(G_SHARED), player_id=str(ANNA)), current_user=user)
+        check("a correction on a shared fixture swaps our captain and leaves the other side's",
+              isinstance(r, dict) and await roles(s, G_SHARED) == {ANNA, STRANGER}, await roles(s, G_SHARED))
+        await call("undo shared", "clear_game_captain", req("ClearCaptainRequest", game_id=str(G_SHARED)), current_user=user)
+        await s.execute(text("UPDATE game_appearances SET is_captain = false WHERE game_id = :g AND player_id = :b"),
+                        {"g": G_SHARED, "b": BEN})
+        await s.execute(text("DELETE FROM game_appearances WHERE game_id = :g AND player_id = :a"), {"g": G_SHARED, "a": ANNA})
+        await s.execute(text("UPDATE game_captain_fills SET cleared_at = NULL WHERE id = (SELECT MIN(id) FROM game_captain_fills "
+                             "WHERE game_id = :g)"), {"g": G_SHARED})
+        await s.commit()
+        # A hand-entered game whose captain is wrong (Anna) is replaced on the game itself (Ben).
+        await s.execute(text("INSERT INTO manual_batting_innings (manual_game_id, player_id, innings_number, runs, not_out) "
+                             "VALUES (:m, :p, 1, 5, false)"), {"m": M_GAME, "p": BEN})
+        await s.commit()
+        r = await call("manual correct", "set_game_captain", req("SetCaptainRequest", game_id=str(M_GAME), player_id=str(BEN)), current_user=user)
+        mr = (await s.execute(text("SELECT player_id, is_captain, is_wicket_keeper FROM manual_game_roles WHERE manual_game_id = :m"),
+                              {"m": M_GAME})).all()
+        check("a hand-entered game's wrong captain is replaced on its roles, keeper kept",
+              isinstance(r, dict) and {(a, b, c) for a, b, c in mr} == {(BEN, True, False), (CARL, False, True)}, mr)
+
         print("\n— Clearing —")
+        kept_before = (await s.execute(text("SELECT COUNT(*) FROM game_captain_fills WHERE game_id = :g AND cleared_at IS NOT NULL"),
+                                       {"g": G_SHARED})).scalar()
         r = await call("clear", "clear_game_captain", req("ClearCaptainRequest", game_id=str(G_SHARED)), current_user=user)
         kept = (await s.execute(text("SELECT COUNT(*) FROM game_captain_fills WHERE game_id = :g AND cleared_at IS NOT NULL"),
                                 {"g": G_SHARED})).scalar() if isinstance(r, dict) else 0
         check("clearing takes the pick out of the view and keeps the row",
-              isinstance(r, dict) and await roles(s, G_SHARED) == {STRANGER} and kept == 1, (r, kept))
+              isinstance(r, dict) and await roles(s, G_SHARED) == {STRANGER} and kept == kept_before + 1, (r, kept, kept_before))
         r = await call("clear again", "clear_game_captain", req("ClearCaptainRequest", game_id=str(G_SHARED)), current_user=user)
         check("clearing a game with no typed captain is a 404", isinstance(r, HTTPException) and r.status_code == 404, r)
         audits = (await s.execute(text("SELECT action FROM audit_logs WHERE org_id = :o"), {"o": ORG})).scalars().all()
         check("every save and clear is in the audit log",
-              audits.count("set_game_captain") >= 4 and audits.count("clear_game_captain") == 1, audits)
+              audits.count("set_game_captain") >= 4 and audits.count("clear_game_captain") >= 1, audits)
 
     print("\n— Merge carry —")
     from app.services import merge_carry

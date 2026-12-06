@@ -2660,6 +2660,9 @@ class GameCaptainFill(Base):
     set_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
     set_by = Column(UUID(as_uuid=True), nullable=True)
     cleared_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 411: the card named a different captain for the club when this was saved, so this
+    # pick corrects it and wins over the card (see services/manual_game_roles_ddl).
+    replaces_card = Column(Boolean, nullable=False, server_default=text("false"))
 
 
 class ManualBowlerWicket(Base):

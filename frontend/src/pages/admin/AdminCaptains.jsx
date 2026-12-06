@@ -10,8 +10,9 @@ import { Button, Badge, Note, Select, Checkbox } from '../../components/admin/ui
 const uniq = xs => [...new Set(xs.filter(Boolean))]
 
 // The captain cell. No captain: "Add" opens a picker of the club's players on that game's card,
-// with the BetterSelect team sheet's captain first when there is one. A typed captain can be
-// changed or cleared.
+// with the BetterSelect team sheet's captain first when there is one. A captain the card names can
+// be changed when it is wrong (a correction, which wins over the card). A typed captain can be
+// changed or cleared; clearing a correction puts the card's captain back.
 function CaptainCell({ g, onSave, onClear, busy }) {
   const [open, setOpen] = useState(false)
   const [pick, setPick] = useState('')
@@ -25,9 +26,29 @@ function CaptainCell({ g, onSave, onClear, busy }) {
     return (
       <span className="inline-flex flex-wrap items-center gap-2">
         <span className="text-pb-text">{g.captain.name}</span>
-        <Badge toneKey="accent">Typed</Badge>
+        {g.replaces_card
+          ? <Badge toneKey="accent">Corrected</Badge>
+          : <Badge toneKey="accent">Typed</Badge>}
+        {g.replaces_card && g.card_captain && (
+          <span className="text-[12px] text-pb-faint" data-testid="captain-card-was">Scorecard says {g.card_captain}</span>
+        )}
         <Button size="sm" variant="quiet" disabled={busy} onClick={() => { setPick(g.captain.id); setOpen(true) }}>Change</Button>
-        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onClear(g)} data-testid="captain-clear">Clear</Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onClear(g)} data-testid="captain-clear"
+                title={g.replaces_card ? "Go back to the scorecard's captain" : undefined}>
+          {g.replaces_card ? 'Undo' : 'Clear'}
+        </Button>
+      </span>
+    )
+  }
+  if (!open && g.card_captain) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="text-pb-text">{g.card_captain}</span>
+        <Badge toneKey="calm">Scorecard</Badge>
+        <Button size="sm" variant="soft" disabled={busy} onClick={() => { setPick(''); setOpen(true) }} data-testid="captain-correct"
+                title="The scorecard names the wrong captain">
+          Change
+        </Button>
       </span>
     )
   }
@@ -49,7 +70,9 @@ function CaptainCell({ g, onSave, onClear, busy }) {
       <Select value={pick} onChange={e => setPick(e.target.value)} aria-label="Captain" className="min-w-0 max-w-[220px]" data-testid="captain-pick">
         <option value="">Pick the captain</option>
         {options.map(p => (
-          <option key={p.id} value={p.id}>{p.name}{g.suggested && p.id === g.suggested.id ? ' (team sheet)' : ''}</option>
+          <option key={p.id} value={p.id}>
+            {p.name}{g.suggested && p.id === g.suggested.id ? ' (team sheet)' : ''}{g.card_captain_id && p.id === g.card_captain_id ? ' (scorecard)' : ''}
+          </option>
         ))}
       </Select>
       <Button size="sm" variant="primary" disabled={busy || !pick} onClick={async () => { if (await onSave(g, pick)) setOpen(false) }} data-testid="captain-save">
@@ -77,8 +100,8 @@ function GameRow({ g, onSave, onClear, busy }) {
   )
 }
 
-// The one game a pasted link found. A card that already names a captain is shown, not edited: the
-// card wins, and the save is refused on purpose.
+// The one game a pasted link found, whatever its card says. A card that names the wrong captain can
+// be corrected here: the correction wins over the card until it is undone.
 function FoundGame({ g, onSave, onClear, busy, reload }) {
   const head = (
     <p className="text-[13px] text-pb-text mb-2" data-testid="found-title">
@@ -86,9 +109,6 @@ function FoundGame({ g, onSave, onClear, busy, reload }) {
       {' '}<Link to={`/games/${g.game_id}`} target="_blank" rel="noopener" className="text-[12.5px] text-pb-faint hover:text-pb-accent-ink underline">View game</Link>
     </p>
   )
-  if (g.card_captain) {
-    return <>{head}<Note toneKey="calm">The scorecard names {g.card_captain} as captain for this game, so there is nothing to fix here. The scorecard always wins.</Note></>
-  }
   if (!g.players.length) {
     return <>{head}<Note toneKey="warn">None of your players are on this game's scorecard (usually a washout with no team sheet), so there is nobody to pick.</Note></>
   }
@@ -136,14 +156,20 @@ export default function AdminCaptains() {
     setBusy(g.game_id)
     try {
       const r = await api.setGameCaptain(g.game_id, playerId)
-      toast.success(`${r.captain.name} saved as captain`)
+      toast.success(r.status === 'card'
+        ? `Back to the scorecard: ${r.captain.name} is captain`
+        : r.replaces_card ? `${r.captain.name} saved as captain in place of the scorecard's` : `${r.captain.name} saved as captain`)
       load()
       return true
     } catch (e) { toast.error(e.message); return false } finally { setBusy(null) }
   }
   async function clear(g) {
     setBusy(g.game_id)
-    try { await api.clearGameCaptain(g.game_id); toast.success('Typed captain cleared'); load() }
+    try {
+      await api.clearGameCaptain(g.game_id)
+      toast.success(g.replaces_card ? `Back to the scorecard: ${g.card_captain || 'its captain'} is captain` : 'Typed captain cleared')
+      load()
+    }
     catch (e) { toast.error(e.message) } finally { setBusy(null) }
   }
 
@@ -151,6 +177,11 @@ export default function AdminCaptains() {
 
   return (
     <BetterStatsLayout title="Captains" caption="A captain for every game">
+      <p className="max-w-[760px] text-[13.5px] text-pb-dim mb-3" data-testid="captain-correct-help">
+        Scorecard named the wrong captain? Paste the match link below and press Change. Your pick is used in
+        place of the scorecard's in captain records, StatLab and BetterIQ, and a resync will not undo it.
+        Undo puts the scorecard's captain back.
+      </p>
       <MatchLinkFinder purpose="captain">
         {(g, reload) => <FoundGame g={g} onSave={save} onClear={clear} busy={busy} reload={reload} />}
       </MatchLinkFinder>
@@ -159,16 +190,22 @@ export default function AdminCaptains() {
       {data && !data.missing && (
         <Note toneKey="calm">Every game with your players on the scorecard has a captain.</Note>
       )}
-      {data && data.missing > 0 && (
+      {data && data.corrected > 0 && (
+        <p className="max-w-[760px] text-[13.5px] text-pb-dim mb-3" data-testid="captain-corrected-count">
+          {data.corrected} game{data.corrected === 1 ? ' has' : 's have'} a captain corrected here in place of the one the scorecard names.
+          {!data.missing ? ' They are listed below.' : ''}
+        </p>
+      )}
+      {data && (data.missing > 0 || data.corrected > 0) && (
         <>
-          <p className="max-w-[760px] text-[13.5px] text-pb-dim mb-3" data-testid="captain-counts">
+          {data.missing > 0 && <p className="max-w-[760px] text-[13.5px] text-pb-dim mb-3" data-testid="captain-counts">
             {data.missing} game{data.missing === 1 ? ' has' : 's have'} no captain on the scorecard, so captain records, the
             StatLab captain filter and BetterIQ leave {data.missing === 1 ? 'it' : 'them'} out. {data.typed} {data.typed === 1 ? 'has' : 'have'} a
             captain picked here. Press Add and pick from the players on that game's card. A pick for a synced game is kept
             apart from the scorecard, so a resync will not wipe it, and if the scorecard ever names a captain, the scorecard wins.
             A pick for a hand-entered game is saved on the game, the same as its editor.
             {data.games.length < data.missing ? ` Showing the newest ${data.games.length}.` : ''}
-          </p>
+          </p>}
           <div className="flex flex-wrap items-center gap-3 mb-3">
             {seasons.length > 1 && (
               <Select value={season} onChange={e => setSeason(e.target.value)} aria-label="Season" className="max-w-[200px]" data-testid="captain-season">

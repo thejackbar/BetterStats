@@ -3228,15 +3228,18 @@ def _refresh_after_venue_change(org_id) -> None:
         logging.getLogger(__name__).exception("venue merge: cache refresh not scheduled")
 
 
-# ─── Typed captains for games whose card names none ───────────────────────────
+# ─── Typed captains: games whose card names none, or names the wrong one ─────
 # Older cards (and some sources) carry no captain flag, so captain records, the captain filter in
-# StatLab and BetterIQ's captaincy figures miss those games. The club picks the captain here, one
-# game at a time, from the players on that game's card.
+# StatLab and BetterIQ's captaincy figures miss those games. Other cards name the wrong player (the
+# scorer ticked the wrong box). The club picks the captain here, one game at a time, from the players
+# on that game's card.
 #
 # A synced game's pick goes in `game_captain_fills`, never on the game, so a resync or Full Rebuild
-# keeps it, and `v_game_roles` counts it only while the card names no captain for the club: the card
-# wins when it has one. A hand-entered game's pick is set on the game itself (`manual_game_roles`),
-# the same field its editor sets.
+# keeps it. A pick made while the card names no captain for the club fills the gap only, and the card
+# wins if it later names one. A pick made while the card names a different captain is a correction
+# (`replaces_card`): `v_game_roles` takes the flag off the card's captain and counts the pick, until
+# the club clears it (v9.170.12). A hand-entered game's pick is set on the game itself
+# (`manual_game_roles`), the same field its editor sets.
 
 def _our_card_captain_sql(game: str) -> str:
     """True when the card (or a manual game's own roles) names a captain from the club's side."""
@@ -3275,26 +3278,28 @@ async def _our_players_in_games(db: AsyncSession, org: str, game_ids: list[str])
 
 async def _captain_rows(db: AsyncSession, org: str, game_id: str | None = None) -> list[dict]:
     """The rows of the Captains screen. With no `game_id`: every club game whose card names no
-    captain for the club, newest first. With one: just that game (if it is the club's), whatever its
-    card says, carrying `card_captain` so the screen can say the card already names one."""
+    captain for the club, plus every game where the club corrected the card's captain, newest first.
+    With one: just that game (if it is the club's), whatever its card says. Every row carries
+    `card_captain` (the captain the card names for the club, or None) and `replaces_card` (the typed
+    captain corrects the card rather than filling a gap)."""
     one = game_id is not None
     params: dict = {"org": org}
     if one:
         params["gid"] = game_id
         where = "AND g.id = CAST(:gid AS UUID)"
     else:
-        where = f"AND NOT {_our_card_captain_sql('g.id')}"
-    card_col = """, (SELECT COALESCE(cp.display_name_override, cp.name)
-                     FROM (SELECT ga.player_id FROM game_appearances ga WHERE ga.game_id = g.id AND ga.is_captain
-                           UNION SELECT mr.player_id FROM manual_game_roles mr
-                                 WHERE mr.manual_game_id = g.id AND mr.is_captain) c
-                     JOIN players cp ON cp.id = c.player_id AND cp.organisation_id = CAST(:org AS UUID)
-                     ORDER BY 1 LIMIT 1) AS card_captain""" if one else ", NULL AS card_captain"
+        where = f"AND (NOT {_our_card_captain_sql('g.id')} OR f.replaces_card IS TRUE)"
     rows = (await db.execute(text(f"""
         SELECT g.id::text AS game_id, g.source, g.played_at, g.home_team, g.away_team,
                COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season, s.year AS season_year,
-               f.id AS fill_id, f.player_id::text AS fill_player_id,
-               COALESCE(fp.display_name_override, fp.name) AS fill_name {card_col}
+               f.id AS fill_id, f.player_id::text AS fill_player_id, COALESCE(f.replaces_card, FALSE) AS replaces_card,
+               COALESCE(fp.display_name_override, fp.name) AS fill_name,
+               (SELECT c.player_id::text
+                FROM (SELECT ga.player_id FROM game_appearances ga WHERE ga.game_id = g.id AND ga.is_captain
+                      UNION SELECT mr.player_id FROM manual_game_roles mr
+                            WHERE mr.manual_game_id = g.id AND mr.is_captain) c
+                JOIN players cp ON cp.id = c.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                ORDER BY 1 LIMIT 1) AS card_captain_id
         FROM v_effective_games g
         JOIN grades gr ON gr.id = g.grade_id
         JOIN seasons s ON s.id = gr.season_id
@@ -3306,6 +3311,12 @@ async def _captain_rows(db: AsyncSession, org: str, game_id: str | None = None) 
     """), params)).mappings().all()
     ids = [r["game_id"] for r in rows]
     players = await _our_players_in_games(db, org, ids)
+    card_ids = list({r["card_captain_id"] for r in rows if r["card_captain_id"]})
+    card_names = {}
+    if card_ids:
+        card_names = {str(i): n for i, n in (await db.execute(text(
+            "SELECT id, COALESCE(display_name_override, name) FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"),
+            {"ids": card_ids})).all()}
     # The BetterSelect team sheet's captain for the same fixture, when the club saved one.
     sheet = {}
     if ids:
@@ -3331,10 +3342,14 @@ async def _captain_rows(db: AsyncSession, org: str, game_id: str | None = None) 
             "grade": r["grade"], "season": r["season"], "season_year": r["season_year"],
             "fill_id": r["fill_id"],
             "captain": ({"id": r["fill_player_id"], "name": r["fill_name"]} if r["fill_id"] else None),
+            # A gap-filling pick on a game whose card has since named a captain no longer counts: the
+            # card wins. A correcting pick always counts.
+            "replaces_card": bool(r["replaces_card"]) if r["fill_id"] else False,
             # Only offered when that player is on the card, so picking it can never be refused.
             "suggested": ({"id": sug, "name": names[sug], "from": "team_sheet"} if sug in names else None),
             "players": ours,
-            "card_captain": r["card_captain"],
+            "card_captain": card_names.get(r["card_captain_id"]) if r["card_captain_id"] else None,
+            "card_captain_id": r["card_captain_id"],
         })
     return out
 
@@ -3346,22 +3361,26 @@ async def games_missing_captain(
     _: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """The club's games whose card names no captain for the club's side, newest first.
+    """The club's games whose card names no captain for the club's side, and the games where the club
+    corrected the card's captain, newest first.
 
     Each carries the captain the club typed (if any), the captain on the BetterSelect team sheet for
-    that fixture (a suggestion, if one was saved), and how many of the club's players are on the card.
-    A game with none of the club's players on its card (a washout with no team sheet) is left out, as
-    there is nobody to pick; `no_players` counts those."""
+    that fixture (a suggestion, if one was saved), and the club's players on the card. A game with
+    none of the club's players on its card (a washout with no team sheet) is left out, as there is
+    nobody to pick; `no_players` counts those. `missing` counts games with no card captain only;
+    `corrected` counts the corrections."""
     games, no_players = [], 0
     for g in await _captain_rows(db, str(club.id)):
         if not g["players"]:
             no_players += 1
             continue
         games.append(g)
+    gaps = [g for g in games if not g["card_captain"]]
     return {
         "games": games[:limit],
-        "missing": len(games),
-        "typed": sum(1 for g in games if g["captain"]),
+        "missing": len(gaps),
+        "typed": sum(1 for g in gaps if g["captain"]),
+        "corrected": sum(1 for g in games if g["replaces_card"]),
         "no_players": no_players,
     }
 
@@ -3378,9 +3397,12 @@ async def set_game_captain(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Name the captain of one game whose card names none for the club. The player must be one of
-    the club's own on that game's card. A game whose card now names a captain is refused (the card
-    wins); a game the club was not a side in is refused."""
+    """Name the captain of one game. The player must be one of the club's own on that game's card; a
+    game the club was not a side in is refused.
+
+    Where the card names no captain for the club, the pick fills the gap. Where the card names a
+    different captain, the pick corrects it (`replaces_card`) and wins over the card. Picking the
+    card's own captain on a synced game takes back any correction, so the card stands again."""
     org = str(club.id)
     try:
         gid = str(uuid.UUID(req.game_id))
@@ -3388,7 +3410,10 @@ async def set_game_captain(
     except ValueError:
         raise HTTPException(status_code=400, detail="Unknown game or player")
     game = (await db.execute(text(f"""
-        SELECT g.source, {_our_card_captain_sql('g.id')} AS has_card_captain
+        SELECT g.source, {_our_card_captain_sql('g.id')} AS has_card_captain,
+               (SELECT ga.player_id::text FROM game_appearances ga
+                JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                WHERE ga.game_id = g.id AND ga.is_captain ORDER BY 1 LIMIT 1) AS card_captain_id
         FROM v_effective_games g
         JOIN grades gr ON gr.id = g.grade_id
         JOIN seasons s ON s.id = gr.season_id
@@ -3396,37 +3421,50 @@ async def set_game_captain(
     """), {"g": gid, "org": org})).mappings().first()
     if game is None:
         raise HTTPException(status_code=404, detail="That game is not your club's")
-    if game["has_card_captain"]:
-        raise HTTPException(status_code=409, detail="The scorecard already names a captain for this game")
     ours = (await _our_players_in_games(db, org, [gid])).get(gid) or []
     pick = next((p for p in ours if p["id"] == pid), None)
     if pick is None:
         raise HTTPException(status_code=400, detail="That player is not on this game's scorecard")
 
+    replaces_card = False
     if game["source"] == "manual":
         # A hand-entered game's captain is a field of the game: set it where its editor does, keeping
-        # the wicket keeper as it is.
-        from app.routers.manual_entries import _set_roles
+        # the wicket keeper as it is. A wrong captain there is simply replaced, as its editor would.
+        from app.routers.manual_entries import _game_roles, _set_roles
+        before = (await _game_roles(db, uuid.UUID(gid)))["captain_player_ids"]
         await _set_roles(db, uuid.UUID(gid), club.id, captains=[pid], keepers=None)
-        previous = None
+        previous = before[0] if before else None
+    elif game["card_captain_id"] == pid:
+        # The card already names this player: nothing to correct. Take back any typed pick so the
+        # card stands, and keep the row.
+        previous = (await db.execute(text(
+            "UPDATE game_captain_fills SET cleared_at = NOW() "
+            "WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL "
+            "RETURNING player_id::text"), {"org": org, "g": gid})).scalar()
+        if previous is None:
+            raise HTTPException(status_code=409, detail=f"The scorecard already names {pick['name']} as captain")
     else:
+        replaces_card = bool(game["has_card_captain"])
         previous = (await db.execute(text(
             "UPDATE game_captain_fills SET cleared_at = NOW() "
             "WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL "
             "RETURNING player_id::text"), {"org": org, "g": gid})).scalar()
         await db.execute(text(
-            "INSERT INTO game_captain_fills (org_id, game_id, player_id, set_by) "
-            "VALUES (CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), :by)"),
-            {"org": org, "g": gid, "p": pid, "by": current_user.id})
+            "INSERT INTO game_captain_fills (org_id, game_id, player_id, set_by, replaces_card) "
+            "VALUES (CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), :by, :rc)"),
+            {"org": org, "g": gid, "p": pid, "by": current_user.id, "rc": replaces_card})
     from app.services.audit_log import log_activity
     await log_activity(
         db, org_id=org, user_id=current_user.id,
         action="set_game_captain", target_type="game", target_id=gid,
-        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous},
+        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous,
+                 "replaces_card": replaces_card, "card_captain_id": game["card_captain_id"]},
     )
     await db.commit()
     _refresh_after_captain_change(club.id)
-    return {"status": "saved", "game_id": gid, "captain": pick, "source": game["source"]}
+    back_to_card = game["source"] != "manual" and game["card_captain_id"] == pid
+    return {"status": "card" if back_to_card else "saved", "game_id": gid, "captain": pick,
+            "source": game["source"], "replaces_card": replaces_card}
 
 
 class ClearCaptainRequest(BaseModel):
@@ -3440,7 +3478,8 @@ async def clear_game_captain(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Take back a typed captain: the game reads as having no captain again. The row is kept."""
+    """Take back a typed captain: the game reads as the card has it again (no captain, or the card's
+    own captain where the pick was a correction). The row is kept."""
     try:
         gid = str(uuid.UUID(req.game_id))
     except ValueError:
