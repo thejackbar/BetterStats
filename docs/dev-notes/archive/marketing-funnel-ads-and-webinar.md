@@ -1776,3 +1776,11 @@ Decisions worth knowing. (1) "Publicly listed role" is `source = 'api'` Director
 
 Verification. `verify_trial_summary.py` 27 to 54 against a real Postgres: a club per rule (role by email, by name, none, nothing to check, a rep-typed contact, a former officer and the mailbox not counted, two registrations plus an unfinished attempt, seasons of each origin plus empty ones, wizard state with a not-applicable step and a retired key, blank player emails). Against the original service 24 of the 54 fail and none crash. `verify_trial_summary_browser.mjs` 47 to 77 drives the real screen: each line, singular wording, the three committee states, the Registered again chip, the layout at 1500px; against the previous component 22 of the 77 fail, none crash. The older browser fixture carries none of the new keys and still renders.
 
+
+## v9.171.1.1: November trial campaign extended to 21 Dec (7 Dec 2026)
+
+- On 7 Dec the campaign had spent A$450.80 of its A$450 plan at A$12.90 per sign-up for the week. In Meta: daily budget A$15 to A$24, end date 21 Dec 23:59 Perth on the campaign and both ad sets, and a new ad set `AS_Trial_AU_All2565_FBFeed_Test` (120252786760890121): all genders, hard age_min 25, age_range suggestion 25 to 65, Advantage+ Audience on, Facebook Feed and Reels, same exclusion, same image creative 1099518953084716. Spend limits min A$4, max A$6 a day: Meta refuses equal min and max (min must be at most 90% of max, and at least A$1.52 apart).
+- `CAMPAIGN_PLANS` is now (787.0, 42): 450.80 + 14 x 24 over 10 Nov to 21 Dec. A 7 Dec marker with `resets: False` keeps pacing measured from the 10 Nov restart.
+- The copied ad keeps the original creative's `url_tags`, so its utm_content is `check_out_your_club_v2` like the main ad set's. On-site funnel figures cannot split the two audiences; compare them in Meta's ad set figures. Ad sets cannot be duplicated through the Meta tools on this account yet, so the test ad set was rebuilt by hand.
+- Meta's `lead` count is not people: the wizard fires a Lead pixel (and a CAPI Lead) on every successful club prepare, so one visitor who picks three clubs is three leads. Read lead-to-sign-up as a floor, and use the HQ registration funnel (distinct visitors per step) for drop-off.
+- Checks: `verify_meta_ads_new_campaign.py` 38 passed; control against main fails exactly the 3 new checks.

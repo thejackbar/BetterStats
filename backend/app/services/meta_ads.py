@@ -312,10 +312,13 @@ CAMPAIGN_LENGTH_DAYS = 30
 # resolves the active campaign's own plan via _campaign_plan() so those
 # notes only ever describe the campaign actually on screen.
 CAMPAIGN_PLANS: dict[str, tuple[float, int]] = {
-    # BC_AU_Trial_CBO_Sep2026 — started again on 10 Nov 2026 at A$15/day CBO.
-    # 15 x 30 = 450. The A$1,700 it had spent before the restart is not part of
-    # this plan (see the 10 Nov marker in CAMPAIGN_ANNOTATIONS).
-    "120251284365570121": (450.0, 30),
+    # BC_AU_Trial_CBO_Sep2026 — started again on 10 Nov 2026 at A$15/day CBO
+    # (A$450 over 30 days). On 7 Dec it had spent A$450.80, so it was raised to
+    # A$24/day (about A$19 for the main ad set, A$4 to A$6 for an all-genders
+    # 25 to 65 test ad set) and given a 21 Dec end date: 450.80 + 14 x 24 = 786.80,
+    # over the 42 days from 10 Nov to 21 Dec. The A$1,700 it had spent before the
+    # restart is not part of this plan (see the 10 Nov marker in CAMPAIGN_ANNOTATIONS).
+    "120251284365570121": (787.0, 42),
     # BC_AU_Trials_CBO_Aug2026 — A$30/day CBO since the 8 Sep restructure (was
     # A$50/day). 30 x 30 = 900 over the pacing window. Pacing is measured from
     # the most recent change (see build_insights), not across it, so this is
@@ -335,6 +338,19 @@ CAMPAIGN_PLANS: dict[str, tuple[float, int]] = {
 # than reasoning about the discontinuity somewhere else.
 CAMPAIGN_ANNOTATIONS: dict[str, list[dict]] = {
     "120251284365570121": [
+        {
+            "date": "2026-12-07",
+            "label": "Budget up, audience test",
+            # Same run, bigger budget: pacing keeps measuring from the 10 Nov restart
+            # against the extended A$787 / 42 day plan, so this marker does not reset it.
+            "resets": False,
+            "detail": (
+                "Daily budget A$15 to A$24 and an end date of 21 Dec. A second ad set "
+                "(AS_Trial_AU_All2565_FBFeed_Test, all genders 25 to 65, A$4 to A$6 a day) runs the "
+                "same image ad. Its utm_content matches the main ad set's, so on-site figures "
+                "cannot tell the two audiences apart; compare them in Meta's own ad set figures."
+            ),
+        },
         {
             "date": "2026-11-16",
             "label": "Sign-up form shortened",
