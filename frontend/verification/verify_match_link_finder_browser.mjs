@@ -6,7 +6,7 @@
 //
 // Asks: the box sends the pasted link and the screen's purpose; a found game shows its own captain
 // (or ground) cell, and saving sends that game and then looks it up again so the row updates; a card
-// that already names a captain or ground is shown, with nothing to save; a PlayHQ link lists games
+// that names a captain or ground shows it with Change, which saves the club's pick over it (v9.170.12); a PlayHQ link lists games
 // and picking one looks up its id; a refusal shows its message; no overflow at 390px.
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -28,6 +28,8 @@ const CAPPED = '99999999-2222-3333-4444-555555555555'
 const base = { played_at: '2019-11-02', home_team: 'Applecross 1st XI', away_team: 'Rivals 1st XI', grade: '1st Grade', season: '2019/20' }
 let typedCaptain = null
 let typedGround = null
+let cappedCaptain = null
+let cappedGround = null
 const lookups = []
 const wire = { set: [], fill: [] }
 
@@ -39,8 +41,8 @@ function lookup(link, purpose) {
   if (link.includes('junk')) return { kind: 'unknown', message: 'That doesn\'t look like a match link.' }
   if (link.includes(CAPPED)) {
     return purpose === 'captain'
-      ? { kind: 'game', game: { game_id: CAPPED, ...base, source: 'api', fill_id: null, captain: null, suggested: null, players: [ANNA], card_captain: 'Anna Allrounder' } }
-      : { kind: 'game', game: { game_id: CAPPED, ...base, fill_id: null, venue: null, card_venue: 'Main Oval' } }
+      ? { kind: 'game', game: { game_id: CAPPED, ...base, source: 'api', fill_id: cappedCaptain ? 2 : null, captain: cappedCaptain, suggested: null, players: [ANNA, BEN], card_captain: 'Anna Allrounder' } }
+      : { kind: 'game', game: { game_id: CAPPED, ...base, fill_id: cappedGround ? 2 : null, venue: cappedGround, card_venue: 'Main Oval' } }
   }
   if (link.includes(GID)) {
     return purpose === 'captain'
@@ -70,12 +72,13 @@ await page.route('**/api/admin/match-lookup**', r => {
 })
 await page.route('**/api/admin/captains/set', r => {
   const b = JSON.parse(r.request().postData() || '{}'); wire.set.push(b)
-  typedCaptain = [ANNA, BEN].find(x => x.id === b.player_id)
-  return json(r, { status: 'saved', game_id: b.game_id, captain: typedCaptain, source: 'api' })
+  const who = [ANNA, BEN].find(x => x.id === b.player_id)
+  if (b.game_id === CAPPED) cappedCaptain = who; else typedCaptain = who
+  return json(r, { status: 'saved', game_id: b.game_id, captain: who, source: 'api' })
 })
 await page.route('**/api/admin/venues/fill', r => {
   const b = JSON.parse(r.request().postData() || '{}'); wire.fill.push(b)
-  typedGround = b.venue
+  if (b.game_ids[0] === CAPPED) cappedGround = b.venue; else typedGround = b.venue
   return json(r, { saved: 1, skipped_card_has_venue: [] })
 })
 
@@ -107,9 +110,19 @@ ck('then looks the game up again by its id', lookups.length > before && lookups.
 ck('and the found row shows the typed captain', /Ben Batter/.test(await page.getByTestId('found-captain').innerText().catch(() => '')) && await page.getByTestId('captain-clear').count() === 1)
 
 await find(`https://play.cricket.com.au/match/${CAPPED}`)
-const capText = await page.getByTestId('match-found').innerText().catch(() => '')
-ck('a card that names a captain says so, with nothing to save',
-  /names Anna Allrounder as captain/.test(capText) && await page.getByTestId('match-found').getByTestId('captain-add').count() === 0, capText)
+const found = page.getByTestId('match-found')
+ck('a card that names a captain shows them, marked as the scorecard\'s',
+  (await found.getByTestId('captain-card-name').innerText().catch(() => '')) === 'Anna Allrounder'
+  && /On the scorecard/i.test(await found.innerText().catch(() => '')))
+await found.getByTestId('captain-change-card').click().catch(() => {})
+await found.getByTestId('captain-pick').selectOption(BEN.id).catch(() => {})
+await found.getByTestId('captain-save').click().catch(() => {})
+await page.waitForTimeout(600)
+ck('Change on a scorecard captain sends the new pick for that game', JSON.stringify(wire.set.at(-1)) === JSON.stringify({ game_id: CAPPED, player_id: BEN.id }), JSON.stringify(wire.set.at(-1)))
+ck('then the found row shows the pick and what it replaces',
+  /Ben Batter/.test(await page.getByTestId('found-captain').innerText().catch(() => ''))
+  && /replaces Anna Allrounder/.test(await page.getByTestId('found-replaces').innerText().catch(() => '')))
+ck('no "scorecard always wins" wording anywhere', !/always wins/i.test(await page.locator('body').innerText()))
 
 await find('https://www.playhq.com/cricket-australia/org/x/summer-2019-20/1st-grade/game-centre/abecedd5')
 ck('a PlayHQ link lists games to pick', await page.getByTestId('match-choice').count() === 2)
@@ -141,12 +154,20 @@ await page.getByTestId('match-found').getByTestId('ground-input').fill('Back Ova
 const n3 = lookups.length
 await page.getByTestId('match-found').getByTestId('ground-save').click().catch(() => {})
 await page.waitForTimeout(600)
-ck('saving sends that one game and the ground', JSON.stringify(wire.fill.at(-1)) === JSON.stringify({ game_ids: [GID], venue: 'Back Oval' }), JSON.stringify(wire.fill))
+ck('saving sends that one game and the ground', JSON.stringify(wire.fill.at(-1)) === JSON.stringify({ game_ids: [GID], venue: 'Back Oval', override: true }), JSON.stringify(wire.fill))
 ck('then the found row shows the typed ground', lookups.length > n3 && /Back Oval/.test(await page.getByTestId('found-ground').innerText().catch(() => '')))
 if (SHOT) await page.screenshot({ path: `${SHOT}/finder_venue.png` })
 await find(`https://play.cricket.com.au/match/${CAPPED}`)
-const vText = await page.getByTestId('match-found').innerText().catch(() => '')
-ck('a card that names a ground says so, with nothing to fill', /names the ground as Main Oval/.test(vText) && await page.getByTestId('match-found').getByTestId('ground-add').count() === 0, vText)
+const vf = page.getByTestId('match-found')
+ck('a card that names a ground shows it, marked as the scorecard\'s',
+  (await vf.getByTestId('ground-card-name').innerText().catch(() => '')) === 'Main Oval' && /On the scorecard/i.test(await vf.innerText().catch(() => '')))
+await vf.getByTestId('ground-change-card').click().catch(() => {})
+await vf.getByTestId('ground-input').fill('Right Oval').catch(() => {})
+await vf.getByTestId('ground-save').click().catch(() => {})
+await page.waitForTimeout(600)
+ck('Change on a scorecard ground sends that game with override', JSON.stringify(wire.fill.at(-1)) === JSON.stringify({ game_ids: [CAPPED], venue: 'Right Oval', override: true }), JSON.stringify(wire.fill.at(-1)))
+ck('then the found row shows the typed ground and what it replaces',
+  /Right Oval/.test(await page.getByTestId('found-ground').innerText().catch(() => '')) && /replaces Main Oval/.test(await page.getByTestId('found-replaces').innerText().catch(() => '')))
 await page.getByRole('button', { name: 'Games with a ground' }).click().catch(() => {})
 ck('the box stays on the Games with a ground tab', await page.getByTestId('match-link').count() === 1)
 await page.getByRole('button', { name: 'Spellings' }).click().catch(() => {})

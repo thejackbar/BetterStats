@@ -314,7 +314,10 @@ async def _synced_grand_final_wins(db: AsyncSession, club: Organisation,
 
     ids = [uuid.UUID(c["game_id"]) for c in candidates]
     app = (await db.execute(text("""
-        SELECT a.game_id, a.player_id, a.team_name, a.is_captain,
+        SELECT a.game_id, a.player_id, a.team_name,
+               -- v_game_roles: a captain the club typed wins over the card's flag.
+               EXISTS (SELECT 1 FROM v_game_roles vr WHERE vr.game_id = a.game_id
+                       AND vr.player_id = a.player_id AND vr.is_captain) AS is_captain,
                COALESCE(p.display_name_override, p.name) AS name
         FROM game_appearances a
         JOIN players p ON p.id = a.player_id

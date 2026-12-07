@@ -74,6 +74,15 @@ function GroundCell({ g, knownNames, onSave, onClear, busy }) {
       </span>
     )
   }
+  if (g.card_venue) {
+    // The card names a ground. It can be wrong, so Change lets the club type the right one.
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="text-pb-text" data-testid="ground-card-name">{g.card_venue}</span><Badge toneKey="calm">On the scorecard</Badge>
+        <Button size="sm" variant="quiet" onClick={open} data-testid="ground-change-card">Change</Button>
+      </span>
+    )
+  }
   return <Button size="sm" variant="soft" onClick={open} data-testid="ground-add">Add</Button>
 }
 
@@ -99,16 +108,15 @@ function GameRow({ g, ticked, onTick, onSave, onClear, busy, knownNames }) {
   )
 }
 
-// The one game a pasted link found. A card that names a ground is shown, not edited: a typed ground
-// only fills a blank, and the card wins.
+// The one game a pasted link found. Whatever the card says, the club can set the ground: a typed
+// ground wins over the card for the club, and Clear puts the card's ground back.
 function FoundVenueGame({ g, knownNames, onChanged, reload }) {
   const toast = useToast()
   const [busy, setBusy] = useState(null)
   async function save(x, v) {
     setBusy(x.game_id)
     try {
-      const r = await api.fillGameVenues([x.game_id], v)
-      if (!r.saved) { toast.error('The scorecard already names a ground for this game'); return false }
+      await api.fillGameVenues([x.game_id], v, { override: true })
       toast.success('Ground saved'); reload(); onChanged(); return true
     } catch (e) { toast.error(e.message); return false } finally { setBusy(null) }
   }
@@ -123,14 +131,15 @@ function FoundVenueGame({ g, knownNames, onChanged, reload }) {
         {g.played_at || '—'} · {g.grade} · {g.home_team || '?'} v {g.away_team || '?'}
         {' '}<a href={`/games/${g.game_id}`} target="_blank" rel="noopener noreferrer" className="text-[12.5px] text-pb-dim hover:text-pb-accent">Open ↗</a>
       </p>
-      {g.card_venue
-        ? <Note toneKey="calm">The scorecard names the ground as {g.card_venue}, so there is nothing to fill in. To show it under a different name, use the Spellings tab.</Note>
-        : (
-          <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-ground">
-            <span className="text-pb-dim">Ground:</span>
-            <GroundCell g={g} knownNames={knownNames} onSave={save} onClear={clear} busy={busy} />
-          </div>
-        )}
+      <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-ground">
+        <span className="text-pb-dim">Ground:</span>
+        <GroundCell g={g} knownNames={knownNames} onSave={save} onClear={clear} busy={busy} />
+      </div>
+      {g.venue && g.card_venue && (
+        <p className="mt-2 text-[12px] text-pb-faint" data-testid="found-replaces">
+          This replaces {g.card_venue}, which the scorecard names. Clear it to go back to the scorecard.
+        </p>
+      )}
     </>
   )
 }
@@ -225,8 +234,8 @@ function MissingVenues({ knownNames, onChanged, mode = 'missing' }) {
             narrow the list, select all and set a different ground for them in one go.</>
           : <>{data.no_venue_on_card - data.typed} game{data.no_venue_on_card - data.typed === 1 ? ' has' : 's have'} no ground yet. Press Add on a game
             to set its ground, or narrow the list (a grade, the home side, a run of years), select all and set them in one go.
-            What you type is kept apart from the scorecard, so a resync will not wipe it, and if the scorecard ever names the
-            ground again, the scorecard wins.</>}
+            What you type is kept apart from the scorecard, so a resync will not wipe it, and it counts ahead of the
+            scorecard. If a scorecard names the wrong ground, paste that game's link above to change it.</>}
         {(data.games || []).length < data.no_venue_on_card ? ` Showing the newest ${(data.games || []).length} games.` : ''}
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-2" data-testid="nogame-filters">

@@ -31,6 +31,16 @@ function CaptainCell({ g, onSave, onClear, busy }) {
       </span>
     )
   }
+  if (!open && g.card_captain) {
+    // The card names a captain. It can be wrong, so Change lets the club pick the right one.
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="text-pb-text" data-testid="captain-card-name">{g.card_captain}</span>
+        <Badge toneKey="calm">On the scorecard</Badge>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => { setPick(''); setOpen(true) }} data-testid="captain-change-card">Change</Button>
+      </span>
+    )
+  }
   if (!open) {
     return (
       <span className="inline-flex flex-wrap items-center gap-2">
@@ -77,30 +87,32 @@ function GameRow({ g, onSave, onClear, busy }) {
   )
 }
 
-// The one game a pasted link found. A card that already names a captain is shown, not edited: the
-// card wins, and the save is refused on purpose.
+// The one game a pasted link found. Whatever the card says, the club can set the captain: a pick
+// wins over the card for the club, and Clear puts the card's captain back.
 function FoundGame({ g, onSave, onClear, busy, reload }) {
-  const head = (
-    <p className="text-[13px] text-pb-text mb-2" data-testid="found-title">
-      {g.played_at || '—'} · {g.grade} · {g.home_team || '?'} v {g.away_team || '?'}
-      {' '}<Link to={`/games/${g.game_id}`} target="_blank" rel="noopener" className="text-[12.5px] text-pb-faint hover:text-pb-accent-ink underline">View game</Link>
-    </p>
-  )
-  if (g.card_captain) {
-    return <>{head}<Note toneKey="calm">The scorecard names {g.card_captain} as captain for this game, so there is nothing to fix here. The scorecard always wins.</Note></>
-  }
-  if (!g.players.length) {
-    return <>{head}<Note toneKey="warn">None of your players are on this game's scorecard (usually a washout with no team sheet), so there is nobody to pick.</Note></>
-  }
   return (
     <>
-      {head}
-      <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-captain">
-        <span className="text-pb-dim">Captain:</span>
-        <CaptainCell g={g} busy={busy === g.game_id}
-                     onSave={async (x, p) => { const ok = await onSave(x, p); if (ok) reload(); return ok }}
-                     onClear={async x => { await onClear(x); reload() }} />
-      </div>
+      <p className="text-[13px] text-pb-text mb-2" data-testid="found-title">
+        {g.played_at || '—'} · {g.grade} · {g.home_team || '?'} v {g.away_team || '?'}
+        {' '}<Link to={`/games/${g.game_id}`} target="_blank" rel="noopener" className="text-[12.5px] text-pb-faint hover:text-pb-accent-ink underline">View game</Link>
+      </p>
+      {!g.players.length
+        ? <Note toneKey="warn">None of your players are on this game's scorecard (usually a washout with no team sheet), so there is nobody to pick.</Note>
+        : (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="found-captain">
+              <span className="text-pb-dim">Captain:</span>
+              <CaptainCell g={g} busy={busy === g.game_id}
+                           onSave={async (x, p) => { const ok = await onSave(x, p); if (ok) reload(); return ok }}
+                           onClear={async x => { await onClear(x); reload() }} />
+            </div>
+            {g.captain && g.card_captain && (
+              <p className="mt-2 text-[12px] text-pb-faint" data-testid="found-replaces">
+                This replaces {g.card_captain}, who the scorecard names. Clear it to go back to the scorecard.
+              </p>
+            )}
+          </>
+        )}
     </>
   )
 }
@@ -165,8 +177,9 @@ export default function AdminCaptains() {
             {data.missing} game{data.missing === 1 ? ' has' : 's have'} no captain on the scorecard, so captain records, the
             StatLab captain filter and BetterIQ leave {data.missing === 1 ? 'it' : 'them'} out. {data.typed} {data.typed === 1 ? 'has' : 'have'} a
             captain picked here. Press Add and pick from the players on that game's card. A pick for a synced game is kept
-            apart from the scorecard, so a resync will not wipe it, and if the scorecard ever names a captain, the scorecard wins.
-            A pick for a hand-entered game is saved on the game, the same as its editor.
+            apart from the scorecard, so a resync will not wipe it, and it counts ahead of the scorecard. A pick for a
+            hand-entered game is saved on the game, the same as its editor. If a scorecard names the wrong captain, paste
+            that game's link above to change it.
             {data.games.length < data.missing ? ` Showing the newest ${data.games.length}.` : ''}
           </p>
           <div className="flex flex-wrap items-center gap-3 mb-3">

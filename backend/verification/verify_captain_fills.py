@@ -11,10 +11,10 @@ captain figure. This checks, through the shipped admin route bodies and services
     the BetterSelect team sheet's captain as a suggestion.
   * `set_game_captain` writes a synced game's pick to `game_captain_fills` (not the game), and a
     manual game's to `manual_game_roles`, keeping its wicket keeper. Refuses a player not on the
-    card, another club's player, a game whose card names our captain (409), and a game the club was
-    not a side in (404).
+    card, another club's player, and a game the club was not a side in (404). A game whose card names
+    our captain takes a pick too (v9.170.12).
   * `v_game_roles` (so every captain lens) counts the pick; the other side's card captain on a shared
-    fixture is still there; once the card names our captain, the card wins and the pick drops out.
+    fixture is still there; once the card names a different captain, the pick still wins (v9.170.12).
   * `clear_game_captain` marks the row and keeps it.
   * The pick survives a resync that rewrites `game_appearances`.
   * a player's captain record (`players` captain summary) and BetterIQ's `_captaincy` count it.
@@ -183,7 +183,9 @@ async def main() -> None:
         r = await call("pick off-card", "set_game_captain", req("SetCaptainRequest", game_id=str(G_NOFLAG), player_id=str(CARL)), current_user=user)
         check("our player who is not on that card is refused", isinstance(r, HTTPException) and r.status_code == 400, r)
         r = await call("flagged", "set_game_captain", req("SetCaptainRequest", game_id=str(G_FLAGGED), player_id=str(ANNA)), current_user=user)
-        check("a game whose card names our captain is refused (409)", isinstance(r, HTTPException) and r.status_code == 409, r)
+        # v9.170.12: a card can be wrong, so a game whose card names our captain takes a pick too (here the
+        # same player, so every captain count below is unchanged).
+        check("a game whose card names our captain takes a pick too (no 409)", isinstance(r, dict) and r.get("status") == "saved", r)
         r = await call("theirs", "set_game_captain", req("SetCaptainRequest", game_id=str(G_THEIRS), player_id=str(ANNA)), current_user=user)
         check("a game the club was not a side in is refused (404)", isinstance(r, HTTPException) and r.status_code == 404, r)
 
@@ -236,7 +238,7 @@ async def main() -> None:
             check("BetterIQ captaincy runs", False, f"{type(e).__name__}: {e}")
             await s.rollback()
 
-        print("\n— Resync and the card winning —")
+        print("\n— Resync, and a card that names someone else —")
         # A resync rewrites game_appearances: the pick survives.
         await s.execute(text("DELETE FROM game_appearances WHERE game_id = :g"), {"g": G_NOFLAG})
         await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :a, :t), (:g, :b, :t)"),
@@ -246,7 +248,7 @@ async def main() -> None:
         await s.execute(text("UPDATE game_appearances SET is_captain = true WHERE game_id = :g AND player_id = :b"),
                         {"g": G_NOFLAG, "b": BEN})
         await s.commit()
-        check("once the card names a captain, the card wins and the pick drops out", await roles(s, G_NOFLAG) == {BEN})
+        check("once the card names a different captain, the club's pick still wins (v9.170.12)", await roles(s, G_NOFLAG) == {ANNA})
         out = await call("list after card", "games_missing_captain", limit=2000, _=user)
         ids = {x["game_id"] for x in (out or {}).get("games", [])} if isinstance(out, dict) else set()
         check("and the game leaves the list", isinstance(out, dict) and str(G_NOFLAG) not in ids, ids)
