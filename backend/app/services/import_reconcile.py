@@ -216,7 +216,80 @@ def summarize(club: dict, gr: dict, import_seasons, gr_season_ids) -> dict:
     }
 
 
-async def fetch_gr_by_player(session, org_uuid, pids, through_year: Optional[int] = None) -> dict:
+async def seasons_after_upload(session, org_uuid, uploaded_at) -> set:
+    """The club's own season rows a whole-career sheet uploaded at ``uploaded_at`` cannot hold.
+
+    An ordinary import (no cut-off) is the career as at the day it was uploaded,
+    not as at today. Compared against the WHOLE online record, every game synced
+    after the upload took one game off the residual, so the career total sat
+    still while runs and wickets kept moving (Kalamunda, Brian Smith on 249 for
+    weeks: the club had to add +1 by hand after each round).
+
+    A season is after the upload when the club's first game in it (any club game
+    filed under a season of the same year and kind, since a shared fixture sits
+    under whichever club synced first) is on or after the upload date. A season
+    the club holds no games for at all (an aggregate-only year) is after the
+    upload only when its year is the upload's year or later. A season that cannot
+    be judged (no year, no upload date) is never returned, so it stays inside:
+    that is how every ordinary import was reconciled before.
+
+    A season already under way at the upload counts as inside, so the rest of
+    that one season is still read against the sheet. Nothing finer is possible:
+    the online season totals carry no per-game dates.
+    """
+    from app.models.db import Season
+    from app.services.season_kind import season_kind
+    from app.services.season_resolve import season_of
+    from sqlalchemy import select, text
+
+    if uploaded_at is None:
+        return set()
+    upload_day = uploaded_at.date() if hasattr(uploaded_at, "date") else uploaded_at
+    # Only "had the club started this season by then", never who a game belongs
+    # to: a game in one of our seasons, or one we were either side of.
+    first_rows = (await session.execute(text("""
+        SELECT gr.season_id, MIN(g.played_at) AS first_played
+        FROM games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE g.played_at IS NOT NULL
+          AND (s.organisation_id = CAST(:org AS UUID)
+               OR g.home_org_id = CAST(:org AS UUID) OR g.away_org_id = CAST(:org AS UUID))
+        GROUP BY gr.season_id
+    """), {"org": str(org_uuid)})).all()
+    first_by_season = {r[0]: r[1] for r in first_rows}
+    wanted = set(first_by_season)
+    own = (await session.execute(select(Season).where(Season.organisation_id == org_uuid))).scalars().all()
+    others = (await session.execute(select(Season).where(Season.id.in_(list(wanted - {s.id for s in own})))
+                                    )).scalars().all() if wanted else []
+
+    def key(s):
+        year = season_of(s)
+        return (year, season_kind(s.name)) if year is not None else None
+
+    first_by_key: dict = {}
+    for s in list(own) + list(others):
+        k, first = key(s), first_by_season.get(s.id)
+        if k is None or first is None:
+            continue
+        if k not in first_by_key or first < first_by_key[k]:
+            first_by_key[k] = first
+
+    after = set()
+    for s in own:
+        k = key(s)
+        if k is None:
+            continue
+        if k in first_by_key:
+            if first_by_key[k] >= upload_day:
+                after.add(s.id)
+        elif k[0] >= upload_day.year:
+            after.add(s.id)
+    return after
+
+
+async def fetch_gr_by_player(session, org_uuid, pids, through_year: Optional[int] = None,
+                             exclude_season_ids: Optional[set] = None) -> dict:
     """Per-player GR coverage for an org: {pid: {"season_ids": set, "totals": dict}}.
 
     Scoped exactly like the effective view's ``api`` branch (player's org ==
@@ -233,6 +306,10 @@ async def fetch_gr_by_player(session, org_uuid, pids, through_year: Optional[int
     strays past its own cut-off must not be added on top of a season GR has. A
     season whose year cannot be read counts as inside the cut-off: GR wins, so
     the book never adds to something online might already hold.
+
+    ``exclude_season_ids`` (an ordinary sheet's seasons after its upload, from
+    ``seasons_after_upload``) leaves those seasons out of ``totals`` the same way,
+    and for the same reason keeps them in ``season_ids``.
     """
     from sqlalchemy import select, or_
     from app.models.db import Player, Season, PlayerSeasonStats
@@ -254,6 +331,8 @@ async def fetch_gr_by_player(session, org_uuid, pids, through_year: Optional[int
     for pss in rows:
         g = out.setdefault(pss.player_id, {"season_ids": set(), "totals": None})
         g["season_ids"].add(pss.season_id)
+        if exclude_season_ids and pss.season_id in exclude_season_ids:
+            continue
         if within_cutoff(year_by_season.get(pss.season_id), through_year):
             g["totals"] = accumulate(g["totals"], pss_to_metrics(pss))
     return out
@@ -502,8 +581,11 @@ def covered_by_year(gr_season_ids, year_by_season: dict) -> set:
 _TYPED_COLUMNS = COUNT_METRICS + ("high_score", "is_hs_not_out", "best_bowling_wickets", "best_bowling_figures")
 
 
-async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
+async def fetch_typed_by_player(session, org_uuid, pids, by_grade: bool = False) -> dict:
     """{pid: {season_id: metrics}} the club's own typed or imported GAMES roll up to.
+
+    ``by_grade=True`` keeps each grade apart for a sheet that names ONE team:
+    {pid: {season_id: {frozenset of the grade's name keys: metrics}}}, read by `typed_for_label`.
 
     A season-totals sheet and the same matches typed in as games are one body of
     figures counted twice, and the reconciler used to subtract only Cricket
@@ -522,9 +604,11 @@ async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
     cols = ", ".join(f"v.{c}" for c in _TYPED_COLUMNS)
     rows = (await session.execute(
         text(f"""
-            SELECT v.player_id, v.season_id, {cols}
+            SELECT v.player_id, v.season_id, gr.name AS grade_name,
+                   gr.display_name_override AS grade_display, {cols}
               FROM v_effective_player_season_stats v
               JOIN seasons s ON s.id = v.season_id
+              LEFT JOIN grades gr ON gr.id = v.grade_id
              WHERE v.source = 'manual_game'
                AND s.organisation_id = CAST(:org AS UUID)
                AND v.player_id = ANY(CAST(:pids AS uuid[]))
@@ -534,8 +618,55 @@ async def fetch_typed_by_player(session, org_uuid, pids) -> dict:
     out: dict = {}
     for r in rows:
         by_season = out.setdefault(r["player_id"], {})
-        by_season[r["season_id"]] = accumulate(by_season.get(r["season_id"]), dict(r))
+        if by_grade:
+            from app.services.grade_labels import grade_key
+            keys = frozenset(k for k in (grade_key(r["grade_name"]), grade_key(r["grade_display"])) if k)
+            groups = by_season.setdefault(r["season_id"], {})
+            groups[keys] = accumulate(groups.get(keys), dict(r))
+        else:
+            by_season[r["season_id"]] = accumulate(by_season.get(r["season_id"]), dict(r))
     return out
+
+
+async def known_grade_keys(session, org_uuid) -> set:
+    """Every grade name key (`grade_labels.grade_key`) the club has, under its own name or its rename."""
+    from sqlalchemy import text
+    from app.services.grade_labels import grade_key
+
+    rows = (await session.execute(
+        text("""SELECT DISTINCT gr.name, gr.display_name_override
+                  FROM grades gr JOIN seasons s ON s.id = gr.season_id
+                 WHERE s.organisation_id = CAST(:org AS UUID)"""),
+        {"org": str(org_uuid)},
+    )).all()
+    return {k for name, shown in rows for k in (grade_key(name), grade_key(shown)) if k}
+
+
+def typed_for_label(typed_grades: Optional[dict], label, known_keys) -> Optional[dict]:
+    """{season_id: metrics} of the typed games a sheet that names ONE team can be settled against.
+
+    A label that is one of the club's grades is compared with that grade's games only, so a 1st XI
+    sheet is never netted off 2nd XI games. A label that names no grade of the club at all ("1XI"
+    where the club's grade is "1st XI", Payneham Dec 2026) says nothing about the team, so it is
+    compared with the season's games in every grade, as a whole-book sheet is. The sheet then
+    cannot count a season twice, at the price of reading a 1st XI game the club never typed as
+    covered when its 2nd XI games hold the same figures.
+    """
+    if not typed_grades:
+        return None
+    from app.services.grade_labels import grade_key
+
+    want = grade_key(label)
+    matched = bool(want) and want in (known_keys or ())
+    out: dict = {}
+    for season_id, groups in typed_grades.items():
+        total = None
+        for keys, metrics in groups.items():
+            if not matched or want in keys:
+                total = accumulate(total, metrics)
+        if total is not None:
+            out[season_id] = total
+    return out or None
 
 
 # The figures a typed game and a totals sheet can honestly be compared on. Balls faced, fours, sixes,
@@ -797,7 +928,7 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
     """
     import uuid as _uuid
 
-    from sqlalchemy import select, delete
+    from sqlalchemy import select, delete, func
     from app.models.db import ImportBatch, ImportedStat, ImportEffectiveDelta, async_session_maker
 
     try:
@@ -810,13 +941,15 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
         # Each row carries its batch's cut-off (None = an ordinary import).
         truth_pairs = (
             await session.execute(
-                select(ImportedStat, ImportBatch.through_year)
+                select(ImportedStat, ImportBatch.through_year,
+                       func.coalesce(ImportBatch.committed_at, ImportBatch.created_at))
                 .join(ImportBatch, ImportBatch.id == ImportedStat.import_batch_id)
                 .where(ImportedStat.organisation_id == org_uuid)
             )
         ).all()
-        truth_rows = [r for r, _cut in truth_pairs]
-        cut_by_row = {r.id: cut for r, cut in truth_pairs}
+        truth_rows = [r for r, _cut, _at in truth_pairs]
+        cut_by_row = {r.id: cut for r, cut, _at in truth_pairs}
+        uploaded_by_row = {r.id: at for r, _cut, at in truth_pairs}
 
         # Always clear the org's derived deltas first (so undoing the last import
         # leaves a clean slate).
@@ -845,12 +978,32 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
         ungraded_pids = sorted({pid for pid, grade, cut in by_group.keys() if grade is None and cut is None})
         grade_labels = sorted({grade for _pid, grade, _cut in by_group.keys() if grade is not None})
 
-        # Ungraded GR fetch (existing all-grades comparison), only for players
-        # who actually have an ungraded group.
-        gr_by_player = await fetch_gr_by_player(session, org_uuid, ungraded_pids)
+        # Ungraded GR fetch (the all-grades comparison), only for players who
+        # actually have an ungraded group. The sheet is the career as at its
+        # upload, so it is compared only against the online seasons the club had
+        # started by then (`seasons_after_upload`); games synced later add on top
+        # instead of being absorbed into the residual. The player's latest upload
+        # is the snapshot (a re-import replaces the player's earlier rows anyway).
+        upload_by_pid: dict = {}
+        for (pid, grade, cut), rows in by_group.items():
+            if grade is None and cut is None:
+                times = [uploaded_by_row.get(r.id) for r in rows if uploaded_by_row.get(r.id) is not None]
+                upload_by_pid[pid] = max(times) if times else None
+        pids_by_day: dict = {}
+        for pid in ungraded_pids:
+            at = upload_by_pid.get(pid)
+            pids_by_day.setdefault(at.date() if at is not None else None, []).append(pid)
+        gr_by_player: dict = {}
+        for day, day_pids in pids_by_day.items():
+            after = await seasons_after_upload(session, org_uuid, day) if day is not None else set()
+            gr_by_player.update(await fetch_gr_by_player(session, org_uuid, day_pids, exclude_season_ids=after))
         # The club's own typed games, for the same players (whole-book comparisons only: a
         # sheet scoped to one grade cannot be compared to a season's games across grades).
         typed_by_player = await fetch_typed_by_player(session, org_uuid, ungraded_pids)
+        # A sheet that names ONE team is settled against that team's typed games (`typed_for_label`).
+        labelled_pids = sorted({pid for pid, grade, cut in by_group.keys() if grade is not None and cut is None})
+        typed_by_label = await fetch_typed_by_player(session, org_uuid, labelled_pids, by_grade=True)
+        known_keys = await known_grade_keys(session, org_uuid) if labelled_pids else set()
         # One fetch per distinct cut-off, covering the players whose book stops there.
         gr_by_cut: dict = {}
         for cut in sorted({c for _pid, _g, c in by_group.keys() if c is not None}):
@@ -883,8 +1036,14 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
             covered = gr["season_ids"] if grade is not None else covered_by_year(gr["season_ids"], year_by_season)
             typed_deltas: list = []
             if grade is None:
-                # Whole-book sheets only: settle the club's typed games season by season first.
+                # Whole-book sheets: settle the club's typed games season by season first.
                 settled = settle_typed(club, import_seasons, typed_by_player.get(pid), year_by_season)
+                club, import_seasons, typed_deltas = settled.club, settled.import_seasons, settled.deltas
+            else:
+                # A sheet naming one team: the same, against that team's typed games.
+                settled = settle_typed(
+                    club, import_seasons,
+                    typed_for_label(typed_by_label.get(pid), grade, known_keys), year_by_season)
                 club, import_seasons, typed_deltas = settled.club, settled.import_seasons, settled.deltas
 
             season_deltas, career = reconcile_player(
@@ -897,9 +1056,10 @@ async def reconcile_imported_totals(org_id_str: str) -> int:
                 emitted_rows = season_rows_by_grade(items, [sid for sid, _m in season_deltas])
             else:
                 emitted_rows = [(sid, grade, m) for sid, m in season_deltas]
-            # What the sheet holds beyond the typed games of a season stays ON that season. It cannot
-            # be split by team (the games, not the sheet, are the baseline), so it carries no grade.
-            emitted_rows = list(emitted_rows) + [(sid, None, m) for sid, m in typed_deltas]
+            # What the sheet holds beyond the typed games of a season stays ON that season. A whole-book
+            # sheet cannot split it by team (the games, not the sheet, are the baseline), so it carries
+            # no grade; a sheet that names one team keeps that team's label.
+            emitted_rows = list(emitted_rows) + [(sid, grade, m) for sid, m in typed_deltas]
             for season_id, label, metrics in emitted_rows:
                 session.add(ImportEffectiveDelta(
                     organisation_id=org_uuid, player_id=pid,

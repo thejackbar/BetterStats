@@ -27,6 +27,7 @@ from app.routers.auth import get_current_club
 from app.services import fow_overrides as fo
 from app.services import grassroots_scores_client as gr
 from app.services import participant_relink as relink
+from app.services import public_cache
 from app.services.club_grades import club_game_sql
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,7 @@ def _find_innings(editor: list[dict], num: int) -> dict:
     return inn
 
 
-@router.put("/{game_id}/fall-of-wickets/{innings_number}")
+@router.put("/{game_id}/fall-of-wickets/{innings_number}", dependencies=[Depends(public_cache.rebuild_after("fow"))])
 async def save_fow(
     game_id: str,
     innings_number: int,
@@ -146,7 +147,7 @@ async def save_fow(
     return {"innings": after, "summary": summary, "warnings": warnings}
 
 
-@router.delete("/{game_id}/fall-of-wickets/{innings_number}")
+@router.delete("/{game_id}/fall-of-wickets/{innings_number}", dependencies=[Depends(public_cache.rebuild_after("fow"))])
 async def reset_fow(
     game_id: str,
     innings_number: int,

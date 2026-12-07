@@ -1406,6 +1406,18 @@ async def _sync_organisation_impl(
             except Exception as e:
                 logger.warning(f"Post-sync ANALYZE failed for {org_id_str}: {e}")
 
+        # Everything the club's public pages keep (the home page's boards and milestones, the Leaderboard, the
+        # Records page, saved StatLab reports and the top players' pages) is rebuilt behind the sync, after the
+        # ANALYZE above so it plans on fresh statistics; a club with nothing kept yet (its first sync) has the
+        # default pages built, so the first visitor finds them ready. A caller that does more work after this
+        # function returns (`organisations._sync_safe`) holds the club, so the run starts once, after it.
+        # Never fails a sync.
+        try:
+            from app.services import public_cache
+            public_cache.schedule(org_id, "sync")
+        except Exception:
+            logger.exception("public cache rebuild not scheduled for %s", org_id_str)
+
         if run_id and owns_run:
             await finish_sync_run(run_id, stats)
         elif run_id:
@@ -3193,6 +3205,15 @@ async def sync_grassroots_game_level_data(
                     await fow_overrides.apply_in_sync(
                         session, org_uuid, match_uuid, scorecard,
                         lambda g: _team_pid(_parse_uuid(g)))
+                    # A hidden (********) fill-in the club linked to one of its players is put back.
+                    from app.services import fill_in_stats
+                    await fill_in_stats.reapply_in_sync(session, org_uuid, match_uuid, scorecard)
+                # A player the club marked as not having played this game (12th man, late
+                # withdrawal) was just re-stored with the app's own judgement; put the mark back.
+                if appear_count:
+                    from app.services import game_exclusions
+                    await session.flush()
+                    await game_exclusions.reapply(session, game_id=match_uuid)
 
                 if bat_count == 0 and bowl_count == 0 and appear_count == 0:
                     stats["gr_games_skipped_no_data"] += 1

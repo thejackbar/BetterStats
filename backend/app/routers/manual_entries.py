@@ -55,7 +55,7 @@ from app.models.db import (
     get_db,
 )
 from app.routers.auth import get_current_club, get_current_user
-from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, scorebook_innings
+from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, public_cache, scorebook_innings
 from app.services import import_ingest as ingest
 from app.services.grade_labels import suggest_categories, suggest_category
 from app.services.season_resolve import (
@@ -69,7 +69,10 @@ from app.services.sync import _compute_milestones
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"])
+# Every write here changes what the club's public pages show (a typed game or adjustment, an import), so the
+# pages' kept answers are rebuilt after it (services/public_cache.py). Previews and checks are skipped there.
+router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"],
+                   dependencies=[Depends(public_cache.rebuild_after("manual_entry"))])
 
 
 # ─── Pydantic schemas ────────────────────────────────────────────────────────
@@ -2307,7 +2310,48 @@ async def undo_edit(
         f = (await db.execute(select(ManualFieldingStat.player_id).where(ManualFieldingStat.manual_game_id == gid))).scalars().all()
         return {pid for pid in (list(b) + list(o) + list(f)) if pid}
 
-    if action == "create":
+    if table == "game_stat_exclusions" and action in ("create", "delete"):
+        # A whole match the club left out of its players' stats (services/stat_exclusions.py).
+        # Undoing the exclusion counts the match again; undoing "counted again" leaves it out again.
+        from app.services import stat_exclusions as _sx
+        if action == "create":
+            snap = await _sx.restore(db, club.id, current_user.id, int(target_id))
+            if snap is None:
+                raise HTTPException(status_code=409, detail="That match is already counted in your stats.")
+        else:
+            snap = dict(log.before_json or {})
+            if not snap.get("game_id"):
+                raise HTTPException(status_code=400, detail="No snapshot available for this entry")
+            try:
+                await _sx.exclude(db, club.id, current_user.id, uuid.UUID(str(snap["game_id"])),
+                                  snap.get("source") or "api", snap.get("note"))
+            except _sx.Refused as e:
+                raise HTTPException(status_code=e.status, detail=str(e))
+        undo_player_ids |= set(await _sx.players_in(db, club.id, snap["game_id"], snap.get("source") or "api"))
+    elif table == "game_exclusions" and action in ("create", "delete"):
+        # A player marked as named for a synced game but not having played it
+        # (services/game_exclusions.py). Undoing the mark counts the game again;
+        # undoing its removal marks it again, unless the player has since got a
+        # line on the card or been marked by someone else.
+        from app.services import game_exclusions as _gx
+        if action == "create":
+            snap = await _gx.unmark(db, club.id, int(target_id))
+            if snap is None:
+                raise HTTPException(status_code=409, detail="That mark has already been taken off.")
+        else:
+            snap = dict(log.before_json or {})
+            if not snap.get("game_id"):
+                raise HTTPException(status_code=400, detail="No snapshot available for this entry")
+            try:
+                restored = await _gx.restore(db, club.id, snap)
+            except _gx.MarkRefused as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            if restored is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The player now has a line on the card for that game, or is already marked, so there is nothing to put back.")
+        undo_player_ids.add(uuid.UUID(str(snap["player_id"])))
+    elif action == "create":
         # Undo create → delete the row
         if table == "manual_season_adjustments":
             row = await db.get(ManualSeasonAdjustment, int(target_id))

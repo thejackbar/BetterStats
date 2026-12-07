@@ -75,6 +75,98 @@ function LockCell({ r, onChanged, flash, fail }) {
   )
 }
 
+// When the competition starts. A club can run fantasy for the back half of the season only (after
+// Christmas, say): round 1 becomes the first weekend on or after the chosen day, and games before it
+// score for nobody. Picked from the draw's weekends or as a date. The server refuses a move once
+// anything a manager did is tied to a round, and says why; the card shows that instead of the controls.
+function StartCard({ season, onChanged, flash, fail }) {
+  const [opts, setOpts] = useState(null)
+  const [pick, setPick] = useState('')
+  const [busy, setBusy] = useState(false)
+  const reload = useCallback(async () => {
+    try {
+      const o = await api.fantasyGetStart(season.id)
+      setOpts(o); setPick(o.start_date || '')
+    } catch (e) { fail(e) }
+  }, [season.id])
+  useEffect(() => { reload() }, [reload])
+  if (!opts) return null
+
+  const current = opts.start_date
+  const locked = opts.blockers?.length > 0
+  const firstFrom = (d) => opts.draw.find(w => w.start >= d)
+  const preview = pick ? firstFrom(pick) : opts.draw[0]
+  const later = pick ? opts.draw.filter(w => w.start >= pick).length : opts.draw.length
+  const save = async (value) => {
+    const r1 = value ? firstFrom(value) : opts.draw[0]
+    const words = value
+      ? `Start the competition from ${fmtDay(value)}? Round 1 becomes ${r1 ? fmtSpan([r1.start, r1.end]) : 'the first weekend after it'} and every game before it scores for nobody.`
+      : 'Run the competition over the whole season again? Round 1 becomes the first weekend of the draw.'
+    const cleared = opts.reopens > 0
+      ? `\n\nThe ${plural(opts.reopens, 'round')} confirmed so far had no teams in ${opts.reopens === 1 ? 'it' : 'them'}, so ${opts.reopens === 1 ? 'its points are' : 'their points are'} cleared and the competition is open for teams again.`
+      : ''
+    if (!window.confirm(`${words}${cleared}\n\nThe rounds are rebuilt from the draw. Any lock time set by hand goes back to the default.`)) return
+    setBusy(true)
+    try {
+      const r = await api.fantasySetStart(season.id, value || null)
+      flash(r.detail || 'Start date saved.')
+      await onChanged()   // reloads the page, which remounts this card with the new start
+    } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="pb-card p-5" data-testid="start-card">
+      <h3 className="font-display font-bold mb-1">Competition start</h3>
+      <p className="text-sm text-pb-faint mb-3">
+        {current
+          ? <>Starts {fmtDay(current)}. Games before then score for nobody.</>
+          : <>Runs over the whole season, from the first weekend of the draw.</>}
+        {' '}To run it for the back half of the season only, pick the weekend round 1 should be.
+      </p>
+      {!locked && opts.reopens > 0 && (
+        <p className="text-xs text-pb-faint mb-3" data-testid="start-reopens">
+          {plural(opts.reopens, 'round has', 'rounds have')} been confirmed automatically, but no team has played yet. Saving a start clears {opts.reopens === 1 ? 'it' : 'them'} and rebuilds the rounds.
+        </p>
+      )}
+      {locked ? (
+        <p className="text-xs text-amber-400">
+          The start can't be moved now: {opts.blockers.join('; ')}. Moving it renumbers every round.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm min-w-0">
+              <span className="block text-pb-faint text-xs mb-1">Start from a weekend of the draw</span>
+              <select value={opts.draw.some(w => w.start === pick) ? pick : ''} onChange={e => setPick(e.target.value)}
+                className="max-w-full rounded border pb-hairline bg-pb-surface px-2 py-1.5 text-sm" data-testid="start-weekend">
+                <option value="">{pick && !opts.draw.some(w => w.start === pick) ? 'A date, set beside' : 'The whole season'}</option>
+                {opts.draw.map(w => (
+                  <option key={w.start} value={w.start}>Weekend {w.weekend}: {fmtSpan([w.start, w.end])}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="block text-pb-faint text-xs mb-1">or a date</span>
+              <input type="date" value={pick} onChange={e => setPick(e.target.value)}
+                className="rounded border pb-hairline bg-pb-surface px-2 py-1.5 text-sm" data-testid="start-date" />
+            </label>
+            <Btn onClick={() => save(pick)} busy={busy} disabled={(pick || null) === (current || null) || (pick && !preview)}>Save start</Btn>
+            {current && <Btn kind="ghost" onClick={() => save('')} busy={busy}>Whole season</Btn>}
+          </div>
+          {pick && pick !== current && (
+            <p className="text-xs text-pb-faint" data-testid="start-preview">
+              {preview
+                ? <>Round 1 would be {fmtSpan([preview.start, preview.end])}, with {later} round{later === 1 ? '' : 's'} in the draw from there.</>
+                : <span className="text-amber-400">The draw has no matches on or after {fmtDay(pick)}.</span>}
+            </p>
+          )}
+          {opts.draw.length === 0 && <p className="text-xs text-pb-faint">The draw isn't published yet, so there are no weekends to pick from. Come back once it is.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function FantasyHome() {
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState(null)       // { season, link_token, counts }
@@ -241,6 +333,8 @@ export default function FantasyHome() {
               </div>
             )}
           </div>
+
+          <StartCard key={season.id} season={season} onChanged={load} flash={flash} fail={fail} />
 
           {/* Rounds */}
           <div className="pb-card p-5">

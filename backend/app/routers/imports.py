@@ -42,12 +42,16 @@ from app.models.db import (
 from app.routers.auth import get_current_club, get_current_user
 from app.routers.manual_entries import _log_edit, _recompute_milestones
 from app.services import import_cleanup as cleanup
+from app.services import public_cache
 from app.services import import_ingest as ingest
 from app.services import import_reconcile as recon
 from app.services.grade_labels import suggest_categories, suggest_category
 from app.services.season_resolve import season_start_year, season_year_for_date
 
-router = APIRouter(prefix="/club-admin/imports", tags=["imports"])
+# A committed import (and the undo of one) changes what the club's public pages show: rebuild their kept
+# answers after it (services/public_cache.py). The preview and resolve steps are skipped there.
+router = APIRouter(prefix="/club-admin/imports", tags=["imports"],
+                   dependencies=[Depends(public_cache.rebuild_after("import"))])
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
@@ -396,7 +400,13 @@ async def _resolve(db: AsyncSession, org_id, req: ResolveRequest) -> dict:
 
     ungraded_pids = [uuid.UUID(pid) for pid, grade in items_by_player_grade if grade is None]
     grade_labels = sorted({grade for _pid, grade in items_by_player_grade if grade is not None})
-    gr_by_player = await recon.fetch_gr_by_player(db, org_id, ungraded_pids, through_year=cut)
+    # An ordinary sheet is the career as at today's upload, as the commit will
+    # read it (recon.seasons_after_upload): a season the club has not started yet
+    # is not in it.
+    after_upload = (await recon.seasons_after_upload(db, org_id, date.today())
+                    if cut is None else None)
+    gr_by_player = await recon.fetch_gr_by_player(db, org_id, ungraded_pids, through_year=cut,
+                                                  exclude_season_ids=after_upload)
     # Everything the online sources hold, for the part after the cut-off.
     gr_all_by_player = (await recon.fetch_gr_by_player(db, org_id, ungraded_pids)
                         if cut is not None else gr_by_player)
@@ -406,6 +416,9 @@ async def _resolve(db: AsyncSession, org_id, req: ResolveRequest) -> dict:
         gr_by_grade[grade] = await recon.fetch_gr_by_player_for_grade(db, org_id, grade_pids, grade)
     # The club's own typed games are settled against the sheet season by season, as in the commit.
     typed_by_player = await recon.fetch_typed_by_player(db, org_id, ungraded_pids)
+    labelled_pids = [uuid.UUID(pid) for pid, g in items_by_player_grade if g is not None]
+    typed_by_label = await recon.fetch_typed_by_player(db, org_id, labelled_pids, by_grade=True)
+    known_keys = await recon.known_grade_keys(db, org_id) if labelled_pids else set()
 
     preview_by_player: dict = {}
     for (pid_str, grade), items in items_by_player_grade.items():
@@ -418,7 +431,9 @@ async def _resolve(db: AsyncSession, org_id, req: ResolveRequest) -> dict:
             s = recon.summarize_typed(
                 club, gr_tot, import_seasons, covered, typed_by_player.get(uuid.UUID(pid_str)), year_by_season)
         else:
-            s = recon.summarize(club, gr_tot, import_seasons, covered)
+            s = recon.summarize_typed(
+                club, gr_tot, import_seasons, covered,
+                recon.typed_for_label(typed_by_label.get(uuid.UUID(pid_str)), grade, known_keys), year_by_season)
         agg = preview_by_player.setdefault(pid_str, {
             "player_id": pid_str, "player_name": name_by_pid.get(pid_str), "new": False,
             "club_games": 0, "club_runs": 0, "gr_games": 0, "gr_runs": 0,

@@ -52,6 +52,104 @@ MAX_MATCH_SPAN_DAYS = 10
 # on alternate Saturdays is bridged to the next (Sunbury, Nov 2026: 30 Oct to 20 Dec read as ONE round,
 # locked for seven weeks and never scored), so such a chain is cut back into one round per club weekend.
 MAX_ROUND_SPAN_DAYS = 14
+
+# A season rule (ISO date) for a competition that starts part way through the cricket season, say
+# after Christmas. Every match that starts before it is left out of the draw, so round 1 is the
+# first club weekend on or after it and earlier games score for nobody. Absent means the whole
+# season. Set through ``PUT /club-admin/fantasy/season/{id}/start``, never while anything a
+# manager did hangs off a round (``start_change_blockers``).
+START_DATE_RULE = "start_date"
+
+
+def season_start(rules) -> date | None:
+    """The competition's first day from the season rules, or None for the whole season."""
+    raw = (rules or {}).get(START_DATE_RULE)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return None
+
+
+async def start_change_blockers(session: AsyncSession, fs) -> list[str]:
+    """Why the start date can't be moved now, in plain words; empty means it can.
+
+    Moving the start renumbers every round, so round 1 gets new dates. Only what PEOPLE did blocks it:
+    a team's locked lineup or points, a transfer, a head-to-head fixture, a hand-typed score. A round
+    the nightly job confirmed with no teams in it, and the player points it wrote, are the engine's
+    own output: ``reset_for_new_start`` reopens those (``unsettle_round``) and they are scored again
+    from the new rounds. A club that created its season early and launches after Christmas has eight
+    such rounds and nobody playing, and must not be told the start is locked."""
+    row = (await session.execute(text("""
+        SELECT
+          (SELECT COUNT(DISTINCT x.squad_id) FROM fantasy_squad_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS teams,
+          (SELECT COUNT(*) FROM fantasy_transactions x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS trades,
+          (SELECT COUNT(*) FROM fantasy_queued_transfers x JOIN fantasy_rounds r ON r.id = x.after_round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS queued,
+          (SELECT COUNT(*) FROM fantasy_h2h_fixtures x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID)) AS h2h,
+          (SELECT COUNT(*) FROM fantasy_player_round_scores x JOIN fantasy_rounds r ON r.id = x.round_id
+             WHERE r.fantasy_season_id = CAST(:fs AS UUID) AND x.breakdown->>'manual' IS NOT NULL) AS manual
+    """), {"fs": str(fs.id)})).mappings().one()
+    out = []
+    if row["teams"]:
+        out.append(f"{row['teams']} team{' has' if row['teams'] == 1 else 's have'} already played a round (points or a locked lineup)")
+    if row["trades"] or row["queued"]:
+        out.append("managers have made transfers")
+    if row["h2h"]:
+        out.append("a head-to-head draft league has its fixtures drawn")
+    if row["manual"]:
+        out.append(f"{row['manual']} player score{' was' if row['manual'] == 1 else 's were'} typed in by hand")
+    return out
+
+
+async def confirmed_round_count(session: AsyncSession, fs) -> int:
+    """Rounds a start change would reopen: every round confirmed so far (with no blockers, nobody played them)."""
+    return int((await session.execute(text(
+        "SELECT COUNT(*) FROM fantasy_rounds WHERE fantasy_season_id = CAST(:fs AS UUID) AND status = 'scored'"),
+        {"fs": str(fs.id)})).scalar_one())
+
+
+async def reset_for_new_start(session: AsyncSession, fs) -> int:
+    """Clear what the engine scored on its own so the rounds can be rebuilt from a new start date.
+    Call only when ``start_change_blockers`` is empty. Returns the number of rounds reopened.
+
+    Every confirmed round is reopened through ``unsettle_round`` (latest first), which removes its
+    player points, replays prices without it and takes back the free transfer it banked. Squads that
+    exist now never played those rounds (a team that did is a blocker), so their free transfers are put
+    back as they were, and one that joined mid-season is treated as joining before the competition
+    starts: ``joined_round`` and ``catchup_points`` cleared. The season goes back to ``open`` (settling
+    made it ``active``), so managers can still build their squads until round 1 locks."""
+    from app.models.db import FantasyRound
+    rounds = list((await session.execute(text(
+        "SELECT id FROM fantasy_rounds WHERE fantasy_season_id = CAST(:fs AS UUID) AND status IN ('scored', 'unsettled') "
+        "ORDER BY round_number DESC"), {"fs": str(fs.id)})).scalars())
+    kept_ft = {str(r[0]): r[1] for r in (await session.execute(text(
+        "SELECT id, free_transfers FROM fantasy_squads WHERE fantasy_season_id = CAST(:fs AS UUID)"),
+        {"fs": str(fs.id)})).all()}
+    reopened = 0
+    for rid in rounds:
+        rnd = await session.get(FantasyRound, rid)
+        if rnd.status == "scored":
+            await unsettle_round(session, fs, rnd)
+            reopened += 1
+    await session.execute(text(
+        "UPDATE fantasy_rounds SET status = 'upcoming', scored_at = NULL, live_checked_at = NULL, updated_at = NOW() "
+        "WHERE fantasy_season_id = CAST(:fs AS UUID) AND status = 'unsettled'"), {"fs": str(fs.id)})
+    for sid, ft in kept_ft.items():
+        await session.execute(text(
+            "UPDATE fantasy_squads SET free_transfers = :f, joined_round = NULL, catchup_points = 0 "
+            "WHERE id = CAST(:i AS UUID)"), {"f": ft, "i": sid})
+    await fantasy_squad.recompute_squad_totals(session, fs)
+    if fs.status == "active":
+        await session.execute(text(
+            "UPDATE fantasy_seasons SET status = 'open', updated_at = NOW() WHERE id = CAST(:fs AS UUID)"),
+            {"fs": str(fs.id)})
+        fs.status = "open"
+    return reopened
 # Price band the baseline maps into (defined with the price movement that shares it).
 PRICE_MIN, PRICE_MAX, PRICE_FLOOR, PRICE_K = (
     fantasy_pricing.PRICE_MIN, fantasy_pricing.PRICE_MAX, fantasy_pricing.PRICE_FLOOR, fantasy_pricing.PRICE_K)
@@ -401,11 +499,15 @@ def _split_chain(spans: list[tuple[date, date]]) -> list[tuple[date, date]]:
     return out
 
 
-async def draw_windows(session: AsyncSession, fs, refresh: bool = False):
+async def draw_windows(session: AsyncSession, fs, refresh: bool = False, from_start: bool = True):
     """What the club's games and the live Play-Cricket draw say the rounds are, read only:
     ``(windows, game_dates, cal_days, grades_checked, cal_starts)`` where ``windows`` is
     ``[(first_day, last_day)]`` in order (see ``_group_rounds``). Shared by ``generate_rounds`` and
-    the realign plan (``services/fantasy_realign``), so the two cannot disagree."""
+    the realign plan (``services/fantasy_realign``), so the two cannot disagree.
+
+    A match that starts before the season's ``start_date`` rule is left out before grouping, so a
+    two day game straddling the start belongs to no round rather than dragging round 1 back over
+    it. ``from_start=False`` reads the whole draw (the start date picker lists it)."""
     grades = await _grade_scope(session, fs)
     rows = await session.execute(
         text(f"""
@@ -425,6 +527,11 @@ async def draw_windows(session: AsyncSession, fs, refresh: bool = False):
     except Exception:
         logger.exception("fantasy: live calendar read failed for season %s", fs.id)
         cal_spans, grades_checked, cal_starts = [], 0, {}
+    start = season_start(fs.rules) if from_start else None
+    if start is not None:
+        game_dates = {d for d in game_dates if d >= start}
+        cal_spans = [sp for sp in cal_spans if min(sp) >= start]
+        cal_starts = {d: t for d, t in cal_starts.items() if d >= start}
     cal_days = {d for a, b in cal_spans for d in (a, b)}
     frozen = [(r[0], r[1]) for r in (await session.execute(
         text("""SELECT start_date, end_date FROM fantasy_rounds
@@ -453,8 +560,15 @@ async def generate_rounds(session: AsyncSession, fs, refresh: bool = False) -> d
         "rounds": len(windows), "from_games": len(game_dates),
         "from_calendar": len(cal_days), "grades_checked": grades_checked,
     }
+    start = season_start(fs.rules)
     if not windows:
-        if grades_checked:
+        if start is not None and (cal_days or game_dates or grades_checked):
+            result["detail"] = (
+                f"No rounds yet: the draw has no matches on or after the competition's start date "
+                f"({start.day} {start.strftime('%b %Y')}). Pick an earlier start, or try again once "
+                f"the rest of the draw is out."
+            )
+        elif grades_checked:
             result["detail"] = (
                 f"No rounds yet: Play-Cricket has no matches published for the club in "
                 f"the {fs.season_year}/{(fs.season_year + 1) % 100:02d} grades. Try again once the draw is out."
@@ -524,6 +638,8 @@ async def generate_rounds(session: AsyncSession, fs, refresh: bool = False) -> d
         {"fs": str(fs.id), "n": len(windows)},
     )
     result["detail"] = f"Generated {len(windows)} round{'' if len(windows) == 1 else 's'} from the {fs.season_year}/{(fs.season_year + 1) % 100:02d} draw."
+    if start is not None:
+        result["detail"] += f" Round 1 is the first weekend on or after {start.day} {start.strftime('%b %Y')}."
     return result
 
 

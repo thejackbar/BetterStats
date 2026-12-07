@@ -86,7 +86,8 @@ function ChallengeCard({ c }) {
       ) : (
         <>
           <Bar percent={c.percent} accent={accent} />
-          <div className="font-mono text-[11px] tracking-wide2 uppercase text-pb-faint" data-challenge-progress>{c.owned} of {c.need === c.total ? c.total : `${c.need} needed from ${c.total}`} · {c.percent}%</div>
+          {c.need < c.total && <div className="text-[13px] text-pb-dim" data-challenge-requirement>{c.requirement || `Collect any ${c.need} of ${c.total} cards`}</div>}
+          <div className="font-mono text-[11px] tracking-wide2 uppercase text-pb-faint" data-challenge-progress>{Math.min(c.owned, c.need)} of {c.need} · {c.percent}%</div>
           <Members members={c.members} />
           <div className="mt-1"><RewardChip reward={c.reward} /></div>
         </>

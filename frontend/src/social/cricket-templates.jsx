@@ -12,8 +12,8 @@ import { LayerRoot } from './postLayers'
 import brandBlack from '../assets/bettercricket-black.svg'
 import brandWhite from '../assets/bettercricket-white.svg'
 import { IS_AFL, PLATFORM_NAME } from '../lib/sport'
-import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
-import { usePostLook } from './postLook'
+import { pc, pt, pcAlpha, inkOn, registerParts, colorPart, textPart, alphaPart, picked as partPicked } from './layoutParts'
+import { usePostLook, finishOpacity } from './postLook'
 import { clubOfTeamName } from './clubNames'
 import { pickHero } from '../lib/playerShots'
 
@@ -53,7 +53,28 @@ export function CreditMark({ ink = '#ffffff', h = 46, style = {} }) {
 // the measure runs synchronously via useLayoutEffect before the capture clones
 // the DOM (the computed fontSize is inlined on the node).
 // ─────────────────────────────────────────────────────────────────────────────
-export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, style = {}, measureDeps = [], ...rest }) {
+// The widest line of glyphs inside a node: text rects grouped by line, left of
+// the first to right of the last. Block children span the whole width, so the
+// node's own box (or a Range over it) is no measure of how long the words are.
+function widestTextLine(node) {
+  const lines = []
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+  const r = document.createRange()
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!/\S/.test(t.data)) continue
+    r.selectNodeContents(t)
+    for (const b of r.getClientRects()) {
+      if (b.width < 0.5) continue
+      const l = lines.find((x) => Math.abs(x.mid - (b.top + b.bottom) / 2) < b.height / 2)
+      if (l) { l.left = Math.min(l.left, b.left); l.right = Math.max(l.right, b.right) } else lines.push({ mid: (b.top + b.bottom) / 2, left: b.left, right: b.right })
+    }
+  }
+  return lines.reduce((w, l) => Math.max(w, l.right - l.left), 0)
+}
+
+// `slack` keeps that share of the width free (0.04 = 4%) for a line that must
+// survive a device drawing it wider when the PNG is made; 0 fits to the edge.
+export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, slack = 0, style = {}, measureDeps = [], ...rest }) {
   const ref = useRef(null)
   const [size, setSize] = useState(max)
 
@@ -87,7 +108,11 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         // wider than its parent is still caught the way it always was.
         const nodeW = node.clientWidth > 0 ? node.clientWidth : parent.clientWidth
         const boxW = Math.min(nodeW, parent.clientWidth)
-        const overflowW = node.scrollWidth > boxW + 0.5
+        // Headroom is measured on the text itself: a block's scrollWidth never
+        // drops below its own width, so it cannot show the text is 4% short.
+        let textW = 0
+        if (slack > 0) textW = widestTextLine(node)
+        const overflowW = node.scrollWidth > boxW + 0.5 || textW > (boxW - (pad || 0)) * (1 - slack) + 0.5
         // For multi-line, `lines` is a HARD clamp — the render never shows more
         // than `lines` lines, so the text must be shrunk until it WRAPS to at
         // most that many. During measurement the node is a plain (unclamped)
@@ -120,7 +145,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, ...measureDeps])
 
   return (
     <div
@@ -152,8 +177,9 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
 // `style` is spread last so a LayerRoot can put a z-index on it — a root-level
 // child that silently drops the prop would keep painting in markup order while
 // the panel said otherwise.
-export function GrainSVG({ opacity = 0.35, id = 'grain', style = {} }) {
-  if (usePostLook().texture === false) return null
+export function GrainSVG({ opacity: base = 0.35, id = 'grain', style = {} }) {
+  const opacity = finishOpacity(usePostLook(), 'grain', base)
+  if (opacity == null) return null
   return (
     <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', mixBlendMode: 'overlay', opacity, ...style }}>
       <filter id={id}>
@@ -165,8 +191,9 @@ export function GrainSVG({ opacity = 0.35, id = 'grain', style = {} }) {
   )
 }
 
-export function Halftone({ color = '#fff', size = 14, opacity = 0.12, angle = 0, style = {} }) {
-  if (usePostLook().texture === false) return null
+export function Halftone({ color = '#fff', size = 14, opacity: base = 0.12, angle = 0, style = {} }) {
+  const opacity = finishOpacity(usePostLook(), 'dots', base)
+  if (opacity == null) return null
   return (
     <div style={{
       position: 'absolute', inset: 0, pointerEvents: 'none', opacity,
@@ -179,8 +206,9 @@ export function Halftone({ color = '#fff', size = 14, opacity = 0.12, angle = 0,
   )
 }
 
-export function Stripes({ color = '#fff', angle = -45, gap = 14, opacity = 0.06, style = {} }) {
-  if (usePostLook().texture === false) return null
+export function Stripes({ color = '#fff', angle = -45, gap = 14, opacity: base = 0.06, style = {} }) {
+  const opacity = finishOpacity(usePostLook(), 'stripes', base)
+  if (opacity == null) return null
   return (
     <div style={{
       position: 'absolute', inset: 0, pointerEvents: 'none', opacity,
@@ -269,7 +297,7 @@ export function RoleChip({ kind, accent = '#ffc233', ink = '#0b1530' }) {
       // Never squeezed by a long name beside it in a flex row — a chip
       // narrower than its own label reads as a rendering fault, and the name
       // it sits next to is auto-fitted precisely so it can give way instead.
-      flexShrink: 0,
+      flexShrink: 0, whiteSpace: 'nowrap',
       minWidth: 32, height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 16, fontWeight: 400,
@@ -286,7 +314,7 @@ export function DebutTag({ accent = '#ffc233', ink = '#0b1530', style = {} }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      flexShrink: 0, height: 24, padding: '0 8px',
+      flexShrink: 0, whiteSpace: 'nowrap', height: 24, padding: '0 8px',
       background: accent, color: ink,
       fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, fontWeight: 400,
       letterSpacing: 1.2, lineHeight: 1, borderRadius: 2, verticalAlign: 'middle',
@@ -728,7 +756,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={palette.accent} size={76} shape="shield" />
           </div>
-          <div style={{ flexShrink: 0, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
+          <div style={{ flexShrink: 0, whiteSpace: 'nowrap', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
           <div style={{ flexShrink: 0 }}>
             <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={52} shape="shield" />
           </div>
@@ -1245,7 +1273,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
               <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: numSize, color: pc(parts, 'numColor', palette.accent), lineHeight: 1, textAlign: 'center' }}>{i + 1}</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                  <AutoFitText max={nameMax} min={14} lines={1} measureDeps={[chip ? 1 : 0]}
+                  <AutoFitText max={nameMax} min={14} lines={1} measureDeps={[chip ? 1 : 0, p.milestone ? 1 : 0]}
                     style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 0.5, color: palette.ink, lineHeight: 1 }}>
                     <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.28em', whiteSpace: 'nowrap' }}>
                       <span style={{ opacity: 0.62, fontWeight: 300, fontSize: '0.73em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
@@ -1254,6 +1282,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
                   </AutoFitText>
                 </div>
                 {chip && <RoleChip kind={chip} accent={pc(parts, 'chipBg', palette.accent)} ink={pc(parts, 'chipColor', palette.primary)} />}
+                {p.milestone && <MilestoneBadge m={p.milestone} compact={P.length >= 12} />}
               </div>
               <div style={{ width: 64, justifySelf: 'end', textAlign: 'center', padding: '5px 0', background: pc(parts, 'badgeBg', 'transparent'), border: `1.5px solid ${pc(parts, 't4BadgeBorder', palette.ink)}${partPicked(parts, 't4BadgeBorder') ? '' : '55'}`, color: pc(parts, 'badgeColor', palette.ink), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, letterSpacing: 1.5, lineHeight: 1, borderRadius: 2 }}>
                 {roleShort(isRole)}
@@ -1372,14 +1401,17 @@ export function T5_Brutalist({ width = 1080, height = 1080, team, opponent, matc
           return (
             <div key={i} style={{ ...(flexRows ? { flex: 1, minHeight: 0 } : null), display: 'grid', gridTemplateColumns: '56px 1fr 70px 60px', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}`, padding: '4px 0' }}>
               <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 1.5, color: pc(parts, 'numColor', palette.accent), opacity: 0.9 }}>{String(i + 1).padStart(2, '0')}</div>
-              <div style={{ minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                <AutoFitText max={nameMax} min={22} lines={1}
-                  style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", color: palette.ink, letterSpacing: -1, lineHeight: 0.95 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.2em', whiteSpace: 'nowrap' }}>
-                    <span style={{ opacity: 0.5, letterSpacing: 0.5, fontSize: '0.47em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
-                    <span style={{ color: pc(parts, 'nameColor', undefined) }}>{p.last}</span>
-                  </span>
-                </AutoFitText>
+              <div style={{ minWidth: 0, display: 'flex', justifyContent: 'flex-start', alignItems: 'center', gap: 10 }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
+                  <AutoFitText max={nameMax} min={22} lines={1} measureDeps={[p.milestone ? 1 : 0]}
+                    style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", color: palette.ink, letterSpacing: -1, lineHeight: 0.95 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.2em', whiteSpace: 'nowrap' }}>
+                      <span style={{ opacity: 0.5, letterSpacing: 0.5, fontSize: '0.47em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
+                      <span style={{ color: pc(parts, 'nameColor', undefined) }}>{p.last}</span>
+                    </span>
+                  </AutoFitText>
+                </div>
+                {p.milestone && <MilestoneBadge m={p.milestone} compact={P.length >= 12} />}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 {chip && <RoleChip kind={chip} accent={pc(parts, 'chipBg', palette.accent)} ink={pc(parts, 'chipColor', palette.primary)} />}
@@ -1447,8 +1479,10 @@ export const SLOT_T6 = (width = 1080, height = 1080, count = 3) => {
   return { x: Math.round((width - w) / 2), y: height - 164 - h, w, h, pad: 8, gap: 24, panel: 'light' }
 }
 
-export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match, players, palette, heroImage, featuredId, parts }) {
+export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match, players, palette, heroImage, featuredId, markHero, parts }) {
   const P = players.slice(0, LINEUP_MAX)
+  // The player in the photo, for the row mark (the hero block works this out the same way).
+  const featuredRow = featuredOf(players, featuredId)
   const A = aspectOf(width, height)
   // ── T6 at 4:5 and 9:16 ────────────────────────────────────────────────────
   // Three bands between two rotated slabs: crest, hero and the XI in two
@@ -1524,15 +1558,17 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
       <div style={{
         position: 'absolute', left: 56, right: 56, top: heroTop + heroH + (A === 'square' ? 12 : 20),
         bottom: height - slot.y + 12, gridTemplateRows: `repeat(${Math.ceil(P.length / 2) || 1}, 1fr)`,
-        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: A === 'square' ? 2 : 8,
+        // The column gap keeps a chip or milestone badge at the end of a left row off the number starting the right one.
+        display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: A === 'square' ? 2 : 8, columnGap: 28,
       }}>
         {P.map((p, i) => {
           const chip = p.captain ? 'C' : p.viceCaptain ? 'VC' : p.keeper ? 'WK' : null
+          const rowPadY = A === 'square' ? 2 : 6
           return (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: A === 'square' ? '2px 0' : '6px 0', borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}` }}>
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: `${rowPadY}px 0`, borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}`, ...heroRowMark(isHeroRow(p, featuredRow, markHero), pc(parts, 'markColor', palette.accent), { bleed: 8, padY: rowPadY }) }}>
               <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'numColor', palette.accent), width: 26 }}>{String(i + 1).padStart(2, '0')}</div>
               <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                <AutoFitText max={nameMax} min={13} lines={1}
+                <AutoFitText max={nameMax} min={13} lines={1} measureDeps={[chip ? 1 : 0, p.milestone ? 1 : 0]}
                   style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 0.5, color: pc(parts, 'nameColor', palette.ink), lineHeight: 1.1 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.28em', whiteSpace: 'nowrap' }}>
                     <span style={{ opacity: 0.55, fontWeight: 300, color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
@@ -1541,6 +1577,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
                 </AutoFitText>
               </div>
               {chip && <RoleChip kind={chip} accent={pc(parts, 'badgeBg', palette.accent)} ink={pc(parts, 'badgeColor', palette.primary)} />}
+              {p.milestone && <MilestoneBadge m={p.milestone} compact />}
             </div>
           )
         })}
@@ -1841,6 +1878,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
                 )}
                 <div style={{ position: 'absolute', top: 6, left: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: 1.5, color: pc(parts, 'numColor', ink), opacity: 0.7 }}>#{String(i + 1).padStart(2, '0')}</div>
                 {chip && <div style={{ position: 'absolute', top: 6, right: 6 }}><RoleChip kind={chip} accent={pc(parts, 'badgeBg', palette.accent)} ink={pc(parts, 'badgeColor', palette.primary)} /></div>}
+                {p.milestone && <div style={{ position: 'absolute', left: 6, bottom: 6, zIndex: 2 }}><MilestoneBadge m={p.milestone} compact={!isFeatured} /></div>}
               </div>
               <div style={{ padding: isFeatured ? '10px 12px' : '5px 8px', background: pc(parts, 'bandBg', ink), color: pc(parts, 'nameColor', partPicked(parts, 'bandBg') ? inkOn(pc(parts, 'bandBg', ink)) : bg), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: isFeatured ? 32 : 14, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.last}</div>
             </div>
@@ -1996,36 +2034,39 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
         {/* Fitted rather than set at a fixed size: two long surnames side by
             side already ran off the square, and giving the billing more room on
             a portrait poster would have made that worse rather than better. */}
-        <AutoFitText max={t1} min={40} lines={1} pad={12} measureDeps={[tier1.length]}
+        <AutoFitText max={t1} min={40} lines={1} pad={12} slack={0.04} measureDeps={[tier1.length, tier1.filter(p => p.milestone).length]}
           style={{ marginBottom: 6, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier1Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier1.map((p, i) => (
             <span key={i}>
-              <span>{p.last}</span>
+              <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
               {i < tier1.length - 1 && <span style={{ color: dot, margin: '0 18px' }}>·</span>}
             </span>
           ))}</span>
         </AutoFitText>
-        <AutoFitText max={t2} min={28} lines={1} pad={12} measureDeps={[tier2.length]}
+        <AutoFitText max={t2} min={28} lines={1} pad={12} slack={0.04} measureDeps={[tier2.length, tier2.filter(p => p.milestone).length]}
           style={{ marginTop: Math.round(16 * tierGap), opacity: 0.95, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier2Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier2.map((p, i) => (
             <span key={i}>
-              <span>{p.last}</span>
+              <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
               {i < tier2.length - 1 && <span style={{ color: dot, margin: '0 16px' }}>·</span>}
             </span>
           ))}</span>
         </AutoFitText>
-        <div style={{ fontSize: t3Size, marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
+        {/* One fitted block, so every support line shares one size and none
+            breaks a surname at its hyphen on a narrow or story post. */}
+        <AutoFitText max={t3Size} min={18} lines={1} slack={0.04} measureDeps={[t3Lines.length, tier3.length, tier3.filter(p => p.milestone).length]}
+          style={{ marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
           {t3Lines.map((line, li) => (
             <div key={li} style={{ marginTop: li === 0 ? 0 : Math.round(6 * tierGap) }}>
               {line.map((p, i, arr) => (
                 <span key={i}>
-                  <span>{p.last}</span>
+                  <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
                   {i < arr.length - 1 && <span style={{ color: dot, margin: '0 14px', opacity: 0.7 }}>·</span>}
                 </span>
               ))}
             </div>
           ))}
-        </div>
+        </AutoFitText>
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: T9_FOOT_H, boxSizing: 'border-box', background: footBg, color: footInk, padding: '0 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
@@ -2694,22 +2735,27 @@ const NAMES_WEIGHT = 'var(--social-names-font-weight, inherit)'
 // portrait post the square's top-anchored rows left the bottom half of the box
 // empty. Batting holds the top of the panel and bowling the bottom, which is
 // also the reading order a scorecard already has.
+//
+// A group with nobody in it is left out, heading and all. Midway through a
+// two-day game only one side has batted, so one panel has batters and no
+// bowlers and the other the reverse; drawing the empty group's heading pushed
+// the bowlers down a row and the two panels no longer lined up.
 function PerfPanel({ title, titleColor, titleOpacity = 1, edge, batters = [], bowlers = [], palette, Perf, tall = false, parts }) {
   const Label = ({ children }) => (
     <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, letterSpacing: 1.5, color: pc(parts, 'c4LabelColor', palette.ink), opacity: 0.6, marginBottom: 6 }}>{children}</div>
   )
   return (
-    <div style={{ padding: '24px 26px', background: pc(parts, 'cardBg', `${palette.ink}08`), borderLeft: `4px solid ${edge}`, display: 'flex', flexDirection: 'column', gap: 16, minHeight: 0 }}>
+    <div style={{ padding: '24px 26px', background: pcAlpha(parts, 'cardBg', 'c4PanelAlpha', `${palette.ink}08`), borderLeft: `4px solid ${edge}`, display: 'flex', flexDirection: 'column', gap: 16, minHeight: 0 }}>
       <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 27, letterSpacing: 2, lineHeight: 1, color: titleColor, opacity: titleOpacity, flexShrink: 0 }}>{title}</div>
       <div style={{ ...(tall ? { flex: 1, minHeight: 0, justifyContent: 'space-between' } : null), display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div><Label>{pt(parts, 'c4BattingLabel', 'BATTING')}</Label>{batters.slice(0, 3).map((p, i) => <Perf key={i} p={p} />)}</div>
-        <div><Label>{pt(parts, 'c4BowlingLabel', 'BOWLING')}</Label>{bowlers.slice(0, 3).map((p, i) => <Perf key={i} p={p} />)}</div>
+        {batters.length || !bowlers.length ? <div><Label>{pt(parts, 'c4BattingLabel', 'BATTING')}</Label>{batters.slice(0, 3).map((p, i) => <Perf key={i} p={p} />)}</div> : null}
+        {bowlers.length || !batters.length ? <div><Label>{pt(parts, 'c4BowlingLabel', 'BOWLING')}</Label>{bowlers.slice(0, 3).map((p, i) => <Perf key={i} p={p} />)}</div> : null}
       </div>
     </div>
   )
 }
 
-export function C4_FinalScore({ width = 1080, height = 1080, result, team, opponent, match, palette, parts, swap = false }) {
+export function C4_FinalScore({ width = 1080, height = 1080, result, team, opponent, match, palette, parts, swap = false, pastRoom = 0 }) {
   const winnerSide = result?.winner === 'OPPONENT' ? 'opponent' : (result?.winner === 'TIE' ? 'tie' : 'team')
   const tb = result?.topBatters || {}
   const tw = result?.topBowlers || {}
@@ -2722,7 +2768,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
   const Perf = ({ p, accent }) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: `1px solid ${pc(parts, 'dividerColor', `${palette.ink}1a`)}`, padding: '9px 0', fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, color: pc(parts, 'nameColor', palette.ink), lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden' }}>
       <span style={{ fontSize: 30, letterSpacing: 0.5, minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip', paddingRight: 8 }}>{p.last}</span>
-      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0 }}>{p.line}</span>
+      <span style={{ fontSize: 24, color: pc(parts, 'c4PerfFigure', accent || palette.accent), letterSpacing: 1, flexShrink: 0, whiteSpace: 'nowrap' }}>{p.line}</span>
     </div>
   )
   // The season rides on the date ("SAT 1 JAN · 2025-26") and the venue is its
@@ -2777,7 +2823,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
               <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={84} shape="shield" />
               <div style={{ textAlign: 'left' }}>
-                <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, letterSpacing: 1, color: pc(parts, 'c4TeamName', palette.ink), lineHeight: 1 }}>{team.name}</div>
+                <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, letterSpacing: 1, color: pc(parts, 'c4TeamName', palette.ink), lineHeight: 1 }}>{pt(parts, 'c4ScoreName', '').trim() || team.name}</div>
                 <div style={{ fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, fontSize: 46, letterSpacing: -0.5, lineHeight: 1, color: pc(parts, 'statColor', palette.ink), marginTop: 4 }}>{result?.teamScore || '—'}</div>
               </div>
             </div>
@@ -2794,6 +2840,8 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
             </div>
           </div>
         </div>
+        {/* Room for the past-results strip the club put on the post (absent: as it was). */}
+        {pastRoom > 0 ? <div data-past-room="" style={{ height: pastRoom, flexShrink: 0 }} /> : null}
         <div style={{ margin: '6px 48px 18px', flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, minHeight: 0 }}>
           <PerfPanel title={`${pt(parts, 'c4TeamLabel', '').trim() || team.short} · ${pt(parts, 'c4PerfTitle', 'TOP PERFORMERS')}`} titleColor={pc(parts, 'c4TeamTitle', palette.accent)} edge={pc(parts, 'cardBorder', palette.accent)}
             batters={teamBatters} bowlers={teamBowlers} palette={palette} Perf={Perf} tall={A !== 'square'} parts={parts} />
@@ -2818,9 +2866,9 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
             )}
             {motm && (
               <div style={{ alignSelf: 'stretch', boxSizing: 'border-box', display: 'flex', alignItems: 'baseline', gap: 12, padding: '6px 16px', marginTop: 4, background: pc(parts, 'c4MotmBg', `${palette.ink}10`), border: `1px solid ${pc(parts, 'c4MotmBorder', palette.accent)}`, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0 }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 'c4MotmLabelColor', palette.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'c4MotmLabel', '★ MOTM')}</span>
                 <span style={{ fontFamily: NAMES_FONT, fontWeight: NAMES_WEIGHT, fontSize: 30, letterSpacing: 0.5, lineHeight: 1.05, color: pc(parts, 'c4MotmName', onBand), minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'clip' }}>{motmName}</span>
-                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0 }}>{motmFigures}</span>}
+                {motmFigures && <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, letterSpacing: 1, color: pc(parts, 'c4MotmFigures', onBand), opacity: 0.75, flexShrink: 0, whiteSpace: 'nowrap' }}>{motmFigures}</span>}
               </div>
             )}
           </div>
@@ -2847,6 +2895,7 @@ registerParts({
     colorPart('headerRule', 'Line under the header', 'Header', (p) => p.accent),
     colorPart('winColor', 'Winning side outline', 'Scores', (p) => p.accent),
     colorPart('lossColor', 'Other side outline', 'Scores', (p) => `${p.ink}22`),
+    textPart('c4ScoreName', 'Your name by the score (default: the club name)', 'Scores', () => ''),
     colorPart('c4TeamName', 'Team names', 'Scores', (p) => p.ink),
     colorPart('statColor', 'Scores', 'Scores', (p) => p.ink),
     colorPart('c4VsColor', 'The "VS"', 'Scores', (p) => p.accent),
@@ -2854,6 +2903,7 @@ registerParts({
     textPart('c4TeamLabel', 'Your panel label (default: your short code)', 'Top performers', () => ''),
     textPart('c4OppLabel', 'Opposition panel label (default: their short code)', 'Top performers', () => ''),
     colorPart('cardBg', 'Panels', 'Top performers', null, { autoLabel: 'Soft tint' }),
+    alphaPart('c4PanelAlpha', 'Panel opacity', 'Top performers', 'cardBg'),
     colorPart('cardBorder', 'Your panel edge', 'Top performers', (p) => p.accent),
     colorPart('c4OppEdge', 'Opposition panel edge', 'Top performers', (p) => `${p.ink}55`),
     colorPart('c4TeamTitle', 'Your panel title', 'Top performers', (p) => p.accent),
@@ -2983,7 +3033,7 @@ function ScMatchup({ m, ink, dim, size = 28, style = {} }) {
     <div data-testid="sc-matchup" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: Math.round(size * 0.55), marginBottom: 10, minWidth: 0, ...style }}>
       <ClubLogo monogram={h.mono} color={ink} src={h.logo} size={Math.round(size * 1.35)} shape="shield" />
       {name(h.name, 'right')}
-      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0 }}>V</span>
+      <span style={{ fontFamily: SC_MONO, fontSize: Math.round(size * 0.5), letterSpacing: 2, color: dim, flexShrink: 0, whiteSpace: 'nowrap' }}>V</span>
       {name(a.name, 'left')}
       <ClubLogo monogram={a.mono} color={ink} src={a.logo} size={Math.round(size * 1.35)} shape="shield" />
     </div>
@@ -2991,33 +3041,47 @@ function ScMatchup({ m, ink, dim, size = 28, style = {} }) {
 }
 ScMatchup.displayName = 'ScMatchup'
 
-function ScSponsorFooter({ bg, ink, dim, dimmer, rule, style = {}, sponsors = [] }) {
-  const slots = [0, 1]
+// The scorecard's sponsor bar: a strip along the foot of the post with the
+// BetterCricket credit at the right. It holds no logos of its own. The sponsor
+// grid (the same block every other layout carries, any number of logos, picked
+// in the Sponsors panel) sits in the rest of the bar, at `scSponsorSlot`. Both
+// read `scBar`, so the room the bar keeps and the place the grid goes cannot
+// drift apart. Until v9.145.4 this drew two logo slots of its own, which is why a
+// scorecard only ever carried two sponsors.
+const SC_BAR = { side: 32, bottom: 16, h: 56, padX: 22, credit: 44, gap: 24 }
+function scBar(width, height) {
+  const top = height - SC_BAR.bottom - SC_BAR.h
+  return { left: SC_BAR.side, right: width - SC_BAR.side, top, h: SC_BAR.h }
+}
+// The grid's rectangle: the bar's height less a little, from its left edge to
+// just short of the credit. Logos are about 40px tall, as the old slots were
+// (36px). Six fit in one row on the wide post and on a square.
+export function scSponsorSlot(width = 1920, height = SC_H) {
+  const b = scBar(width, height)
+  const x = b.left + 10
+  const right = b.right - SC_BAR.padX - SC_BAR.credit - SC_BAR.gap
+  return { x, y: b.top + 4, w: right - x, h: b.h - 8, pad: 4, gap: 24, panel: 'none' }
+}
+
+function ScSponsorFooter({ bg, ink, rule, style = {}, width = 1920, height = SC_H }) {
+  const b = scBar(width, height)
   return (
     <div style={{
-      position: 'absolute', left: 32, right: 32, bottom: 16, height: 56,
-      display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 24,
-      padding: '0 22px', borderRadius: 12, background: bg, border: `1px solid ${rule}`, ...style,
+      position: 'absolute', left: b.left, right: width - b.right, bottom: height - b.top - b.h, height: b.h,
+      display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+      padding: `0 ${SC_BAR.padX}px`, borderRadius: 12, background: bg, border: `1px solid ${rule}`, ...style,
     }}>
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 40, fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: 18, letterSpacing: 3, color: dimmer }}>
-        {slots.map(i => {
-          const s = sponsors?.[i]
-          return s?.url
-            ? <img key={i} src={s.url} alt={s.name || `Sponsor ${i+1}`} style={{ maxHeight: 36, maxWidth: 180, objectFit: 'contain', borderRadius: 4 }} />
-            : <div key={i} style={{ padding: '6px 18px', border: `1px dashed ${dimmer}`, borderRadius: 6 }}>SPONSOR LOGO</div>
-        })}
-      </div>
       {/* `ink` is the footer's OWN text colour, handed in by each SC template.
           SC2 inverts the bar (bg={ink} ink={bg}), so read the prop, never the
           palette: this component is not given one, and reaching for it is what
           made every scorecard post throw "palette is not defined". */}
-      <CreditMark ink={ink} h={44} style={{ justifySelf: 'end' }} />
+      <CreditMark ink={ink} h={SC_BAR.credit} />
     </div>
   )
 }
 
 // ─── SC1: Broadcast ───────────────────────────────────────────────────────────
-export function SC1_Broadcast({ match, palette = {}, square = false, only = 'home', parts }) {
+export function SC1_Broadcast({ match, palette = {}, square = false, only = 'home', parts, sponsorLayer }) {
   const m = match
   const [headRef, headH] = useBoxHeight(170)
   const panelBox = SC_H - headH - SC_CLEAR
@@ -3052,7 +3116,6 @@ export function SC1_Broadcast({ match, palette = {}, square = false, only = 'hom
   const wicketInk = pc(parts, 'wicketColor', accent)
   const footBg = pc(parts, 'footerBg', panel)
   const footInk = partPicked(parts, 'footerBg') ? inkOn(footBg) : ink
-  const footDimmer = partPicked(parts, 'footerBg') ? _toRgba(footInk, 0.35) : dimmer
   const footRule = pc(parts, 'footerRule', rule)
 
   const TeamPanel = ({ team, accentC, side, panelH = 800 }) => {
@@ -3166,7 +3229,10 @@ export function SC1_Broadcast({ match, palette = {}, square = false, only = 'hom
         <div style={{ padding: '0 20px', height: panelBox }}>
           <TeamPanel team={team} accentC={team.color || (side === 'home' ? '#1a4eb8' : '#cc1f2c')} side={side} panelH={panelBox} />
         </div>
-        <ScSponsorFooter bg={footBg} ink={footInk} dim={dim} dimmer={footDimmer} rule={footRule} sponsors={m.meta?.sponsors} />
+        <ScSponsorFooter width={1080} height={1080} bg={footBg} ink={footInk} rule={footRule} />
+        {/* Not a LayerRoot, so the editor's blocks do not reach this page: it hands the
+            sponsor grid over already placed at scSponsorSlot(1080, 1080). */}
+        {sponsorLayer || null}
         <GrainSVG opacity={dark ? 0.22 : 0.16} id={`sc1g-${side}`} />
       </div>
     )
@@ -3202,7 +3268,7 @@ export function SC1_Broadcast({ match, palette = {}, square = false, only = 'hom
         <TeamPanel team={m.home || {}} accentC={m.home?.color || '#1a4eb8'} side='home' panelH={panelBox} />
         <TeamPanel team={m.away || {}} accentC={m.away?.color || '#cc1f2c'} side='away' panelH={panelBox} />
       </div>
-      <ScSponsorFooter bg={footBg} ink={footInk} dim={dim} dimmer={footDimmer} rule={footRule} sponsors={m.meta?.sponsors} />
+      <ScSponsorFooter bg={footBg} ink={footInk} rule={footRule} />
       <GrainSVG opacity={dark ? 0.22 : 0.16} id='sc1g' />
     </LayerRoot>
   )
@@ -3246,7 +3312,7 @@ registerParts({
 })
 
 // ─── SC2: Brutalist ───────────────────────────────────────────────────────────
-export function SC2_Brutalist({ match, palette = {}, square = false, only = 'home', parts }) {
+export function SC2_Brutalist({ match, palette = {}, square = false, only = 'home', parts, sponsorLayer }) {
   const m = match
   const [headRef, headH] = useBoxHeight(150)
   const panelBox = SC_H - headH - SC_CLEAR
@@ -3386,7 +3452,10 @@ export function SC2_Brutalist({ match, palette = {}, square = false, only = 'hom
         <div style={{ height: panelBox }}>
           <TeamCol team={m[side] || {}} side={side} panelH={panelBox} />
         </div>
-        <ScSponsorFooter bg={footBg} ink={footInk} dim={_toRgba(footInk, 0.55)} dimmer={_toRgba(footInk, 0.35)} rule={ruleStrong} sponsors={m.meta?.sponsors} style={{ borderRadius: 0, borderTop: `3px solid ${footRule}` }} />
+        <ScSponsorFooter width={1080} height={1080} bg={footBg} ink={footInk} rule={ruleStrong} style={{ borderRadius: 0, borderTop: `3px solid ${footRule}` }} />
+        {/* Not a LayerRoot, so the editor's blocks do not reach this page: it hands the
+            sponsor grid over already placed at scSponsorSlot(1080, 1080). */}
+        {sponsorLayer || null}
         <GrainSVG opacity={dark ? 0.28 : 0.18} id={`sc2g-${side}`} />
       </div>
     )
@@ -3419,7 +3488,7 @@ export function SC2_Brutalist({ match, palette = {}, square = false, only = 'hom
         <TeamCol team={m.home || {}} side='home' panelH={panelBox} />
         <TeamCol team={m.away || {}} side='away' panelH={panelBox} />
       </div>
-      <ScSponsorFooter bg={footBg} ink={footInk} dim={_toRgba(footInk, 0.55)} dimmer={_toRgba(footInk, 0.35)} rule={ruleStrong} sponsors={m.meta?.sponsors} style={{ borderRadius: 0, borderTop: `3px solid ${footRule}` }} />
+      <ScSponsorFooter bg={footBg} ink={footInk} rule={ruleStrong} style={{ borderRadius: 0, borderTop: `3px solid ${footRule}` }} />
       <GrainSVG opacity={dark ? 0.28 : 0.18} id='sc2g' />
     </LayerRoot>
   )
@@ -3463,7 +3532,7 @@ registerParts({
 })
 
 // ─── SC3: Dashboard ───────────────────────────────────────────────────────────
-export function SC3_Dashboard({ match, palette = {}, square = false, only = 'home', parts }) {
+export function SC3_Dashboard({ match, palette = {}, square = false, only = 'home', parts, sponsorLayer }) {
   const m = match
   const [headRef, headH] = useBoxHeight(170)
   const panelBox = SC_H - headH - SC_CLEAR
@@ -3494,7 +3563,6 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
   const wicketInk = pc(parts, 'wicketColor', accent)
   const footBg = pc(parts, 'footerBg', card)
   const footInk = partPicked(parts, 'footerBg') ? inkOn(footBg) : ink
-  const footDimmer = partPicked(parts, 'footerBg') ? _toRgba(footInk, 0.40) : dimmer
   const footRule = pc(parts, 'footerRule', rule)
 
   const Card = ({ children, style }) => (
@@ -3614,7 +3682,10 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
         <div style={{ padding: '0 24px', height: panelBox }}>
           <TeamCard team={team} accentC={team.color || (side === 'home' ? '#2563eb' : '#10b981')} side={side} panelH={panelBox} />
         </div>
-        <ScSponsorFooter bg={footBg} ink={footInk} dim={dim} dimmer={footDimmer} rule={footRule} sponsors={m.meta?.sponsors} />
+        <ScSponsorFooter width={1080} height={1080} bg={footBg} ink={footInk} rule={footRule} />
+        {/* Not a LayerRoot, so the editor's blocks do not reach this page: it hands the
+            sponsor grid over already placed at scSponsorSlot(1080, 1080). */}
+        {sponsorLayer || null}
       </div>
     )
   }
@@ -3648,7 +3719,7 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
         <TeamCard team={m.home || {}} accentC={m.home?.color || '#2563eb'} side='home' panelH={panelBox} />
         <TeamCard team={m.away || {}} accentC={m.away?.color || '#10b981'} side='away' panelH={panelBox} />
       </div>
-      <ScSponsorFooter bg={footBg} ink={footInk} dim={dim} dimmer={footDimmer} rule={footRule} sponsors={m.meta?.sponsors} />
+      <ScSponsorFooter bg={footBg} ink={footInk} rule={footRule} />
     </LayerRoot>
   )
 }
@@ -3706,4 +3777,6 @@ BrandLockup.displayName = 'BrandLockup'
 export const SLOTS_LINEUP_A = { T1: SLOT_T1, T2: SLOT_T2, T3: SLOT_T3, T4: SLOT_T4, T5: SLOT_T5 } // T1 to T5
 export const SLOTS_LINEUP_B = { T6: SLOT_T6, T7: SLOT_T7, T8: SLOT_T8, T9: SLOT_T9, T10: SLOT_T10 } // T6 to T10
 export const SLOTS_COMPANION = { C1: SLOT_C1, C2: SLOT_C2, C3: SLOT_C3, C4: SLOT_C4 } // C1 to C4
-export const SPONSOR_SLOTS = { ...SLOTS_LINEUP_A, ...SLOTS_LINEUP_B, ...SLOTS_COMPANION }
+// The scorecards' grid sits in their sponsor bar, the same rectangle at any count.
+export const SLOTS_SCORECARD = { SC1: scSponsorSlot, SC2: scSponsorSlot, SC3: scSponsorSlot }
+export const SPONSOR_SLOTS = { ...SLOTS_LINEUP_A, ...SLOTS_LINEUP_B, ...SLOTS_COMPANION, ...SLOTS_SCORECARD }

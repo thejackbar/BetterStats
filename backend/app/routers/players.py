@@ -1,3 +1,4 @@
+import json
 import logging
 from contextvars import ContextVar
 
@@ -34,6 +35,7 @@ from app.services.aggregations import (
     get_player_batting_innings, get_player_bowling_spells,
     get_dismissal_breakdown, get_batting_by_position, get_batting_by_grade,
     get_bowling_by_grade, get_player_team_breakdown, raise_games_to_grid_total,
+    raise_season_rows_to_grid,
     get_bowling_dismissal_breakdown, get_bowling_by_batter_position,
     get_season_by_season, get_player_milestones, get_player_partnerships,
     get_player_activity, get_upcoming_milestones_for_org,
@@ -49,7 +51,7 @@ from app.services import player_form
 from app.services.session_safety import rollback_keeping
 from app.services import milestone_totals
 from app.services import grade_scope, junior_hiding, player_privacy
-from app.services import fielding_pairings, player_visibility
+from app.services import fielding_pairings, player_visibility, player_page_cache
 from app.services.player_aliases import normalise_name_key, seed_alias_on_rename
 from app.services.player_age import age_on, dob_error, visible_age
 from app.services.player_kit import clean_shirt_number
@@ -137,6 +139,10 @@ async def _gate_junior_hidden_player(
     if not row or not row[0]:
         return
     org_id = row[0]
+    # Read by the kept-page cache, which runs after this gate: which club the player is in, and (set below once
+    # known) which junior grades this viewer's club hides, which is part of what a kept page was built for.
+    request.state.player_org = org_id
+    request.state.player_hidden = ""
     # A person who asked to be removed (migration 316) has NO public profile for
     # anyone: not the public, not a signed-in club admin, not Better staff. The
     # admin escape below exists so a club can see its own hidden players, but
@@ -158,10 +164,22 @@ async def _gate_junior_hidden_player(
     if str(pid).lower() in hiding.player_ids:
         raise HTTPException(status_code=404, detail="Player not found")
     _PUBLIC_HIDING.set(hiding)
+    request.state.player_hidden = repr(sorted(str(g) for g in hiding.grade_ids))
+
+
+async def _kept_player_page(
+    request: Request,
+    viewer: User | None = Depends(get_optional_user),
+):
+    """Answers an anonymous read of a top player's page from the kept copy (services/player_page_cache.py).
+    Declared AFTER the gate, so a hidden or removed player has already read as absent by the time this runs."""
+    await player_page_cache.serve(request, viewer)
 
 
 router = APIRouter(
-    prefix="/players", tags=["players"], dependencies=[Depends(_gate_junior_hidden_player)]
+    prefix="/players", tags=["players"],
+    dependencies=[Depends(_gate_junior_hidden_player), Depends(_kept_player_page)],
+    route_class=player_page_cache.KeptPlayerRoute,
 )
 
 
@@ -716,7 +734,19 @@ async def get_player_seasons(
         auto_widen=bool(org.stats_auto_show_played_grades) if org else True,
         hidden_grade_ids=_hidden_grades(),
     )
-    return await get_season_by_season(db, player_id, include_prior=True, scope=scope)
+    rows = await get_season_by_season(db, player_id, include_prior=True, scope=scope)
+    # The header is raised to the Analysis grid's total, so each season row is raised to the
+    # grid's row for that season, or the table adds up to less than the header (Roy Marsh: 297
+    # in the header, 295 down the table). Raise-only. A failure leaves the rows as they were.
+    if player.organisation_id:
+        try:
+            rows = await raise_season_rows_to_grid(
+                db, player_id, str(player.organisation_id), scope, rows)
+        except Exception:
+            await rollback_keeping(db, player, org)
+            logging.getLogger(__name__).exception(
+                "grid season raise failed for player %s", player_id)
+    return rows
 
 
 @router.get("/{player_id}/milestones")
@@ -1470,6 +1500,60 @@ async def update_player_profile(
     return await _full_profile(db, player)
 
 
+class BulkStatusIn(BaseModel):
+    player_ids: list[str]
+    status: str
+
+
+# A club's whole history is a few thousand players at most; one request takes them all.
+BULK_STATUS_MAX = 5000
+
+
+@router.post("/bulk-status")
+async def bulk_player_status(
+    body: BulkStatusIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Mark many of the club's players active or inactive in one go (Admin, Players: select, then Mark
+    inactive). Same rule as one at a time (`update_player_profile`): going inactive takes a player out of
+    every squad in the same write, and going active puts nobody back in a squad. Ids that are not this
+    club's are ignored and counted. One audit row for the batch. Commits."""
+    if body.status not in ("active", "inactive"):
+        raise HTTPException(status_code=400, detail="status must be 'active' or 'inactive'")
+    if len(body.player_ids) > BULK_STATUS_MAX:
+        raise HTTPException(status_code=422, detail=f"Pick at most {BULK_STATUS_MAX} players at a time.")
+    ids: list[uuid.UUID] = []
+    for raw in body.player_ids:
+        try:
+            ids.append(uuid.UUID(str(raw)))
+        except (ValueError, TypeError):
+            continue
+    players = (await db.execute(
+        select(Player).where(Player.id.in_(ids), Player.organisation_id == club.id))).scalars().all() if ids else []
+    changed_ids: list[str] = []
+    for p in players:
+        if (p.status or "active") == body.status:
+            continue
+        p.status = body.status
+        changed_ids.append(str(p.id))
+        if body.status == "inactive":
+            await clear_all_squad_memberships(db, club.id, p.id)
+    changed = len(changed_ids)
+    if changed:
+        name = getattr(user, "display_name", None) or getattr(user, "username", None)
+        summary = f"{changed} player{'s' if changed != 1 else ''} marked {body.status}"
+        await db.execute(text("""
+            INSERT INTO audit_events (organisation_id, user_id, user_name, via, area, action, summary, detail)
+            VALUES (CAST(:o AS UUID), CAST(:u AS UUID), :un, 'admin', 'players', 'bulk_status', :s, CAST(:d AS JSONB))"""),
+            {"o": str(club.id), "u": str(user.id), "un": name, "s": summary,
+             # Exactly who changed, so the batch can be read back and put right.
+             "d": json.dumps({"status": body.status, "player_ids": changed_ids})})
+    await db.commit()
+    return {"updated": changed, "unchanged": len(players) - changed, "not_found": len(body.player_ids) - len(players)}
+
+
 @router.post("/{player_id}/privacy-release")
 async def release_privacy_name_hold(
     player_id: str,
@@ -1607,6 +1691,34 @@ class ClaimFillInRequest(BaseModel):
     name: str
     existing_player_id: Optional[str] = None
     reference_note: Optional[str] = None
+    # The match the claim was made from. Given, that game's figures for this person are stored too
+    # (services/fill_in_stats), so the claim does not wait for a sync that never re-reads the game.
+    game_id: Optional[str] = None
+
+
+async def _claim_game_stats(db: AsyncSession, club, game_id: Optional[str], guid: str, user,
+                            kind: str = "new") -> Optional[dict]:
+    """Store the claimed person's figures from the match the claim was made from. Returns the
+    stored counts, or a note saying why nothing was stored; never fails the claim itself."""
+    if not game_id:
+        return None
+    from app.services import fill_in_stats
+    from app.services.grassroots_scores_client import get_match_scorecard
+    try:
+        gid = str(uuid.UUID(game_id))
+        sc = await get_match_scorecard(gid)
+        if not sc:
+            return {"stored": False, "note": "Cricket Australia didn't send the scorecard, so this game's figures "
+                    "weren't stored. Add them on the Fill-in Players screen."}
+        res = await fill_in_stats.add_stats(db, club.id, gid, sc, guid, user=user, record_kind=kind)
+        return {"stored": True, "added": res["added"]}
+    except fill_in_stats.FillInError as e:
+        await db.rollback()
+        return {"stored": False, "note": e.message}
+    except Exception:  # noqa: BLE001 - the player is claimed; the figures can be added later
+        await db.rollback()
+        logging.getLogger(__name__).exception("claim-fill-in: storing game %s figures failed", game_id)
+        return {"stored": False, "note": "This game's figures couldn't be stored. Add them on the Fill-in Players screen."}
 
 
 @router.post("/claim-fill-in")
@@ -1703,6 +1815,9 @@ async def claim_fill_in(
                 db=db,
                 current_user=current_user,
             )
-            return {"status": "merged", "player_id": str(keep_id)}
+            return {"status": "merged", "player_id": str(keep_id),
+                    "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user, "linked")}
 
-    return {"status": "created", "player_id": str(player.id)}
+    player_id = str(player.id)
+    return {"status": "created", "player_id": player_id,
+            "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user)}

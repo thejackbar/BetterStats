@@ -103,6 +103,9 @@ const ClubManagerApp = lazy(() => import('./pages/admin/clubmanager/redesign/Clu
 const ClubhouseToday = lazy(() => import('./pages/admin/clubhouse/ClubhouseToday'))
 const ClubhouseSegments = lazy(() => import('./pages/admin/clubhouse/SegmentsRoute'))
 const ClubhouseIntegrations = lazy(() => import('./pages/admin/clubhouse/ClubhouseIntegrations'))
+const ClubhousePayments = lazy(() => import('./pages/admin/clubhouse/ClubhousePayments'))
+const ClubhousePaymentsReport = lazy(() => import('./pages/admin/clubhouse/ClubhousePaymentsReport'))
+const ClubhouseDeposits = lazy(() => import('./pages/admin/clubhouse/ClubhouseDeposits'))
 const ClubhouseReports = lazy(() => import('./pages/admin/clubhouse/ClubhouseReports'))
 const ClubhouseSettings = lazy(() => import('./pages/admin/clubhouse/ClubhouseSettings'))
 const SetupWizard = lazy(() => import('./pages/admin/setup/SetupWizard'))
@@ -117,6 +120,9 @@ const AdminAwardDefinitions = lazy(() => import('./pages/admin/AdminAwardDefinit
 const AdminMerge = lazy(() => import('./pages/admin/AdminMerge'))
 const AdminFamilies = lazy(() => import('./pages/admin/AdminFamilies'))
 const AdminGrades = lazy(() => import('./pages/admin/AdminGrades'))
+const AdminVenues = lazy(() => import('./pages/admin/AdminVenues'))
+const AdminCaptains = lazy(() => import('./pages/admin/AdminCaptains'))
+const AdminFillIns = lazy(() => import('./pages/admin/AdminFillIns'))
 const AdminSync = lazy(() => import('./pages/admin/AdminSync'))
 const AdminPartnershipRecords = lazy(() => import('./pages/admin/AdminPartnershipRecords'))
 const AdminPremierships = lazy(() => import('./pages/admin/AdminPremierships'))
@@ -124,6 +130,7 @@ const AdminManualEntries = lazy(() => import('./pages/admin/AdminManualEntries')
 const AdminCardReview = lazy(() => import('./pages/admin/AdminCardReview'))
 const AdminCardReviewList = lazy(() => import('./pages/admin/AdminCardReviewList'))
 const AdminCardReviewMatch = lazy(() => import('./pages/admin/AdminCardReviewMatch'))
+const AdminPlayerGames = lazy(() => import('./pages/admin/AdminPlayerGames'))
 const AdminCardReviewDoubles = lazy(() => import('./pages/admin/AdminCardReviewDoubles'))
 const AdminCardReviewFind = lazy(() => import('./pages/admin/AdminCardReviewFind'))
 const AdminCardReviewHistory = lazy(() => import('./pages/admin/AdminCardReviewHistory'))
@@ -163,6 +170,8 @@ const MerchActivity = lazy(() => import('./pages/admin/bettermerch/MerchActivity
 const MerchReports = lazy(() => import('./pages/admin/bettermerch/MerchReports'))
 const MerchSquare = lazy(() => import('./pages/admin/bettermerch/MerchSquare'))
 const MerchOrders = lazy(() => import('./pages/admin/bettermerch/MerchOrders'))
+const TeamwearHome = lazy(() => import('./pages/admin/teamwear/TeamwearHome'))
+const TeamwearCampaign = lazy(() => import('./pages/admin/teamwear/TeamwearCampaign'))
 const BetterCrmHome = lazy(() => import('./pages/admin/bettercrm/BetterCrmHome'))
 const BetterCrmTracker = lazy(() => import('./pages/admin/bettercrm/BetterCrmTracker'))
 const BetterCrmPeople = lazy(() => import('./pages/admin/bettercrm/BetterCrmPeople'))
@@ -180,15 +189,18 @@ const SuperWizardClubs = lazy(() => import('./pages/admin/SuperWizardClubs'))
 const AdminSponsors = lazy(() => import('./pages/admin/AdminSponsors'))
 const AdminPlayerCards = lazy(() => import('./pages/admin/AdminPlayerCards'))
 const AdminPlayerDashboard = lazy(() => import('./pages/admin/AdminPlayerDashboard'))
+const AdminPlayerRegistrations = lazy(() => import('./pages/admin/AdminPlayerRegistrations'))
 const AdminClubRoom = lazy(() => import('./pages/admin/AdminClubRoom'))
 const ClubRoomPlayer = lazy(() => import('./pages/admin/ClubRoomPlayer'))
 const AdminSocialPost = lazy(() => import('./pages/admin/AdminSocialPost'))
+const AdminPerformanceTracker = lazy(() => import('./pages/admin/AdminPerformanceTracker'))
 const AdminYearbook = lazy(() => import('./pages/admin/AdminYearbook'))
 const AdminYearbookDetail = lazy(() => import('./pages/admin/AdminYearbookDetail'))
 const SuperOverview = lazy(() => import('./pages/admin/SuperOverview'))
 const SuperHub = lazy(() => import('./pages/admin/SuperHub'))
 const SuperClubs = lazy(() => import('./pages/admin/SuperClubs'))
 const SuperClubMerge = lazy(() => import('./pages/admin/SuperClubMerge'))
+const SuperAssociationWorkspaces = lazy(() => import('./pages/admin/SuperAssociationWorkspaces'))
 const SuperClubLinks = lazy(() => import('./pages/admin/SuperClubLinks'))
 const SuperPrivacyRequests = lazy(() => import('./pages/admin/SuperPrivacyRequests'))
 const SuperUsers = lazy(() => import('./pages/admin/SuperUsers'))
@@ -202,6 +214,7 @@ const SuperSelfServeTrial = lazy(() => import('./pages/admin/SuperSelfServeTrial
 const SuperMetaAds = lazy(() => import('./pages/admin/SuperMetaAds'))
 const SuperFantasyCompetitions = lazy(() => import('./pages/admin/SuperFantasyCompetitions'))
 const SuperLoginAttempts = lazy(() => import('./pages/admin/SuperLoginAttempts'))
+const SuperTrialSummary = lazy(() => import('./pages/admin/SuperTrialSummary'))
 const SuperModuleRequests = lazy(() => import('./pages/admin/SuperModuleRequests'))
 const SuperCommsLimits = lazy(() => import('./pages/admin/SuperCommsLimits'))
 const SuperMarketing = lazy(() => import('./pages/admin/SuperMarketing'))
@@ -460,6 +473,9 @@ export default function App() {
               one is kept live only so an existing bookmark still lands. */}
           <Route path="/admin/clubhouse/audiences" element={<Navigate to="/admin/comms/segments" replace />} />
           <Route path="/admin/clubhouse/integrations" element={<ProtectedRoute><ClubhouseIntegrations /></ProtectedRoute>} />
+          <Route path="/admin/clubhouse/payments" element={<ProtectedRoute><ClubhousePayments /></ProtectedRoute>} />
+          <Route path="/admin/clubhouse/payments/report" element={<ProtectedRoute><ClubhousePaymentsReport /></ProtectedRoute>} />
+          <Route path="/admin/clubhouse/payments/deposits" element={<ProtectedRoute><ClubhouseDeposits /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/reports" element={<ProtectedRoute><ClubhouseReports /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/settings" element={<ProtectedRoute><ClubhouseSettings /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/directory" element={<ProtectedRoute><ClubManagerApp initialScreen="directory" /></ProtectedRoute>} />
@@ -514,10 +530,16 @@ export default function App() {
           <Route path="/admin/member-portal" element={<ProtectedRoute requireRole="super_admin"><AdminMemberPortal /></ProtectedRoute>} />
           <Route path="/admin/club-diary" element={<ProtectedRoute><ClubManagerApp initialScreen="diary" /></ProtectedRoute>} />
           <Route path="/admin/grades" element={<ProtectedRoute requireCore><AdminGrades /></ProtectedRoute>} />
+          <Route path="/admin/opposition" element={<ProtectedRoute requireCore><AdminVenues key="opposition" defaultTab="opposition" /></ProtectedRoute>} />
+          <Route path="/admin/venues" element={<ProtectedRoute requireCore><AdminVenues key="venues" defaultTab="missing" /></ProtectedRoute>} />
+          <Route path="/admin/captains" element={<ProtectedRoute requireCore><AdminCaptains /></ProtectedRoute>} />
+          <Route path="/admin/fill-ins" element={<ProtectedRoute requireCore><AdminFillIns /></ProtectedRoute>} />
           <Route path="/admin/sync" element={<ProtectedRoute requireCore><AdminSync /></ProtectedRoute>} />
           <Route path="/admin/partnerships" element={<ProtectedRoute requireCore><AdminPartnershipRecords /></ProtectedRoute>} />
           <Route path="/admin/premierships" element={<ProtectedRoute requireCore><AdminPremierships /></ProtectedRoute>} />
           <Route path="/admin/manual-entries" element={<ProtectedRoute requireCore><AdminManualEntries /></ProtectedRoute>} />
+          <Route path="/admin/player-games" element={<ProtectedRoute requireCore><AdminPlayerGames /></ProtectedRoute>} />
+          <Route path="/admin/player-games/:playerId" element={<ProtectedRoute requireCore><AdminPlayerGames /></ProtectedRoute>} />
           <Route path="/admin/card-review" element={<ProtectedRoute requireCore><AdminCardReview /></ProtectedRoute>} />
           <Route path="/admin/card-review/match/:matchId" element={<ProtectedRoute requireCore><AdminCardReviewMatch /></ProtectedRoute>} />
           <Route path="/admin/card-review/doubles" element={<ProtectedRoute requireCore><AdminCardReviewDoubles /></ProtectedRoute>} />
@@ -552,6 +574,8 @@ export default function App() {
           <Route path="/admin/merch/reports" element={<ProtectedRoute requireModule="merch"><MerchReports /></ProtectedRoute>} />
           <Route path="/admin/merch/square" element={<ProtectedRoute requireModule="merch"><MerchSquare /></ProtectedRoute>} />
           <Route path="/admin/merch/orders" element={<ProtectedRoute requireModule="merch"><MerchOrders /></ProtectedRoute>} />
+          <Route path="/admin/teamwear" element={<ProtectedRoute requireModule="merch"><TeamwearHome /></ProtectedRoute>} />
+          <Route path="/admin/teamwear/campaigns/:id" element={<ProtectedRoute requireModule="merch"><TeamwearCampaign /></ProtectedRoute>} />
           <Route path="/admin/crm" element={<ProtectedRoute requireModule="crm"><BetterCrmHome /></ProtectedRoute>} />
           <Route path="/admin/crm/people" element={<ProtectedRoute requireModule="crm"><BetterCrmPeople /></ProtectedRoute>} />
           <Route path="/admin/crm/:pipelineId" element={<ProtectedRoute requireModule="crm"><BetterCrmTracker /></ProtectedRoute>} />
@@ -586,6 +610,7 @@ export default function App() {
           <Route path="/admin/sponsors" element={<ProtectedRoute requireCore><AdminSponsors /></ProtectedRoute>} />
           <Route path="/admin/player-cards" element={<ProtectedRoute requireCore><AdminPlayerCards /></ProtectedRoute>} />
           <Route path="/admin/player-dashboard" element={<ProtectedRoute requireCore><AdminPlayerDashboard /></ProtectedRoute>} />
+          <Route path="/admin/player-registrations" element={<ProtectedRoute requireCore><AdminPlayerRegistrations /></ProtectedRoute>} />
           <Route path="/admin/club-room" element={<ProtectedRoute requireCore><AdminClubRoom /></ProtectedRoute>} />
           {/* Standalone full-screen player, no surrounding sidebar — same pattern as
               /admin/yearbook: a club leaves this open on a TV, so a refresh must land
@@ -593,6 +618,8 @@ export default function App() {
           <Route path="/admin/club-room/play" element={<ProtectedRoute requireCore><ClubRoomPlayer /></ProtectedRoute>} />
           <Route path="/admin/website" element={<ProtectedRoute requireCore><AdminWebsite /></ProtectedRoute>} />
           <Route path="/admin/social-post" element={<ProtectedRoute requireModule="socials"><AdminSocialPost /></ProtectedRoute>} />
+          <Route path="/admin/performance" element={<ProtectedRoute requireModule="socials"><AdminPerformanceTracker /></ProtectedRoute>} />
+          <Route path="/admin/podcast" element={<Navigate to="/admin/performance" replace />} />
           <Route path="/admin/yearbook" element={<ProtectedRoute requireCore><AdminYearbook /></ProtectedRoute>} />
           <Route path="/admin/yearbook/:seasonId" element={<ProtectedRoute requireCore><AdminYearbookDetail /></ProtectedRoute>} />
           <Route path="/admin/usage" element={<ProtectedRoute requireRole="super_admin"><AdminUsage /></ProtectedRoute>} />
@@ -602,6 +629,7 @@ export default function App() {
           <Route path="/admin/super/club-links" element={<ProtectedRoute requireRole="super_admin"><SuperClubLinks /></ProtectedRoute>} />
           <Route path="/admin/super/privacy-requests" element={<ProtectedRoute requireRole="super_admin"><SuperPrivacyRequests /></ProtectedRoute>} />
           <Route path="/admin/super/merge-clubs" element={<ProtectedRoute requireRole="super_admin"><SuperClubMerge /></ProtectedRoute>} />
+          <Route path="/admin/super/association-socials" element={<ProtectedRoute requireRole="super_admin"><SuperAssociationWorkspaces /></ProtectedRoute>} />
           <Route path="/admin/super/users" element={<ProtectedRoute requireRole="super_admin"><SuperUsers /></ProtectedRoute>} />
           <Route path="/admin/super/onboarding" element={<ProtectedRoute requireRole="super_admin"><SuperOnboarding /></ProtectedRoute>} />
           <Route path="/admin/super/unpause-requests" element={<ProtectedRoute requireRole="super_admin"><SuperUnpauseRequests /></ProtectedRoute>} />
@@ -613,6 +641,7 @@ export default function App() {
           <Route path="/admin/super/meta-ads" element={<ProtectedRoute requireRole="super_admin"><SuperMetaAds /></ProtectedRoute>} />
           <Route path="/admin/super/fantasy" element={<ProtectedRoute requireRole="super_admin"><SuperFantasyCompetitions /></ProtectedRoute>} />
           <Route path="/admin/super/login-attempts" element={<ProtectedRoute requireRole="super_admin"><SuperLoginAttempts /></ProtectedRoute>} />
+          <Route path="/admin/super/trial-summary" element={<ProtectedRoute requireRole="super_admin"><SuperTrialSummary /></ProtectedRoute>} />
           <Route path="/admin/super/module-requests" element={<ProtectedRoute requireRole="super_admin"><SuperModuleRequests /></ProtectedRoute>} />
           <Route path="/admin/super/comms-limits" element={<ProtectedRoute requireRole="super_admin"><SuperCommsLimits /></ProtectedRoute>} />
           <Route path="/admin/super/marketing" element={<ProtectedRoute requireRole="super_admin"><SuperMarketing /></ProtectedRoute>} />

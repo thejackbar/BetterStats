@@ -83,7 +83,10 @@ async def audit_season(db: AsyncSession, fs, check_draw: bool = True, today: dat
               {fantasy_engine._grade_clause(grades)}
             ORDER BY g.played_at"""),
             {"org": str(fs.organisation_id), "year": fs.season_year, "grades": grades})).mappings().all()
+        start = fantasy_engine.season_start(fs.rules)
         for g in rows:
+            if start is not None and g["d"] < start:
+                continue  # before the competition's start date: left out on purpose
             if not any(r["start_date"] <= g["d"] <= r["end_date"] for r in dated):
                 out["uncovered_games"].append({"date": g["d"].isoformat(), "match": f"{g['home_team']} v {g['away_team']}",
                                                "game_id": str(g["id"])})

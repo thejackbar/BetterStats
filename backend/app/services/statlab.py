@@ -34,12 +34,16 @@ import uuid
 # (an imported season, a manual season/career adjustment) — see its own
 # docstring in aggregations.py. Shared so the two modules can't drift on
 # what counts as a residual.
+from app.services.venue_names import raw_venue_sql, venue_sql
+from app.services.opposition_names import merge_group_match_sql
 from app.services.aggregations import _RESIDUAL_SOURCES, grid_matches_for_players
 from app.services.game_status import appearance_counts_as_match
 from app.services import rate_coverage as rc
 from app.services import statlab_rows
 from app.services.dismissal import not_out_sql
 from app.services.season_kind import season_kind_sql
+from app.services.grade_labels import format_sql_case
+from app.services.spell_check import bowler_limits_sql, spell_check_sql
 
 # The two retirements that are not dismissals, as a SQL predicate on a
 # stored dismissal_type. One definition, shared with the sync and the
@@ -239,8 +243,15 @@ TARGETS: dict[str, dict] = {
     "family_career":    {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
     "family_season":    {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
     "family_grade":     {"metrics": FAMILY_AGG_METRICS,  "default_sort": "runs"},
-    "innings_list":     {"metrics": INNINGS_METRICS,     "default_sort": "runs"},
-    "spell_list":       {"metrics": SPELL_METRICS,       "default_sort": "wickets"},
+    # `sort_extra`: columns a list can be SORTED on that are not filter metrics.
+    # The date is the one that matters: oldest first, with at most one row per
+    # player (`context.per_player`), is each player's first hundred or first
+    # five-for. Kept out of `metrics` because a metric is also a numeric filter
+    # field, and a date compared with a number is an SQL error.
+    "innings_list":     {"metrics": INNINGS_METRICS,     "default_sort": "runs",
+                         "sort_extra": ("played_at",)},
+    "spell_list":       {"metrics": SPELL_METRICS,       "default_sort": "wickets",
+                         "sort_extra": ("played_at",)},
     "match_list":       {"metrics": MATCH_METRICS,       "default_sort": "team_runs"},
     "team_innings_list": {"metrics": TEAM_INNINGS_METRICS, "default_sort": "runs"},
     "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs"},
@@ -313,7 +324,18 @@ MATCH_CONTEXT_FILTERS: dict[str, dict] = {
     "max_year":     {"sql": "COALESCE(s.year, 9999) <= :ctx_max_year",                "value_kind": "int"},
     "grade_id":     {"sql": "gr.id = CAST(:ctx_grade_id AS UUID)",                    "value_kind": "uuid"},
     "grade_name":   {"sql": f"({_GRADE_NAME_MATCH_SQL.format(p=':ctx_grade_name')})", "value_kind": "text"},
-    "opposition":   {"sql": "LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)", "value_kind": "text_like"},
+    # The opposing team's name on the card, OR any name in an opposition merge the club made
+    # (Admin > Opposition, v9.170.10.1), so "Curtin Victoria Park" takes in the games the cards
+    # call "Curtin Victoria Park CC 5th XI (OD3 Red)" once the two are merged, and either name
+    # finds the whole group.
+    "opposition":   {"sql": "(LOWER(COALESCE(CASE WHEN ga.team_name = g.home_team THEN g.away_team WHEN ga.team_name = g.away_team THEN g.home_team ELSE NULL END, '')) LIKE LOWER(:ctx_opposition)"
+                            f" OR {merge_group_match_sql(':ctx_opposition')})", "value_kind": "text_like"},
+    # The ground ("Ray Marshall Park Oval 1"). Part of a name is enough, so "Ray Marshall"
+    # takes in every oval at that ground. Matches the card's spelling OR the name the club
+    # merged it under (venue_names), so a merged ground answers to either. A ground the club
+    # typed for a game whose card had none counts as its card venue. A game with no ground
+    # never matches a picked venue.
+    "venue":        {"sql": f"(LOWER(COALESCE({raw_venue_sql('g.venue', game_id='g.id')}, '')) LIKE LOWER(:ctx_venue) OR LOWER(COALESCE({venue_sql('g.venue', game_id='g.id')}, '')) LIKE LOWER(:ctx_venue))", "value_kind": "text_like"},
     "finals_only":  {"sql": "g.is_final = TRUE",                                       "value_kind": "flag"},
     "result":       {"sql": f"{_RESULT_CASE_SQL} = :ctx_result",                       "value_kind": "result"},
     "on_this_day":  {"sql": "EXTRACT(MONTH FROM g.played_at) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(DAY FROM g.played_at) = EXTRACT(DAY FROM CURRENT_DATE)", "value_kind": "flag"},
@@ -391,7 +413,7 @@ CONTEXT_FILTERS: dict[str, dict] = {**MATCH_CONTEXT_FILTERS, **INNINGS_CONTEXT_F
 # before 2008/09 disappear once a merged grade is filtered" report, fixed by
 # _RESIDUAL_GRADE_MATCH below instead of disqualifying the residual outright.
 _RESIDUAL_DISQUALIFYING_MATCH_KEYS = (
-    "date_from", "date_to", "opposition", "finals_only", "result", "on_this_day",
+    "date_from", "date_to", "opposition", "venue", "finals_only", "result", "on_this_day",
 )
 # The multi-select forms of the same unanswerable questions, mapped to the
 # value_kind their single-value twin declares. Held separately because they
@@ -1309,7 +1331,12 @@ def _game_universe_sql(ctx_clauses: list[str]) -> str:
                 g.is_final                                    AS is_final,
                 g.home_team                                   AS home_team,
                 g.away_team                                   AS away_team,
-                g.winning_team                                AS winning_team
+                g.winning_team                                AS winning_team,
+                -- The club's name for the ground (its venue merges), else the card's.
+                {venue_sql('g.venue', game_id='g.id')} AS venue,
+                -- The game's own match type text, for per-spell checks
+                -- (spell_check: a 20-over spell in a One Day game).
+                g.match_format                                AS match_format
             FROM v_effective_games g
             JOIN grades gr ON gr.id = g.grade_id
             JOIN seasons s  ON s.id  = gr.season_id
@@ -1383,12 +1410,81 @@ def _inline_helpers(sql: str) -> str:
 
 def _validated(target: str, sort_by: str, sort_dir: str, limit: int) -> tuple[str, str, int]:
     metrics = TARGETS[target]["metrics"]
-    if sort_by not in metrics:
+    if sort_by not in metrics and sort_by not in TARGETS[target].get("sort_extra", ()):
         sort_by = TARGETS[target]["default_sort"]
     if sort_dir not in ("asc", "desc"):
         sort_dir = "desc"
     limit = min(max(1, int(limit)), 500)
     return sort_by, sort_dir, limit
+
+
+# ─── At most N rows per player ─────────────────────────────────────────────────
+# `context.per_player` keeps each player's first N rows under the report's own
+# sort, AFTER the metric filters: innings of 100+, sorted oldest first, one per
+# player, is every player's maiden hundred (not their first innings, which then
+# fails the filter). Runs on the per-row lists and the season and grade tables,
+# where one player can otherwise fill a board.
+PER_PLAYER_TARGETS = ("player_season", "player_grade", "innings_list", "spell_list")
+PER_PLAYER_MAX = 50
+_PER_PLAYER_RANK = "per_player_rank"
+
+
+def _per_player_cap(context: dict | None) -> int | None:
+    """The per-player cap a context asks for, or None for no cap. Anything that
+    is not a whole number from 1 to PER_PLAYER_MAX is no cap."""
+    raw = (context or {}).get("per_player")
+    if raw in (None, "", False):
+        return None
+    try:
+        n = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= PER_PLAYER_MAX else None
+
+
+def _final_select(source: str, where_sql: str, order_sql: str, tiebreak: str,
+                  context: dict | None, params: dict) -> str:
+    """The closing SELECT of a target: filter, sort, page. With a per-player cap
+    it ranks each player's filtered rows by the same sort first and keeps the
+    top N; `tiebreak` makes that rank deterministic when the sort ties."""
+    cap = _per_player_cap(context)
+    if cap is None:
+        return f"""
+        SELECT * FROM {source}
+        {where_sql}
+        ORDER BY {order_sql}
+        LIMIT :limit OFFSET :offset"""
+    params["per_player"] = cap
+    return f"""
+        SELECT * FROM (
+            SELECT src.*,
+                   ROW_NUMBER() OVER (PARTITION BY src.player_id
+                                      ORDER BY {order_sql}, {tiebreak}) AS {_PER_PLAYER_RANK}
+            FROM {source} src
+            {where_sql}
+        ) capped
+        WHERE {_PER_PLAYER_RANK} <= :per_player
+        ORDER BY {order_sql}, {tiebreak}
+        LIMIT :limit OFFSET :offset"""
+
+
+def _rows_out(result) -> list[dict]:
+    """Result rows as dicts, without the per-player rank used to cap them."""
+    out = []
+    for r in result.mappings():
+        d = dict(r)
+        d.pop(_PER_PLAYER_RANK, None)
+        out.append(d)
+    return out
+
+
+def _list_order(sort_by: str, sort_dir: str) -> str:
+    """ORDER BY for the innings and spell lists. A date sort orders a two-day
+    game's innings by innings number in the same direction, so a player's
+    first-innings hundred comes before their second-innings one."""
+    if sort_by == "played_at":
+        return f"played_at {sort_dir} NULLS LAST, innings_number {sort_dir} NULLS LAST"
+    return f"{sort_by} {sort_dir} NULLS LAST, played_at DESC"
 
 
 # ─── Player aggregate queries ──────────────────────────────────────────────────
@@ -1760,7 +1856,7 @@ async def query_player_career(
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params,
         universe=_game_universe_sql(mc) if needs_live else None)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_player_season(
@@ -1873,10 +1969,7 @@ async def query_player_season(
                                      AND field.season_id = COALESCE(appear.season_id, bat.season_id, bowl.season_id)
                 {resid_join}
             )
-            SELECT * FROM agg
-            {where_sql}
-            ORDER BY {sort_by} {sort_dir} NULLS LAST, season_year DESC
-            LIMIT :limit OFFSET :offset
+            {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST, season_year DESC", "season_id", context, params)}
         """
     else:
         season_filter = _pss_season_filter(context, params, "ctx_pss_")
@@ -1981,17 +2074,14 @@ async def query_player_season(
                 WHERE p.organisation_id = :org_id AND s.organisation_id = :org_id {season_filter}
                 GROUP BY p.id, COALESCE(p.display_name_override, p.name), s.id, s.name, s.year
             )
-            SELECT * FROM agg
-            {where_sql}
-            ORDER BY {sort_by} {sort_dir} NULLS LAST, season_year DESC
-            LIMIT :limit OFFSET :offset
+            {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST, season_year DESC", "season_id", context, params)}
         """
 
     params["offset"] = offset
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params,
         universe=_game_universe_sql(mc) if needs_live else None)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_player_grade(
@@ -2095,16 +2185,13 @@ async def query_player_grade(
                                  AND field.grade_name = COALESCE(appear.grade_name, bat.grade_name, bowl.grade_name)
             {resid_join}
         )
-        SELECT * FROM agg
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST
-        LIMIT :limit OFFSET :offset
+        {_final_select("agg", where_sql, f"{sort_by} {sort_dir} NULLS LAST", "grade_name", context, params)}
     """
 
     params["offset"] = offset
     result = await statlab_rows.run_on_copies(
         session, org_id, _inline_helpers(sql), params, universe=_game_universe_sql(mc))
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 # ─── Family-aggregate queries ──────────────────────────────────────────────────
@@ -2532,6 +2619,7 @@ async def query_innings_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 bi.runs                                     AS runs,
                 bi.balls                                    AS balls,
@@ -2552,15 +2640,12 @@ async def query_innings_list(
               {innings_extra}
               {player_extra}
         )
-        SELECT * FROM rows
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, played_at DESC
-        LIMIT :limit OFFSET :offset
+        {_final_select("rows", where_sql, _list_order(sort_by, sort_dir), "innings_row_id", context, params)}
     """
 
     params["offset"] = offset
     result = await session.execute(text(_inline_helpers(sql)), params)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_spell_list(
@@ -2582,11 +2667,15 @@ async def query_spell_list(
     params = {"org_id": org_id, "limit": limit, **mp, **pp, **metric_params}
     where_sql = (f"WHERE {metric_clause_sql}" if metric_clause_sql else "")
     where_sql = _with_player_filter(where_sql, context, params, _PLAYER_ROW_CLAUSE)
+    if (context or {}).get("plausible_only"):
+        where_sql = (f"{where_sql} AND figures_check IS NULL" if where_sql
+                     else "WHERE figures_check IS NULL")
     player_extra = (" AND " + " AND ".join(pc)) if pc else ""
 
     universe = _game_universe_sql(mc)
     sql = f"""
         WITH {universe},
+        {bowler_limits_sql()},
         rows AS (
             SELECT
                 bs.id                                       AS spell_row_id,
@@ -2602,6 +2691,7 @@ async def query_spell_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 bs.overs                                    AS overs,
                 bs.maidens                                  AS maidens,
@@ -2610,22 +2700,30 @@ async def query_spell_list(
                 bs.wides                                    AS wides,
                 bs.no_balls                                 AS no_balls,
                 bs.economy                                  AS economy,
-                bs.innings_number                           AS innings_number
+                bs.innings_number                           AS innings_number,
+                ({format_sql_case('gu')})                   AS match_type,
+                -- The grade's innings length and a bowler's most overs, read off
+                -- its own games (spell_check.bowler_limits_sql); NULL where the
+                -- games cannot tell.
+                sbl.innings_overs                           AS innings_overs,
+                sbl.bowler_limit                            AS bowler_limit,
+                -- Figures that break a rule of the game (spell_check): labelled,
+                -- never changed, and left out only when plausible_only is asked.
+                ({spell_check_sql(overs='bs.overs', maidens='bs.maidens', runs='bs.runs', limit='sbl.bowler_limit')}) AS figures_check
             FROM game_universe gu
             JOIN v_effective_bowling_spells bs ON bs.game_id = gu.game_id
+            LEFT JOIN spell_bowler_limits sbl
+                   ON sbl.grade_id = gu.grade_id AND sbl.fmt = ({format_sql_case('gu')})
             JOIN players p ON p.id = bs.player_id
             LEFT JOIN v_game_roles gap ON gap.game_id = gu.game_id AND gap.player_id = p.id
             WHERE p.organisation_id = :org_id {player_extra}
         )
-        SELECT * FROM rows
-        {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, played_at DESC
-        LIMIT :limit OFFSET :offset
+        {_final_select("rows", where_sql, _list_order(sort_by, sort_dir), "spell_row_id", context, params)}
     """
 
     params["offset"] = offset
     result = await session.execute(text(_inline_helpers(sql)), params)
-    return [dict(r) for r in result.mappings()]
+    return _rows_out(result)
 
 
 async def query_match_list(
@@ -2719,6 +2817,7 @@ async def query_match_list(
                     WHEN gu.club_team = gu.away_team THEN gu.home_team
                     ELSE NULL
                 END                                         AS opposition,
+                gu.venue                                    AS venue,
                 gu.result                                   AS result,
                 gu.is_final                                 AS is_final,
                 COALESCE(ours.exact_runs, bat_scores.team_runs, 0)::int  AS team_runs,
@@ -4612,7 +4711,8 @@ async def derived_opening_bat_and_bowl(
             JOIN players p ON p.id = bs.player_id
             WHERE p.organisation_id = :org_id
         ),
-        both AS (
+        -- Not `both`: that is a reserved word in PostgreSQL and the whole report failed to parse.
+        both_roles AS (
             SELECT ob.player_id, ob.game_id
             FROM openers_bat ob
             JOIN opening_bowlers obw ON obw.player_id = ob.player_id AND obw.game_id = ob.game_id
@@ -4621,7 +4721,7 @@ async def derived_opening_bat_and_bowl(
             SELECT player_id::text AS player_id,
                    COALESCE(p.display_name_override, p.name) AS player_name,
                    COUNT(*)::int AS occurrences
-            FROM both b
+            FROM both_roles b
             JOIN players p ON p.id = b.player_id
             GROUP BY b.player_id, COALESCE(p.display_name_override, p.name)
         )
@@ -5170,6 +5270,83 @@ async def derived_opening_batting_pairs(
     return [dict(r) for r in result.mappings()]
 
 
+# Venue label for a game whose card names no ground. Counted, never dropped, so the
+# venues add up to the club's matches under the same filters (guide rule 6).
+VENUE_NOT_RECORDED = "Venue not recorded"
+
+
+async def derived_record_by_venue(
+    session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
+) -> list[dict]:
+    """The club's won/lost/drawn record at each ground, one row per venue.
+
+    Reads the same `game_universe` as the match list, so every match filter (season,
+    grade, opposition, result, dates, finals, the club's grade and match type scope, and
+    `venue` itself) narrows it the same way, and a venue's matches equal the match list's
+    rows for that venue. A result needs the side we fielded: a game with no roster line
+    (hand-typed, or imported with no team named) counts as a match but under `unknown`,
+    never as a draw. `context.player_id` keeps the games that player played in, so the
+    row reads as the side's record at that ground with them in it.
+    """
+    mc, mp, _ic, _ip, _pc, _pp, _ = _build_context_filters(context)
+    params = {"org_id": org_id, "limit": min(max(1, limit), 500), "offset": offset,
+              "not_recorded": VENUE_NOT_RECORDED, **mp}
+    universe = _game_universe_sql(mc)
+    player_where = ""
+    pid = _context_player_id(context)
+    if pid:
+        params["ctx_player_id"] = pid
+        player_where = "WHERE " + _MATCH_PLAYER_CLAUSE.replace("game_id IN", "gu.game_id::text IN", 1)
+    sql = f"""
+        WITH {universe},
+        picked AS (
+            SELECT gu.game_id, gu.club_team, gu.result, gu.played_at,
+                   COALESCE(gu.venue, :not_recorded) AS venue
+            FROM game_universe gu
+            {player_where}
+        ),
+        games AS (
+            SELECT venue, game_id, MIN(played_at) AS played_at,
+                   BOOL_OR(club_team IS NOT NULL) AS sided
+            FROM picked GROUP BY venue, game_id
+        ),
+        sides AS (
+            SELECT DISTINCT venue, game_id, club_team, result
+            FROM picked WHERE club_team IS NOT NULL
+        ),
+        counts AS (
+            SELECT venue,
+                   (COUNT(*) FILTER (WHERE result = 'won'))::int   AS wins,
+                   (COUNT(*) FILTER (WHERE result = 'lost'))::int  AS losses,
+                   (COUNT(*) FILTER (WHERE result = 'drawn'))::int AS draws
+            FROM sides GROUP BY venue
+        ),
+        agg AS (
+            SELECT venue,
+                   COUNT(*)::int                                 AS matches,
+                   (COUNT(*) FILTER (WHERE NOT sided))::int      AS unknown,
+                   MIN(played_at)                                AS first_game,
+                   MAX(played_at)                                AS last_game
+            FROM games GROUP BY venue
+        )
+        SELECT agg.venue, agg.matches,
+               COALESCE(c.wins, 0)   AS wins,
+               COALESCE(c.losses, 0) AS losses,
+               COALESCE(c.draws, 0)  AS draws,
+               agg.unknown,
+               CASE WHEN COALESCE(c.wins + c.losses + c.draws, 0) > 0
+                    THEN ROUND(100.0 * c.wins / (c.wins + c.losses + c.draws), 1) END AS win_pct,
+               agg.first_game, agg.last_game,
+               (agg.venue = :not_recorded) AS venue_unknown
+        FROM agg
+        LEFT JOIN counts c ON c.venue = agg.venue
+        ORDER BY (agg.venue = :not_recorded), agg.matches DESC, agg.venue
+        LIMIT :limit OFFSET :offset
+    """
+    result = await session.execute(text(sql), params)
+    return [dict(r) for r in result.mappings()]
+
+
 async def derived_top_opening_bowlers(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
@@ -5510,7 +5687,11 @@ async def derived_most_minutes_in_season(
             pss.batting_minutes::int                     AS minutes,
             pss.runs::int                                AS runs,
             pss.batting_innings::int                     AS innings
-        FROM player_season_stats pss
+        -- The effective view, not the raw table: the scope clause above reads `grade_id` and
+        -- `grade_label`, which only the view carries (the raw table has neither, so under any
+        -- active scope, including the club default that leaves juniors out, this failed with
+        -- "column pss.grade_id does not exist"). Same read the two family targets make.
+        FROM v_effective_player_season_stats pss
         JOIN players p ON p.id = pss.player_id
         JOIN seasons s ON s.id = pss.season_id
         WHERE p.organisation_id = :org_id
@@ -6100,6 +6281,22 @@ DERIVED_QUERIES: dict[str, dict] = {
             {"key": "draws", "label": "D", "decimal": False},
         ],
     },
+    "record_by_venue": {
+        "label": "Record by venue",
+        "description": "The club's wins, losses and draws at each ground, most played first. Every match filter applies, so pick a grade, season or opposition to narrow it, or type a venue to see one ground. Pick a player to see the side's record there with them in it. Unknown counts games we hold with no team named (hand-typed or imported), so their result cannot be read. Win % is over games with a known result.",
+        "fn": derived_record_by_venue,
+        "columns": [
+            {"key": "venue", "label": "VENUE"},
+            {"key": "matches", "label": "MATCHES", "short": "M", "decimal": False},
+            {"key": "wins", "label": "W", "decimal": False},
+            {"key": "losses", "label": "L", "decimal": False},
+            {"key": "draws", "label": "D", "decimal": False},
+            {"key": "unknown", "label": "UNKNOWN", "short": "?", "decimal": False},
+            {"key": "win_pct", "label": "WIN %", "decimal": True},
+            {"key": "first_game", "label": "FIRST"},
+            {"key": "last_game", "label": "LAST"},
+        ],
+    },
     "opening_bowling_pairs": {
         "label": "Opening bowling pairs",
         "description": "Pairs who took the new ball together, by innings. The openers are the first two bowlers on the card. Wickets is their combined total in those innings.",
@@ -6312,6 +6509,10 @@ def schema() -> dict:
         "targets": {
             t: {
                 "metrics": list(TARGETS[t]["metrics"].keys()),
+                # What the Sort by menu offers: every metric, then the
+                # sort-only columns (the date on the innings and spell lists).
+                "sorts": list(TARGETS[t]["metrics"].keys()) + list(TARGETS[t].get("sort_extra", ())),
+                "per_player": t in PER_PLAYER_TARGETS,
                 "default_sort": TARGETS[t]["default_sort"],
             }
             for t in TARGETS

@@ -17,12 +17,18 @@ import { formatPlayerName, nameMatchesSearch } from '../lib/nameFormat'
 import { AvailabilityEditor, ALL_CHOICES, unansweredNextWeek } from './playerhome/AvailabilityEditor'
 import Group, { useOpenSections } from './playerhome/Group'
 import DetailsModal from './playerhome/DetailsModal'
+import RegisterFlow from './playerhome/RegisterFlow'
 import CardsSummary from './playerhome/CardsSummary'
 import PlayerCardsApp from './playercards/PlayerCardsApp'
+import KitApp from './teamwear/KitApp'
+import TeamwearCard, { teamwearSummary } from './playerhome/TeamwearCard'
 import FantasyCard, { fmtLockShort, nextDeadline, ordinal } from './playerhome/FantasyCard'
 import PlayerHero from './playerhome/PlayerHero'
 import NetsToday, { netsSummary } from './playerhome/NetsToday'
+import CaptainsNight from './playerhome/CaptainsNight'
 import SeasonDashboard from './playerhome/SeasonDashboard'
+import CustomCard from './playerhome/CustomCard'
+import PayOnline, { watchPayment } from './playerhome/PayOnline'
 import { Muted, Section, fmtShort, money } from './playerhome/ui'
 
 
@@ -296,7 +302,33 @@ function FeesModule({ data }) {
           <PaymentsList payments={f.payments} />
         </>
       )}
+      {/* With card payment on offer the bank details live under "How to pay", behind Manual transfer. */}
+      {!data.pay_online && (!f?.on_record || f.total_outstanding > 0) && <FeesHowToPay pay={f?.how_to_pay} />}
     </Section>
+  )
+}
+
+// How to pay the club's fees, as the club set it in BetterStats > Player Dashboard: bank
+// details to copy, a pay-online button and any other way (cash at the bar). Says plainly
+// when the club has not added any, rather than leaving the player guessing.
+function FeesHowToPay({ pay, title = 'How to pay' }) {
+  const p = pay || {}
+  const rows = PAY_LABELS.filter(([k]) => p[k])
+  const any = rows.length > 0 || p.pay_online_url || p.other_instructions
+  return (
+    <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-fees-how-to-pay>
+      <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">{title}</div>
+      {!any && <div className="text-[12.5px] text-pb-faint">Your club has not added payment details yet. Ask your treasurer how to pay.</div>}
+      {rows.map(([k, label]) => <CopyRow key={k} label={label} value={p[k]} />)}
+      {p.pay_online_url && (
+        <a href={p.pay_online_url} target="_blank" rel="noopener noreferrer" data-fees-pay-online
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-[14px] font-semibold"
+          style={{ background: 'var(--pb-accent)', color: 'var(--pb-on-accent)' }}>
+          <span className="min-w-0 truncate">{p.pay_online_label || 'Pay online'}</span><span aria-hidden="true">↗</span>
+        </a>
+      )}
+      {p.other_instructions && <div className="text-[12.5px] text-pb-dim mt-2 whitespace-pre-line" data-fees-other>{p.other_instructions}</div>}
+    </div>
   )
 }
 
@@ -321,9 +353,39 @@ const PAY_LABELS = [
   ['bsb', 'BSB'], ['account_number', 'Account number'], ['reference_hint', 'Reference'],
 ]
 
-function FinesBlock({ f }) {
+// A squad's fines payment details (PayID, bank transfer), as its fines master set them.
+function FinesHowTo({ f, title = 'How to pay' }) {
   const pay = f.how_to_pay || {}
   const hasPay = PAY_LABELS.some(([k]) => pay[k]) || pay.other_instructions
+  return (
+    <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-how-to-pay>
+      <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">{title}</div>
+      {hasPay ? (
+        <>
+          {PAY_LABELS.filter(([k]) => pay[k]).map(([k, label]) => <CopyRow key={k} label={label} value={pay[k]} />)}
+          {pay.other_instructions && <div className="text-[12.5px] text-pb-dim mt-1.5">{pay.other_instructions}</div>}
+        </>
+      ) : <div className="text-[12.5px] text-pb-faint">Your fines master has not added payment details yet. Ask them how to pay.</div>}
+    </div>
+  )
+}
+
+// What sits under Manual transfer when the club takes card payments: the bank details for whatever the player
+// owes, fees and each squad's fines, named so they are not mixed up.
+function ManualTransfer({ data }) {
+  const f = data.fees
+  const feesOwing = f?.on_record && f.total_outstanding > 0
+  const fines = (data.fines || []).filter((x) => x.owing > 0)
+  if (!feesOwing && fines.length === 0) return null
+  return (
+    <div data-manual-details>
+      {feesOwing && <FeesHowToPay pay={f.how_to_pay} title="Fees" />}
+      {fines.map((x) => <FinesHowTo key={x.squad} f={x} title={`Fines: ${x.squad}`} />)}
+    </div>
+  )
+}
+
+function FinesBlock({ f, online }) {
   return (
     <div className="mb-4 last:mb-0" data-fines-squad={f.squad}>
       <div className="flex items-baseline justify-between gap-3">
@@ -353,17 +415,7 @@ function FinesBlock({ f }) {
         </div>
       )}
 
-      {f.owing > 0 && (
-        <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--pb-surface2)' }} data-how-to-pay>
-          <div className="font-mono text-[10px] uppercase tracking-wide2 text-pb-faint mb-1">How to pay</div>
-          {hasPay ? (
-            <>
-              {PAY_LABELS.filter(([k]) => pay[k]).map(([k, label]) => <CopyRow key={k} label={label} value={pay[k]} />)}
-              {pay.other_instructions && <div className="text-[12.5px] text-pb-dim mt-1.5">{pay.other_instructions}</div>}
-            </>
-          ) : <div className="text-[12.5px] text-pb-faint">Your fines master has not added payment details yet. Ask them how to pay.</div>}
-        </div>
-      )}
+      {!online && f.owing > 0 && <FinesHowTo f={f} />}
       <div className="text-[11.5px] text-pb-faintest mt-2">In the pot so far: {money(f.pot)}.</div>
     </div>
   )
@@ -372,7 +424,7 @@ function FinesBlock({ f }) {
 function FinesModule({ data }) {
   return (
     <Section title="Fines">
-      {(data.fines || []).map((f) => <FinesBlock key={f.squad} f={f} />)}
+      {(data.fines || []).map((f) => <FinesBlock key={f.squad} f={f} online={!!data.pay_online} />)}
     </Section>
   )
 }
@@ -387,6 +439,7 @@ const GROUPS = {
   fantasy: { title: 'Fantasy', keys: ['fantasy'], hideTitle: true },
   stats: { title: 'Stats', keys: ['season'] },
   voting: { title: 'Voting', keys: ['votes'], hideTitle: true },
+  kit: { title: 'Teamwear', keys: ['teamwear'], hideTitle: true },
   admin: { title: 'Club admin', keys: ['fees', 'fines'] },
 }
 
@@ -395,7 +448,18 @@ const GROUPS = {
 // the two games on top of the club (Player Cards, Fantasy); how you went (Stats) and what you
 // thought (Voting); then the housekeeping. A club without a section just has fewer cells, and
 // the rest fill in behind it, so four sections make a 2x2 and seven make three rows and one.
-const ORDER = ['availability', 'selection', 'cards', 'fantasy', 'stats', 'voting', 'admin']
+const ORDER = ['availability', 'selection', 'cards', 'fantasy', 'stats', 'voting', 'kit', 'admin']
+
+// Put the grid's cells in the club's order. Anything the order does not name goes after
+// it, in the order it came in (the standard sections, then the club's own cards).
+export function sortByLayout(cells, layout) {
+  if (!Array.isArray(layout) || !layout.length) return cells
+  const at = new Map(layout.map((id, i) => [id, i]))
+  return cells
+    .map((c, i) => ({ c, rank: at.has(c.key) ? at.get(c.key) : layout.length + i }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((x) => x.c)
+}
 
 // The Selection modules drawn together as one block of short rows.
 const GLANCE = ['squad', 'selected', 'training']
@@ -434,6 +498,7 @@ function summaryFor(id, { me, data, ladder, cardsReady, nets }) {
     const owing = (fees || 0) + (fines || 0)
     return owing > 0 ? { text: `${money(owing)} owing`, tone: AMBER } : { text: 'All square', tone: GREEN }
   }
+  if (id === 'kit') return teamwearSummary(data.teamwear)
   if (id === 'voting') {
     const n = (data.votes || []).length
     if (n > 0) return { text: n === 1 ? '1 vote to cast' : `${n} votes to cast`, tone: AMBER }
@@ -470,6 +535,30 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
   const [ranks, setRanks] = useState(null) // club ranks for the season shown; read once, when Stats opens
   const [cardsReady, setCardsReady] = useState(null) // packs to open, kept current as the player opens them
   const [netsLive, setNetsLive] = useState(null) // tonight's nets, kept current by the nets card so the Selection header can say where you bat
+  // Back from a card payment page (`?paid=<provider>&payment=<id>`): read that payment back until the
+  // provider has settled it, say what happened, and read what they owe again. Nothing here records
+  // money; the server does, once, whichever of the webhook or this read-back sees it first.
+  useEffect(() => {
+    let q
+    try { q = new URLSearchParams(window.location.search) } catch { return undefined }
+    const id = q.get('payment')
+    if (!id || !q.get('paid')) return undefined
+    let alive = true
+    setNotice('Checking your payment…')
+    watchPayment(token, id).then(async (status) => {
+      if (!alive) return
+      try { window.history.replaceState(null, '', window.location.pathname) } catch { /* the address bar is cosmetic */ }
+      if (status === 'paid') {
+        try { const d = await api.availPublicProfile(token); if (alive) setData(d) } catch { /* the old figures stay */ }
+        setNotice('Payment received. Thank you, your balance is updated.')
+      } else if (status === 'expired') {
+        setNotice('That payment page expired before it was paid. Nothing was charged.')
+      } else {
+        setNotice('We have not heard back from the payment page yet. If you were charged, your balance updates within a few minutes.')
+      }
+    })
+    return () => { alive = false }
+  }, [token])
   useEffect(() => {
     let alive = true
     // The first read is the one the page started with its other two; later reads are fresh.
@@ -520,6 +609,7 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
       case 'fantasy': return <FantasyCard key={key} data={data} />
       case 'fees': return <FeesModule key={key} data={data} />
       case 'fines': return <FinesModule key={key} data={data} />
+      case 'teamwear': return <TeamwearCard key={key} token={token} data={data} />
       default: return null
     }
   }
@@ -531,6 +621,12 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
     .map((id) => ({ id, ...GROUPS[id], mods: modules.filter((m) => GROUPS[id].keys.includes(m)) }))
     .filter((g) => (g.id === 'availability' ? me.has_availability !== false : g.mods.length > 0))
   const allOpen = shown.every((g) => sections.isOpen(g.id))
+  // The grid: the built-in sections and the club's own cards, in the order the club set
+  // (`data.layout`). A card the order does not name keeps its standard place after the rest.
+  const cells = sortByLayout([
+    ...shown.map((g) => ({ key: g.id, group: g })),
+    ...(data?.custom_modules || []).map((m) => ({ key: `custom:${m.id}`, custom: m })),
+  ], data?.layout)
 
   return (
     <div data-my-page>
@@ -566,7 +662,8 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
       </div>
       {/* items-start: opening one section never stretches the closed one beside it. */}
       <div className="grid gap-3 md:grid-cols-2 items-start" data-groups>
-        {shown.map((g) => {
+        {cells.map(({ group: g, custom, key }) => {
+          if (custom) return <CustomCard key={key} token={token} m={custom} />
           const { text, tone } = summaryFor(g.id, { me, data, ladder, cardsReady, nets: netsLive })
           return (
             <Group key={g.id} id={g.id} hideTitle={g.hideTitle}
@@ -574,8 +671,10 @@ function MyPage({ token, me, club, availability, onSwitch, prefetch }) {
               summary={text} tone={tone} open={sections.isOpen(g.id)} onToggle={sections.toggle}>
               {g.id === 'availability' && availability({ selected: data?.selected || [] })}
               {g.id === 'selection' && data && modules.includes('training') && <NetsToday token={token} initial={data.nets} onSessions={setNetsLive} />}
+              {g.id === 'selection' && data && <CaptainsNight token={token} />}
               {g.id === 'selection' && data && g.mods.some((m) => GLANCE.includes(m)) && <SelectionGlance data={data} modules={modules} />}
               {g.mods.filter((m) => !GLANCE.includes(m)).map(render)}
+              {g.id === 'admin' && data?.pay_online && <PayOnline token={token} offer={data.pay_online} manual={<ManualTransfer data={data} />} />}
             </Group>
           )
         })}
@@ -588,6 +687,8 @@ export default function PublicAvailability() {
   const { token, '*': rest } = useParams()
   // /playerdash/:token is the dashboard; /playerdash/:token/cards and what is under it is the Player Cards page.
   const inCards = rest === 'cards' || (rest || '').startsWith('cards/')
+  // /playerdash/:token/kit is the Teamwear page (order kit, see and pay orders).
+  const inKit = rest === 'kit'
   // Arriving from the voting page: `?player=<id>` has them already picked, so it is
   // only the PIN left to type. (`?tab=mine` on older links is ignored: there is one page now.)
   const [searchParams, setSearchParams] = useSearchParams()
@@ -603,10 +704,11 @@ export default function PublicAvailability() {
   }, [])
   const autoPicked = useRef(false)
   const profileRef = useRef(null) // the profile read started with the page, for MyPage to use once
-  const [step, setStep] = useState('loading') // loading | pick | pin | weekend | dead
+  const [step, setStep] = useState('loading') // loading | pick | pin | register | weekend | dead
   const [club, setClub] = useState(null)
   const [requirePin, setRequirePin] = useState(true)
   const [hasAvailability, setHasAvailability] = useState(true) // false for a club without BetterSelect: no games to answer
+  const [registrationOpen, setRegistrationOpen] = useState(false) // "Can't find your name?" lets people add themselves
   const [players, setPlayers] = useState([])
   const [search, setSearch] = useState('')
   const [chosen, setChosen] = useState(null) // {id, display_name, has_phone}
@@ -654,6 +756,7 @@ export default function PublicAvailability() {
         setClub(d.club)
         setRequirePin(d.require_pin)
         setHasAvailability(d.has_availability !== false)
+        setRegistrationOpen(d.registration_open === true)
         setPlayers(d.players || [])
         // Already verified on this device? Jump straight to the weekend.
         if (mine.ok) { setMe(mine.d); setStep('weekend') } else { profileRef.current = null; setStep('pick') }
@@ -775,6 +878,14 @@ export default function PublicAvailability() {
     setSavingDate((cur) => (cur === pair.key ? null : cur))
   }
 
+  if (step === 'weekend' && me && inKit) {
+    return (
+      <div className="min-h-screen bg-pb-bg text-pb-text" style={accent ? { '--pb-accent': accent } : undefined}>
+        <KitApp token={token} club={club} />
+      </div>
+    )
+  }
+
   if (step === 'weekend' && me && inCards) {
     return (
       <div className="min-h-screen bg-pb-bg text-pb-text" style={accent ? { '--pb-accent': accent } : undefined}>
@@ -799,7 +910,7 @@ export default function PublicAvailability() {
           </div>
         )}
 
-        {(step === 'pick' || step === 'pin') && <ClubHeader club={club} hasAvailability={hasAvailability} />}
+        {(step === 'pick' || step === 'pin' || step === 'register') && <ClubHeader club={club} hasAvailability={hasAvailability} />}
 
         {/* Step 1 — pick your name */}
         {step === 'pick' && (
@@ -830,10 +941,26 @@ export default function PublicAvailability() {
                 </button>
               ))}
             </div>
-            <p className="text-center text-pb-faintest text-[11px] mt-5">
-              Can’t find yourself, or no mobile on file? Ask your club admin.
-            </p>
+            {registrationOpen ? (
+              <div className="mt-5 text-center">
+                <button type="button" onClick={() => { setError(''); setStep('register') }} data-cant-find
+                  className="w-full py-3 rounded-xl border pb-hairline font-semibold text-sm hover:bg-pb-surface2 transition-colors">
+                  Can’t find your name? Register
+                </button>
+                <p className="text-pb-faintest text-[11px] mt-2">Past players, parents, volunteers and supporters welcome. No mobile on file? Ask your club admin.</p>
+              </div>
+            ) : (
+              <p className="text-center text-pb-faintest text-[11px] mt-5">
+                Can’t find yourself, or no mobile on file? Ask your club admin.
+              </p>
+            )}
           </div>
+        )}
+
+        {/* Can't find your name: claim an older record, or add yourself */}
+        {step === 'register' && (
+          <RegisterFlow token={token} requirePin={requirePin} initialQuery={search} fmtName={fmtName}
+            onSignedIn={enterWeekend} onBack={() => setStep('pick')} />
         )}
 
         {/* Step 2 — prove it's you */}

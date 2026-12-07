@@ -178,7 +178,8 @@ def match_named(named: list[dict], grade_pool: dict[str, dict], other_pool: dict
 
 def _norm_grade(name: str | None) -> str:
     """A grade name for comparing: the sponsor suffix off, case and spacing ignored."""
-    n = re.sub(r"\s*\([^)0-9]*\)\s*$", "", name or "")
+    from app.services.grade_labels import strip_sponsor_suffix
+    n = strip_sponsor_suffix(name or "")
     return re.sub(r"\s+", " ", n).strip().lower()
 
 

@@ -17,9 +17,20 @@ from app.config.settings import settings
 logger = logging.getLogger(__name__)
 
 TIMEOUT = 30.0
-# Read-only scopes: merchant profile (name), catalog items, inventory counts,
-# completed orders (sales).
-SCOPES = ["MERCHANT_PROFILE_READ", "ITEMS_READ", "INVENTORY_READ", "ORDERS_READ"]
+# Read scopes: merchant profile (name), catalog items, inventory counts,
+# completed orders (sales). Plus, from migration 402, ORDERS_WRITE and
+# PAYMENTS_WRITE so teamwear can create a Square payment link for a member's
+# order. A connection made before then has only the read scopes and must be
+# reconnected before it can take a card payment (`can_take_payments`).
+READ_SCOPES = ["MERCHANT_PROFILE_READ", "ITEMS_READ", "INVENTORY_READ", "ORDERS_READ"]
+# PAYMENTS_READ (added with the payments report) lets us read a payment's processing fee. A connection made
+# before then still takes payments; its fees simply stay "pending" until the club reconnects.
+PAYMENT_SCOPES = ["ORDERS_WRITE", "PAYMENTS_WRITE", "PAYMENTS_READ"]
+# PAYOUTS_READ (card deposits, migration 415) lets the club see what each Square deposit to its bank contained. A
+# connection made before then still works for everything else; its deposits simply cannot be read until the club
+# reconnects (``merchant_payouts.square_can_read``).
+PAYOUT_SCOPES = ["PAYOUTS_READ"]
+SCOPES = READ_SCOPES + PAYMENT_SCOPES + PAYOUT_SCOPES
 
 
 class SquareError(Exception):
@@ -177,3 +188,99 @@ async def search_completed_orders(token: str, location_id: str, start_at_iso: st
             if not cursor:
                 break
     return orders
+
+
+# ── Online payments (teamwear) ──────────────────────────────────────────────
+
+async def create_payment_link(token: str, *, location_id: str, name: str, amount_cents: int,
+                              currency: str, idempotency_key: str, redirect_url: str,
+                              reference: str | None = None) -> dict:
+    """A Square-hosted checkout for one amount (Checkout API, quick pay).
+    Returns the ``payment_link`` object: ``id``, ``url`` and ``order_id``. The
+    order id is what ``retrieve_order`` reads back to see whether it was paid."""
+    body = {
+        "idempotency_key": idempotency_key,
+        "quick_pay": {
+            "name": name[:255],
+            "price_money": {"amount": int(amount_cents), "currency": currency.upper()},
+            "location_id": location_id,
+        },
+        "checkout_options": {"redirect_url": redirect_url},
+    }
+    if reference:
+        body["payment_note"] = reference[:500]
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.post(f"{settings.square_api_base}/v2/online-checkout/payment-links",
+                            json=body, headers=_headers(token))
+    return _raise_for(resp).get("payment_link") or {}
+
+
+async def retrieve_order(token: str, order_id: str) -> dict:
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/orders/{order_id}", headers=_headers(token))
+    return _raise_for(resp).get("order") or {}
+
+
+def order_paid_cents(order: dict) -> int:
+    """What a Square order has collected: the sum of its card/cash tenders, or 0
+    while it is still open. A payment link's order is COMPLETED once paid."""
+    if (order or {}).get("state") not in ("COMPLETED",):
+        return 0
+    total = 0
+    for t in order.get("tenders") or []:
+        total += int(((t.get("amount_money") or {}).get("amount")) or 0)
+    if not total:
+        total = int(((order.get("total_money") or {}).get("amount")) or 0)
+    return total
+
+
+async def retrieve_payment(token: str, payment_id: str) -> dict:
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payments/{payment_id}", headers=_headers(token))
+    return _raise_for(resp).get("payment") or {}
+
+
+def order_payment_ids(order: dict) -> list[str]:
+    """The payment ids behind a completed order's tenders (a tender id is its payment id)."""
+    out = []
+    for t in (order or {}).get("tenders") or []:
+        pid = t.get("payment_id") or t.get("id")
+        if pid and pid not in out:
+            out.append(pid)
+    return out
+
+
+def payment_fee_cents(payment: dict):
+    """The processing fee Square took on a payment, in cents, or None while it has not reported one yet
+    (a payment can complete before its fee is posted). A reported fee of nothing is 0, not None."""
+    fees = (payment or {}).get("processing_fee")
+    if fees is None:
+        return None
+    return sum(int(((f.get("amount_money") or {}).get("amount")) or 0) for f in fees)
+
+
+# ── Deposits (payouts) ──────────────────────────────────────────────────────
+
+async def list_payouts(token: str, *, location_id: str, begin_time: str | None = None,
+                       cursor: str | None = None) -> dict:
+    """One page of a location's payouts (deposits to the seller's bank), newest first. Returns the raw response
+    body: ``payouts`` and, when there is another page, ``cursor``."""
+    params = {"location_id": location_id, "sort_order": "DESC", "limit": 100}
+    if begin_time:
+        params["begin_time"] = begin_time
+    if cursor:
+        params["cursor"] = cursor
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payouts", params=params, headers=_headers(token))
+    return _raise_for(resp)
+
+
+async def list_payout_entries(token: str, payout_id: str, cursor: str | None = None) -> dict:
+    """One page of what a payout contained: ``payout_entries`` (charges, refunds, fees, adjustments) and ``cursor``."""
+    params = {"limit": 100}
+    if cursor:
+        params["cursor"] = cursor
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payouts/{payout_id}/payout-entries",
+                           params=params, headers=_headers(token))
+    return _raise_for(resp)

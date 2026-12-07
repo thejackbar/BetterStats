@@ -17,7 +17,9 @@
 // right under the layout, so a layout and its part list are edited together.
 // This file imports nothing from the templates (they import it).
 
-export const PART_KINDS = ['color', 'text']
+// 'alpha' is how solid a picked colour is drawn (0 to 1), tied to that colour
+// part by `of`. It means nothing while the colour is on Auto.
+export const PART_KINDS = ['color', 'text', 'alpha']
 
 // id -> [{ key, label, kind, group, auto, autoLabel? }]
 export const LAYOUT_PARTS = {}
@@ -33,12 +35,17 @@ export const PARTS_FAMILY = {
   C1: 'ANNOUNCE', C5: 'ANNOUNCE', C2: 'TOSS', C3: 'MOTM', C4: 'RESULT',
   RS1: 'RESULT', RS2: 'RESULT', RS3: 'RESULT', RS4: 'RESULT', RS5: 'RESULT', RS6: 'RESULT', RS7: 'RESULT', RS8: 'RESULT', RS9: 'RESULT',
   FX1: 'FIXTURES', FX2: 'FIXTURES', FX3: 'FIXTURES', FX4: 'FIXTURES', FX5: 'FIXTURES', FX6: 'FIXTURES',
-  RR1: 'RESULTS', RR2: 'RESULTS', RR3: 'RESULTS', RR4: 'RESULTS', RR5: 'RESULTS', RR6: 'RESULTS', RR7: 'RESULTS',
+  RR1: 'RESULTS', RR2: 'RESULTS', RR3: 'RESULTS', RR4: 'RESULTS', RR5: 'RESULTS', RR6: 'RESULTS', RR7: 'RESULTS', RR8: 'RESULTS',
   TW1: 'TOTW', TW2: 'TOTW', TW3: 'TOTW', MS1: 'MILESTONES', MS2: 'MILESTONES',
+  RV1: 'REVIEW', RV2: 'REVIEW', RV3: 'REVIEW', RV4: 'REVIEW', RV5: 'REVIEW', RV6: 'REVIEW', RV7: 'REVIEW', RV8: 'REVIEW', RV9: 'REVIEW',
   SC1: 'SCORECARD', SC2: 'SCORECARD', SC3: 'SCORECARD',
   EV1: 'EVENT', EV2: 'EVENT', EV3: 'EVENT', EV4: 'EVENT', EV5: 'EVENT', EV6: 'EVENT', EV7: 'EVENT',
   EV8: 'EVENT', EV9: 'EVENT', EV10: 'EVENT', EV11: 'EVENT',
   EL1: 'EVENTLIST', EL2: 'EVENTLIST', EL3: 'EVENTLIST',
+  DL1: 'LINEUP', DL2: 'LINEUP', DL8: 'LINEUP', DL9: 'LINEUP', DL3: 'RESULT', DL4: 'FIXTURES', DL5: 'RESULTS', DL6: 'MOTM', DL7: 'ANNOUNCE',
+  DL10: 'ANNOUNCE', DL11: 'ANNOUNCE', DL12: 'ANNOUNCE', DL13: 'ANNOUNCE', DL14: 'ANNOUNCE', DL15: 'MOTM', DL16: 'TOSS', DL17: 'MILESTONES', DL18: 'TOTW', DL19: 'RESULT', DL20: 'LINEUP',
+  DL21: 'STANDINGS', DL22: 'STANDINGS', DL23: 'STANDINGS',
+  DL24: 'LINEUP', DL25: 'RESULT', DL26: 'ANNOUNCE', DL27: 'MOTM', DL28: 'FIXTURES', DL29: 'RESULTS',
 }
 
 // The keys that recur across families. A layout that has the element uses the key,
@@ -63,6 +70,7 @@ export function registerParts(map) {
 // Spec helpers, so a layout's list reads as a list.
 export const colorPart = (key, label, group, auto, extra) => ({ key, label, kind: 'color', group, auto, ...extra })
 export const textPart = (key, label, group, auto, extra) => ({ key, label, kind: 'text', group, auto, ...extra })
+export const alphaPart = (key, label, group, of, extra) => ({ key, label, kind: 'alpha', group, of, ...extra })
 
 export function partsFor(templateId) {
   return LAYOUT_PARTS[templateId] || null
@@ -84,6 +92,18 @@ export function pc(parts, key, fallback) {
 export function pt(parts, key, fallback) {
   const v = parts && parts[key]
   return typeof v === 'string' ? v : fallback
+}
+
+// A picked colour drawn at the club's strength (an 'alpha' part), else the
+// fallback. With no strength set the colour comes back as it was picked, so a
+// post nobody touched is byte for byte what it was.
+export function pcAlpha(parts, key, alphaKey, fallback) {
+  const c = pc(parts, key, null)
+  if (!c) return fallback
+  const a = parts && parts[alphaKey]
+  if (typeof a !== 'number' || !Number.isFinite(a)) return c
+  const n = Math.max(0, Math.min(255, Math.round(a * 255)))
+  return n === 255 ? c : c + n.toString(16).padStart(2, '0')
 }
 
 // True when the club has picked this colour (used where a pick changes a
@@ -117,6 +137,7 @@ export function cleanParts(templateId, raw) {
     const v = raw[key]
     if (kind === 'color' && typeof v === 'string' && HEX.test(v)) out[key] = v
     if (kind === 'text' && typeof v === 'string') out[key] = v.slice(0, 24)
+    if (kind === 'alpha' && typeof v === 'number' && Number.isFinite(v)) out[key] = Math.max(0, Math.min(1, v))
   })
   return out
 }

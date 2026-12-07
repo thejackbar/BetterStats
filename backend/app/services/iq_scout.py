@@ -424,7 +424,7 @@ async def _build_career(org_guid: str, club_name: str | None = None, years: int 
     }
 
 
-_SPONSOR_SUFFIX = re.compile(r"\s*\([^)0-9]*\)\s*$")
+from app.services.grade_labels import _SPONSOR_SUFFIX  # noqa: E402  (one definition: services/grade_labels.py)
 
 
 async def _build_grade_career(org_guid: str, club_name: str | None = None, years: int = GRADE_CAREER_YEARS) -> dict:

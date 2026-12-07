@@ -415,6 +415,20 @@ class Settings(BaseSettings):
     # (Connect → Webhooks), not stripe_webhook_secret. Blank = the Connect
     # webhook route rejects every event (fails closed).
     stripe_connect_webhook_secret: str = ""
+    # The platform's Connect "client id" (ca_...), from Stripe Dashboard > Settings > Connect > Settings. It
+    # lets a club log in to its OWN Stripe account and link it (OAuth); nothing is created under the platform
+    # account. The redirect (stripe_connect_oauth_redirect below) must be listed under the same page's
+    # Redirects. Blank = Connect Stripe on the Card payments screen says it is unavailable.
+    stripe_connect_client_id: str = ""
+
+    @property
+    def stripe_oauth_configured(self) -> bool:
+        return bool(self.stripe_secret_key and self.stripe_connect_client_id)
+
+    @property
+    def stripe_connect_oauth_redirect(self) -> str:
+        # nginx strips the /api prefix, so this resolves at the public callback.
+        return f"{self.public_base_url}/api/public/stripe-connect/oauth/callback"
 
     @property
     def stripe_configured(self) -> bool:

@@ -37,6 +37,7 @@ from app.models.db import Organisation, User, get_db
 from app.routers.auth import get_current_club, get_current_user
 from app.services import cricketstatz_import as importer
 from app.services import match_pairing
+from app.services import public_cache
 from app.services.cricketstatz_client import CricketStatzUnavailable
 from app.services.cricketstatz_import import STALL_AFTER_SECONDS
 from app.services.cricketstatz_parse import CricketStatzError, parse_club_url
@@ -46,7 +47,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/club-admin/cricketstatz",
     tags=["cricketstatz"],
-    dependencies=[Depends(require_cap(MANAGE_MANUAL_ENTRIES))],
+    dependencies=[
+        Depends(require_cap(MANAGE_MANUAL_ENTRIES)),
+        # An undo and a pairing rebuild change what the public pages show: rebuild their kept answers after
+        # them. `/notes` (honours, no figures) is skipped, and so are `/import` and `/stop`: the import runs
+        # detached, long after its route returns, and its task schedules the rebuild when it ends.
+        Depends(public_cache.rebuild_after("import", skip=("/import", "/stop", "/notes"))),
+    ],
 )
 
 
@@ -184,6 +191,9 @@ async def start_import(
                             bare_absent_is_out=body.absent_reading == "out"))
     _RUNNING[str(import_id)] = task
     task.add_done_callback(lambda _t: _RUNNING.pop(str(import_id), None))
+    # However it ends (finished, failed or stopped) what it wrote stays, so the public pages' kept answers are
+    # rebuilt then, not when this route returns.
+    task.add_done_callback(lambda _t: public_cache.schedule(club.id, "import"))
 
     return {"import_id": str(import_id), "status": "running"}
 

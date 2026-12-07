@@ -305,6 +305,19 @@ async def searched_clubs(
     return await meta_ads.get_searched_clubs(db, days, scope)
 
 
+@router.get("/season-page-clubs")
+async def season_page_clubs(
+    days: int = Query(TABLE_DAYS_DEFAULT, ge=1, le=TABLE_DAYS_MAX),
+    scope: str = Query("campaign", pattern=SCOPE_PATTERN),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_super_admin),
+):
+    """Names the clubs whose season page (/preview/<token>) a visitor opened, from an
+    outreach email, a teaser ad or the /trial search. A lead even with no /trial search
+    behind it. See meta_ads.get_season_page_clubs."""
+    return await meta_ads.get_season_page_clubs(db, days, scope)
+
+
 @router.get("/ad-signups")
 async def ad_signups(db: AsyncSession = Depends(get_db), _: User = Depends(require_super_admin)):
     """Every club that registered itself through the public self-serve flow
@@ -341,9 +354,10 @@ async def ad_signups(db: AsyncSession = Depends(get_db), _: User = Depends(requi
         .where(Organisation.signup_source.isnot(None), Organisation.archived_at.is_(None))
         .options(selectinload(Organisation.module_subscriptions))
     )).all()
+    touches = await meta_ads.campaign_visit_touches(db)
     orgs = [
         (org, score, scored_at) for org, score, scored_at in orgs
-        if meta_ads._attribution_matches_campaign(org.signup_attribution)
+        if meta_ads.registration_in_campaign(org.signup_attribution, org.id, touches)
     ]
 
     # Registration timestamps come from the self-serve idempotency keys (the

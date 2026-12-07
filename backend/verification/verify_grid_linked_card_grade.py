@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("SECRET_KEY", "verify-secret-key-for-tests-only")
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from verify_board_games_match_profile import build_schema
@@ -56,10 +56,15 @@ def check(label: str, ok: bool, detail: str = "") -> None:
 ORG, OPP = uuid.uuid4(), uuid.uuid4()
 SEASON = uuid.uuid4()
 CA_GRADE, CLUB_GRADE = uuid.uuid4(), uuid.uuid4()
-P = {k: uuid.uuid4() for k in ("LINKED", "CARDONLY", "UNLINKED", "MIXED", "SHADOW", "WRONG", "OTHER", "STRANGER")}
+P = {k: uuid.uuid4() for k in ("LINKED", "CARDONLY", "UNLINKED", "MIXED", "SHADOW", "WRONG", "OTHER", "STRANGER", "NEAREST", "HIDER", "EDGE", "FAR", "RESERVE", "FOREIGN",
+                                                  "NEAR_LO", "NEAR_HI", "PAIR_A", "PAIR_B")}
 WOMEN_GRADE = uuid.uuid4()
 NAMES = {"LINKED": "Linked, Lee", "CARDONLY": "Cardonly, Cam", "UNLINKED": "Unlinked, Uma", "MIXED": "Mixed, Max",
-         "SHADOW": "Shadow, Sam", "WRONG": "Wrong, Wes", "OTHER": "Other, Ola", "STRANGER": "Stranger, Stu"}
+         "SHADOW": "Shadow, Sam", "WRONG": "Wrong, Wes", "OTHER": "Other, Ola", "STRANGER": "Stranger, Stu",
+         "NEAREST": "Nearest, Nic", "HIDER": "Hider, Hal", "EDGE": "Edge, Eve", "FAR": "Far, Fay",
+         "RESERVE": "Reserve, Rex", "FOREIGN": "Foreign, Fox", "NEAR_LO": "Nearlo, Lou", "NEAR_HI": "Nearhi, Hugh",
+         "PAIR_A": "Paira, Ann", "PAIR_B": "Pairb, Bea"}
+FOREIGN_SEASON, FOREIGN_GRADE = uuid.uuid4(), uuid.uuid4()
 CA_NAME, CLUB_NAME = "NEJCA - U/14 Division 3", "U14 Knights"
 _day = 0
 
@@ -76,14 +81,18 @@ async def seed() -> None:
         for gid, nm in ((CA_GRADE, CA_NAME), (CLUB_GRADE, CLUB_NAME), (WOMEN_GRADE, "Women 1st Grade")):
             await ex("INSERT INTO grades (id, season_id, name, grassroots_id, category, categories) "
                      "VALUES (:i, :s, :n, :g, 'junior', ARRAY['junior'])", i=gid, s=SEASON, n=nm, g=str(gid))
+        await ex("INSERT INTO seasons (id, organisation_id, name, year) VALUES (:i, :o, 'Summer 2025/26', 2025)",
+                 i=FOREIGN_SEASON, o=OPP)
+        await ex("INSERT INTO grades (id, season_id, name, grassroots_id, category, categories) "
+                 "VALUES (:i, :s, 'Opposition 1st', :g, 'senior', ARRAY['senior'])", i=FOREIGN_GRADE, s=FOREIGN_SEASON, g=str(FOREIGN_GRADE))
         for k, pid in P.items():
             await ex("INSERT INTO players (id, organisation_id, name, grassroots_id, status) VALUES (:i, :o, :n, :g, 'active')",
                      i=pid, o=ORG, n=NAMES[k], g=str(pid))
 
-        async def synced_game(grade=CA_GRADE, day=None) -> uuid.UUID:
+        async def synced_game(grade=CA_GRADE, day=None, gid=None) -> uuid.UUID:
             global _day
             _day += 7
-            gid = uuid.uuid4()
+            gid = gid or uuid.uuid4()
             day = _day if day is None else day
             await ex("INSERT INTO games (id, grade_id, played_at, result, home_org_id, away_org_id, match_format, status) "
                      "VALUES (:i, :g, :d, 'WIN', :o, :x, 'One Day', 'COMPLETED')",
@@ -165,6 +174,53 @@ async def seed() -> None:
         await ca_claim("WRONG", 3)
         # STRANGER: an unlinked card on the same day, but not named in the hidden game. Nothing ties it to it.
         await card("STRANGER", played_at=date(2025, 10, 4) + timedelta(days=_day))
+        # NEAREST: one unlinked card with two displaced games inside three days of it, in different grades. The
+        # nearer one (1 day, the Women's game) names the grade, not the earlier one (2 days, the CA grade).
+        async def hidden_game(grade, day):
+            g = await synced_game(grade=grade, day=day)
+            await named("HIDER", g)
+            await named("NEAREST", g)
+            await card("HIDER", link=g, played_at=date(2025, 10, 4) + timedelta(days=day))
+        base = _day + 30
+        await hidden_game(CA_GRADE, base)
+        await hidden_game(WOMEN_GRADE, base + 3)
+        await card("NEAREST", played_at=date(2025, 10, 4) + timedelta(days=base + 2))
+        # The edges of the rule, each on one unlinked card of the player's with one displaced game near it:
+        #   EDGE: exactly three days after the displaced game, so it IS that game (CA grade).
+        #   FAR: four days after, so it is not (keeps the club's own grade).
+        #   RESERVE: named in the displaced game only as a reserve, so there is nothing to follow.
+        #   FOREIGN: the displaced game sits in another club's season, which the rule never follows.
+        async def hidden_near(key, grade, day, reserve=False, gid=None):
+            g = await synced_game(grade=grade, day=day, gid=gid)
+            await named("HIDER", g)
+            if reserve:
+                await ex("INSERT INTO game_appearances (game_id, player_id, is_reserve) VALUES (:g, :p, true)", g=g, p=P[key])
+            else:
+                await named(key, g)
+            await card("HIDER", link=g, played_at=date(2025, 10, 4) + timedelta(days=day))
+        for i, (key, grade, delta, reserve) in enumerate((("EDGE", CA_GRADE, 3, False), ("FAR", CA_GRADE, 4, False),
+                                                          ("RESERVE", CA_GRADE, 1, True), ("FOREIGN", FOREIGN_GRADE, 1, False))):
+            day = base + 40 + i * 20
+            await hidden_near(key, grade, day, reserve)
+            await card(key, played_at=date(2025, 10, 4) + timedelta(days=day + delta))
+        # NEAR_LO / NEAR_HI: the nearest displaced game wins whatever the games' ids are. In one the nearer game has
+        # the lower id and in the other the higher, so a tie-break on the id alone is wrong for one of them.
+        for i, key in enumerate(("NEAR_LO", "NEAR_HI")):
+            lo, hi = sorted((uuid.uuid4(), uuid.uuid4()))
+            near_id, far_id = (lo, hi) if key == "NEAR_LO" else (hi, lo)
+            day = base + 140 + i * 30
+            await hidden_near(key, CA_GRADE, day, gid=far_id)              # 2 days from the card
+            await hidden_near(key, WOMEN_GRADE, day + 3, gid=near_id)      # 1 day from the card
+            await card(key, played_at=date(2025, 10, 4) + timedelta(days=day + 2))
+        # PAIR_A / PAIR_B: ONE card that two players batted on, each with a displaced game of their own in a different
+        # grade. Each player's cell takes only their own game's grade.
+        day = base + 220
+        await hidden_near("PAIR_A", CA_GRADE, day)
+        await hidden_near("PAIR_B", WOMEN_GRADE, day + 2)
+        shared = await card("PAIR_A", played_at=date(2025, 10, 4) + timedelta(days=day + 1))
+        await ex("INSERT INTO manual_batting_innings (manual_game_id, player_id, innings_number, batting_position, runs, balls, "
+                 " dismissal_type, not_out, did_not_bat) VALUES (:m, :p, 1, 4, 11, NULL, 'bowled', false, false)",
+                 m=shared, p=P["PAIR_B"])
         await s.commit()
 
 
@@ -239,8 +295,74 @@ async def main() -> None:
     check("a card on that day for a player the hidden game does not name keeps its own grade",
           g["grid_matches"] == 1 and g["season_rows"][0]["grades"] == {CLUB_NAME: 1}, str(g["season_rows"][0]["grades"]))
 
+    g = await grid("NEAREST")
+    check("a card with two displaced games within three days is filed under the nearer one's grade",
+          g["grid_matches"] == 1 and g["season_rows"][0]["grades"] == {"Women 1st Grade": 1},
+          f"{g['grid_matches']} {g['season_rows'][0]['grades']}")
+    check("and the board reads the same 1", await board("NEAREST") == 1, str(await board("NEAREST")))
+
+    print("\n-- THE EDGES OF THE RULE, ON THE PROFILE'S READ AND ON THE BOARDS' --")
+    from app.services.aggregations import _grid_clauses, _grid_inputs
+    async with Session() as s_:
+        gc = await _grid_clauses(s_, str(ORG), None, None)
+        batch = await _grid_inputs(s_, [str(v) for v in P.values()], str(ORG), gc)
+
+    def cells(key):
+        by_season = batch[str(P[key])]["season_grade_games"]
+        return next(iter(by_season.values()), {})
+    for key, want, why in (
+            ("EDGE", {CA_NAME: 1}, "exactly three days from the displaced game: filed under its grade"),
+            ("FAR", {CLUB_NAME: 1}, "four days from it: keeps its own grade"),
+            ("RESERVE", {CLUB_NAME: 1}, "named in the displaced game only as a reserve: keeps its own grade"),
+            ("FOREIGN", {CLUB_NAME: 1}, "the displaced game is in another club's season: keeps its own grade"),
+            ("NEAREST", {"Women 1st Grade": 1}, "two displaced games in range: the nearer one's grade"),
+            ("STRANGER", {CLUB_NAME: 1}, "another player's displaced game on the same day: keeps its own grade"),
+            ("NEAR_LO", {"Women 1st Grade": 1}, "the nearer game has the lower id: still the nearer one"),
+            ("NEAR_HI", {"Women 1st Grade": 1}, "the nearer game has the higher id: still the nearer one"),
+            ("PAIR_A", {CA_NAME: 1}, "a card shared with another player: their own displaced game's grade"),
+            ("PAIR_B", {"Women 1st Grade": 1}, "a card shared with another player: their own displaced game's grade")):
+        g = await grid(key)
+        check(f"{key} on the profile ({why})", g["season_rows"][0]["grades"] == want, str(g["season_rows"][0]["grades"]))
+        check(f"{key} on the boards' read, all players at once (same cell)", cells(key) == want, str(cells(key)))
+
+    print("\n-- THE DISPLACED-GAME LOOKUP RUNS ONCE, NOT ONCE PER APPEARANCE --")
+    # Reported off Shoalwater Bay: the Records page failed for want of a 258 s read. `shadow` was read once, from a
+    # correlated LATERAL, so Postgres folded it into that subquery and ran the whole of it (a scan of `games`, joins
+    # to `manual_games` and `game_appearances`, an anti-join against `appearances`) for every appearance row. Look
+    # at the plan the grid's own statement gets: `shadow` and the pick made from it are CTEs, and nothing under
+    # them is run more than once. Presence-safe, so the previous code reports a failure and not a crash.
+    seen = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _grab(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().startswith("WITH appearances") and "shadow" in statement:
+            seen.append((statement, parameters))
+    async with Session() as s:
+        await grid_matches_for_players(s, str(ORG), [str(P[k]) for k in P])
+    event.remove(engine.sync_engine, "before_cursor_execute", _grab)
+    check("the grid's statement was captured", len(seen) >= 1, str(len(seen)))
+
+    def walk(node, out=None):
+        out = [] if out is None else out
+        out.append((node.get("Subplan Name") or "", node.get("Node Type"), node.get("Actual Loops")))
+        for ch in node.get("Plans", []) or []:
+            walk(ch, out)
+        return out
+    nodes = []
+    if seen:
+        stmt, params = seen[0]
+        async with engine.connect() as c:
+            res = await c.exec_driver_sql("EXPLAIN (ANALYZE, FORMAT JSON) " + stmt, params)
+            plan = res.scalar()
+            plan = plan[0]["Plan"] if isinstance(plan, list) else __import__("json").loads(plan)[0]["Plan"]
+            nodes = walk(plan)
+    roots = {n[0]: n[2] for n in nodes if n[0].startswith("CTE ")}
+    check("`shadow` is its own CTE in the plan (materialised, not folded into the lateral)", "CTE shadow" in roots, str(sorted(roots)))
+    check("so is the pick made from it", "CTE shadow_pick" in roots, str(sorted(roots)))
+    check("each is evaluated exactly once", roots.get("CTE shadow") == 1 and roots.get("CTE shadow_pick") == 1, str(roots))
+
     await engine.dispose()
-    print(f"\n{PASS} passed, {FAIL} failed")
+    print(f"\n{PASS} passed, {FAIL} failed" + ("  ALL OK" if not FAIL else ""))
     sys.exit(1 if FAIL else 0)
 
 

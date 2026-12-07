@@ -125,6 +125,7 @@ async def player_fines(db: AsyncSession, org_id, player_id, weeks: int = 8) -> l
             {"org": org_id, "t": tid},
         )).scalar()
         out.append({
+            "team_id": str(tid),
             "squad": sq["name"],
             "fined": mine["fined"],
             "paid": mine["paid"],

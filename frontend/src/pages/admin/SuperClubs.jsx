@@ -3,6 +3,7 @@ import { api } from '../../lib/api'
 import { MODULE_TOGGLES, SUBSCRIPTION_STATUSES, BILLING_CYCLES, statusLabel, statusIsLive } from '../../lib/modules'
 import { moduleBrand } from '../../lib/moduleBrand'
 import AdminLayout from '../../components/admin/AdminLayout'
+import PublicCacheRebuild from './PublicCacheRebuild'
 import Dropdown from '../../components/Dropdown'
 import ClubPaymentMethodsModal from '../../components/admin/ClubPaymentMethodsModal'
 import ClubInvoiceBillingModal from '../../components/admin/ClubInvoiceBillingModal'
@@ -148,6 +149,7 @@ export default function SuperClubs() {
   // Club id currently mid-request for Pause/Cancel/Continue Sync (migration 160).
   const [syncControlBusy, setSyncControlBusy] = useState(null)
   const [showArchived, setShowArchived] = useState(false)
+  const [showRebuild, setShowRebuild] = useState(false)
   // Phase 21 — trial view filter: all / trialing / ending soon (<=7d) / expired.
   const [trialFilter, setTrialFilter] = useState('all')
   const [exportingTrials, setExportingTrials] = useState(false)
@@ -753,14 +755,22 @@ export default function SuperClubs() {
   return (
     <AdminLayout>
       <div className="max-w-5xl">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <h1 className="font-display font-bold text-2xl text-pb-text">All Clubs</h1>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {msg && <span className="font-mono text-[11px]" style={{ color: 'var(--pb-accent)' }}>{msg}</span>}
             <label className="flex items-center gap-1.5 font-mono text-[10px] text-pb-faint">
               <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
               Show archived
             </label>
+            <button
+              onClick={() => setShowRebuild((s) => !s)}
+              aria-expanded={showRebuild}
+              title="Rebuild the kept public-page answers for a chosen set of clubs"
+              className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold transition border pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-faint bg-pb-surface2"
+            >
+              {showRebuild ? 'HIDE REBUILD' : 'REBUILD PUBLIC PAGES'}
+            </button>
             <button
               onClick={openSettings}
               className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold transition border pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-faint bg-pb-surface2"
@@ -1360,6 +1370,16 @@ export default function SuperClubs() {
             {exportingTrials ? 'Exporting…' : `⬇ Export ending-soon (CSV)`}
           </button>
         </div>
+
+        {showRebuild && (
+          <PublicCacheRebuild
+            clubs={clubs}
+            trialInfo={clubTrialInfo}
+            showArchived={showArchived}
+            setShowArchived={setShowArchived}
+            onFinished={() => load(showArchived)}
+          />
+        )}
 
         <div className="pb-card overflow-hidden">
           <div className="grid grid-cols-[1fr_auto_auto_auto] font-mono text-[10px] tracking-wide3 text-pb-faint px-5 py-2.5 bg-pb-surface2/40">

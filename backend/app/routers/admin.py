@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete, text
 from sqlalchemy.exc import IntegrityError
@@ -10,7 +10,7 @@ import logging
 from difflib import SequenceMatcher
 
 from app.auth.capabilities import (
-    MANAGE_MERGES, MANAGE_SOCIAL, require_cap,
+    MANAGE_MANUAL_ENTRIES, MANAGE_MERGES, MANAGE_PLAYERS, MANAGE_SOCIAL, require_any_cap, require_cap,
 )  # route gates added by the access audit
 from app.services.session_safety import rollback_keeping
 
@@ -617,6 +617,9 @@ async def _merge_players_core(
         # the removal below DELETED them outright — a merge silently destroyed
         # the removed record's whole imported career. See services/merge_carry.
         carried = await merge_carry.carry_rows(db, keep_id, remove_id, org_id)
+        # A game the club marked as not played for the removed record is now the keeper's mark.
+        from app.services import game_exclusions
+        await game_exclusions.reapply(db, player_ids=[keep_id])
 
         # The person's own profile (photos, contact details, date of birth,
         # squad) is on the row about to be deleted. Fill what the keeper lacks.
@@ -2104,6 +2107,9 @@ async def get_social_scorecard(match_id: str, db: AsyncSession = Depends(get_db)
     Gated behind the BetterSocials module (require_module).
     """
     try:
+        from app.services.social_competition import is_association
+        if is_association(club):
+            return await _get_social_scorecard_inner(match_id, db, None, workspace=club)
         return await _get_social_scorecard_inner(match_id, db, club)
     except HTTPException:
         raise
@@ -2125,7 +2131,10 @@ async def social_match_lookup(q: str = "", db: AsyncSession = Depends(get_db), c
     direct translation.
     """
     from app.services.social_match_lookup import resolve_match_reference
+    from app.services.social_competition import is_association, competition_match_reference
     try:
+        if is_association(club):
+            return await competition_match_reference(q)
         return await resolve_match_reference(db, club, q)
     except HTTPException:
         raise
@@ -2144,7 +2153,10 @@ async def get_social_fixtures(q: str = "", db: AsyncSession = Depends(get_db), c
     match's round instead — every club grade's match that weekend, whatever
     its status, so an off-season or already-started round is still buildable."""
     from app.services.social_rounds import social_fixtures, social_fixtures_for_reference
+    from app.services.social_competition import is_association, competition_fixtures, needs_link
     try:
+        if is_association(club):
+            return await competition_fixtures(db, club, q) if q.strip() else needs_link()
         if q.strip():
             return await social_fixtures_for_reference(db, club, q)
         return await social_fixtures(db, club)
@@ -2153,6 +2165,46 @@ async def get_social_fixtures(q: str = "", db: AsyncSession = Depends(get_db), c
     except Exception as exc:
         log.exception("social fixtures import failed for %s", getattr(club, "id", "?"))
         raise HTTPException(500, f"Fixtures import error: {exc}") from exc
+
+
+@router.get("/social/head-to-head", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_head_to_head(opponent: str = "", grade: str = "", db: AsyncSession = Depends(get_db), club=Depends(get_current_club)):
+    """Our past results against one opponent (matched by club name), for the
+    BetterPosts Head to Head post and the match-day layouts' last-meetings
+    strip. ``grade`` (a grade name) narrows it to that grade. An association
+    workspace has no games of its own, so it gets an empty answer that says so."""
+    from app.services.social_head_to_head import head_to_head
+    from app.services.social_competition import is_association
+    if is_association(club):
+        return {"found": False, "opponent": opponent or None, "reason": "an association workspace has no games of its own",
+                "meetings": 0, "wins": 0, "losses": 0, "draws": 0, "ties": 0, "no_result": 0, "form": [], "recent": []}
+    try:
+        return await head_to_head(db, club, opponent, grade or None)
+    except Exception as exc:
+        log.exception("social head to head failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Head to head error: {exc}") from exc
+
+
+@router.get("/social/head-to-head/batch", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_head_to_head_batch(
+    o: list[str] = Query(default=[]), g: list[str] = Query(default=[]),
+    db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
+):
+    """Past results against several opponents at once, for the Fixtures and
+    Results roundups (a row each). ``o`` is each opponent, ``g`` the grade for
+    the same position ('' for every grade); one answer per ``o``, in order, up
+    to 40. A GET: it only reads, and a capability held at View may read."""
+    from app.services.social_head_to_head import head_to_head_many, MAX_BATCH
+    from app.services.social_competition import is_association
+    items = [{"opponent": opp, "grade": (g[i] if i < len(g) else "")} for i, opp in enumerate(o[:MAX_BATCH])]
+    if is_association(club):
+        return {"results": [{"found": False, "opponent": it["opponent"] or None, "reason": "an association workspace has no games of its own",
+                             "meetings": 0, "wins": 0, "losses": 0, "draws": 0, "ties": 0, "no_result": 0, "form": [], "recent": []} for it in items]}
+    try:
+        return {"results": await head_to_head_many(db, club, items)}
+    except Exception as exc:
+        log.exception("social head to head batch failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Head to head error: {exc}") from exc
 
 
 @router.get("/social/results", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
@@ -2170,7 +2222,10 @@ async def get_social_results(
     ``live`` also returns the matches still in play, as rows whose outcome is
     ``LIVE`` and whose margin reads ``IN PROGRESS``."""
     from app.services.social_rounds import social_results, social_results_for_reference
+    from app.services.social_competition import is_association, competition_results, needs_link
     try:
+        if is_association(club):
+            return await competition_results(db, club, q, include_live=live) if q.strip() else needs_link()
         if q.strip():
             return await social_results_for_reference(db, club, q, include_live=live)
         return await social_results(db, club, include_live=live)
@@ -2187,7 +2242,10 @@ async def get_social_potm(match_id: str, db: AsyncSession = Depends(get_db), clu
     and fielding lines from the Grassroots scorecard, ranked by a simple points
     blend, for the BetterSocials POTM post."""
     from app.services.social_rounds import social_potm
+    from app.services.social_competition import is_association, competition_potm
     try:
+        if is_association(club):
+            return await competition_potm(db, club, match_id)
         return await social_potm(db, club, match_id)
     except HTTPException:
         raise
@@ -2200,6 +2258,7 @@ async def get_social_potm(match_id: str, db: AsyncSession = Depends(get_db), clu
 async def get_social_totw(
     q: str = "", db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
     date_from: str = "", date_to: str = "", scope: str = "all", mode: str = "week",
+    cap: int = Query(0, ge=0, le=11),
 ):
     """Team-of-the-week pool for the BetterSocials post: every completed club
     match in one round, each performance scored with the same points as the
@@ -2211,15 +2270,118 @@ async def get_social_totw(
     match-day and the games within a weekend of it. ``scope`` is ``all``,
     ``junior`` or ``senior``. ``mode`` is ``week`` (finished matches only) or
     ``round`` (also matches still in play, flagged ``live``). The post takes its
-    team off the front of the list."""
+    team off the front of the list.
+
+    In an association workspace the pool is every club in the linked grade's
+    round, and ``cap`` (0 for none) is the most players one club may have in
+    the team: anyone past it is moved below everyone who fits."""
     from app.services.social_rounds import social_totw
+    from app.services.social_competition import is_association, competition_totw
     try:
+        if is_association(club):
+            return await competition_totw(db, club, q, mode, cap)
         return await social_totw(db, club, q, date_from, date_to, scope, mode)
     except HTTPException:
         raise
     except Exception as exc:
         log.exception("social totw failed for %s", getattr(club, "id", "?"))
         raise HTTPException(500, f"Team of the week error: {exc}") from exc
+
+
+@router.get("/social/competition/lineups", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_competition_lineups(q: str = "", db: AsyncSession = Depends(get_db), club=Depends(get_current_club)):
+    """Both published sides of every match in a linked grade round, for a lineup
+    post in an association workspace. Refused for a club: a club's lineups come
+    from BetterSelect or its own Lineups list."""
+    from app.services.social_competition import is_association, competition_lineups, needs_link
+    if not is_association(club):
+        raise HTTPException(404, "Only an association workspace reads a whole grade")
+    if not q.strip():
+        return needs_link()
+    try:
+        return await competition_lineups(db, club, q)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("social competition lineups failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Lineups import error: {exc}") from exc
+
+
+@router.get("/social/crests", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_crests(db: AsyncSession = Depends(get_db), club=Depends(get_current_club)):
+    """An association workspace's crest library: every club a pull has named,
+    with the crest a post draws, the versions it was made from and its colours."""
+    from app.services.social_competition import is_association
+    from app.services.association_crests import list_crests
+    if not is_association(club):
+        raise HTTPException(404, "Only an association workspace keeps a crest library")
+    return {"crests": await list_crests(db, club.id)}
+
+
+class CrestUpdate(BaseModel):
+    use_cleaned: bool | None = None
+    cut_style: str | None = None   # auto, plain (background off) or edge (on a white die-cut edge)
+    colour: str | None = None
+    drop_upload: bool | None = None
+
+
+@router.patch("/social/crests/{ca_org_id}", dependencies=[Depends(require_module("socials"))])
+async def patch_social_crest(
+    ca_org_id: str, req: CrestUpdate, db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
+    current_user: User = Depends(require_cap(MANAGE_SOCIAL)),
+):
+    """Choose the cleaned or original crest, set its colour by hand (null hands
+    it back to the crest) or go back from an upload to Cricket Australia's crest.
+    Only the keys sent change."""
+    from app.services.social_competition import is_association
+    from app.services.association_crests import update_crest, list_crests
+    if not is_association(club):
+        raise HTTPException(404, "Only an association workspace keeps a crest library")
+    if req.cut_style is not None and req.cut_style not in ("auto", "plain", "edge"):
+        raise HTTPException(422, "Cut style must be auto, plain or edge")
+    if req.colour and not re.fullmatch(r"#[0-9a-fA-F]{6}", req.colour):
+        raise HTTPException(422, "Colour must be a hex like #1a4eb8")
+    fields = {k: getattr(req, k) for k in req.model_fields_set}
+    if not await update_crest(db, club.id, ca_org_id, fields):
+        raise HTTPException(404, "That club is not in the crest library")
+    return {"crests": await list_crests(db, club.id)}
+
+
+@router.post("/social/crests/{ca_org_id}/upload", dependencies=[Depends(require_module("socials"))])
+async def upload_social_crest(
+    ca_org_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
+    club=Depends(get_current_club), current_user: User = Depends(require_cap(MANAGE_SOCIAL)),
+):
+    """A person's own crest for a club in the library (for example one cut out
+    in the image editor). Kept until they go back to Cricket Australia's."""
+    from app.services.social_competition import is_association
+    from app.services.association_crests import upload_crest, list_crests
+    if not is_association(club):
+        raise HTTPException(404, "Only an association workspace keeps a crest library")
+    data = await file.read(5_000_001)
+    if len(data) > 5_000_000:
+        raise HTTPException(413, "That picture is over 5MB")
+    if not await upload_crest(db, club.id, ca_org_id, data, getattr(current_user, "id", None)):
+        raise HTTPException(422, "That is not a picture we can read, or the club is not in the library")
+    return {"crests": await list_crests(db, club.id)}
+
+
+@router.get("/social/competition/matches", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_competition_matches(q: str = "", club=Depends(get_current_club)):
+    """The matches in a linked grade round, to pick one for a scorecard, a match
+    summary or a player of the match post in an association workspace."""
+    from app.services.social_competition import is_association, competition_matches, needs_link
+    if not is_association(club):
+        raise HTTPException(404, "Only an association workspace reads a whole grade")
+    if not q.strip():
+        return needs_link()
+    try:
+        return await competition_matches(q)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("social competition matches failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Match list error: {exc}") from exc
 
 
 @router.get("/social/debuts", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
@@ -2277,7 +2439,7 @@ async def get_social_milestone_watch(
         raise HTTPException(500, f"Milestone watch error: {exc}") from exc
 
 
-async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None):
+async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None, workspace=None):
     raw = await get_match_scorecard(match_id)
     if raw is None:
         raise HTTPException(404, "Scorecard not found — match may be PlayHQ-only or not yet completed")
@@ -2348,7 +2510,7 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
         raw_merge = {row.r: row.k for row in merge_res.mappings().all()}
     except Exception:
         log.exception("merge_logs lookup failed for scorecard %s", match_id)
-        await _rollback_keeping(db, club)
+        await _rollback_keeping(db, club, workspace)
         raw_merge = {}
 
     def _resolve_merge(rid, seen=None):
@@ -2396,7 +2558,7 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
                     name_map[str(p.id).lower()] = (first, last)
             except Exception:
                 log.exception("player name lookup failed for scorecard %s", match_id)
-                await _rollback_keeping(db, club)
+                await _rollback_keeping(db, club, workspace)
 
     # Build roster name map from team player lists (covers opposition players not in our DB)
     roster_name_map: dict[str, tuple[str, str]] = {}
@@ -2585,8 +2747,11 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
         name = (team_raw.get("displayName") or team_raw.get("name") or "TEAM").upper()
         short = "".join(w[0] for w in name.split()[:3])
         total, wickets, overs, rr = team_totals(inn, batting)
+        # A scorecard's team carries its crest on the owning club, not on the
+        # team itself, so without this read every side drew its monogram.
         logo_url = (team_raw.get("logoUrl") or team_raw.get("logo") or
-                    team_raw.get("imageUrl") or team_raw.get("image") or None)
+                    team_raw.get("imageUrl") or team_raw.get("image") or
+                    (team_raw.get("owningOrganisation") or {}).get("logoUrl") or None)
         return {
             "name": name,
             "short": short,
@@ -2630,6 +2795,23 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
             # it's the one they chose, and it's served from our own domain
             # rather than a hotlink that can 404 mid-render.
             side["logo"] = _org_logo_url(org) or side.get("logo")
+
+    # An association workspace owns neither side: each prints its crest from the
+    # workspace's library (background taken off) in the colour read from it.
+    if workspace is not None:
+        from app.services.association_crests import resolve_crests
+        entries = []
+        for team_raw in (home_team_raw, away_team_raw):
+            own = team_raw.get("owningOrganisation") or {}
+            entries.append(((own.get("id") or "").lower() or None, own.get("logoUrl"), own.get("name")))
+        crests = await resolve_crests(db, workspace, entries, [home.get("logo"), away.get("logo")])
+        for side, c in zip((home, away), crests):
+            if c["logo"]:
+                side["logo"] = c["logo"]
+            if c["colour"]:
+                side["color"] = c["colour"]
+            if c["colour2"]:
+                side["color2"] = c["colour2"]
 
     # Result, venue, date and match type live at the TOP level of a /scores/*
     # match, not on matchSummary (which only carries `resultText` + `teams`) —
@@ -2687,3 +2869,1167 @@ async def _get_social_scorecard_inner(match_id: str, db: AsyncSession, club=None
     }
 
     return {"meta": meta, "home": home, "away": away}
+
+
+# ─── Venue merges ──────────────────────────────────────────────────────────────
+# Cricket Australia's cards can spell one ground two ways ("WACA", "W.A.C.A. Ground"). A club
+# merges them here into one name; every venue read (StatLab, the player profile, BetterIQ) folds
+# the spellings through `venue_names.venue_sql`. The games keep the card's own spelling. Undo
+# marks the row, never deletes it.
+
+def _venue_universe_sql() -> str:
+    """Every game the club was a side in, with its ground before any merge (the card's, else the
+    one the club typed): the same "one of the two sides" test StatLab and the venue picker use."""
+    from app.services.venue_names import raw_venue_sql
+    raw = raw_venue_sql("g.venue", "CAST(:org AS UUID)", game_id="g.id")
+    return f"""
+        SELECT spelling FROM (
+            SELECT {raw} AS spelling
+            FROM v_effective_games g
+            JOIN grades gr ON gr.id = g.grade_id
+            JOIN seasons s ON s.id = gr.season_id
+            WHERE (s.organisation_id = CAST(:org AS UUID)
+                   OR g.home_org_id = CAST(:org AS UUID)
+                   OR g.away_org_id = CAST(:org AS UUID))
+        ) x WHERE spelling IS NOT NULL
+    """
+
+
+@router.get("/venues")
+async def list_venues(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's grounds as the cards spell them, with games, and the name each reads as.
+
+    One row per written spelling (trimmed), since that is what the site shows apart until it is
+    merged. A merge is keyed on the spelling's key (case and runs of spaces ignored,
+    `venue_names.venue_key`), so it also covers spellings that differ only that way. `name` is
+    what the site shows; `merge_id` is the live merge that renames it, if any."""
+    from app.services.venue_names import venue_key_sql
+    org = str(club.id)
+    rows = (await db.execute(text(f"""
+        WITH u AS ({_venue_universe_sql()}),
+        k AS (SELECT {venue_key_sql('spelling')} AS key, spelling, COUNT(*)::int AS games
+              FROM u GROUP BY 1, 2)
+        SELECT k.key, k.spelling, k.games, va.id AS merge_id, va.canonical_name
+        FROM k
+        LEFT JOIN venue_aliases va
+               ON va.org_id = CAST(:org AS UUID) AND va.alias_key = k.key AND va.undone_at IS NULL
+        ORDER BY LOWER(COALESCE(va.canonical_name, k.spelling)), k.games DESC, k.spelling
+    """), {"org": org})).mappings().all()
+    return [
+        {
+            "key": r["key"], "spelling": r["spelling"], "games": r["games"],
+            "name": r["canonical_name"] or r["spelling"],
+            "merge_id": r["merge_id"],
+        }
+        for r in rows
+    ]
+
+
+class MergeVenuesRequest(BaseModel):
+    spellings: list[str]
+    name: str
+
+
+@router.post("/merge-venues")
+async def merge_venues(
+    req: MergeVenuesRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Read every spelling in `spellings` as `name` from now on. One spelling with a new name is a
+    rename. A spelling already merged elsewhere moves to this name (the old merge is marked
+    undone), and spellings that were merged INTO one of these follow it to the new name."""
+    from app.services.venue_names import venue_key
+    org = str(club.id)
+    name = re.sub(r"\s+", " ", (req.name or "").strip())
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the ground a name")
+    if len(name) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    # key -> every written form given for it. One merge row covers the key.
+    spellings: dict[str, list[str]] = {}
+    for sp in req.spellings or []:
+        k = venue_key(sp)
+        if k:
+            spellings.setdefault(k, []).append(re.sub(r"\s+", " ", sp.strip()))
+    if not spellings:
+        raise HTTPException(status_code=400, detail="Pick at least one venue")
+    if len(spellings) > 50:
+        raise HTTPException(status_code=400, detail="Merge at most 50 venues at once")
+
+    # Merges that point at one of these spellings follow it to the new name, so nothing is left
+    # pointing at a name that no longer shows anywhere.
+    live = (await db.execute(text(
+        "SELECT id, alias_key, canonical_name FROM venue_aliases "
+        "WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL"), {"org": org})).mappings().all()
+    followers = [r["id"] for r in live
+                 if venue_key(r["canonical_name"]) in spellings and r["alias_key"] not in spellings]
+    if followers:
+        await db.execute(text(
+            "UPDATE venue_aliases SET canonical_name = :name WHERE id = ANY(:ids)"),
+            {"name": name, "ids": followers})
+
+    await db.execute(text(
+        "UPDATE venue_aliases SET undone_at = NOW() "
+        "WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND alias_key = ANY(:keys)"),
+        {"org": org, "keys": list(spellings)})
+    written = []
+    for k, forms in spellings.items():
+        if all(f == name for f in forms) and venue_key(name) == k and len(forms) == 1:
+            # The one spelling given already reads as this name. Spellings of the same key
+            # written another way still need the row, so only a lone exact match is skipped.
+            continue
+        sp = forms[0]
+        row = (await db.execute(text(
+            "INSERT INTO venue_aliases (org_id, alias_key, alias_name, canonical_name, merged_by) "
+            "VALUES (CAST(:org AS UUID), :k, :sp, :name, :by) RETURNING id"),
+            {"org": org, "k": k, "sp": sp, "name": name, "by": current_user.id})).first()
+        written.append({"id": row[0], "spelling": sp})
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="merge_venues", target_type="venue", target_id=name[:120],
+        details={"name": name, "spellings": [f for fs in spellings.values() for f in fs],
+                 "merge_ids": [w["id"] for w in written], "followed": followers},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "merged", "name": name, "merged": written, "followed": len(followers)}
+
+
+@router.get("/venue-merges")
+async def venue_merge_history(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    rows = (await db.execute(text("""
+        SELECT id, merged_at, alias_name, canonical_name, undone_at
+        FROM venue_aliases WHERE org_id = CAST(:org AS UUID)
+        ORDER BY merged_at DESC, id DESC LIMIT 200
+    """), {"org": str(club.id)})).mappings().all()
+    return [
+        {"id": r["id"], "merged_at": r["merged_at"].isoformat() if r["merged_at"] else None,
+         "spelling": r["alias_name"], "name": r["canonical_name"], "undone": r["undone_at"] is not None}
+        for r in rows
+    ]
+
+
+class UndoVenueMergeRequest(BaseModel):
+    merge_id: int
+
+
+@router.post("/undo-venue-merge")
+async def undo_venue_merge(
+    req: UndoVenueMergeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The spelling reads as the card has it again. The row is kept, marked undone."""
+    row = (await db.execute(text("""
+        UPDATE venue_aliases SET undone_at = NOW()
+        WHERE id = :id AND org_id = CAST(:org AS UUID) AND undone_at IS NULL
+        RETURNING alias_name, canonical_name
+    """), {"id": req.merge_id, "org": str(club.id)})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That merge was not found or is already undone")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="undo_merge_venues", target_type="venue_merge", target_id=str(req.merge_id),
+        details={"spelling": row[0], "name": row[1]},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "undone", "spelling": row[0]}
+
+
+# ─── Typed venues for games whose card names none ─────────────────────────────
+# A source can drop a game's ground (Play-Cricket wiped many old ones). The club types it here.
+# Stored in `game_venue_fills`, never on the game row, so a resync or Full Rebuild cannot wipe it,
+# and it only fills a blank: when the card has a ground again, the card wins.
+
+_CLUB_GAME = """(s.organisation_id = CAST(:org AS UUID)
+                 OR g.home_org_id = CAST(:org AS UUID)
+                 OR g.away_org_id = CAST(:org AS UUID))"""
+
+
+@router.get("/venues/games")
+async def games_missing_venue(
+    season_id: str | None = Query(None),
+    include_filled: bool = Query(True),
+    # Up to 10,000 so the screen can filter a club's whole history in the browser (1,943 games
+    # with no ground on one club). Each row is a few short strings.
+    limit: int = Query(200, ge=1, le=10000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's games whose card names no ground, newest first, each with the venue the club
+    typed for it (if any). `season_id` narrows to one of the club's seasons."""
+    org = str(club.id)
+    params: dict = {"org": org, "limit": limit}
+    season_clause = ""
+    if season_id:
+        try:
+            uuid.UUID(season_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Unknown season")
+        params["season"] = season_id
+        season_clause = "AND s.id = CAST(:season AS UUID)"
+    filled_clause = "" if include_filled else "AND f.id IS NULL"
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season,
+               f.id AS fill_id, f.venue AS typed_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE {_CLUB_GAME}
+          AND COALESCE(TRIM(g.venue), '') = ''
+          {season_clause} {filled_clause}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+        LIMIT :limit
+    """), params)).mappings().all()
+    counts = (await db.execute(text(f"""
+        SELECT COUNT(*)::int AS missing, COUNT(f.id)::int AS filled
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE {_CLUB_GAME} AND COALESCE(TRIM(g.venue), '') = '' {season_clause}
+    """), params)).mappings().first()
+    return {
+        "games": [
+            {"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+             "home_team": r["home_team"], "away_team": r["away_team"], "grade": r["grade"],
+             "season": r["season"], "fill_id": r["fill_id"], "venue": r["typed_venue"]}
+            for r in rows
+        ],
+        "no_venue_on_card": counts["missing"],
+        "typed": counts["filled"],
+    }
+
+
+class FillVenuesRequest(BaseModel):
+    game_ids: list[str]
+    venue: str
+    # Also set games whose card names a ground (the club is correcting the card). Off for the list's
+    # bulk fill, which only fills blanks; on for the one game found from a pasted link.
+    override: bool = False
+
+
+@router.post("/venues/fill")
+async def fill_venues(
+    req: FillVenuesRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Type the ground for one or more games. A game the club was not a side in is refused. A game
+    whose card names a ground is skipped and listed, unless `override` is set: then the typed ground
+    wins for the club, and the card is kept as it is, so clearing it puts the card's ground back."""
+    org = str(club.id)
+    venue = re.sub(r"\s+", " ", (req.venue or "").strip())
+    if not venue:
+        raise HTTPException(status_code=400, detail="Type the ground's name")
+    if len(venue) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    ids: list[str] = []
+    for gid in req.game_ids or []:
+        try:
+            ids.append(str(uuid.UUID(str(gid))))
+        except ValueError:
+            continue
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one game")
+    if len(ids) > 500:
+        raise HTTPException(status_code=400, detail="Set at most 500 games at once")
+    found = (await db.execute(text(f"""
+        SELECT g.id::text AS id, COALESCE(TRIM(g.venue), '') <> '' AS has_card_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE g.id = ANY(CAST(:ids AS uuid[])) AND {_CLUB_GAME}
+    """), {"ids": ids, "org": org})).mappings().all()
+    ours = {r["id"]: r["has_card_venue"] for r in found}
+    unknown = [i for i in ids if i not in ours]
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"{len(unknown)} of those games are not your club's")
+    skipped = [] if req.override else [i for i in ids if ours[i]]
+    todo = [i for i in ids if req.override or not ours[i]]
+    if todo:
+        await db.execute(text(
+            "UPDATE game_venue_fills SET cleared_at = NOW() "
+            "WHERE org_id = CAST(:org AS UUID) AND game_id = ANY(CAST(:ids AS uuid[])) AND cleared_at IS NULL"),
+            {"org": org, "ids": todo})
+        await db.execute(text(
+            "INSERT INTO game_venue_fills (org_id, game_id, venue, set_by) "
+            "SELECT CAST(:org AS UUID), x, :venue, :by FROM unnest(CAST(:ids AS uuid[])) AS x"),
+            {"org": org, "ids": todo, "venue": venue, "by": current_user.id})
+        from app.services.audit_log import log_activity
+        await log_activity(
+            db, org_id=org, user_id=current_user.id,
+            action="fill_game_venues", target_type="venue", target_id=venue[:120],
+            details={"venue": venue, "game_ids": todo},
+        )
+    await db.commit()
+    if todo:
+        _refresh_after_venue_change(club.id)
+    return {"status": "saved", "venue": venue, "saved": len(todo), "skipped_card_has_venue": skipped}
+
+
+class ClearVenueFillRequest(BaseModel):
+    game_id: str
+
+
+@router.post("/venues/clear")
+async def clear_venue_fill(
+    req: ClearVenueFillRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take back a typed venue: the game reads as having no ground again. The row is kept."""
+    try:
+        gid = str(uuid.UUID(req.game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game")
+    row = (await db.execute(text("""
+        UPDATE game_venue_fills SET cleared_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL
+        RETURNING venue
+    """), {"org": str(club.id), "g": gid})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That game has no typed venue")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="clear_game_venue", target_type="game", target_id=gid, details={"venue": row[0]},
+    )
+    await db.commit()
+    _refresh_after_venue_change(club.id)
+    return {"status": "cleared"}
+
+
+def _refresh_after_venue_change(org_id) -> None:
+    """Kept StatLab and public payloads name grounds, so rebuild them (in the background)."""
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "venue_merge", delay=0.0)
+    except Exception:  # a cache refresh never fails the merge itself
+        logging.getLogger(__name__).exception("venue merge: cache refresh not scheduled")
+
+
+# ─── Typed captains for games whose card names none ───────────────────────────
+# Older cards (and some sources) carry no captain flag, so captain records, the captain filter in
+# StatLab and BetterIQ's captaincy figures miss those games. The club picks the captain here, one
+# game at a time, from the players on that game's card.
+#
+# A synced game's pick goes in `game_captain_fills`, never on the game, so a resync or Full Rebuild
+# keeps it, and `v_game_roles` counts it only while the card names no captain for the club: the card
+# wins when it has one. A hand-entered game's pick is set on the game itself (`manual_game_roles`),
+# the same field its editor sets.
+
+def _our_card_captain_sql(game: str) -> str:
+    """True when the card (or a manual game's own roles) names a captain from the club's side."""
+    return f"""(
+        EXISTS (SELECT 1 FROM game_appearances ga
+                JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                WHERE ga.game_id = {game} AND ga.is_captain)
+        OR EXISTS (SELECT 1 FROM manual_game_roles mr
+                   JOIN players cp ON cp.id = mr.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                   WHERE mr.manual_game_id = {game} AND mr.is_captain))"""
+
+
+async def _our_players_in_games(db: AsyncSession, org: str, game_ids: list[str]) -> dict[str, list[dict]]:
+    """{game id: [{id, name}]} for the club's players on each game's card: anyone named on the team
+    sheet, or who batted, bowled or fielded. Scoped to the club's own players, so a shared fixture's
+    other side never appears."""
+    if not game_ids:
+        return {}
+    rows = (await db.execute(text("""
+        SELECT src.game_id::text AS game_id, p.id::text AS id,
+               COALESCE(p.display_name_override, p.name) AS name
+        FROM (
+            SELECT game_id, player_id FROM game_appearances WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_batting_innings WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_bowling_spells WHERE game_id = ANY(CAST(:ids AS uuid[]))
+            UNION SELECT game_id, player_id FROM v_effective_fielding_stats WHERE game_id = ANY(CAST(:ids AS uuid[]))
+        ) src
+        JOIN players p ON p.id = src.player_id AND p.organisation_id = CAST(:org AS UUID)
+        ORDER BY 3
+    """), {"ids": game_ids, "org": org})).mappings().all()
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["game_id"], []).append({"id": r["id"], "name": r["name"]})
+    return out
+
+
+async def _captain_rows(db: AsyncSession, org: str, game_id: str | None = None) -> list[dict]:
+    """The rows of the Captains screen. With no `game_id`: every club game whose card names no
+    captain for the club, newest first. With one: just that game (if it is the club's), whatever its
+    card says, carrying `card_captain` so the screen can say the card already names one."""
+    one = game_id is not None
+    params: dict = {"org": org}
+    if one:
+        params["gid"] = game_id
+        where = "AND g.id = CAST(:gid AS UUID)"
+    else:
+        where = f"AND NOT {_our_card_captain_sql('g.id')}"
+    card_col = """, (SELECT COALESCE(cp.display_name_override, cp.name)
+                     FROM (SELECT ga.player_id FROM game_appearances ga WHERE ga.game_id = g.id AND ga.is_captain
+                           UNION SELECT mr.player_id FROM manual_game_roles mr
+                                 WHERE mr.manual_game_id = g.id AND mr.is_captain) c
+                     JOIN players cp ON cp.id = c.player_id AND cp.organisation_id = CAST(:org AS UUID)
+                     ORDER BY 1 LIMIT 1) AS card_captain""" if one else ", NULL AS card_captain"
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.source, g.played_at, g.home_team, g.away_team,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season, s.year AS season_year,
+               f.id AS fill_id, f.player_id::text AS fill_player_id,
+               COALESCE(fp.display_name_override, fp.name) AS fill_name {card_col}
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_captain_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        LEFT JOIN players fp ON fp.id = f.player_id
+        WHERE {_CLUB_GAME} {where}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+    """), params)).mappings().all()
+    ids = [r["game_id"] for r in rows]
+    players = await _our_players_in_games(db, org, ids)
+    # The BetterSelect team sheet's captain for the same fixture, when the club saved one.
+    sheet = {}
+    if ids:
+        for r in (await db.execute(text("""
+            SELECT DISTINCT ON (COALESCE(fx.playhq_id, fx.id::text))
+                   COALESCE(fx.playhq_id, fx.id::text) AS game_id, fl.player_id::text AS player_id
+            FROM fixtures fx
+            JOIN fixture_lineups fl ON fl.fixture_id = fx.id AND fl.is_captain
+            WHERE fx.organisation_id = CAST(:org AS UUID)
+              AND (fx.playhq_id = ANY(CAST(:tids AS text[])) OR fx.id = ANY(CAST(:ids AS uuid[])))
+        """), {"org": org, "ids": ids, "tids": ids})).mappings().all():
+            sheet[r["game_id"]] = r["player_id"]
+    out = []
+    for r in rows:
+        ours = players.get(r["game_id"]) or []
+        names = {p["id"]: p["name"] for p in ours}
+        sug = sheet.get(r["game_id"])
+        out.append({
+            "game_id": r["game_id"],
+            "source": r["source"],
+            "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+            "home_team": r["home_team"], "away_team": r["away_team"],
+            "grade": r["grade"], "season": r["season"], "season_year": r["season_year"],
+            "fill_id": r["fill_id"],
+            "captain": ({"id": r["fill_player_id"], "name": r["fill_name"]} if r["fill_id"] else None),
+            # Only offered when that player is on the card, so picking it can never be refused.
+            "suggested": ({"id": sug, "name": names[sug], "from": "team_sheet"} if sug in names else None),
+            "players": ours,
+            "card_captain": r["card_captain"],
+        })
+    return out
+
+
+@router.get("/captains/games")
+async def games_missing_captain(
+    limit: int = Query(2000, ge=1, le=5000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's games whose card names no captain for the club's side, newest first.
+
+    Each carries the captain the club typed (if any), the captain on the BetterSelect team sheet for
+    that fixture (a suggestion, if one was saved), and how many of the club's players are on the card.
+    A game with none of the club's players on its card (a washout with no team sheet) is left out, as
+    there is nobody to pick; `no_players` counts those."""
+    games, no_players = [], 0
+    for g in await _captain_rows(db, str(club.id)):
+        if not g["players"]:
+            no_players += 1
+            continue
+        games.append(g)
+    return {
+        "games": games[:limit],
+        "missing": len(games),
+        "typed": sum(1 for g in games if g["captain"]),
+        "no_players": no_players,
+    }
+
+
+class SetCaptainRequest(BaseModel):
+    game_id: str
+    player_id: str
+
+
+@router.post("/captains/set")
+async def set_game_captain(
+    req: SetCaptainRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Name the captain of one game for the club. The player must be one of the club's own on that
+    game's card. When the card names a different captain, this pick wins for the club (the card is
+    kept as it is). A game the club was not a side in is refused."""
+    org = str(club.id)
+    try:
+        gid = str(uuid.UUID(req.game_id))
+        pid = str(uuid.UUID(req.player_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game or player")
+    game = (await db.execute(text(f"""
+        SELECT g.source, {_our_card_captain_sql('g.id')} AS has_card_captain
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE g.id = CAST(:g AS UUID) AND {_CLUB_GAME}
+    """), {"g": gid, "org": org})).mappings().first()
+    if game is None:
+        raise HTTPException(status_code=404, detail="That game is not your club's")
+    # A card that names a captain can be wrong: the club's pick wins for the club (v9.170.12). The card
+    # is never changed, so clearing the pick puts the card's captain back.
+    card_captain = None
+    if game["has_card_captain"]:
+        card_captain = (await _captain_rows(db, org, game_id=gid) or [{}])[0].get("card_captain")
+    ours = (await _our_players_in_games(db, org, [gid])).get(gid) or []
+    pick = next((p for p in ours if p["id"] == pid), None)
+    if pick is None:
+        raise HTTPException(status_code=400, detail="That player is not on this game's scorecard")
+
+    if game["source"] == "manual":
+        # A hand-entered game's captain is a field of the game: set it where its editor does, keeping
+        # the wicket keeper as it is.
+        from app.routers.manual_entries import _set_roles
+        await _set_roles(db, uuid.UUID(gid), club.id, captains=[pid], keepers=None)
+        previous = None
+    else:
+        previous = (await db.execute(text(
+            "UPDATE game_captain_fills SET cleared_at = NOW() "
+            "WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL "
+            "RETURNING player_id::text"), {"org": org, "g": gid})).scalar()
+        await db.execute(text(
+            "INSERT INTO game_captain_fills (org_id, game_id, player_id, set_by) "
+            "VALUES (CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), :by)"),
+            {"org": org, "g": gid, "p": pid, "by": current_user.id})
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="set_game_captain", target_type="game", target_id=gid,
+        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous,
+                 "card_captain": card_captain},
+    )
+    await db.commit()
+    _refresh_after_captain_change(club.id)
+    return {"status": "saved", "game_id": gid, "captain": pick, "source": game["source"]}
+
+
+class ClearCaptainRequest(BaseModel):
+    game_id: str
+
+
+@router.post("/captains/clear")
+async def clear_game_captain(
+    req: ClearCaptainRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take back a typed captain: the game reads as having no captain again. The row is kept."""
+    try:
+        gid = str(uuid.UUID(req.game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown game")
+    row = (await db.execute(text("""
+        UPDATE game_captain_fills SET cleared_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND game_id = CAST(:g AS UUID) AND cleared_at IS NULL
+        RETURNING player_id::text
+    """), {"org": str(club.id), "g": gid})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That game has no typed captain")
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=str(club.id), user_id=current_user.id,
+        action="clear_game_captain", target_type="game", target_id=gid, details={"player_id": row[0]},
+    )
+    await db.commit()
+    _refresh_after_captain_change(club.id)
+    return {"status": "cleared"}
+
+
+def _refresh_after_captain_change(org_id) -> None:
+    """Captain records and kept StatLab answers count captains, so rebuild them (in the background)."""
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "captain_fill")
+    except Exception:  # a cache refresh never fails the save itself
+        logging.getLogger(__name__).exception("captain fill: cache refresh not scheduled")
+
+
+# ── Find one game from a pasted match link (v9.170.11) ──────────────────────
+# The Captains and Venues screens list every game that needs fixing, which is a long scroll for a
+# club with years of history. A pasted match link jumps straight to one game. A play.cricket.com.au
+# or BetterCricket link carries the match id; a PlayHQ game-centre link does not (a different id
+# namespace, see services/social_match_lookup), so it offers the club's games in that grade and
+# season to pick from. Read from games we hold only: no call to Cricket Australia or PlayHQ.
+
+_LOOKUP_CHOICES = 60
+
+
+async def _venue_row(db: AsyncSession, org: str, game_id: str) -> dict | None:
+    """One club game as a Venues screen row, with the ground its card names (`card_venue`)."""
+    r = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team, g.venue AS card_venue,
+               COALESCE(gr.display_name_override, gr.name) AS grade, s.name AS season,
+               f.id AS fill_id, f.venue AS typed_venue
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        LEFT JOIN game_venue_fills f
+               ON f.org_id = CAST(:org AS UUID) AND f.game_id = g.id AND f.cleared_at IS NULL
+        WHERE g.id = CAST(:gid AS UUID) AND {_CLUB_GAME}
+    """), {"org": org, "gid": game_id})).mappings().first()
+    if r is None:
+        return None
+    return {"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+            "home_team": r["home_team"], "away_team": r["away_team"], "grade": r["grade"],
+            "season": r["season"], "fill_id": r["fill_id"], "venue": r["typed_venue"],
+            "card_venue": (r["card_venue"] or "").strip() or None}
+
+
+async def _playhq_choices(db: AsyncSession, org: str, ref: dict) -> list[dict]:
+    """The club's games that fit a PlayHQ link's grade and season slugs, newest first."""
+    from app.services.social_match_lookup import _slug
+    years = [int(y) for y in re.findall(r"(?<!\d)(20\d\d)(?!\d)", ref.get("season_slug") or "")]
+    params: dict = {"org": org}
+    year_clause = ""
+    if years:
+        # PlayHQ names a summer "2025-26" or by its calendar year; a season's `year` is the year it
+        # starts, so either year in the slug may be it.
+        params["years"] = years
+        year_clause = "AND s.year = ANY(CAST(:years AS int[]))"
+    rows = (await db.execute(text(f"""
+        SELECT g.id::text AS game_id, g.played_at, g.home_team, g.away_team, g.venue,
+               gr.name AS raw_grade, gr.display_name_override AS grade_override, s.name AS season
+        FROM v_effective_games g
+        JOIN grades gr ON gr.id = g.grade_id
+        JOIN seasons s ON s.id = gr.season_id
+        WHERE {_CLUB_GAME} {year_clause}
+        ORDER BY g.played_at DESC NULLS LAST, g.id
+    """), params)).mappings().all()
+    want = ref.get("grade_slug") or ""
+
+    def fits(r, loose: bool) -> bool:
+        if not want:
+            return True
+        for name in (r["raw_grade"], r["grade_override"]):
+            sl = _slug(name or "")
+            if not sl:
+                continue
+            if sl == want or (loose and (want.startswith(sl) or sl.startswith(want))):
+                return True
+        return False
+
+    picked = [r for r in rows if fits(r, False)] or [r for r in rows if fits(r, True)]
+    return [{"game_id": r["game_id"], "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+             "home_team": r["home_team"], "away_team": r["away_team"],
+             "grade": r["grade_override"] or r["raw_grade"], "season": r["season"],
+             "venue": (r["venue"] or "").strip() or None}
+            for r in picked[:_LOOKUP_CHOICES]]
+
+
+@router.get("/match-lookup")
+async def match_lookup(
+    link: str = Query(..., max_length=1000),
+    purpose: str = Query(..., pattern="^(captain|venue)$"),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Find the club game a pasted match link points at, as a row of the Captains or Venues screen.
+
+    ``{"kind": "game", "game": {...}}``: the game, whatever its card says (the row says when the
+    card already names a captain or a ground). ``{"kind": "choose", "matches": [...]}``: a PlayHQ
+    link, with the club's games in that grade and season to pick from. ``{"kind": "unknown"}``:
+    nothing found, with a message saying why."""
+    from app.services.social_match_lookup import parse_reference
+    org = str(club.id)
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        game = None
+        if purpose == "captain":
+            found = await _captain_rows(db, org, game_id=gid)
+            game = found[0] if found else None
+        else:
+            game = await _venue_row(db, org, gid)
+        if game is not None:
+            return {"kind": "game", "game": game}
+        held = (await db.execute(text("SELECT 1 FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                 {"g": gid})).first()
+        return {"kind": "unknown", "message": (
+            "That match isn't one of your club's games." if held else
+            "We don't hold that match yet. If it was played recently, it comes in with the next sync.")}
+
+    choices = await _playhq_choices(db, org, ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
+
+
+# ── Fill-in players: add one person's figures from one synced game ──────────
+# A fill-in (on the club's team sheet, no player record) shows on the match page from the live
+# card, but sync stores rows only for players the club holds. A pasted match link finds the game,
+# the live card lists the club's side, and Add makes the record (or links it to a player the club
+# holds) and stores that person's rows. See services/fill_in_stats.
+
+async def _fill_in_game(db: AsyncSession, org: str, game_id: str) -> dict:
+    from app.services import fill_in_stats
+    game = await fill_in_stats.game_row(db, org, game_id)
+    if game is None:
+        return {"kind": "unknown", "message": "That match isn't one of your club's games."}
+    if (game["source"] or "api") != "api":
+        return {"kind": "unknown", "message": "That game was typed in, uploaded or imported, so everyone on "
+                "it is already one of your players. Change it in its own editor."}
+    sc = await get_match_scorecard(game_id)
+    if not sc:
+        return {"kind": "unknown", "message": "Cricket Australia didn't send this game's scorecard just now. "
+                "Try again in a minute."}
+    if not fill_in_stats.club_teams(sc, org):
+        return {"kind": "unknown", "message": "Your club isn't named as one of the sides on this game's "
+                "scorecard, so there is no team sheet to read."}
+    game["players"] = await fill_in_stats.sheet(db, org, game_id, sc)
+    return {"kind": "game", "game": game}
+
+
+@router.get("/fill-ins/lookup")
+async def fill_ins_lookup(
+    link: str = Query(..., max_length=1000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's side of the game a pasted match link points at, read from the live card, with each
+    person's figures and whether they are counted (`stored`), held but missing from the game
+    (`missing`), a fill-in (`fill_in`) or hidden for privacy (`hidden`). A PlayHQ link offers the
+    club's games in that grade and season to pick from, as `/match-lookup` does. One request to
+    Cricket Australia per game (cached by the client)."""
+    from app.services.social_match_lookup import parse_reference
+    org = str(club.id)
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        found = await _fill_in_game(db, org, gid)
+        if found["kind"] == "unknown" and found["message"].startswith("That match isn't"):
+            held = (await db.execute(text("SELECT 1 FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                     {"g": gid})).first()
+            if not held:
+                found["message"] = "We don't hold that match yet. If it was played recently, it comes in with the next sync."
+        return found
+    choices = await _playhq_choices(db, org, ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
+
+
+class FillInAddRequest(BaseModel):
+    game_id: str
+    participant_id: str
+    name: str | None = None
+    existing_player_id: str | None = None
+    confirm_same_day_clash: bool = False
+
+
+@router.post("/fill-ins/add")
+async def fill_ins_add(
+    body: FillInAddRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Store one person's appearance, batting, bowling and fielding on a synced game: a fill-in becomes
+    a player of the club (or, with `existing_player_id`, is merged into one), a held player missing
+    from the game is attached. 409 with `code: same_day_clash` when the picked player already has a
+    different game that day; send again with `confirm_same_day_clash`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.add_stats(
+            db, club.id, str(game_uuid), sc, (body.participant_id or "").strip(),
+            name=body.name, existing_player_id=body.existing_player_id,
+            confirm_same_day_clash=body.confirm_same_day_clash, user=current_user)
+    except fill_in_stats.FillInError as e:
+        detail = {"code": e.code, "message": e.message} if e.code else e.message
+        raise HTTPException(status_code=e.status, detail=detail)
+
+
+class FillInLinkRequest(BaseModel):
+    game_id: str
+    slot: str
+    player_id: str
+    confirm_same_day_clash: bool = False
+    # Hidden bowling / fielding lines the club says were this player's (keys from the lookup's
+    # `extra_choices`); only used when the side had two or more hidden players.
+    extras: list[str] = []
+
+
+@router.post("/fill-ins/link-hidden")
+async def fill_ins_link_hidden(
+    body: FillInLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Link a hidden (********) player, picked by batting spot (`slot` "innings:bat_order"), to one of
+    the club's players and store their rows. Re-applied by sync after a Full Rebuild; undone with
+    `/fill-ins/links/{id}/remove`. 409 `same_day_clash` as `/fill-ins/add`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.link_hidden(db, club.id, str(game_uuid), sc, body.slot, body.player_id,
+                                               confirm_same_day_clash=body.confirm_same_day_clash, user=current_user,
+                                               extras=body.extras)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
+
+
+@router.get("/fill-ins/links")
+async def fill_ins_links(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's hidden players linked to a player, newest game first."""
+    from app.services import fill_in_stats
+    return {"links": await fill_in_stats.list_links(db, club.id)}
+
+
+@router.get("/fill-ins/records")
+async def fill_ins_records(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_any_cap(MANAGE_PLAYERS, MANAGE_MANUAL_ENTRIES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every game where the club added a fill-in's figures (Manual Entries lists them): adds and hidden
+    links, removed links included and marked."""
+    from app.services import fill_in_stats
+    return {"records": await fill_in_stats.records(db, club.id)}
+
+
+@router.post("/fill-ins/links/{link_id}/remove")
+async def fill_ins_link_remove(
+    link_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take a hidden link off: the rows it stored go, the link is kept marked removed."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.remove_link(db, club.id, link_id, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+
+@router.get("/fill-ins/game-links")
+async def fill_ins_game_links(
+    game_id: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's live hidden links on one game, for the match page's Show name switch."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(str(game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    return {"links": await fill_in_stats.game_links(db, club.id, game_uuid)}
+
+
+class FillInShowNameRequest(BaseModel):
+    show: bool
+
+
+@router.post("/fill-ins/links/{link_id}/show-name")
+async def fill_ins_link_show_name(
+    link_id: int,
+    body: FillInShowNameRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Show the linked player's own name on the match page in place of ********, or hide it again.
+    Refused (409 `privacy_hidden`) for a person who asked to be hidden."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.set_show_name(db, club.id, link_id, body.show, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
+
+
+# ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
+# One opposition club can reach us under two names ("Curtin Victoria Park" and "Curtin Victoria
+# Park CC 5th XI (OD3 Red)"), so the player profile's by-opposition table and BetterIQ list it
+# twice. Ticked rows are merged into one club. Games are never rewritten: `opposition_merges` maps
+# each row's keys onto the kept row's key, read through `services/opposition_names`.
+
+def _is_uuid_text(v: str | None) -> bool:
+    try:
+        uuid.UUID(str(v))
+        return True
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+async def _opposition_rows(db: AsyncSession, org: str) -> list[dict]:
+    """The club's opponents, one row per key the player profile groups by (the other side's org,
+    else the stamped opponent org, else the club name), with the BetterIQ key(s) the same games
+    carry, games, last met, the name the cards give and the merge it reads through, if any. Our
+    own club and clubs folded into it are left out, as both readers leave them out."""
+    from app.services.club_grades import club_game_sql
+    from app.services.iq import _self_and_absorbed_org_ids
+    from app.services.opposition_names import IQ_RAW_KEY, profile_key_sql, profile_name_sql
+    excluded = sorted(await _self_and_absorbed_org_ids(db, org))
+    o = "CAST(:org AS UUID)"
+    rows = (await db.execute(text(f"""
+        WITH g0 AS (
+            SELECT {profile_key_sql(o)} AS pkey, NULLIF(TRIM({profile_name_sql(o)}), '') AS pname,
+                   {IQ_RAW_KEY} AS ikey, g.played_at
+            FROM v_effective_games g
+            WHERE {club_game_sql('g', 'org')}
+        )
+        SELECT g0.pkey,
+               (ARRAY_AGG(g0.pname ORDER BY g0.played_at DESC NULLS LAST)
+                    FILTER (WHERE g0.pname IS NOT NULL))[1] AS pname,
+               COUNT(*)::int AS games, MAX(g0.played_at) AS last_played,
+               ARRAY_REMOVE(ARRAY_AGG(DISTINCT g0.ikey), NULL) AS ikeys,
+               MAX(om.id) AS merge_id, MAX(om.canonical_key) AS canonical_key,
+               MAX(om.canonical_name) AS canonical_name, MAX(o2.name) AS org_name
+        FROM g0
+        LEFT JOIN opposition_merges om
+               ON om.org_id = {o} AND om.alias_key = g0.pkey AND om.undone_at IS NULL
+        LEFT JOIN organisations o2 ON o2.id::text = g0.pkey
+        WHERE g0.pkey IS NOT NULL AND TRIM(g0.pkey) <> ''
+          AND g0.pkey <> ALL(CAST(:excluded AS text[]))
+        GROUP BY g0.pkey
+    """), {"org": org, "excluded": excluded})).mappings().all()
+    out = []
+    for r in rows:
+        name = r["pname"] or r["org_name"] or r["pkey"]
+        out.append({
+            "key": r["pkey"], "name": name, "games": r["games"],
+            "last_played": r["last_played"].isoformat() if r["last_played"] else None,
+            "iq_keys": [k for k in (r["ikeys"] or []) if k not in excluded and k != r["pkey"]],
+            "shows_as": r["canonical_name"] or name,
+            "merge_id": r["merge_id"],
+            "merged_into": r["canonical_key"] if r["merge_id"] else None,
+            "kept": bool(r["merge_id"]) and r["canonical_key"] == r["pkey"],
+        })
+    out.sort(key=lambda x: (x["shows_as"].lower(), not x["kept"], -x["games"], x["name"].lower()))
+    return out
+
+
+@router.get("/opposition")
+async def list_opposition(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every opposition name the club's games carry, with games and what it shows as."""
+    return await _opposition_rows(db, str(club.id))
+
+
+class MergeOppositionRequest(BaseModel):
+    keys: list[str]
+    name: str
+
+
+@router.post("/merge-opposition")
+async def merge_opposition(
+    body: MergeOppositionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Read the ticked opposition rows as one club, shown under `name`.
+
+    The club kept is the ticked row with a Cricket Australia club id (so BetterIQ can still scout
+    their current squad), else the one with the most games. One ticked row is a rename. Rows that
+    an earlier merge pointed at any ticked row follow it to the new club. Nothing is deleted:
+    earlier merges of the ticked rows are marked undone and new ones written."""
+    org = str(club.id)
+    name = " ".join((body.name or "").split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the club a name")
+    if len(name) > 200:
+        raise HTTPException(status_code=400, detail="That name is too long")
+    keys = list(dict.fromkeys(k for k in (body.keys or []) if k))
+    if not keys:
+        raise HTTPException(status_code=400, detail="Pick at least one opposition")
+    if len(keys) > 50:
+        raise HTTPException(status_code=400, detail="Merge at most 50 at once")
+    by_key = {r["key"]: r for r in await _opposition_rows(db, org)}
+    unknown = [k for k in keys if k not in by_key]
+    if unknown:
+        raise HTTPException(status_code=404, detail="One of those is not an opposition in your games")
+    picked = [by_key[k] for k in keys]
+    keep = sorted(picked, key=lambda r: (not _is_uuid_text(r["key"]), -r["games"]))[0]
+    canonical = keep["key"]
+    # Each row's own key plus the BetterIQ key(s) its games carry, so both readers move.
+    alias_rows = [(r["key"], ak, r["name"]) for r in picked for ak in [r["key"], *r["iq_keys"]]]
+    alias_keys = list(dict.fromkeys(ak for _, ak, _ in alias_rows))
+
+    followers = [dict(m) for m in (await db.execute(text("""
+        UPDATE opposition_merges SET canonical_key = :ck, canonical_name = :cn
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL
+          AND canonical_key = ANY(CAST(:keys AS text[])) AND NOT (alias_key = ANY(CAST(:keys AS text[])))
+        RETURNING id, alias_name
+    """), {"org": org, "ck": canonical, "cn": name, "keys": alias_keys})).mappings().all()]
+    await db.execute(text("""
+        UPDATE opposition_merges SET undone_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND alias_key = ANY(CAST(:keys AS text[]))
+    """), {"org": org, "keys": alias_keys})
+    written, seen = [], set()
+    for row_key, ak, alias_name in alias_rows:
+        if ak in seen:
+            continue
+        seen.add(ak)
+        rid = (await db.execute(text("""
+            INSERT INTO opposition_merges
+                (org_id, row_key, alias_key, alias_name, canonical_key, canonical_name, merged_by)
+            VALUES (CAST(:org AS UUID), :rk, :ak, :an, :ck, :cn, :by) RETURNING id
+        """), {"org": org, "rk": row_key, "ak": ak, "an": alias_name, "ck": canonical,
+               "cn": name, "by": current_user.id})).scalar()
+        written.append({"id": rid, "key": ak, "row_key": row_key})
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="merge_opposition", target_type="opposition", target_id=name[:120],
+        details={"name": name, "kept": canonical, "names": [r["name"] for r in picked],
+                 "keys": alias_keys, "merge_ids": [w["id"] for w in written],
+                 "followed": [f["id"] for f in followers]},
+    )
+    await _expire_opposition_caches(db, org)
+    await db.commit()
+    _refresh_after_opposition_change(club.id)
+    return {"status": "merged", "name": name, "kept": canonical,
+            "merged": written, "followed": len(followers)}
+
+
+@router.get("/opposition-merges")
+async def opposition_merge_history(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every opposition merge the club made, newest first, undone ones included (one line per
+    row merged, not per key behind it)."""
+    rows = (await db.execute(text("""
+        SELECT id, merged_at, alias_name, canonical_name, undone_at
+        FROM opposition_merges
+        WHERE org_id = CAST(:org AS UUID) AND alias_key = row_key
+        ORDER BY merged_at DESC, id DESC
+        LIMIT 200
+    """), {"org": str(club.id)})).mappings().all()
+    return [{"id": r["id"], "merged_at": r["merged_at"].isoformat() if r["merged_at"] else None,
+             "name": r["alias_name"], "shows_as": r["canonical_name"], "undone": r["undone_at"] is not None}
+            for r in rows]
+
+
+class UndoOppositionMergeRequest(BaseModel):
+    key: str
+
+
+@router.post("/undo-opposition-merge")
+async def undo_opposition_merge(
+    body: UndoOppositionMergeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Put one opposition row back as its cards name it. Undoing the club the others were merged
+    into undoes the whole merge, so no row is left pointing at a club that no longer reads as
+    one. Rows are marked undone, never deleted."""
+    org = str(club.id)
+    live = (await db.execute(text("""
+        SELECT canonical_key FROM opposition_merges
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND row_key = :k AND alias_key = :k
+    """), {"org": org, "k": body.key})).first()
+    if not live:
+        raise HTTPException(status_code=404, detail="That opposition is not merged")
+    whole = live[0] == body.key
+    sql = ("canonical_key = :k" if whole else "row_key = :k")
+    undone = (await db.execute(text(f"""
+        UPDATE opposition_merges SET undone_at = NOW()
+        WHERE org_id = CAST(:org AS UUID) AND undone_at IS NULL AND {sql}
+        RETURNING id
+    """), {"org": org, "k": body.key})).scalars().all()
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=org, user_id=current_user.id,
+        action="undo_merge_opposition", target_type="opposition", target_id=body.key[:120],
+        details={"key": body.key, "whole_merge": whole, "merge_ids": list(undone)},
+    )
+    await _expire_opposition_caches(db, org)
+    await db.commit()
+    _refresh_after_opposition_change(club.id)
+    return {"status": "undone", "undone": len(undone), "whole_merge": whole}
+
+
+async def _expire_opposition_caches(db: AsyncSession, org: str) -> None:
+    """A scouting dossier is keyed by opponent, so after a merge the kept club's one is missing
+    the merged games. Expire the club's dossiers (a cache, rebuilt on next view)."""
+    await db.execute(text(
+        "UPDATE opposition_dossiers SET built_at = NULL WHERE organisation_id = CAST(:org AS UUID)"),
+        {"org": org})
+
+
+def _refresh_after_opposition_change(org_id) -> None:
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org_id, "opposition_merge", delay=0.0)
+    except Exception:  # a cache refresh never fails the merge itself
+        logging.getLogger(__name__).exception("opposition merge: cache refresh not scheduled")

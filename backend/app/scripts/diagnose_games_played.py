@@ -118,6 +118,22 @@ async def diagnose(org_ref: str, who: str, show_all: bool) -> None:
                       + (f"   held is {diff:+d}" if diff else ""))
             print(f"  TOTAL                        held={sum(int(r['held']) for r in held)}"
                   f"  profile={sum(int(r['profile']) for r in held)}")
+            # Where the profile is not the games we hold, say which rows of the season view it adds up
+            # (each source is its own row: CA's own total, the club's scorecards, synced games rolled up
+            # from team sheets), because the gap is in one of them.
+            off = [r["season"] for r in held if int(r["held"]) != int(r["profile"])]
+            if off:
+                print("\n-- where the profile and the games we hold disagree: the season rows it is built from, by source")
+                for r in (await session.execute(text("""
+                    SELECT se.year, se.name AS season, v.source, COALESCE(gr.name, '(all grades)') AS grade,
+                           SUM(v.matches) AS matches
+                    FROM v_effective_player_season_stats v
+                    JOIN seasons se ON se.id = v.season_id
+                    LEFT JOIN grades gr ON gr.id = v.grade_id
+                    WHERE v.player_id = CAST(:pid AS UUID) AND se.name = ANY(CAST(:seasons AS text[]))
+                    GROUP BY se.year, se.name, v.source, gr.name
+                    ORDER BY se.year DESC, se.name, v.source, 4"""), {"pid": pid, "seasons": off})).mappings():
+                    print(f"  {r['season']:<28} source={r['source']:<16} grade={r['grade']:<24} matches={int(r['matches'] or 0)}")
             over = [r["season"] for r in held if int(r["held"]) > int(r["profile"])]
             if over:
                 print("\n-- every held game in the seasons where held is higher (look for a twin, a status, or a source)")

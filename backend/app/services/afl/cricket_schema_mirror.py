@@ -126,10 +126,15 @@ SHARED_DDL_MODULES = (
     ("app.services.audit_ddl", "STATEMENTS"),
     # Migration 340. `organisations.availability_allow_maybe`, on the shared Organisation model.
     ("app.services.availability_maybe_ddl", "STATEMENTS"),
+    # Migration 390. `organisations.availability_weeks_available/_unavailable`, on the shared Organisation model.
+    ("app.services.availability_window_ddl", "STATEMENTS"),
     # Migration 355. `organisations.availability_show_on_site`, on the shared Organisation model.
     ("app.services.availability_site_link_ddl", "STATEMENTS"),
     # Migration 372. `organisations.player_dashboard_enabled`, on the shared Organisation model.
     ("app.services.player_dashboard_ddl", "STATEMENTS"),
+    # Migration 398. `organisations.player_registration_enabled`, on the shared Organisation model,
+    # and the `player_registrations` table the shared public player page writes.
+    ("app.services.player_registration_ddl", "STATEMENTS"),
     # Migration 356. Address and emergency contact columns, on the shared Player model.
     ("app.services.player_contact_ddl", "STATEMENTS"),
 )

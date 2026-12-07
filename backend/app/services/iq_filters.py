@@ -217,7 +217,8 @@ def grade_base(col: str) -> str:
     carries a number ("(Div 1)", "(Section 2)"), so numbered grades stay
     distinct. The filter both lists and matches grades on this base, so picking
     "B Grade" scopes every sponsor variant of it."""
-    return f"regexp_replace({col}, '\\s*\\([^)0-9]*\\)\\s*$', '')"
+    from app.services.grade_labels import SPONSOR_SUFFIX_SQL
+    return f"regexp_replace({col}, '{SPONSOR_SUFFIX_SQL}', '', 'i')"
 
 
 def grade_match_clause(col_expr: str) -> str:

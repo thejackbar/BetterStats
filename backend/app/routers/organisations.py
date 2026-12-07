@@ -196,7 +196,10 @@ async def onboard_organisation(
 
 @router.get("", response_model=list[OrganisationOut])
 async def list_organisations(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Organisation).order_by(Organisation.name))
+    # Clubs only: an association socials workspace is not a club (migration 392).
+    result = await db.execute(
+        select(Organisation).where(Organisation.workspace_kind.is_(None)).order_by(Organisation.name)
+    )
     return result.scalars().all()
 
 
@@ -758,6 +761,7 @@ async def get_org_lineup_one(
 async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", auto_yearbooks: bool = False,
                      since: date | None = None):
     from app.services.sync import finish_sync_run, pause_sync_run, cancel_sync_run, SyncControlSignal
+    from app.services import public_cache
     import logging
     try:
         stats = await sync_organisation(org_id, run_id=run_id, kind=kind, since=since)
@@ -797,6 +801,10 @@ async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", aut
             if grouped.get("ran"):
                 logging.getLogger(__name__).info(
                     f"Competition grouping after full sync for {org_id}: {grouped}")
+                # The sync has already asked for the club's public answers to be built, and a club's first
+                # sync should not wait on the yearbooks above; grouping changes what a competition filter
+                # counts, so build them again.
+                public_cache.schedule(org_id, "post_sync")
         except Exception as ge:
             logging.getLogger(__name__).warning(
                 f"Competition grouping after full sync failed for {org_id}: {ge}")
@@ -815,6 +823,9 @@ async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", aut
             if pairs.get("changed"):
                 logging.getLogger(__name__).info(
                     f"Match pairing after full sync for {org_id}: {pairs}")
+                # Pairing changes which matches count, so the public answers built at the end of the sync
+                # are out of date.
+                public_cache.schedule(org_id, "post_sync")
         except Exception as pe:
             logging.getLogger(__name__).warning(
                 f"Match pairing after full sync failed for {org_id}: {pe}")

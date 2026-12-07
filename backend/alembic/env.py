@@ -31,10 +31,16 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    from app.services.boot_guard import timeout_ms
+    _lock_ms = timeout_ms()
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # A migration that cannot get its table lock fails after the boot lock timeout instead of waiting behind a
+        # leftover query forever; scripts/start.sh runs it again. Set as a connection option, not a SET statement,
+        # because a statement before `begin_transaction` would autobegin and the migration would never commit.
+        connect_args=({"options": f"-c lock_timeout={_lock_ms}"} if _lock_ms else {}),
     )
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)

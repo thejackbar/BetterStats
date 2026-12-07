@@ -169,7 +169,7 @@ export default function AuditHistory() {
                     <div className="min-w-0 flex-1">
                       <div className="text-[13.5px] text-pb-text break-words">{e.summary}</div>
                       <div className="text-[11.5px] text-pb-faint mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                        <span><Icon name="player" size={11} /> {e.by}{e.via === 'player link' ? ' (their own link)' : ''}</span>
+                        <span><Icon name="player" size={11} /> {e.by}{e.via === 'player link' ? ' (their own link)' : e.via === 'captain' ? ' (as captain)' : ''}</span>
                         <span>{e.action_label}</span>
                         {e.team && <span>{e.team}</span>}
                         {e.game && <span>{e.game}</span>}

@@ -17,6 +17,7 @@ from app.routers.auth import get_current_user, get_current_club, get_optional_us
 from app.services import player_visibility
 from app.services import statlab as svc
 from app.services import grade_scope
+from app.services import statlab_cache
 
 
 async def _user_can_manage_reports(db: AsyncSession, user: User, club: Organisation) -> bool:
@@ -74,7 +75,7 @@ def _serialise(rows: list[dict]) -> list[dict]:
 # Keys we extract from the query string into the StatLab context dict.
 # Anything not in this list is silently ignored.
 _CTX_KEYS_TEXT = {
-    "season_id", "grade_id", "grade_name", "opposition", "date_from", "date_to",
+    "season_id", "grade_id", "grade_name", "opposition", "venue", "date_from", "date_to",
     "result", "dismissal",
     "gender", "player_role", "overseas",
     "award_category", "award_subcategory", "award_name", "office_bearer",
@@ -87,11 +88,16 @@ _CTX_KEYS_TEXT = {
 _CTX_KEYS_INT = {
     "min_year", "max_year", "position_min", "position_max",
     "first_n_matches", "milestone_runs",
+    # At most N rows per player on the season, grade, innings and spell
+    # tables (statlab._final_select).
+    "per_player",
     # Pair reports: the games floor on "Best win rate together".
     "min_games",
 }
 _CTX_KEYS_BOOL = {
     "finals_only", "captain_only", "keeper_only", "on_this_day",
+    # Spell list: leave out spells whose figures break a rule of the game (spell_check).
+    "plausible_only",
 }
 # Multi-select ID filters — read as lists from either a repeated query param
 # (?season_ids=a&season_ids=b) or a comma-separated single value
@@ -204,35 +210,53 @@ async def statlab_query(
             raise HTTPException(status_code=400, detail="filter_tree must be valid JSON")
     ctx = _ctx_from_request(request)
     hiding = await public_junior_hiding(db, viewer, org_id)
-    scope = await grade_scope.resolve_scope(
-        db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hiding.grade_ids)
-    ctx[svc._SCOPE_KEY] = scope
+    asked = dict(target=target, sort_by=sort_by, sort_dir=sort_dir, limit=limit, page=page, filters=filters,
+                 filter_tree=parsed_tree, ctx=ctx, categories=categories, formats=formats,
+                 competitions=competitions)
     try:
-        result = await svc.run_query(
-            db,
-            org_id=org_id,
-            target=target,
-            sort_by=sort_by,
-            sort_dir=sort_dir,
-            limit=limit,
-            page=page,
-            metric_filters=filters,
-            filter_tree=parsed_tree,
-            context=ctx,
-        )
+        if statlab_cache.cacheable("query", **asked):
+            # Kept per club and rebuilt after every sync (services/statlab_cache.py). The kept payload is the
+            # answer BEFORE the hidden-player pass below, which runs per request.
+            result = await statlab_cache.get(db, "query", org_id, hidden_grade_ids=hiding.grade_ids, **asked)
+        else:
+            result = await build_query(db, org_id, hidden_grade_ids=hiding.grade_ids, **asked)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {
         # A junior-only player a club hides (services/junior_hiding) is not
         # named on a StatLab table either.
-        "rows": player_visibility.drop_hidden(_serialise(result["rows"]), hiding.player_ids),
+        "rows": player_visibility.drop_hidden(result["rows"], hiding.player_ids),
         "has_more": result["has_more"],
         "page": result["page"],
         # So the page can say which grades its figures leave out, the same way
         # every other stats screen does.
-        "scope": scope.as_meta(),
+        "scope": result["scope"],
     }
+
+
+async def build_query(db: AsyncSession, org_id, *, target, sort_by, sort_dir, limit, page, filters, filter_tree,
+                      ctx, categories, formats, competitions, hidden_grade_ids=()) -> dict:
+    """The /statlab/query answer BEFORE the hidden-player pass: serialised rows, has_more, page and the scope's
+    meta. Raises ValueError for a query StatLab cannot run. `services/statlab_cache.py` keeps this."""
+    ctx = dict(ctx or {})
+    scope = await grade_scope.resolve_scope(
+        db, org_id, categories, formats=formats, competitions=competitions,
+        hidden_grade_ids=hidden_grade_ids)
+    ctx[svc._SCOPE_KEY] = scope
+    result = await svc.run_query(
+        db,
+        org_id=org_id,
+        target=target,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        page=page,
+        metric_filters=filters,
+        filter_tree=filter_tree,
+        context=ctx,
+    )
+    return {"rows": _serialise(result["rows"]), "has_more": result["has_more"], "page": result["page"],
+            "scope": scope.as_meta()}
 
 
 @router.get("/derived/{name}")
@@ -276,34 +300,48 @@ async def statlab_derived(
         raise HTTPException(status_code=400, detail=f"Unknown derived query: {name}")
     ctx = _ctx_from_request(request)
     hiding = await public_junior_hiding(db, viewer, org_id)
-    scope = await grade_scope.resolve_scope(
-        db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hiding.grade_ids)
-    ctx[svc._SCOPE_KEY] = scope
+    asked = dict(name=name, limit=limit, page=page, ctx=ctx, categories=categories, formats=formats,
+                 competitions=competitions)
     try:
-        result = await svc.run_derived(db, name=name, org_id=org_id, limit=limit, page=page, context=ctx)
+        if statlab_cache.cacheable("derived", **asked):
+            result = await statlab_cache.get(db, "derived", org_id, hidden_grade_ids=hiding.grade_ids, **asked)
+        else:
+            result = await build_derived(db, org_id, hidden_grade_ids=hiding.grade_ids, **asked)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Derived query error: {e}")
     return {
         # A junior-only player a club hides (services/junior_hiding) is not
         # named on a StatLab table either.
-        "rows": player_visibility.drop_hidden(_serialise(result["rows"]), hiding.player_ids),
+        "rows": player_visibility.drop_hidden(result["rows"], hiding.player_ids),
         "has_more": result["has_more"],
         "page": result["page"],
-        "scope": scope.as_meta(),
+        "scope": result["scope"],
     }
+
+
+async def build_derived(db: AsyncSession, org_id, *, name, limit, page, ctx, categories, formats, competitions,
+                        hidden_grade_ids=()) -> dict:
+    """The /statlab/derived/{name} answer BEFORE the hidden-player pass (see `build_query`)."""
+    ctx = dict(ctx or {})
+    scope = await grade_scope.resolve_scope(
+        db, org_id, categories, formats=formats, competitions=competitions,
+        hidden_grade_ids=hidden_grade_ids)
+    ctx[svc._SCOPE_KEY] = scope
+    result = await svc.run_derived(db, name=name, org_id=org_id, limit=limit, page=page, context=ctx)
+    return {"rows": _serialise(result["rows"]), "has_more": result["has_more"], "page": result["page"],
+            "scope": scope.as_meta()}
 
 
 @router.get("/picker-values")
 async def picker_values(
     org_id: str,
-    kind: str = Query(..., pattern="^(player_role|gender|award_category|award_subcategory|award_name|office_bearer)$"),
+    kind: str = Query(..., pattern="^(player_role|gender|award_category|award_subcategory|award_name|office_bearer|venue)$"),
     search: str = Query("", max_length=80),
     db: AsyncSession = Depends(get_db),
 ):
     """Return distinct values for an attribute picker. Used by the StatLab
     Context panel for autocomplete dropdowns (gender, player role, awards,
-    office bearers)."""
+    office bearers, the grounds the club has played at)."""
     q = (search or "").strip().lower()
     params = {"org_id": org_id, "q": f"%{q}%" if q else "%"}
     if kind == "player_role":
@@ -365,6 +403,27 @@ async def picker_values(
               AND COALESCE(achievement, '') <> ''
               AND LOWER(achievement) LIKE :q
             ORDER BY value
+            LIMIT 50
+        """
+    elif kind == "venue":
+        # Every ground on a card of a game the club was a side in, busiest first. The same
+        # "one of the two sides" test StatLab's game universe applies, so a shared fixture
+        # filed under the other club's season still lists its ground here.
+        # Named as the club reads it: merged spellings list once, under the merged name.
+        from app.services.venue_names import venue_sql
+        sql = f"""
+            SELECT value FROM (
+                SELECT {venue_sql('g.venue', game_id='g.id')} AS value
+                FROM v_effective_games g
+                JOIN grades gr ON gr.id = g.grade_id
+                JOIN seasons s ON s.id = gr.season_id
+                WHERE (s.organisation_id = CAST(:org_id AS UUID)
+                       OR g.home_org_id = CAST(:org_id AS UUID)
+                       OR g.away_org_id = CAST(:org_id AS UUID))
+            ) v
+            WHERE value IS NOT NULL AND LOWER(value) LIKE :q
+            GROUP BY value
+            ORDER BY COUNT(*) DESC, value
             LIMIT 50
         """
     else:

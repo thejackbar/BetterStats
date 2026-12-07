@@ -1,3 +1,4 @@
+from sqlalchemy import event
 from sqlalchemy import (
     Column, Boolean, Integer, BigInteger, Numeric, Date, Text, ForeignKey,
     TIMESTAMP, JSON, UniqueConstraint, LargeBinary, Index, text
@@ -32,9 +33,34 @@ engine = create_async_engine(
     # under a second. Only the record book had turned it off, for itself. This
     # is OLTP-sized work against a 370 MB database; there is nothing here JIT
     # can win back. A startup parameter, so no pooled connection can lack it.
-    connect_args={"server_settings": {"jit": "off"}},
+    # application_name names this app's sessions in pg_stat_activity, so a person can tell them from a backup or a
+    # psql session, and services/boot_guard.end_own_sessions can end exactly these on a clean stop.
+    connect_args={"server_settings": {"jit": "off", "application_name": "betterstats-api"}},
 )
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+# ── Start-up lock timeout ───────────────────────────────────────────────────────────────────────
+# The lifespan re-runs ~37 blocks of idempotent DDL on every boot. Each `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+# and `CREATE OR REPLACE VIEW` takes an ACCESS EXCLUSIVE lock even when it changes nothing, so one long read left
+# running by the previous container (a killed container does not stop its queries) makes boot wait behind it, and
+# every later reader of that table queues behind the waiting ALTER. With a lock timeout the wait ends with a clear
+# error instead of an open-ended hang, and the container entrypoint (scripts/start.sh) starts the API again.
+#
+# Only transactions opened while `BOOT_LOCK_TIMEOUT_MS[0]` is non-zero get it, and as SET LOCAL, so it ends with
+# the transaction and never reaches a pooled connection that serves a request. The lifespan sets it at its top and
+# clears it just before `yield`. The application_name lets the boot watchdog find our waiting boot statements.
+BOOT_LOCK_TIMEOUT_MS = [0]
+BOOT_APPLICATION_NAME = "betterstats-boot"
+APP_APPLICATION_NAME = "betterstats-api"      # keep in step with the engine's server_settings above
+
+
+@event.listens_for(engine.sync_engine, "begin")
+def _boot_lock_timeout(conn):
+    ms = BOOT_LOCK_TIMEOUT_MS[0]
+    if ms:
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {int(ms)}")
+        conn.exec_driver_sql(f"SET LOCAL application_name = '{BOOT_APPLICATION_NAME}'")
 
 
 async def get_db():
@@ -420,6 +446,10 @@ class Organisation(Base):
     # (migration 080 backfilled module_overrides from it); it is no longer read.
     tier = Column(Text, nullable=False, server_default="good", default="good")
     module_overrides = Column(JSONB, nullable=False, server_default="[]", default=list)
+    # NULL for a real club; 'association' for a BetterSocials-only workspace with no
+    # club behind it (migration 392, services/social_competition.py). A workspace is
+    # never is_active, so the sync scheduler and public pages already pass it by.
+    workspace_kind = Column(Text, nullable=True)
     # ─── Subscription state (migration 057) ──────────────────────────────────
     # Drives entitlement now (status gates module access) and reflects the
     # manual-invoicing state in-app ahead of Stripe. Statuses: active/trial/
@@ -550,6 +580,10 @@ class Organisation(Base):
     availability_show_squad = Column(Boolean, nullable=False, server_default="false", default=False)
     # False = the club records only Available / Unavailable (migration 340).
     availability_allow_maybe = Column(Boolean, nullable=False, server_default="true", default=True)
+    # How many weeks ahead a player may answer on their own page (migration 390).
+    # NULL = no limit. Available and Maybe share the first; Unavailable has its own.
+    availability_weeks_available = Column(Integer, nullable=True)
+    availability_weeks_unavailable = Column(Integer, nullable=True)
     # Whether the club's public site shows a "Player Page" button to the
     # self-service link (migration 355). On by default; only used when the link is on.
     availability_show_on_site = Column(Boolean, nullable=False, server_default="true", default=True)
@@ -560,6 +594,14 @@ class Organisation(Base):
     # chosen, which reads as on unless the club hid the page from its site. A club with
     # BetterSelect ignores it and keeps availability_self_service_enabled.
     player_dashboard_enabled = Column(Boolean, nullable=True)
+    # "Let people add themselves" on the Player Dashboard (migration 398). NULL reads as on.
+    player_registration_enabled = Column(Boolean, nullable=True)
+    # The order of the cards on the Player Dashboard grid (migration 400): built-in section ids and
+    # `custom:<id>` for the club's own modules. NULL = the standard order, the club's own cards last.
+    player_dashboard_layout = Column(JSONB, nullable=True)
+    # How a player pays their fees, shown under Fees on the Player Dashboard (migration 400): PayID,
+    # bank account, reference, a pay-online link, other ways. Keys: services/player_dashboard.FEE_PAY_FIELDS.
+    fees_payment_details = Column(JSONB, nullable=True)
     # ─── BetterFantasyCricket: public fantasy link (migration 087) ────────────
     # The per-club magic link members and supporters use to register and play
     # (mirrors availability_link_token). Rotatable; resolves to the club's
@@ -2598,6 +2640,28 @@ class ManualGameRole(Base):
     is_wicket_keeper = Column(Boolean, nullable=False, server_default="false", default=False)
 
 
+class GameCaptainFill(Base):
+    """A captain the club typed for a game whose card names none for its side (migration 409).
+
+    The DDL lives in ``services/manual_game_roles_ddl.CAPTAIN_FILL_STATEMENTS``; mapped here so
+    ``create_all`` harnesses have it and an ORM read does not fail. No FK to games, so a resync or a
+    Full Rebuild keeps it. ``v_game_roles`` counts it only while the card has no captain for the club.
+    """
+    __tablename__ = "game_captain_fills"
+    __table_args__ = (
+        Index("uq_game_captain_fills_live", "org_id", "game_id",
+              unique=True, postgresql_where=text("cleared_at IS NULL")),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    org_id = Column(UUID(as_uuid=True), nullable=False)
+    game_id = Column(UUID(as_uuid=True), nullable=False)
+    player_id = Column(UUID(as_uuid=True), ForeignKey("players.id", ondelete="CASCADE"), nullable=False)
+    set_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    set_by = Column(UUID(as_uuid=True), nullable=True)
+    cleared_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class ManualBowlerWicket(Base):
     __tablename__ = "manual_bowler_wickets"
 
@@ -3945,6 +4009,10 @@ class EventRegistration(Base):
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     quantity = Column(Integer, nullable=False, server_default="1", default=1)
+    # Migration 407. When either is set, quantity is adults + kids. NULL on
+    # registrations taken before the split (the old form asked for a total).
+    adults = Column(Integer, nullable=True)
+    kids = Column(Integer, nullable=True)
     amount_cents = Column(Integer, nullable=False, server_default="0", default=0)
     payment_status = Column(Text, nullable=False, server_default="free", default="free")
     notes = Column(Text, nullable=True)
@@ -4613,6 +4681,8 @@ class MerchSquareConnection(Base):
     location_name = Column(Text, nullable=True)
     sync_enabled = Column(Boolean, nullable=False, server_default="true")
     sync_sales = Column(Boolean, nullable=False, server_default="true")
+    # Migration 402: true once the club connected with the payment scopes teamwear card checkout needs.
+    can_take_payments = Column(Boolean, nullable=False, server_default="false", default=False)
     last_sync_at = Column(TIMESTAMP(timezone=True), nullable=True)
     last_sync_status = Column(Text, nullable=True)   # 'ok' | 'error'
     last_sync_error = Column(Text, nullable=True)
