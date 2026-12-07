@@ -93,7 +93,7 @@ export default function FillInRecords() {
                     {r.grade && <span className="block text-[12px] text-pb-faint">{r.grade}</span>}
                   </td>
                   <td className="py-2 pr-3 text-pb-dim whitespace-nowrap">
-                    {r.sheet_name}{r.kind === 'hidden' && r.bat_order != null ? ` (batted ${r.bat_order})` : ''}
+                    {r.sheet_name}{r.kind === 'hidden' && r.bat_order != null ? (r.innings_number === 0 ? " (didn't bat)" : ` (batted ${r.bat_order})`) : ''}
                   </td>
                   <td className="py-2 pr-3 min-w-0 break-words">
                     {r.player_id

@@ -40,6 +40,19 @@ const FOUND = {
     ],
   },
 }
+const CHOICES = [
+  { key: 'bowling:2:1', kind: 'bowling', innings: 2, label: 'Bowling 2-0-15-1', taken: false, taken_by: null },
+  { key: 'bowling:2:2', kind: 'bowling', innings: 2, label: 'Bowling 5-1-12-3', taken: true, taken_by: 'Jo Bat' },
+  { key: 'fielding:2:1', kind: 'fielding', innings: 2, label: 'Fielding 1 catch', taken: false, taken_by: null },
+]
+// Two hidden players: one batted at seven (linked to Jo), one did not bat.
+const FOUND_TWO = { kind: 'game', game: { ...FOUND.game, players: [
+  FOUND.game.players[0],
+  { participant_id: 'hidden:1:7', slot: '1:7', bat_order: 7, did_not_bat: false, only_hidden: false, name: '********', team: 'Our Club 3rd XI', status: 'linked',
+    link_id: 51, player_id: 'p-jo', player_name: 'Jo Bat', extras: ['bowling:2:2'], extra_choices: CHOICES, ...fig([{ innings: 1, did_not_bat: false, runs: 11, balls: 13, how_out: 'Bowled' }], [{ innings: 2, overs: 5, maidens: 1, runs: 12, wickets: 3 }]) },
+  { participant_id: 'hidden:0:1', slot: '0:1', bat_order: null, did_not_bat: true, only_hidden: false, name: '********', team: 'Our Club 3rd XI', status: 'hidden',
+    link_id: null, player_id: null, player_name: null, extras: [], extra_choices: CHOICES, ...fig([], []) },
+] } }
 const wire = { lookups: [], adds: [], links: [], removes: [] }
 const LINKS = { links: [{ id: 41, game_id: GAME, innings_number: 1, bat_order: 9, player_id: 'p-erin', player_name: 'Erin Earlier', played_at: '2026-11-28', home_team: 'Our Club 3rd XI', away_team: 'Rivals 3rd XI', grade: '3rd Grade' }] }
 
@@ -63,7 +76,7 @@ await page.route('**/api/admin/fill-ins/lookup**', r => {
   if (link.includes('playhq.com')) {
     return json(r, { kind: 'choose', message: 'That\'s a PlayHQ link. Pick the game.', matches: [{ game_id: GAME, played_at: '2026-11-28', grade: '3rd Grade', home_team: 'Our Club 3rd XI', away_team: 'Rivals 3rd XI' }] })
   }
-  return json(r, FOUND)
+  return json(r, link.includes('two-hidden') ? FOUND_TWO : FOUND)
 })
 await page.route('**/api/admin/fill-ins/add', r => {
   const b = JSON.parse(r.request().postData() || '{}'); wire.adds.push(b)
@@ -141,9 +154,10 @@ await tryClick(page.locator('[data-testid="fillin-row"][data-status="hidden"]').
 await page.getByTestId('hidden-search').fill('emily').catch(() => {})
 await tryClick(page.getByTestId('hidden-form').getByTestId('fillin-pick'))
 if (SHOT) await page.screenshot({ path: `${SHOT}/admin_fill_ins_hidden.png`, fullPage: true })
+ck('with one hidden player there is nothing to tick', await page.getByTestId('hidden-extras').count() === 0)
 await tryClick(page.getByTestId('hidden-save'))
 await page.waitForTimeout(400)
-ck('Link sends the game, the batting spot and Emily', JSON.stringify(wire.links[0]) === JSON.stringify({ game_id: GAME, slot: '1:1', player_id: 'p-emily', confirm_same_day_clash: false }), JSON.stringify(wire.links[0]))
+ck('Link sends the game, the batting spot and Emily', JSON.stringify(wire.links[0]) === JSON.stringify({ game_id: GAME, slot: '1:1', player_id: 'p-emily', confirm_same_day_clash: false, extras: [] }), JSON.stringify(wire.links[0]))
 
 // Remove a link, from the row and from the list
 page.on('dialog', d => d.accept())
@@ -154,6 +168,30 @@ ck('Remove on the row calls remove for that link', wire.removes[0]?.endsWith('/a
 await tryClick(page.getByTestId('hidden-link-remove'))
 await page.waitForTimeout(400)
 ck('Remove in the list calls remove for that link', wire.removes[1]?.endsWith('/admin/fill-ins/links/41/remove'), JSON.stringify(wire.removes))
+
+// Two hidden players: the one who did not bat is linkable, and their bowling and catches are picked
+await page.getByTestId('match-link').fill(`https://betterat.cricket/games/two-hidden`).catch(() => {})
+await tryClick(page.getByTestId('match-find'))
+await page.waitForTimeout(600)
+const nob = page.locator('[data-testid="fillin-row"][data-status="hidden"]')
+ck('a hidden player who did not bat reads (didn\'t bat) and has Link', /\(didn't bat\)/.test(await nob.innerText().catch(() => ''))
+  && await nob.getByTestId('hidden-link').count() === 1, await nob.innerText().catch(() => ''))
+ck('the linked batter reads (batted 7) is Jo Bat', /\(batted 7\) is\s+Jo Bat/.test(await page.locator('[data-testid="fillin-row"][data-status="linked"]').innerText().catch(() => '')))
+await tryClick(nob.getByTestId('hidden-link'))
+const boxes = page.getByTestId('hidden-extra')
+ck('the form offers the hidden bowling and fielding lines to tick', await boxes.count() === 3
+  && /Bowling 2-0-15-1/.test(await page.getByTestId('hidden-extras').innerText().catch(() => '')))
+ck('a line another link holds is disabled and says whose', await page.locator('[data-key="bowling:2:2"]').isDisabled().catch(() => false)
+  && /linked to Jo Bat/.test(await page.getByTestId('hidden-extras').innerText().catch(() => '')))
+await page.locator('[data-key="bowling:2:1"]').check().catch(() => {})
+await page.locator('[data-key="fielding:2:1"]').check().catch(() => {})
+await page.getByTestId('hidden-search').fill('emily').catch(() => {})
+await tryClick(page.getByTestId('hidden-form').getByTestId('fillin-pick'))
+if (SHOT) await page.screenshot({ path: `${SHOT}/admin_fill_ins_two_hidden.png`, fullPage: true })
+await tryClick(page.getByTestId('hidden-save'))
+await page.waitForTimeout(400)
+ck('Link sends the did-not-bat slot and the ticked lines', JSON.stringify(wire.links.at(-1)) === JSON.stringify({ game_id: GAME, slot: '0:1', player_id: 'p-emily',
+  confirm_same_day_clash: false, extras: ['bowling:2:1', 'fielding:2:1'] }), JSON.stringify(wire.links.at(-1)))
 
 // PlayHQ: choose a game
 const phq = 'https://www.playhq.com/cricket-australia/org/x/2026-27/3rd-grade/game-centre/abc123'

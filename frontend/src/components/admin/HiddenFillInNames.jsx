@@ -56,7 +56,7 @@ export default function HiddenFillInNames({ gameId, onChanged }) {
           <li key={l.id} className="flex flex-wrap items-center gap-3 py-2 border-t pb-hairline" data-testid="hidden-fill-in-row">
             <div className="min-w-0 flex-1">
               <p className="text-sm text-pb-text">
-                ******** batting {ordinal(l.bat_order)}
+                ******** {l.innings_number === 0 ? 'who didn\u2019t bat' : `batting ${ordinal(l.bat_order)}`}
                 {l.privacy_hidden
                   ? <span className="text-pb-faint"> is linked to a player who asked for their name to be hidden</span>
                   : <> is <span className="font-semibold">{l.player_name}</span></>}

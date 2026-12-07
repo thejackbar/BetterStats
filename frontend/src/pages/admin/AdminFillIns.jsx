@@ -21,7 +21,8 @@ function figuresLine(p) {
   const f = p.fielding || {}
   const fl = [f.catches ? `${f.catches} ct` : null, f.run_outs ? `${f.run_outs} ro` : null, f.stumpings ? `${f.stumpings} st` : null].filter(Boolean)
   if (fl.length) parts.push(fl.join(', '))
-  return parts.length ? parts.join(' · ') : 'Named, no figures on the card'
+  if (!parts.length) return p.did_not_bat ? 'Game played, no figures picked yet' : 'Named, no figures on the card'
+  return parts.join(' · ')
 }
 
 const STATUS = {
@@ -58,16 +59,47 @@ function PlayerSearch({ players, onPick, testid = 'fillin-search' }) {
   )
 }
 
-// Link a hidden player (named ******** on the card) to one of the club's players. Cricket
-// Australia hides who they are, so the club picks the person; the spot they batted in tells them apart.
+// Where a hidden player sits on the card: the spot they batted in, or "didn't bat".
+const spotText = p => (p.did_not_bat || p.innings_number === 0 ? "didn't bat" : `batted ${p.bat_order}`)
+
+// Link a hidden player (named ******** on the card) to one of the club's players. Cricket Australia
+// hides who they are, so the club picks the person. With one hidden player on the side, every hidden
+// line is theirs; with more, the club also ticks which hidden bowling and fielding lines were theirs.
 function LinkHidden({ p, players, busy, onLink, onCancel }) {
   const [linkTo, setLinkTo] = useState(null)
+  const [extras, setExtras] = useState([])
+  const choices = p.only_hidden ? [] : (p.extra_choices || [])
+  const tick = key => setExtras(x => (x.includes(key) ? x.filter(k => k !== key) : [...x, key]))
   return (
     <div className="mt-2 rounded-lg border border-pb-hairline bg-pb-surface2 p-3 text-[13px]" data-testid="hidden-form">
       <p className="text-pb-dim mb-2">
-        Cricket Australia hides this player's name. If you know who batted at {p.bat_order}, pick them and this game counts for them.
-        {!p.only_hidden && ' Your side had more than one hidden player, so only their batting is added: the card doesn\'t say whose the hidden bowling and catches were.'}
+        Cricket Australia hides this player's name.{' '}
+        {p.did_not_bat
+          ? 'They didn\'t bat. If you know who it was, pick them and the game counts as a game played for them.'
+          : `If you know who batted at ${p.bat_order}, pick them and this game counts for them.`}
+        {p.only_hidden && ' They were your only hidden player, so their bowling and catches come across too.'}
       </p>
+      {choices.length > 0 && (
+        <div className="mb-3" data-testid="hidden-extras">
+          <p className="text-pb-dim mb-1">
+            Your side had more than one hidden player, so the card doesn&apos;t say whose these were. Tick the ones that were theirs:
+          </p>
+          <ul className="space-y-1">
+            {choices.map(c => (
+              <li key={c.key}>
+                <label className="inline-flex items-center gap-2 text-pb-text">
+                  <input type="checkbox" disabled={c.taken} checked={extras.includes(c.key)} onChange={() => tick(c.key)}
+                         data-testid="hidden-extra" data-key={c.key} />
+                  <span className={c.taken ? 'text-pb-faint' : ''}>
+                    {c.label} <span className="text-pb-faint">(innings {c.innings})</span>
+                    {c.taken && <span className="text-pb-faint">, linked to {c.taken_by}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {linkTo ? (
         <div className="flex flex-wrap items-center gap-2 mb-3" data-testid="hidden-picked">
           <span className="text-pb-text">{linkTo.display_name || linkTo.name}</span>
@@ -75,7 +107,7 @@ function LinkHidden({ p, players, busy, onLink, onCancel }) {
         </div>
       ) : <PlayerSearch players={players} onPick={setLinkTo} testid="hidden-search" />}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="primary" disabled={busy || !linkTo} onClick={() => onLink(p, linkTo)} data-testid="hidden-save">
+        <Button size="sm" variant="primary" disabled={busy || !linkTo} onClick={() => onLink(p, linkTo, false, extras)} data-testid="hidden-save">
           {busy ? 'Linking…' : linkTo ? `Link to ${linkTo.display_name || linkTo.name}` : 'Link'}
         </Button>
         <Button size="sm" variant="quiet" onClick={onCancel}>Cancel</Button>
@@ -120,10 +152,10 @@ function PersonRow({ p, players, busy, open, setOpen, onAdd, onLink, onRemove })
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-pb-text min-w-0 break-words">
           {p.status === 'linked' ? (
-            <>******** <span className="text-pb-dim">(batted {p.bat_order}) is </span>
+            <>******** <span className="text-pb-dim">({spotText(p)}) is </span>
               <Link to={`/players/${p.player_id}`} target="_blank" rel="noopener" className="hover:underline">{p.player_name}</Link></>
           ) : p.player_id ? <Link to={`/players/${p.player_id}`} target="_blank" rel="noopener" className="hover:underline">{p.player_name || p.name}</Link>
-            : p.slot ? <>******** <span className="text-pb-dim">(batted {p.bat_order})</span></> : p.name}
+            : p.slot ? <>******** <span className="text-pb-dim">({spotText(p)})</span></> : p.name}
         </span>
         <Badge toneKey={st.tone}>{st.label}</Badge>
         <span className="font-mono text-[12px] text-pb-dim min-w-0 break-words" data-testid="fillin-figures">{figuresLine(p)}</span>
@@ -162,14 +194,14 @@ function FoundGame({ g, players, reload, onLinksChanged }) {
   const [busy, setBusy] = useState(null)
   const [clash, setClash] = useState(null)
 
-  async function link(p, who, confirm = false) {
+  async function link(p, who, confirm = false, extras = []) {
     setBusy(p.participant_id)
     try {
-      const r = await api.linkHiddenFillIn({ game_id: g.game_id, slot: p.slot, player_id: who.id, confirm_same_day_clash: confirm })
+      const r = await api.linkHiddenFillIn({ game_id: g.game_id, slot: p.slot, player_id: who.id, confirm_same_day_clash: confirm, extras })
       toast.success(`This game now counts for ${r.player_name}`)
       setOpen(null); setClash(null); reload(); onLinksChanged()
     } catch (e) {
-      if (e.detail?.code === 'same_day_clash') setClash({ p, who, message: e.message })
+      if (e.detail?.code === 'same_day_clash') setClash({ p, who, extras, message: e.message })
       else toast.error(e.message)
     } finally { setBusy(null) }
   }
@@ -214,7 +246,7 @@ function FoundGame({ g, players, reload, onLinksChanged }) {
             {clash.message}
             <span className="flex flex-wrap gap-2 mt-2">
               <Button size="sm" variant="primary" disabled={!!busy} data-testid="fillin-clash-confirm"
-                      onClick={() => clash.who ? link(clash.p, clash.who, true) : add(clash.p, clash.extra, true)}>
+                      onClick={() => clash.who ? link(clash.p, clash.who, true, clash.extras) : add(clash.p, clash.extra, true)}>
                 {clash.who ? 'Link anyway' : 'Add anyway'}
               </Button>
               <Button size="sm" variant="quiet" onClick={() => setClash(null)}>Cancel</Button>
@@ -259,7 +291,7 @@ function HiddenLinks({ links, onRemoved }) {
             <span className="font-mono text-pb-dim">{l.played_at || '—'}</span>
             <span className="text-pb-dim">{l.grade}</span>
             <span className="text-pb-text min-w-0 break-words">{l.home_team || '?'} v {l.away_team || '?'}</span>
-            <span className="text-pb-dim">batted {l.bat_order}:</span>
+            <span className="text-pb-dim">{spotText(l)}:</span>
             <Link to={`/players/${l.player_id}`} target="_blank" rel="noopener" className="text-pb-text hover:underline">{l.player_name}</Link>
             <span className="ml-auto flex gap-2">
               <Link to={`/games/${l.game_id}`} target="_blank" rel="noopener" className="text-[12.5px] text-pb-faint hover:text-pb-accent-ink underline">View game</Link>

@@ -95,3 +95,16 @@ NAME_DOWNGRADE: list[str] = [
     "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name_by",
     "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name",
 ]
+
+# Migration 415. ``extra_rows``: the hidden bowling and fielding lines a club said were this player's,
+# keyed ``bowling:<innings>:<n>`` / ``fielding:<innings>:<n>`` (see ``fill_in_stats._extra_choices``).
+# Only used when the side had two or more hidden players; with one, every hidden line is theirs. A link
+# for a hidden player who did not bat is keyed ``innings_number = 0`` and ``bat_order = k`` (the k-th
+# such player), which needs no new column.
+EXTRA_STATEMENTS: list[str] = [
+    "ALTER TABLE fill_in_hidden_links ADD COLUMN IF NOT EXISTS extra_rows JSONB NOT NULL DEFAULT '[]'",
+]
+
+EXTRA_DOWNGRADE: list[str] = [
+    "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS extra_rows",
+]

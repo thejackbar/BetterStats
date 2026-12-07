@@ -171,7 +171,7 @@ async def main() -> None:
             await conn.execute(text(st))
         from app.services import fill_in_link_ddl
         for st in (getattr(fill_in_link_ddl, "STATEMENTS", []) + getattr(fill_in_link_ddl, "RECORD_STATEMENTS", [])
-                   + getattr(fill_in_link_ddl, "NAME_STATEMENTS", [])):
+                   + getattr(fill_in_link_ddl, "NAME_STATEMENTS", []) + getattr(fill_in_link_ddl, "EXTRA_STATEMENTS", [])):
             await conn.execute(text(st))
     from fastapi import HTTPException
     from app.routers import admin, players
@@ -620,6 +620,130 @@ async def main() -> None:
         check("the logged add is filled in once, even run twice", old_rows == [("new", BEN)], old_rows)
         n_after = (await q("SELECT COUNT(*) FROM fill_in_additions"))[0][0] if old_rows else -1
         check("...and the adds already recorded are not doubled", n_after == 6, n_after)
+
+        print("\n— A hidden player who did not bat: fielded, bowled, or only played —")
+        HANNA, IAN, JO = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        G_ONE, G_TWO = uuid.uuid4(), uuid.uuid4()
+        for pid, nm in ((HANNA, "Hanna Field"), (IAN, "Ian Bowl"), (JO, "Jo Bat")):
+            await s.execute(text("INSERT INTO players (id, organisation_id, name) VALUES (:i, :o, :n)"), {"i": pid, "o": ORG, "n": nm})
+        for gid in (G_ONE, G_TWO):
+            await s.execute(text("INSERT INTO games (id, grade_id, played_at, home_team, away_team, result, match_format) "
+                                 "VALUES (:i, :g, :d, :h, :a, 'WIN', 'One Day')"), {"i": gid, "g": GRADE, "d": date(2026, 12, 5), "h": US, "a": THEM})
+            await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, :t)"), {"g": gid, "p": ANNA, "t": US})
+            await s.execute(text("INSERT INTO batting_innings (game_id, player_id, innings_number, batting_position, runs, balls, not_out, did_not_bat) "
+                                 "VALUES (:g, :p, 1, 1, 30, 40, false, false)"), {"g": gid, "p": ANNA})
+        await s.commit()
+
+        def mini(gid, hidden_on_sheet, hidden_bat, hidden_bowl, hidden_field):
+            return {"id": str(gid), "teams": [
+                {"id": "t1", "displayName": US, "owningOrganisation": {"id": str(ORG)},
+                 "players": [{"participantId": G_ANNA, "displayName": "Anna Allrounder"}]
+                            + [{"participantId": HIDDEN, "displayName": "********"} for _ in range(hidden_on_sheet)]},
+                {"id": "t2", "displayName": THEM, "owningOrganisation": {"id": str(OTHER)},
+                 "players": [{"participantId": G_OPP, "displayName": "Otto Opp"}]}],
+                "innings": [
+                    {"inningsOrder": 1, "batting": [{"participantId": G_ANNA, "batOrder": 1, "runsScored": 30, "ballsFaced": 40, "dismissalTypeId": 2, "dismissalType": "Bowled"}]
+                        + [{"participantId": HIDDEN, "batOrder": o, "runsScored": r, "ballsFaced": r + 2, "dismissalTypeId": 2, "dismissalType": "Bowled"} for o, r in hidden_bat],
+                     "bowling": [{"participantId": G_OPP, "oversBowled": 10, "maidensBowled": 0, "runsConceded": 40, "wicketsTaken": 2}], "fielding": []},
+                    {"inningsOrder": 2, "batting": [{"participantId": G_OPP, "batOrder": 1, "runsScored": 20, "dismissalTypeId": 3, "dismissalType": "Caught"}],
+                     "bowling": [{"participantId": G_ANNA, "oversBowled": 6, "maidensBowled": 0, "runsConceded": 25, "wicketsTaken": 1}]
+                        + [{"participantId": HIDDEN, "oversBowled": o, "maidensBowled": m, "runsConceded": r, "wicketsTaken": w} for o, m, r, w in hidden_bowl],
+                     "fielding": [{"participantId": HIDDEN, "playerShortName": "********", "totalCatches": c, "wicketKeeperCatches": 0, "runOuts": 0, "stumpings": 0}
+                                  for c in hidden_field]},
+                ]}
+
+        # ONE hidden player, who did not bat: bowled 4-1-9-3 and took 2 catches.
+        cards[str(G_ONE)] = mini(G_ONE, 1, [], [(4, 1, 9, 3)], [2])
+        r = await look(str(G_ONE))
+        hid = rows_of(r).get("hidden:0:1", {})
+        check("the lookup lists a hidden player who did not bat, linkable", hid.get("slot") == "0:1" and hid.get("did_not_bat") is True
+              and hid.get("status") == "hidden", rows_of(r))
+        check("...with their bowling and catches", hid.get("only_hidden") is True and hid.get("bowling") and
+              (hid.get("fielding") or {}).get("catches") == 2, hid)
+        r = await link(game_id=str(G_ONE), slot="0:1", player_id=str(HANNA))
+        check("Link succeeds for the non-batter", r.get("player_name") == "Hanna Field", r)
+        one_link = r.get("link_id")
+        hr = {"bat": await q("SELECT 1 FROM batting_innings WHERE game_id = :g AND player_id = :p", g=G_ONE, p=HANNA),
+              "bowl": await q("SELECT innings_number, overs, runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_ONE, p=HANNA),
+              "field": await q("SELECT catches FROM fielding_stats WHERE game_id = :g AND player_id = :p", g=G_ONE, p=HANNA),
+              "app": await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=G_ONE, p=HANNA)}
+        check("Hanna gets the game played, the 3/9 and the 2 catches, and no batting",
+              hr["app"] and not hr["bat"] and [(x[0], float(x[1]), x[2], x[3]) for x in hr["bowl"]] == [(2, 4.0, 9, 3)]
+              and hr["field"] == [(2,)], hr)
+        r = await link(game_id=str(G_ONE), slot="0:2", player_id=str(JO))
+        check("a second non-batter the card does not have is refused", r.get("error") == 404, r)
+        await s.execute(text("UPDATE fill_in_hidden_links SET show_name = true WHERE id = :i"), {"i": one_link or 0})
+        await s.commit()
+        pg1 = await games_router.get_scorecard(game_id=str(G_ONE), db=s, viewer=None, org_param=None)
+        hb = next((x for x in pg1.get("bowling") or [] if x.get("wickets") == 3), {})
+        check("shown: the hidden 3/9 reads Hanna", hb.get("player_name") == "Hanna Field" and hb.get("player_id") == str(HANNA), hb)
+        dnb = next((x for x in pg1.get("batting") or [] if x.get("did_not_bat")), {})
+        check("shown: the ******** did-not-bat line reads Hanna", dnb.get("player_name") == "Hanna Field", pg1.get("batting"))
+        n = await fis.reapply_in_sync(s, ORG, G_ONE, cards[str(G_ONE)])
+        check("a re-apply after the rows exist adds nothing", n == 0)
+
+        # TWO hidden players: one batted at 7, one did not. Two hidden bowling lines and a hidden catch.
+        cards[str(G_TWO)] = mini(G_TWO, 2, [(7, 11)], [(2, 0, 15, 1), (5, 1, 12, 3)], [1])
+        r = await look(str(G_TWO))
+        rows2 = rows_of(r)
+        bat7, nob = rows2.get("hidden:1:7", {}), rows2.get("hidden:0:1", {})
+        check("two hidden players: the batter at seven and the one who did not bat are both listed",
+              bat7.get("slot") == "1:7" and nob.get("slot") == "0:1" and not nob.get("only_hidden"), list(rows2))
+        ch = [c.get("key") for c in nob.get("extra_choices") or []]
+        check("...with the hidden bowling and fielding lines to pick from", ch == ["bowling:2:1", "bowling:2:2", "fielding:2:1"], ch)
+        check("...labelled by their figures", [c.get("label") for c in nob.get("extra_choices") or []]
+              == ["Bowling 2-0-15-1", "Bowling 5-1-12-3", "Fielding 1 catch"], nob.get("extra_choices"))
+
+        async def link_x(**body):
+            req = getattr(admin, "FillInLinkRequest", None)
+            if req is None or "extras" not in getattr(req, "model_fields", {}):
+                return {"error": "no extras on the request"}
+            return await link(**body)
+
+        r = await link_x(game_id=str(G_TWO), slot="0:1", player_id=str(IAN), extras=["bowling:2:9"])
+        check("a line that is not on the card is refused", r.get("error") == 404, r)
+        r = await link_x(game_id=str(G_TWO), slot="0:1", player_id=str(IAN), extras=["bowling:2:2", "fielding:2:1"])
+        check("Ian (did not bat) linked with the 3/12 and the catch", r.get("player_name") == "Ian Bowl", r)
+        ib = await q("SELECT overs, runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
+        check("...Ian gets exactly the 5-1-12-3, the catch and the game, no batting",
+              [(float(a), b, c) for a, b, c in ib] == [(5.0, 12, 3)]
+              and await q("SELECT catches FROM fielding_stats WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN) == [(1,)]
+              and await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
+              and not await q("SELECT 1 FROM batting_innings WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN), ib)
+        r = await link_x(game_id=str(G_TWO), slot="1:7", player_id=str(JO), extras=["bowling:2:2"])
+        check("a line another link holds is refused", r.get("error") == 409, r)
+        r = await link_x(game_id=str(G_TWO), slot="1:7", player_id=str(JO), extras=["bowling:2:1"])
+        check("Jo (batted seven) linked with the 1/15", r.get("player_name") == "Jo Bat", r)
+        jb = await q("SELECT runs FROM batting_innings WHERE game_id = :g AND player_id = :p", g=G_TWO, p=JO)
+        jw = await q("SELECT runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=JO)
+        check("...Jo gets the 11 and the 1/15 only", jb == [(11,)] and jw == [(15, 1)], (jb, jw))
+        lk2 = rows_of(await look(str(G_TWO))).get("hidden:1:7", {})
+        check("the lookup shows each link's own lines and marks the others taken",
+              lk2.get("extras") == ["bowling:2:1"] and [c["taken"] for c in lk2.get("extra_choices") or []] == [False, True, True], lk2)
+        await s.execute(text("UPDATE fill_in_hidden_links SET show_name = true WHERE game_id = :g"), {"g": G_TWO})
+        await s.commit()
+        pg2 = await games_router.get_scorecard(game_id=str(G_TWO), db=s, viewer=None, org_param=None)
+        by_w = {x.get("wickets"): x.get("player_name") for x in pg2.get("bowling") or [] if x.get("runs") in (12, 15)}
+        check("shown: each hidden bowling line reads the right player", by_w == {3: "Ian Bowl", 1: "Jo Bat"}, by_w)
+        b7 = next((x for x in pg2.get("batting") or [] if x.get("batting_position") == 7), {})
+        check("shown: seven reads Jo", b7.get("player_name") == "Jo Bat", b7)
+        await s.execute(text("DELETE FROM batting_innings WHERE game_id = :g AND player_id IN (:a, :b)"), {"g": G_TWO, "a": IAN, "b": JO})
+        await s.execute(text("DELETE FROM bowling_spells WHERE game_id = :g AND player_id IN (:a, :b)"), {"g": G_TWO, "a": IAN, "b": JO})
+        await s.execute(text("DELETE FROM fielding_stats WHERE game_id = :g AND player_id IN (:a, :b)"), {"g": G_TWO, "a": IAN, "b": JO})
+        await s.execute(text("DELETE FROM game_appearances WHERE game_id = :g AND player_id IN (:a, :b)"), {"g": G_TWO, "a": IAN, "b": JO})
+        n = await fis.reapply_in_sync(s, ORG, G_TWO, cards[str(G_TWO)])
+        await s.commit()
+        ib = await q("SELECT runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
+        jw = await q("SELECT runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=JO)
+        check("a Full Rebuild puts each player's picked lines back on them", n == 2 and ib == [(12, 3)] and jw == [(15, 1)], (n, ib, jw))
+        fn = getattr(admin, "fill_ins_link_remove", None)
+        ian_link = (await q("SELECT id FROM fill_in_hidden_links WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN))
+        if fn and ian_link:
+            await fn(link_id=ian_link[0][0], db=s, current_user=user, club=club)
+        check("Remove takes Ian's lines and game off, Jo's stay",
+              not await q("SELECT 1 FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
+              and not await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
+              and await q("SELECT runs FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=JO) == [(15,)])
 
     print(f"\n{base.PASS} passed, {base.FAIL} failed")
     for f in base.FAILURES:

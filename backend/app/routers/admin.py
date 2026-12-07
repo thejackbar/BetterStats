@@ -3702,6 +3702,9 @@ class FillInLinkRequest(BaseModel):
     slot: str
     player_id: str
     confirm_same_day_clash: bool = False
+    # Hidden bowling / fielding lines the club says were this player's (keys from the lookup's
+    # `extra_choices`); only used when the side had two or more hidden players.
+    extras: list[str] = []
 
 
 @router.post("/fill-ins/link-hidden")
@@ -3725,7 +3728,8 @@ async def fill_ins_link_hidden(
                             "Try again in a minute.")
     try:
         return await fill_in_stats.link_hidden(db, club.id, str(game_uuid), sc, body.slot, body.player_id,
-                                               confirm_same_day_clash=body.confirm_same_day_clash, user=current_user)
+                                               confirm_same_day_clash=body.confirm_same_day_clash, user=current_user,
+                                               extras=body.extras)
     except fill_in_stats.FillInError as e:
         raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
 

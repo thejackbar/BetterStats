@@ -377,30 +377,105 @@ def _club_batting(inn: dict, team: dict) -> bool:
     return bool(named) and sum(1 for g in named if g in roster) * 2 > len(named)
 
 
-def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int) -> Optional[dict]:
-    """The rows a link at (innings, bat order) takes: ``{"innings": [...], "only_hidden": bool}``,
-    each innings ``{"number", "batting": [row], "bowling": [rows], "fielding": [rows]}``.
-    None when the card has no hidden batter in that slot (unredacted since, or a different card)."""
+def _hidden_count(team: dict) -> int:
+    return sum(1 for p in team.get("players") or [] if is_hidden(p))
+
+
+def _bat_slots(scorecard: dict, team: dict) -> list[tuple[int, int]]:
+    """(innings, bat order) of every hidden batter in the club's first innings."""
+    club_inns = [i for i in scorecard.get("innings") or [] if _club_batting(i, team)]
+    if not club_inns:
+        return []
+    n = _inn_num(club_inns[0])
+    return [(n, b.get("batOrder")) for b in club_inns[0].get("batting") or []
+            if _row_hidden(b) and b.get("batOrder") is not None]
+
+
+def _no_bat_count(scorecard: dict, team: dict) -> int:
+    """Hidden players on the team sheet with no hidden batting spot: they did not bat (or the card
+    lists no spot), so a link for them is keyed `0:k` (innings 0, k-th such player)."""
+    return max(0, _hidden_count(team) - len(_bat_slots(scorecard, team)))
+
+
+def _extra_choices(scorecard: dict, team: dict) -> list[dict]:
+    """The hidden bowling and fielding lines in the innings the club did NOT bat in (the club's own
+    hidden players bowled and fielded there), each keyed ``bowling:<innings>:<n>`` or
+    ``fielding:<innings>:<n>`` (n counts that innings' hidden lines of that kind, from 1). With two or
+    more hidden players the card cannot say whose they were, so the club picks them for a link."""
+    out = []
+    for inn in scorecard.get("innings") or []:
+        if _club_batting(inn, team):
+            continue
+        n = _inn_num(inn)
+        for kind in ("bowling", "fielding"):
+            k = 0
+            for r in inn.get(kind) or []:
+                if not _row_hidden(r):
+                    continue
+                k += 1
+                out.append({"key": f"{kind}:{n}:{k}", "kind": kind, "innings": n, "row": r})
+    return out
+
+
+def _extra_label(c: dict) -> str:
+    r = c["row"]
+    if c["kind"] == "bowling":
+        return (f"Bowling {r.get('oversBowled') or 0}-{r.get('maidensBowled') or 0}-"
+                f"{r.get('runsConceded') or 0}-{r.get('wicketsTaken') or 0}")
+    ct = (r.get("totalCatches") if r.get("totalCatches") is not None
+          else (r.get("catches") or 0) + (r.get("wicketKeeperCatches") or 0)) or 0
+    bits = [f"{ct} {'catch' if ct == 1 else 'catches'}"]
+    if r.get("runOuts"):
+        bits.append(f"{r['runOuts']} run out{'s' if r['runOuts'] != 1 else ''}")
+    if r.get("stumpings"):
+        bits.append(f"{r['stumpings']} stumping{'s' if r['stumpings'] != 1 else ''}")
+    return "Fielding " + ", ".join(bits)
+
+
+def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int, extras=()) -> Optional[dict]:
+    """The rows a link takes: ``{"take": {innings: {"batting", "bowling", "fielding"}}, "only_hidden"}``.
+
+    A link is keyed by where the hidden player sits on the card: ``(innings, bat order)`` for a batter
+    in the club's first innings, or ``(0, k)`` for the k-th hidden player who did not bat (that link
+    always counts the game played). When they are the side's ONLY hidden player, every hidden line of
+    the club's side is theirs: later innings' batting, and the bowling and fielding in the innings the
+    other side batted. Otherwise only the batting spot, plus any bowling and fielding lines the club
+    picked for them (`extras`, keys from `_extra_choices`). None when the card has no such player."""
     innings = scorecard.get("innings") or []
     club_inns = [i for i in innings if _club_batting(i, team)]
-    if not club_inns or _inn_num(club_inns[0]) != inn_no:
-        return None
-    anchor = next((b for b in club_inns[0].get("batting") or []
-                   if b.get("batOrder") == bat_order and _row_hidden(b)), None)
-    if anchor is None:
-        return None
-    only = sum(1 for p in team.get("players") or [] if is_hidden(p)) <= 1
-    take: dict[int, dict] = {inn_no: {"batting": [anchor], "bowling": [], "fielding": []}}
+    only = _hidden_count(team) <= 1
+    take: dict[int, dict] = {}
+    anchor = None
+    if inn_no == 0:
+        if not (1 <= int(bat_order) <= _no_bat_count(scorecard, team)):
+            return None
+    else:
+        if not club_inns or _inn_num(club_inns[0]) != inn_no:
+            return None
+        anchor = next((b for b in club_inns[0].get("batting") or []
+                       if b.get("batOrder") == bat_order and _row_hidden(b)), None)
+        if anchor is None:
+            return None
+        take[inn_no] = {"batting": [anchor], "bowling": [], "fielding": []}
+
+    def bucket(n):
+        return take.setdefault(n, {"batting": [], "bowling": [], "fielding": []})
+
     if only:
         for inn in innings:
             n = _inn_num(inn)
-            bucket = take.setdefault(n, {"batting": [], "bowling": [], "fielding": []})
-            if inn in club_inns[1:]:
-                bucket["batting"] += [b for b in inn.get("batting") or [] if _row_hidden(b)]
-            if inn not in club_inns:
+            if inn in club_inns:
+                bucket(n)["batting"] += [b for b in inn.get("batting") or [] if _row_hidden(b) and b is not anchor]
+            else:
                 # The other side batting: the club's hidden player bowled and fielded here.
-                bucket["bowling"] += [b for b in inn.get("bowling") or [] if _row_hidden(b)]
-                bucket["fielding"] += [f for f in inn.get("fielding") or [] if _row_hidden(f)]
+                bucket(n)["bowling"] += [b for b in inn.get("bowling") or [] if _row_hidden(b)]
+                bucket(n)["fielding"] += [f for f in inn.get("fielding") or [] if _row_hidden(f)]
+    else:
+        choices = {c["key"]: c for c in _extra_choices(scorecard, team)}
+        for key in extras or ():
+            c = choices.get(key)
+            if c is not None:
+                bucket(c["innings"])[c["kind"]].append(c["row"])
     return {"take": take, "only_hidden": only}
 
 
@@ -435,59 +510,71 @@ async def _player_rows(db: AsyncSession, game_id, pid) -> dict:
 
 async def _apply_link(db: AsyncSession, org_id, game_id, scorecard: dict, link: dict) -> Optional[dict]:
     """Store a link's rows on its player. Returns the ids written (`row_ids`), or None when the card
-    no longer has a hidden batter in the slot, or the player already has rows on the game (nothing
+    no longer has that hidden player, or the player already has rows on the game (nothing
     is written: those rows came from somewhere else, such as a sync once the card named them)."""
     pid = link["player_id"] if isinstance(link["player_id"], uuid.UUID) else uuid.UUID(str(link["player_id"]))
     before = await _player_rows(db, game_id, pid)
     if before["appearance"] or before["batting"] or before["bowling"] or before["fielding"]:
         return None
     for team in club_teams(scorecard, org_id):
-        plan = _plan(scorecard, team, link["innings_number"], link["bat_order"])
+        plan = _plan(scorecard, team, link["innings_number"], link["bat_order"], _extras_of(link))
         if plan is None:
             continue
         await attach(db, str(org_id), uuid.UUID(str(game_id)), _plan_card(scorecard, team, plan), {_MARK: pid})
-        return await _player_rows(db, game_id, pid)
+        # `only_hidden` rides along so the match page knows every hidden line of the side is theirs.
+        return {**await _player_rows(db, game_id, pid), "only_hidden": plan["only_hidden"]}
     return None
 
 
+def _extras_of(link) -> list[str]:
+    v = link.get("extra_rows") if hasattr(link, "get") else None
+    if isinstance(v, str):
+        v = json.loads(v or "[]")
+    return [str(x) for x in (v or [])]
+
+
 async def _hidden_rows(db: AsyncSession, org_id, game_id: str, scorecard: dict, team: dict, on_sheet: int) -> list[dict]:
-    """The screen's rows for the hidden players of one club team: one per hidden batting slot in the
-    club's first innings, `linked` where a link holds it."""
-    if not on_sheet:
+    """The screen's rows for the hidden players of one club team: one per hidden batting spot in the
+    club's first innings, then one per hidden player who did not bat; `linked` where a link holds it.
+    With two or more hidden players each row carries `extra_choices`, the hidden bowling and fielding
+    lines the club can say were theirs (`taken` when another link holds one)."""
+    if not on_sheet and not _bat_slots(scorecard, team):
         return []
     links = {(r["innings_number"], r["bat_order"]): r for r in (await db.execute(text("""
-        SELECT l.id, l.innings_number, l.bat_order, l.player_id::text AS player_id,
+        SELECT l.id, l.innings_number, l.bat_order, l.player_id::text AS player_id, l.extra_rows,
                COALESCE(p.display_name_override, p.name) AS player_name
         FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
         WHERE l.organisation_id = CAST(:o AS UUID) AND l.game_id = CAST(:g AS UUID) AND l.removed_at IS NULL
     """), {"o": str(org_id), "g": game_id})).mappings().all()}
-    club_inns = [i for i in scorecard.get("innings") or [] if _club_batting(i, team)]
-    slots = []
-    if club_inns:
-        n = _inn_num(club_inns[0])
-        slots = [(n, b.get("batOrder")) for b in club_inns[0].get("batting") or []
-                 if _row_hidden(b) and b.get("batOrder") is not None]
+    slots = _bat_slots(scorecard, team) + [(0, k) for k in range(1, _no_bat_count(scorecard, team) + 1)]
+    only = _hidden_count(team) <= 1
+    choices = [] if only else _extra_choices(scorecard, team)
+    held = {key: ln["player_name"] for ln in links.values() for key in _extras_of(ln)}
     out = []
     for n, order in slots:
-        plan = _plan(scorecard, team, n, order) or {"take": {}, "only_hidden": False}
+        link = links.get((n, order))
+        mine = _extras_of(link) if link else []
+        plan = _plan(scorecard, team, n, order, mine) or {"take": {}, "only_hidden": only}
         bat = [r for t in plan["take"].values() for r in t["batting"]]
         bowl = [r for t in plan["take"].values() for r in t["bowling"]]
         fld = [r for t in plan["take"].values() for r in t["fielding"]]
         figs = _figures({"innings": [{"inningsOrder": 1, "batting": [{**r, "participantId": _MARK} for r in bat],
                                       "bowling": [{**r, "participantId": _MARK} for r in bowl],
                                       "fielding": [{**r, "participantId": _MARK} for r in fld]}]}, _MARK)
-        link = links.get((n, order))
-        out.append({"participant_id": f"hidden:{n}:{order}", "slot": f"{n}:{order}", "bat_order": order,
+        out.append({"participant_id": f"hidden:{n}:{order}", "slot": f"{n}:{order}",
+                    "bat_order": order if n else None, "did_not_bat": n == 0,
                     "name": "********", "team": team.get("displayName") or team.get("name"),
                     "only_hidden": plan["only_hidden"], "status": "linked" if link else "hidden",
                     "link_id": link["id"] if link else None,
                     "player_id": link["player_id"] if link else None,
-                    "player_name": link["player_name"] if link else None, **figs})
-    for _ in range(max(0, on_sheet - len(slots))):
-        out.append({"participant_id": f"hidden:none:{len(out)}", "slot": None, "name": "********",
-                    "team": team.get("displayName") or team.get("name"), "status": "hidden",
-                    "only_hidden": False, "link_id": None, "player_id": None, "player_name": None,
-                    "batting": [], "bowling": [], "fielding": {"catches": 0, "run_outs": 0, "stumpings": 0}})
+                    "player_name": link["player_name"] if link else None,
+                    "extras": mine,
+                    "extra_choices": [{"key": c["key"], "kind": c["kind"], "innings": c["innings"],
+                                       "label": _extra_label(c),
+                                       "taken": c["key"] in held and c["key"] not in mine,
+                                       "taken_by": held.get(c["key"]) if c["key"] not in mine else None}
+                                      for c in choices],
+                    **figs})
     return out
 
 
@@ -500,7 +587,7 @@ def _parse_slot(slot: str) -> tuple[int, int]:
 
 
 async def link_hidden(db: AsyncSession, org_id, game_id: str, scorecard: dict, slot: str, player_id: str, *,
-                      confirm_same_day_clash: bool = False, user=None) -> dict:
+                      confirm_same_day_clash: bool = False, user=None, extras=None) -> dict:
     """Link the hidden player at `slot` ("innings:bat_order") to one of the club's players and store
     their rows. Raises `FillInError` for anything the screen should say instead."""
     from app.services import merge_safety
@@ -517,9 +604,21 @@ async def link_hidden(db: AsyncSession, org_id, game_id: str, scorecard: dict, s
         raise FillInError("None of your players' figures are stored for this game yet. Try again after the next sync.", 409)
     row = next((r for r in await sheet(db, org, game_id, scorecard) if r.get("slot") == f"{inn_no}:{order}"), None)
     if row is None:
-        raise FillInError("There is no hidden player at that batting spot on your side of this scorecard.", 404)
+        raise FillInError("That hidden player isn't on your side of this scorecard any more.", 404)
     if row["status"] == "linked":
         raise FillInError(f"That hidden player is already linked to {row['player_name']}.", 409)
+    # Bowling and fielding lines the club says were theirs: only when the side had two or more hidden
+    # players (with one, every hidden line is theirs already), each on the card and not held by
+    # another link.
+    extras = list(dict.fromkeys(str(x) for x in (extras or [])))
+    if row["only_hidden"]:
+        extras = []
+    for key in extras:
+        c = next((c for c in row.get("extra_choices") or [] if c["key"] == key), None)
+        if c is None:
+            raise FillInError("One of the bowling or fielding lines you picked isn't on the scorecard. Look the game up again.", 404)
+        if c["taken"]:
+            raise FillInError(f"{c['label']} is already linked to {c['taken_by']}.", 409)
     try:
         pid = uuid.UUID(str(player_id))
     except ValueError:
@@ -541,11 +640,13 @@ async def link_hidden(db: AsyncSession, org_id, game_id: str, scorecard: dict, s
                               "rarely in two games on one day. Link them only if you are sure.", 409, code="same_day_clash")
 
     link_id = (await db.execute(text("""
-        INSERT INTO fill_in_hidden_links (organisation_id, game_id, innings_number, bat_order, player_id, created_by)
-        VALUES (CAST(:o AS UUID), CAST(:g AS UUID), :n, :b, :p, :u) RETURNING id
-    """), {"o": org, "g": str(game_id), "n": inn_no, "b": order, "p": pid, "u": getattr(user, "id", None)})).scalar()
+        INSERT INTO fill_in_hidden_links (organisation_id, game_id, innings_number, bat_order, player_id, created_by,
+                                          extra_rows)
+        VALUES (CAST(:o AS UUID), CAST(:g AS UUID), :n, :b, :p, :u, CAST(:x AS JSONB)) RETURNING id
+    """), {"o": org, "g": str(game_id), "n": inn_no, "b": order, "p": pid, "u": getattr(user, "id", None),
+           "x": json.dumps(extras)})).scalar()
     ids = await _apply_link(db, org, game_id, scorecard,
-                            {"player_id": pid, "innings_number": inn_no, "bat_order": order})
+                            {"player_id": pid, "innings_number": inn_no, "bat_order": order, "extra_rows": extras})
     if ids is None:
         await db.rollback()
         raise FillInError("The scorecard has nothing to store for that hidden player.", 409)
@@ -556,7 +657,7 @@ async def link_hidden(db: AsyncSession, org_id, game_id: str, scorecard: dict, s
         target_type="game", target_id=str(game_id),
         details={"link_id": link_id, "slot": f"{inn_no}:{order}", "player_id": str(pid), "player": player.display_name,
                  "rows": ids, "match": f"{game['home_team']} v {game['away_team']}", "played_at": game["played_at"],
-                 "only_hidden": row["only_hidden"]})
+                 "only_hidden": row["only_hidden"], "extras": extras})
     await db.commit()
     _refresh(org)
     return {"link_id": link_id, "player_id": str(pid), "player_name": player.display_name, "rows": ids,
@@ -624,7 +725,7 @@ async def reapply_in_sync(session: AsyncSession, org_id, game_id, scorecard: dic
     try:
         async with session.begin_nested():
             links = (await session.execute(text("""
-                SELECT id, player_id, innings_number, bat_order FROM fill_in_hidden_links
+                SELECT id, player_id, innings_number, bat_order, extra_rows FROM fill_in_hidden_links
                 WHERE organisation_id = CAST(:o AS UUID) AND game_id = CAST(:g AS UUID) AND removed_at IS NULL
             """), {"o": str(org_id), "g": str(game_id)})).mappings().all()
             if not links:
@@ -659,7 +760,7 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
         SELECT 'add' AS source, f.id, f.game_id::text AS game_id, f.kind, f.sheet_name, f.participant_id,
                f.player_id::text AS player_id,
                COALESCE(p.display_name_override, p.name, f.player_name) AS player_name,
-               f.added, f.created_at, NULL::timestamptz AS removed_at, NULL::int AS bat_order,
+               f.added, f.created_at, NULL::timestamptz AS removed_at, NULL::int AS bat_order, NULL::int AS innings_number,
                NULL::boolean AS show_name, FALSE AS privacy_hidden,
                COALESCE(u.display_name, u.username) AS by_name,
                g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
@@ -674,7 +775,7 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
         SELECT 'hidden' AS source, l.id, l.game_id::text AS game_id, 'hidden' AS kind, '********' AS sheet_name,
                NULL::text AS participant_id, l.player_id::text AS player_id,
                COALESCE(p.display_name_override, p.name) AS player_name, l.row_ids AS added,
-               l.created_at, l.removed_at, l.bat_order,
+               l.created_at, l.removed_at, l.bat_order, l.innings_number,
                l.show_name, COALESCE(p.privacy_hidden_at IS NOT NULL, FALSE) AS privacy_hidden,
                COALESCE(u.display_name, u.username) AS by_name,
                g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
@@ -694,10 +795,13 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
         added = r["added"] if isinstance(r["added"], dict) else json.loads(r["added"] or "{}")
         if r["source"] == "hidden":
             # row_ids holds lists of ids; say how many of each it holds.
-            added = {k: (len(v) if isinstance(v, list) else int(bool(v))) for k, v in added.items()}
+            added = {k: (len(v) if isinstance(v, list) else int(bool(v))) for k, v in added.items()
+                     if k in ("batting", "bowling", "fielding", "appearance")}
         out.append({"source": r["source"], "id": r["id"], "game_id": r["game_id"], "kind": r["kind"],
                     "sheet_name": r["sheet_name"], "player_id": r["player_id"], "player_name": r["player_name"],
                     "bat_order": r["bat_order"], "added": added, "by": r["by_name"],
+                    # 0 for a hidden player who did not bat (bat_order then counts them, not a spot).
+                    "innings_number": r["innings_number"],
                     # A hidden link only: is the player's name shown on the match page (migration 414),
                     # and can it be (never for a person who asked to be hidden).
                     "show_name": None if r["show_name"] is None else bool(r["show_name"]),
@@ -843,9 +947,11 @@ async def _apply_to_scorecard(db, org_id, game_id, viewer, batting, bowling, fie
         pid, name = str(link["player_id"]), link["player_name"]
         shown = bool(link["show_name"]) and await _may_see(db, org_id, viewer, link, cache)
         ids = link["row_ids"] if isinstance(link["row_ids"], dict) else json.loads(link["row_ids"] or "{}")
-        # The link holds more than its one batting row only when it was the side's ONLY hidden
-        # player (`_plan`); then every hidden row of the club's side is theirs.
-        took_more = len(ids.get("batting") or []) > 1 or bool(ids.get("bowling")) or bool(ids.get("fielding"))
+        # Was the link the side's ONLY hidden player (`_plan`)? Then every hidden line of the club's
+        # side is theirs, partnerships included.
+        took_more = ids.get("only_hidden")
+        if took_more is None:  # a link stored before `only_hidden` was kept beside its row ids
+            took_more = len(ids.get("batting") or []) > 1 or bool(ids.get("bowling")) or bool(ids.get("fielding"))
 
         # Rows on the player that the link wrote (none of them came from anywhere else: once
         # Cricket Australia names the person and sync stores their own rows, those are theirs).
@@ -868,23 +974,63 @@ async def _apply_to_scorecard(db, org_id, game_id, viewer, batting, bowling, fie
                     if str(r.get("player_id") or "") == pid:
                         _redact(r)
             continue
-        for r in batting:
-            if _unnamed_hidden(r) and (
-                    (r.get("innings_number") == link["innings_number"] and r.get("batting_position") == link["bat_order"])
-                    or (took_more and r.get("innings_number") != link["innings_number"]
-                        and r.get("innings_number") in club_inns)):
-                _name(r, pid, name)
+        # Name the hidden lines that are the rows the link stored: same innings and same figures, one
+        # line per stored row, the batting spot first. Batting only in innings the club batted,
+        # bowling only in innings it did not, so a hidden player of the other side is never named.
+        stored = await _stored_figures(db, ids)
+        for sb in stored["batting"]:
+            pool = [r for r in batting if _unnamed_hidden(r) and r.get("innings_number") == sb["innings_number"]
+                    and r.get("innings_number") in club_inns and _same(r, sb, ("runs", "balls"))]
+            pool.sort(key=lambda r: r.get("batting_position") != (sb["batting_position"] or link["bat_order"]))
+            if pool:
+                _name(pool[0], pid, name)
+        for sw in stored["bowling"]:
+            hit = next((r for r in bowling if _unnamed_hidden(r) and r.get("innings_number") == sw["innings_number"]
+                        and r.get("innings_number") not in club_inns
+                        and _same(r, sw, ("overs", "runs", "wickets", "maidens"))), None)
+            if hit is not None:
+                _name(hit, pid, name)
+        # Fielding: the link's own stored row is on the list already (named), its ******** twin gone.
+        # A hidden player who did not bat shows as a ******** "did not bat" line when the card lists
+        # no hidden batter at all; when they were the side's only hidden player, that line is theirs.
+        if link["innings_number"] == 0 and took_more:
+            dnb = next((r for r in batting if _unnamed_hidden(r) and r.get("did_not_bat")
+                        and r.get("innings_number") in club_inns), None)
+            if dnb is not None:
+                _name(dnb, pid, name)
         if took_more:
-            for r in bowling:
-                # The club bowls in the innings it did not bat in.
-                if _unnamed_hidden(r) and r.get("innings_number") not in club_inns:
-                    _name(r, pid, name)
-            for r in fielding:
-                if _unnamed_hidden(r):
-                    _name(r, pid, name)
             for pt in partnerships:
                 if pt.get("innings_number") not in club_inns:
                     continue
                 for n in ("1", "2"):
                     if not pt.get(f"batter{n}_id") and pt.get(f"batter{n}_is_redacted"):
                         _name(pt, pid, name, n)
+
+
+def _same(page_row: dict, stored: dict, keys) -> bool:
+    def norm(v):
+        try:
+            return None if v is None else round(float(v), 2)
+        except (TypeError, ValueError):
+            return v
+    return all(norm(page_row.get(k)) == norm(stored.get(k)) or (not page_row.get(k) and not stored.get(k)) for k in keys)
+
+
+async def _stored_figures(db: AsyncSession, ids: dict) -> dict:
+    """The figures of the rows a link wrote (by id), to find their lines on the match page."""
+    def id_list(k):
+        return [int(x) for x in ids.get(k) or []]
+    out = {"batting": [], "bowling": [], "fielding": []}
+    if id_list("batting"):
+        out["batting"] = [dict(r) for r in (await db.execute(text(
+            "SELECT innings_number, batting_position, runs, balls FROM batting_innings WHERE id = ANY(CAST(:i AS int[]))"),
+            {"i": id_list("batting")})).mappings().all()]
+    if id_list("bowling"):
+        out["bowling"] = [dict(r) for r in (await db.execute(text(
+            "SELECT innings_number, overs, runs, wickets, maidens FROM bowling_spells WHERE id = ANY(CAST(:i AS int[]))"),
+            {"i": id_list("bowling")})).mappings().all()]
+    if id_list("fielding"):
+        out["fielding"] = [dict(r) for r in (await db.execute(text(
+            "SELECT catches, catches_wk, run_outs, stumpings FROM fielding_stats WHERE id = ANY(CAST(:i AS int[]))"),
+            {"i": id_list("fielding")})).mappings().all()]
+    return out
