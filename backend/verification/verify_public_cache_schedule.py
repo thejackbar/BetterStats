@@ -419,6 +419,101 @@ async def t_restart():
     check("the loop ends cleanly on cancel", task.cancelled() or task.done(), True)
 
 
+async def resumed_rows():
+    rs = (await sql("SELECT id, club_ids, label, total, status, created_by_user_id, "
+                    "EXTRACT(EPOCH FROM (run_at - now())) AS ahead FROM public_cache_schedules "
+                    "WHERE label LIKE 'Resumed%' AND status = 'pending' ORDER BY created_at")).all()
+    return [dict(r._mapping) for r in rs]
+
+
+async def t_resume():
+    """A deploy or restart part way through a run does not lose the clubs it had not built."""
+    # 1. the process stopping is not the run finishing
+    await fresh()
+    DELAY[0] = 0.4
+    sid = await due(CLUBS[:4])
+    await ps.tick()
+    await asyncio.sleep(0.6)
+    pc._bulk_task.cancel()                         # what the loop's teardown does to the runner on a stop
+    await asyncio.sleep(0.25)
+    r = await row(sid)
+    check("a run cut off by the process stopping stays 'running' (it is not marked done or stopped)", r["status"], "running")
+    ok("with the clubs built so far counted", 1 <= r["done"] < 4, r)
+    built = r["done"]
+    # 2. the next start queues the rest
+    check("start-up marks it interrupted", await ps.mark_interrupted(), 1)
+    old = await row(sid)
+    ok("and says the rest were queued again", old["status"] == "interrupted" and "queued again" in old["note"], old)
+    new = await resumed_rows()
+    check("one new run was queued", len(new), 1)
+    check("it holds the clubs not finished, the one in flight included, in order",
+          new[0]["club_ids"], [str(c) for c in CLUBS[:4]][built:])
+    check("it is labelled and pending", (new[0]["label"], new[0]["status"], new[0]["total"]),
+          ("Resumed: Current trials", "pending", 4 - built))
+    ok("and waits a minute so the server settles first", 30 < float(new[0]["ahead"]) <= ps.RESUME_DELAY_SECONDS + 1, new[0]["ahead"])
+    check("it does not run before then", await ps.tick(), None)
+    await sql("UPDATE public_cache_schedules SET run_at = now() - interval '1 second' WHERE id = :id", id=new[0]["id"])
+    install_runner()
+    check("then it runs", await ps.tick(), str(new[0]["id"]))
+    await wait_bulk()
+    check("exactly the unfinished clubs were built", BUILT, [str(c) for c in CLUBS[:4]][built:])
+    check("and it finished", (await row(new[0]["id"]))["status"], "done")
+
+    # 3. a manual rebuild is covered the same way
+    await fresh()
+    DELAY[0] = 0.4
+    check("the REBUILD button starts a run", await ps.start_now([str(c) for c in CLUBS[:3]], user_id=USER), True)
+    r = await one("SELECT status, label, total, created_by_user_id FROM public_cache_schedules")
+    check("and records it as a running row for the person who pressed it", (r[0], r[1], r[2], r[3]),
+          ("running", "Rebuilt from All Clubs", 3, USER))
+    check("a second press while it runs is refused and writes no row",
+          (await ps.start_now([str(CLUBS[0])], user_id=USER), (await one("SELECT count(*) FROM public_cache_schedules"))[0]), (False, 1))
+    await asyncio.sleep(0.6)
+    pc._bulk_task.cancel()
+    await asyncio.sleep(0.25)
+    check("a restart during it finds it", await ps.mark_interrupted(), 1)
+    new = await resumed_rows()
+    check("and queues the rest under the same person, still labelled for the button",
+          (len(new), new[0]["label"], new[0]["created_by_user_id"]), (1, "Resumed: Rebuilt from All Clubs", USER))
+    await fresh()
+    DELAY[0] = 0.0
+    check("a manual run that is left alone ends done", (await ps.start_now([str(c) for c in CLUBS[:2]], user_id=USER)), True)
+    await wait_bulk()
+    r = await one("SELECT status, done, total FROM public_cache_schedules")
+    check("with every club counted", tuple(r), ("done", 2, 2))
+
+    # 4. limits
+    await fresh()
+    stuck = await due(CLUBS[:3], label="Resumed x3: Current trials", status="running")
+    check("a run already resumed three times is marked, not queued again", await ps.mark_interrupted(), 1)
+    ok("and the note says to schedule it again", "not queued again" in (await row(stuck))["note"], await row(stuck))
+    check("no new row", await resumed_rows(), [])
+    await fresh()
+    twice = await due(CLUBS[:3], label="Resumed: Current trials", status="running")
+    await ps.mark_interrupted()
+    check("the label counts the resumes", [r["label"] for r in await resumed_rows()], ["Resumed x2: Current trials"])
+    await fresh()
+    finished = await due(CLUBS[:2], status="running")
+    await sql("UPDATE public_cache_schedules SET done = 2 WHERE id = :id", id=finished)
+    check("a row whose clubs were all built is closed as done, not resumed", (await ps.mark_interrupted(), (await row(finished))["status"], await resumed_rows()), (0, "done", []))
+    await fresh()
+    gone = await due([GONE] + CLUBS[:2], status="running")
+    await sql("UPDATE public_cache_schedules SET done = 1 WHERE id = :id", id=gone)
+    await ps.mark_interrupted()
+    check("a club deleted before the restart does not shift which clubs are left", [r["club_ids"] for r in await resumed_rows()], [[str(CLUBS[1])]])
+
+    # 5. a run the Super Admin stopped is not resumed
+    await fresh()
+    DELAY[0] = 0.3
+    sid = await due(CLUBS[:4])
+    await ps.tick()
+    await asyncio.sleep(0.45)
+    pc.cancel_bulk()
+    await wait_bulk(15)
+    check("a stopped run ends interrupted", (await row(sid))["status"], "interrupted")
+    check("and a later restart queues nothing for it", (await ps.mark_interrupted(), await resumed_rows()), (0, []))
+
+
 async def t_loop_survives_errors():
     await fresh()
     real = ps.tick
@@ -542,7 +637,7 @@ async def main():
     await setup()
     sections = [("ddl", t_ddl), ("create, list, cancel", t_create_list_cancel), ("a tick", t_tick_basic),
                 ("progress", t_progress_written), ("late, switched off, deleted clubs", t_late_disabled_gone),
-                ("one at a time", t_one_at_a_time), ("stopped part way", t_stop_midrun), ("failing callbacks", t_callback_errors), ("restart", t_restart),
+                ("one at a time", t_one_at_a_time), ("stopped part way", t_stop_midrun), ("failing callbacks", t_callback_errors), ("restart", t_restart), ("resume after a restart", t_resume),
                 ("the loop survives errors", t_loop_survives_errors), ("a tick never raises", t_tick_never_raises),
                 ("routes", t_routes)]
     for title, fn in sections:

@@ -15,8 +15,12 @@ runner a manual rebuild uses. That gives these rules:
   * A LATE RUN IS NOT A SURPRISE RUN. A schedule picked up more than `MAX_LATE_SECONDS` after it was due (the
     server was down at 2am and came back at noon) is marked `skipped` and says so, rather than rebuilding every
     club at the busiest time of day. It can be scheduled again.
-  * A RESTART DURING A RUN ENDS IT. The loop marks any row still `running` as `interrupted` when it starts: the
-    in-memory runner died with the process. The clubs already built stay built, and `done` says how many.
+  * A RESTART DURING A RUN RESUMES IT. The loop finds any row still `running` when it starts (the in-memory runner
+    died with the process), marks it `interrupted`, and queues the clubs it had not finished, the one that was
+    being built included, as a NEW pending row labelled "Resumed". It is queued `RESUME_DELAY_SECONDS` ahead so the
+    server settles first, and at most `MAX_RESUMES` times in a row, so a club that crashes the process cannot loop
+    it forever. A run the Super Admin stopped is `interrupted` already and is never resumed.
+  * A MANUAL REBUILD IS A ROW TOO (`start_now`), so it is covered by the same rule.
   * THE CLUBS ARE FIXED WHEN THE SCHEDULE IS MADE (by id), and checked again when it runs: a club deleted in the
     meantime is skipped and counted in the note, never an error.
   * A SCHEDULE IS NEVER DELETED. Cancelling a pending one marks it `cancelled`; a finished one stays in the list.
@@ -31,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -39,6 +44,9 @@ from sqlalchemy import text
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 30.0
+RESUME_DELAY_SECONDS = 60
+MAX_RESUMES = 3
+_RESUMED = re.compile(r"^Resumed(?: x(\d+))?: ")
 MIN_LEAD_SECONDS = 60            # a schedule must be at least a minute ahead
 MAX_LEAD_DAYS = 60
 MAX_LATE_SECONDS = 6 * 3600
@@ -123,15 +131,54 @@ async def cancel(schedule_id, user_id) -> "dict | None | str":
     return _row(row)
 
 
+def _resume_count(label: str) -> "tuple[int, str]":
+    """`(times this run has already been resumed, its label without the Resumed prefix)`."""
+    m = _RESUMED.match(label or "")
+    if not m:
+        return 0, label or ""
+    return int(m.group(1) or 1), _RESUMED.sub("", label or "", count=1)
+
+
 async def mark_interrupted() -> int:
-    """Start-up: a row still `running` belongs to a process that no longer exists. Returns how many."""
+    """Start-up: a row still `running` belongs to a process that no longer exists. Marks it `interrupted` and queues
+    the clubs it had not finished as a new pending row (see the module note). Returns how many rows it marked."""
+    marked = 0
     async with _session() as s:
-        res = await s.execute(text(
-            "UPDATE public_cache_schedules SET status = 'interrupted', finished_at = now(), "
-            "note = 'The server restarted during this run. The clubs already built stay built; schedule it again "
-            "for the rest.' WHERE status = 'running'"))
+        rows = (await s.execute(text(
+            "SELECT id, club_ids, label, done, created_by_user_id FROM public_cache_schedules "
+            "WHERE status = 'running' FOR UPDATE"))).all()
+        for r in rows:
+            ids = [str(i) for i in (r.club_ids if isinstance(r.club_ids, list) else json.loads(r.club_ids or "[]"))]
+            alive = {str(x[0]) for x in (await s.execute(text(
+                "SELECT id FROM organisations WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).all()}
+            # `done` counts the clubs that were still there when the run started, so count in that list.
+            remaining = [i for i in ids if i in alive][r.done or 0:]
+            tries, base = _resume_count(r.label)
+            if not remaining:
+                await s.execute(text(
+                    "UPDATE public_cache_schedules SET status = 'done', finished_at = now() WHERE id = :id"), {"id": r.id})
+                continue
+            marked += 1
+            if tries >= MAX_RESUMES:
+                note = (f"The server restarted during this run, and it has been resumed {MAX_RESUMES} times already, so "
+                        f"the other {len(remaining)} club{'s' if len(remaining) != 1 else ''} were not queued again. "
+                        "Schedule it again for the rest.")
+            else:
+                note = (f"The server restarted during this run. The clubs already built stay built, and the other "
+                        f"{len(remaining)} club{'s' if len(remaining) != 1 else ''} were queued again as a new run.")
+                label = ("Resumed: " if tries == 0 else f"Resumed x{tries + 1}: ") + base
+                await s.execute(text(
+                    "INSERT INTO public_cache_schedules (id, run_at, club_ids, label, total, created_by_user_id) "
+                    "VALUES (:id, now() + make_interval(secs => :delay), CAST(:ids AS jsonb), :label, :total, "
+                    "CAST(:uid AS uuid))"),
+                    {"id": uuid.uuid4(), "delay": RESUME_DELAY_SECONDS, "ids": json.dumps(remaining),
+                     "label": label[:200], "total": len(remaining),
+                     "uid": str(r.created_by_user_id) if r.created_by_user_id else None})
+            await s.execute(text(
+                "UPDATE public_cache_schedules SET status = 'interrupted', finished_at = now(), note = :n WHERE id = :id"),
+                {"n": note, "id": r.id})
         await s.commit()
-        return res.rowcount or 0
+    return marked
 
 
 async def _finish(sid, *, status: str, done: int, failed: int, note: "str | None" = None,
@@ -142,6 +189,51 @@ async def _finish(sid, *, status: str, done: int, failed: int, note: "str | None
             "total = COALESCE(:total, total), finished_at = now(), note = COALESCE(:note, note) WHERE id = :id"),
             {"st": status, "done": done, "failed": failed, "note": note, "total": total, "id": sid})
         await s.commit()
+
+
+async def _launch(sid, keep: list, reason: str, note: "str | None") -> bool:
+    """Start the one-club-at-a-time runner for a claimed row and keep the row up to date as it goes."""
+    from app.services import public_cache
+
+    async def on_club(done, total, failed):
+        async with _session() as s2:
+            await s2.execute(text("UPDATE public_cache_schedules SET done = :d, failed_clubs = :f WHERE id = :id"),
+                             {"d": done, "f": failed, "id": sid})
+            await s2.commit()
+
+    async def on_finish(done, total, failed, cancelled):
+        await _finish(sid, status=INTERRUPTED if cancelled else DONE, done=done, failed=failed,
+                      note=("Stopped from the All Clubs panel part way through. " + (note or "")).strip()
+                      if cancelled else None)
+
+    return public_cache.start_bulk(keep, reason, on_club=on_club, on_finish=on_finish)
+
+
+async def start_now(club_ids: list, *, user_id=None, label: str = "Rebuilt from All Clubs") -> bool:
+    """The REBUILD button: start a run now AND record it as a `running` row, so a restart part way through is found
+    and resumed like a scheduled run. Returns False when a run is already going. If the row cannot be written the
+    run starts anyway (it just will not resume): a database hiccup must not take the button away."""
+    from app.services import public_cache
+    keep = [str(c) for c in club_ids]
+    if public_cache.bulk_status()["running"]:
+        return False
+    sid = uuid.uuid4()
+    try:
+        async with _session() as s:
+            await s.execute(text(
+                "INSERT INTO public_cache_schedules (id, run_at, club_ids, label, status, total, started_at, "
+                "created_by_user_id) VALUES (:id, now(), CAST(:ids AS jsonb), :label, 'running', :total, now(), "
+                "CAST(:uid AS uuid))"),
+                {"id": sid, "ids": json.dumps(keep), "label": (label or "")[:200], "total": len(keep),
+                 "uid": str(user_id) if user_id else None})
+            await s.commit()
+    except Exception:
+        logger.exception("public cache schedule: could not record a manual run; running it without a row")
+        return public_cache.start_bulk(keep, "manual")
+    if not await _launch(sid, keep, "manual", None):
+        await _finish(sid, status=SKIPPED, done=0, failed=0, note="Another rebuild was already running.")
+        return False
+    return True
 
 
 async def tick(now: "datetime | None" = None) -> "str | None":
@@ -186,18 +278,7 @@ async def tick(now: "datetime | None" = None) -> "str | None":
                             {"t": len(keep), "n": note, "id": sid})
             await s.commit()
 
-        async def on_club(done, total, failed):
-            async with _session() as s2:
-                await s2.execute(text("UPDATE public_cache_schedules SET done = :d, failed_clubs = :f WHERE id = :id"),
-                                 {"d": done, "f": failed, "id": sid})
-                await s2.commit()
-
-        async def on_finish(done, total, failed, cancelled):
-            await _finish(sid, status=INTERRUPTED if cancelled else DONE, done=done, failed=failed,
-                          note=("Stopped from the All Clubs panel part way through. " + (note or "")).strip()
-                          if cancelled else None)
-
-        if not public_cache.start_bulk(keep, REASON, on_club=on_club, on_finish=on_finish):
+        if not await _launch(sid, keep, REASON, note):
             # Lost a race with a manual run: give the row back and try again on the next tick.
             async with _session() as s:
                 await s.execute(text(

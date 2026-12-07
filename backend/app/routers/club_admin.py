@@ -5682,7 +5682,8 @@ async def rebuild_public_caches_for_clubs(
     keep = [i for i in ids if i in found]
     if not keep:
         raise HTTPException(status_code=404, detail="None of those clubs exist.")
-    started = public_cache.start_bulk(keep, "manual")
+    from app.services import public_cache_schedule as sched
+    started = await sched.start_now(keep, user_id=getattr(_, "id", None))
     return {"started": started, "queued": len(keep) if started else 0, "skipped": len(ids) - len(keep),
             "bulk": public_cache.bulk_status()}
 

@@ -299,6 +299,7 @@ async def _call(cb, *args) -> None:
 
 async def _bulk_run(ids: list, reason: str, on_club=None, on_finish=None) -> None:
     cancelled = False
+    stopped_by_process = False
     try:
         for org in ids:
             if _bulk["cancel"]:
@@ -315,11 +316,18 @@ async def _bulk_run(ids: list, reason: str, on_club=None, on_finish=None) -> Non
             if last.get("failures"):
                 _bulk["failed"] += 1
             await _call(on_club, _bulk["done"], _bulk["total"], _bulk["failed"])
+    except asyncio.CancelledError:
+        # The process is stopping (a deploy, a restart), not the Super Admin pressing CANCEL (that sets the flag
+        # above). Do NOT tell `on_finish`: the run's row must stay `running` so the next start finds it and
+        # queues the clubs it had not built (public_cache_schedule.mark_interrupted).
+        stopped_by_process = True
+        raise
     except Exception:
         logger.exception("public cache: bulk rebuild stopped")
     finally:
         _bulk.update(running=False, current=None, finished_at=time.time())
-        await _call(on_finish, _bulk["done"], _bulk["total"], _bulk["failed"], cancelled)
+        if not stopped_by_process:
+            await _call(on_finish, _bulk["done"], _bulk["total"], _bulk["failed"], cancelled)
 
 
 async def built_at_by_club(db) -> dict:
@@ -400,6 +408,7 @@ async def _job(org: str, reasons: list, *, reset: bool = False) -> dict:
         mark("Default filter pages")
         await _ensure_defaults(org, result)
         rebuild_progress.end(org, "defaults")
+        _note(org, "waiting for the background builds (the other Leaderboard boards, Records tabs) to finish")
         for c in stores:
             await c.wait_idle(org)
         mark("Player pages")

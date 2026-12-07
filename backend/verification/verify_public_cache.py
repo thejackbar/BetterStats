@@ -602,12 +602,16 @@ async def t_bulk_step():
     W.store_delay = 0.08
     W.job_delay = 0.2
     pc.start_bulk([ORG, ORG2])
-    seen, t = [], time.monotonic()
+    seen, details, t = [], set(), time.monotonic()
     while pc.bulk_status()["running"] and time.monotonic() - t < 10:
         st = pc.bulk_status().get("step")
         if st and (st["index"], st["label"]) not in seen:
             seen.append((st["index"], st["label"]))
+        if st and st["index"] == 5:
+            details.add(st.get("detail"))
         await asyncio.sleep(0.01)
+    check("the wait for background builds after the default pages is named, not silent",
+          any("background builds" in (d or "") for d in details), True)
     labels = [x[1] for x in seen]
     check("the steps are reported in order, one to six",
           [x[0] for x in seen if x[0] <= 6][:6], [1, 2, 3, 4, 5, 6])
