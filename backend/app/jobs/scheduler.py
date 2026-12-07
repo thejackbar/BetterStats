@@ -1014,6 +1014,20 @@ def start_scheduler():
         max_instances=1,
         coalesce=True,
     )
+    # Card deposits: read each BetterAdmin club's Stripe and Square deposits once a day, so the deposits report and
+    # the payments report's Deposit column are current without anyone pressing Refresh.
+    from app.services.merchant_payouts import run_daily as _deposits_daily
+    scheduler.add_job(
+        _deposits_daily,
+        trigger="cron",
+        hour=5,
+        minute=43,
+        timezone=PERTH,
+        id="daily_card_deposits",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     # BetterFantasyCricket — settle due fantasy rounds daily (after the weekly
     # sync, and to pick up any mid-week scorecard corrections).
     scheduler.add_job(

@@ -1143,7 +1143,15 @@ export const api = {
   clubPaymentsSquareSetLocation: (locationId, locationName) =>
     request('/club-admin/payments/square/location', { method: 'POST', body: JSON.stringify({ location_id: locationId, location_name: locationName }) }),
   clubPaymentsSquareDisconnect: () => request('/club-admin/payments/square/disconnect', { method: 'POST' }),
-  // The payments report: every payment a player made, for a period, filterable by player name and team.
+  // Card deposits: what each Stripe or Square deposit to the club's bank was made of.
+  clubPaymentsDeposits: (params) => {
+    const q = new URLSearchParams()
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.set(k, String(v)) })
+    return request(`/club-admin/payments/deposits?${q.toString()}`)
+  },
+  clubPaymentsDeposit: (id) => request(`/club-admin/payments/deposits/${id}`),
+  clubPaymentsDepositsRefresh: () => request('/club-admin/payments/deposits/refresh', { method: 'POST' }),
+  // The payments report: every payment the club received, for a period, filterable by name, team and category.
   clubPaymentsReport: (params) => {
     const q = new URLSearchParams()
     Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '' && v !== false) q.set(k, String(v)) })

@@ -382,7 +382,13 @@ async def capture_fee(db: AsyncSession, club: Organisation, payment_id) -> Optio
                 token = await ensure_fresh_token(db, conn)
                 order = await square_client.retrieve_order(token, row["provider_order_id"])
                 total, seen = 0, False
-                for pid in square_client.order_payment_ids(order):
+                pay_ids = square_client.order_payment_ids(order)
+                if pay_ids:
+                    # The Square payment id is what a Square deposit line names (card deposits, migration 412).
+                    await db.execute(text(
+                        "UPDATE online_payments SET merchant_payment_id = COALESCE(merchant_payment_id, :m) "
+                        "WHERE id = CAST(:i AS UUID)"), {"m": pay_ids[0], "i": str(row["id"])})
+                for pid in pay_ids:
                     c = square_client.payment_fee_cents(await square_client.retrieve_payment(token, pid))
                     if c is not None:
                         total, seen = total + c, True

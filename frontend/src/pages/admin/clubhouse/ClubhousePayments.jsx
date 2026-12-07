@@ -35,7 +35,9 @@ function squareView(s) {
   if (!s.connected) return { tone: 'warn', badge: 'Not connected', detail: 'Connect the club\'s Square account. Payments land in the club\'s Square balance, less the fees Square charges under the club\'s own agreement with it.' }
   if (s.needs_reconnect) return { tone: 'warn', badge: 'Reconnect', detail: 'This connection was made before card payments were offered, so it can read sales but cannot take a payment. Reconnect to allow it.' }
   if (s.needs_location) return { tone: 'warn', badge: 'Pick a location', detail: 'Choose which Square location card payments are taken at.' }
-  return { tone: 'ok', badge: 'Ready', detail: `Taking card payments at ${s.location_name || s.location_id}${s.environment === 'sandbox' ? ' (sandbox)' : ''}.` }
+  const where = `Taking card payments at ${s.location_name || s.location_id}${s.environment === 'sandbox' ? ' (sandbox)' : ''}.`
+  if (s.can_read_deposits === false) return { tone: 'ok', badge: 'Ready', detail: `${where} Reconnect Square to see what each deposit to the club's bank contained.` }
+  return { tone: 'ok', badge: 'Ready', detail: where }
 }
 
 export default function ClubhousePayments() {
@@ -149,9 +151,9 @@ export default function ClubhousePayments() {
           )}
           {st && (
             <Panel name="Square" badge={square.badge} tone={square.tone} detail={square.detail}>
-              {st.square.configured && (!st.square.connected || st.square.needs_reconnect) && (
+              {st.square.configured && (!st.square.connected || st.square.needs_reconnect || (st.square.can_take_payments && st.square.can_read_deposits === false)) && (
                 <Button variant="primary" size="inline" disabled={!!busy} onClick={connectSquare}>
-                  {busy === 'square-on' ? 'Opening…' : st.square.needs_reconnect ? 'Reconnect Square' : 'Connect Square'}
+                  {busy === 'square-on' ? 'Opening…' : st.square.connected ? 'Reconnect Square' : 'Connect Square'}
                 </Button>
               )}
               {st.square.needs_location && locations && (
@@ -177,6 +179,7 @@ export default function ClubhousePayments() {
 
         <div className="mt-6">
           <Button as={Link} to="/admin/clubhouse/payments/report" size="inline" variant="soft" data-open-report>See the payments report</Button>
+          <Button as={Link} to="/admin/clubhouse/payments/deposits" size="inline" variant="soft" className="ml-2" data-open-deposits>See card deposits</Button>
         </div>
 
         <SectionHeading className="mt-8 mb-2">Where it is used</SectionHeading>

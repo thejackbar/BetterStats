@@ -77,6 +77,7 @@ function buildNav({ modules, counts, storefront }) {
     // The club's Stripe / Square merchant account. Cricket only: the football silo has no card payment screens.
     ...(IS_AFL ? [] : [{ to: '/admin/clubhouse/payments', label: 'Card payments', icon: 'money', cap: CAP.MANAGE_FEES, module: 'fees' }]),
     ...(IS_AFL ? [] : [{ to: '/admin/clubhouse/payments/report', label: 'Payments report', icon: 'sheet', cap: CAP.MANAGE_FEES, module: 'fees' }]),
+    ...(IS_AFL ? [] : [{ to: '/admin/clubhouse/payments/deposits', label: 'Card deposits', icon: 'list', cap: CAP.MANAGE_FEES, module: 'fees' }]),
     { to: '/admin/clubhouse/integrations', label: 'Integrations', icon: 'share', cap: [CAP.MANAGE_FEES, CAP.MANAGE_MERCH, CAP.MANAGE_COMMS] },
     { to: '/admin/clubhouse/reports', label: 'Reports', icon: 'ladders', cap: [CAP.MANAGE_FEES, CAP.MANAGE_MERCH] },
     { to: '/admin/clubhouse/settings', label: 'Settings', icon: 'settings' },

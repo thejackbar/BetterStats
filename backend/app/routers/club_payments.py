@@ -35,7 +35,7 @@ from app.config.settings import settings
 from app.models.db import Organisation, User, get_db
 from app.routers.auth import get_current_club
 from app.routers.merch import sign_square_state
-from app.services import online_pay, payments_report, square_client, square_sync, stripe_connect_client
+from app.services import merchant_payouts, online_pay, payments_report, rate_limit, square_client, square_sync, stripe_connect_client
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,8 @@ def _square_status(conn) -> dict:
         # A connection made before card payments were asked for reads sales but cannot take money.
         "needs_reconnect": bool(has and not conn.can_take_payments),
         "can_take_payments": bool(has and conn.can_take_payments and conn.location_id),
+        # Made before card deposits (migration 415) asked Square for PAYOUTS_READ: payments work, deposits cannot be read.
+        "can_read_deposits": merchant_payouts.square_can_read(conn),
     }
 
 
@@ -114,12 +116,14 @@ async def report(
     q: Optional[str] = None,
     team_id: Optional[str] = None,
     card_only: bool = False,
+    category: Optional[str] = None,
     club: Organisation = Depends(get_current_club),
     db: AsyncSession = Depends(get_db),
 ):
-    """Every payment a player made to the club in a period (card checkouts, and the fee and fines payments the
+    """Every payment the club received in a period, whoever paid (players, members who do not play, people outside
+    the club), for fees and fines, events, merchandise or teamwear (card checkouts, and the fee and fines payments the
     club recorded), with the date, reference, membership tier, balance owing now, merchant fee and net. Filter
-    by player name and team. Opening it also reads a few merchant fees the processors had not posted yet."""
+    by name, team and what the payment was for. Opening it also reads a few merchant fees the processors had not posted yet."""
     try:
         s, e, label = payments_report.resolve_period(
             period, start, end, payments_report.today_local(), getattr(club, "diary_start_month", None) or 7)
@@ -128,12 +132,57 @@ async def report(
         except Exception:
             logger.exception("payments report: fee read-back failed")
             await db.rollback()
-        out = await payments_report.build(db, club, start=s, end=e, q=q, team_id=team_id, card_only=card_only)
+        out = await payments_report.build(db, club, start=s, end=e, q=q, team_id=team_id, card_only=card_only, category=category)
+        out["categories"] = [{"key": k, "label": v} for k, v in payments_report.CATEGORIES.items()]
     except payments_report.ReportError as ex:
         raise HTTPException(status_code=422, detail=str(ex))
     out["period"] = {"key": period if period in payments_report.PERIODS else "this_month",
                      "start": s.isoformat(), "end": e.isoformat(), "label": label}
     return out
+
+
+# ── Card deposits: what each Stripe or Square deposit was made of ──────────
+
+@router.get("/deposits", dependencies=[_require])
+async def deposits(
+    period: str = "this_month",
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    provider: Optional[str] = None,
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """The club's Stripe and Square deposits arriving in a period, each with its card payments, fees, refunds and
+    net, plus the card payments not yet paid out. Read only: the deposits are refreshed by POST /deposits/refresh
+    and once a day."""
+    try:
+        s, e, label = payments_report.resolve_period(
+            period, start, end, payments_report.today_local(), getattr(club, "diary_start_month", None) or 7)
+    except payments_report.ReportError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    out = await merchant_payouts.deposits(db, club, start=s, end=e, provider=provider)
+    out["awaiting"] = await merchant_payouts.awaiting(db, club)
+    out["connections"] = await merchant_payouts.connection_state(db, club)
+    out["period"] = {"key": period if period in payments_report.PERIODS else "this_month",
+                     "start": s.isoformat(), "end": e.isoformat(), "label": label}
+    return out
+
+
+@router.post("/deposits/refresh", dependencies=[_require])
+async def refresh_deposits(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """Read the club's deposits from Stripe and Square now. Limited so it cannot be hammered."""
+    rate_limit.enforce(f"deposits-refresh:{club.id}", 3, 120)
+    return {"result": await merchant_payouts.sync_club(db, club)}
+
+
+@router.get("/deposits/{payout_id}", dependencies=[_require])
+async def deposit_detail(payout_id: str, club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
+    """One deposit, line by line: each player payment it carried (who, what for, gross, fee, net), and anything
+    else in it (a refund, a fee, a sale taken outside BetterCricket)."""
+    try:
+        return await merchant_payouts.deposit_detail(db, club, payout_id)
+    except merchant_payouts.PayoutError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ── Stripe ──────────────────────────────────────────────────────────────────
