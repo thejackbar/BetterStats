@@ -697,6 +697,10 @@ export const api = {
   // One game found from a pasted match link (purpose 'captain' or 'venue')
   matchLookup: (link, purpose) =>
     request(`/admin/match-lookup?link=${encodeURIComponent(link)}&purpose=${purpose}`),
+  // Fill-in players: the club's side of one game from a pasted link, and storing one person's figures
+  fillInLookup: (link) => request(`/admin/fill-ins/lookup?link=${encodeURIComponent(link)}`),
+  addFillInStats: (body) =>
+    request('/admin/fill-ins/add', { method: 'POST', body: JSON.stringify(body) }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>

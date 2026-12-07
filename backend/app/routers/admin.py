@@ -10,7 +10,7 @@ import logging
 from difflib import SequenceMatcher
 
 from app.auth.capabilities import (
-    MANAGE_MERGES, MANAGE_SOCIAL, require_cap,
+    MANAGE_MERGES, MANAGE_PLAYERS, MANAGE_SOCIAL, require_cap,
 )  # route gates added by the access audit
 from app.services.session_safety import rollback_keeping
 
@@ -3587,6 +3587,106 @@ async def match_lookup(
     return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
             "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
             "matches": choices}
+
+
+# ── Fill-in players: add one person's figures from one synced game ──────────
+# A fill-in (on the club's team sheet, no player record) shows on the match page from the live
+# card, but sync stores rows only for players the club holds. A pasted match link finds the game,
+# the live card lists the club's side, and Add makes the record (or links it to a player the club
+# holds) and stores that person's rows. See services/fill_in_stats.
+
+async def _fill_in_game(db: AsyncSession, org: str, game_id: str) -> dict:
+    from app.services import fill_in_stats
+    game = await fill_in_stats.game_row(db, org, game_id)
+    if game is None:
+        return {"kind": "unknown", "message": "That match isn't one of your club's games."}
+    if (game["source"] or "api") != "api":
+        return {"kind": "unknown", "message": "That game was typed in, uploaded or imported, so everyone on "
+                "it is already one of your players. Change it in its own editor."}
+    sc = await get_match_scorecard(game_id)
+    if not sc:
+        return {"kind": "unknown", "message": "Cricket Australia didn't send this game's scorecard just now. "
+                "Try again in a minute."}
+    if not fill_in_stats.club_teams(sc, org):
+        return {"kind": "unknown", "message": "Your club isn't named as one of the sides on this game's "
+                "scorecard, so there is no team sheet to read."}
+    game["players"] = await fill_in_stats.sheet(db, org, game_id, sc)
+    return {"kind": "game", "game": game}
+
+
+@router.get("/fill-ins/lookup")
+async def fill_ins_lookup(
+    link: str = Query(..., max_length=1000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's side of the game a pasted match link points at, read from the live card, with each
+    person's figures and whether they are counted (`stored`), held but missing from the game
+    (`missing`), a fill-in (`fill_in`) or hidden for privacy (`hidden`). A PlayHQ link offers the
+    club's games in that grade and season to pick from, as `/match-lookup` does. One request to
+    Cricket Australia per game (cached by the client)."""
+    from app.services.social_match_lookup import parse_reference
+    org = str(club.id)
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        found = await _fill_in_game(db, org, gid)
+        if found["kind"] == "unknown" and found["message"].startswith("That match isn't"):
+            held = (await db.execute(text("SELECT 1 FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                     {"g": gid})).first()
+            if not held:
+                found["message"] = "We don't hold that match yet. If it was played recently, it comes in with the next sync."
+        return found
+    choices = await _playhq_choices(db, org, ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
+
+
+class FillInAddRequest(BaseModel):
+    game_id: str
+    participant_id: str
+    name: str | None = None
+    existing_player_id: str | None = None
+    confirm_same_day_clash: bool = False
+
+
+@router.post("/fill-ins/add")
+async def fill_ins_add(
+    body: FillInAddRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Store one person's appearance, batting, bowling and fielding on a synced game: a fill-in becomes
+    a player of the club (or, with `existing_player_id`, is merged into one), a held player missing
+    from the game is attached. 409 with `code: same_day_clash` when the picked player already has a
+    different game that day; send again with `confirm_same_day_clash`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.add_stats(
+            db, club.id, str(game_uuid), sc, (body.participant_id or "").strip(),
+            name=body.name, existing_player_id=body.existing_player_id,
+            confirm_same_day_clash=body.confirm_same_day_clash, user=current_user)
+    except fill_in_stats.FillInError as e:
+        detail = {"code": e.code, "message": e.message} if e.code else e.message
+        raise HTTPException(status_code=e.status, detail=detail)
 
 
 # ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
