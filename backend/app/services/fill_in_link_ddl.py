@@ -38,3 +38,44 @@ STATEMENTS: list[str] = [
 DOWNGRADE: list[str] = [
     "DROP TABLE IF EXISTS fill_in_hidden_links",
 ]
+
+# Migration 413. ``fill_in_additions``: one row per fill-in whose figures a club added from a synced
+# game on the Fill-in Players screen or with Claim on the match page, so Manual Entries can list the
+# games where that was done. A record of a decision, written in the same transaction as the rows.
+# ``player_id`` is the player the figures ended on (the kept player after a link); it moves with a
+# merge (merge_carry) and is set NULL if the player is deleted, with the names kept beside it. No FK to
+# games (a Full Rebuild re-stores them under the same id). The last statement fills it once from the
+# activity log for anything added before the table existed; it is guarded, so a re-run adds nothing.
+RECORD_STATEMENTS: list[str] = [
+    """CREATE TABLE IF NOT EXISTS fill_in_additions (
+        id SERIAL PRIMARY KEY,
+        organisation_id UUID NOT NULL REFERENCES organisations(id) ON DELETE CASCADE,
+        game_id UUID NOT NULL,
+        participant_id TEXT NOT NULL,
+        sheet_name TEXT,
+        player_id UUID REFERENCES players(id) ON DELETE SET NULL,
+        player_name TEXT,
+        kind TEXT NOT NULL,
+        added JSONB NOT NULL DEFAULT '{}',
+        created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_fill_in_additions_org ON fill_in_additions (organisation_id, created_at DESC)",
+    """INSERT INTO fill_in_additions (organisation_id, game_id, participant_id, sheet_name, player_id, kind, added,
+                                      created_by, created_at)
+       SELECT a.org_id, CAST(a.target_id AS UUID), a.details->>'participant_id', a.details->>'sheet_name',
+              p.id, CASE WHEN a.details->>'linked_to' IS NOT NULL THEN 'linked' ELSE 'new' END,
+              COALESCE(a.details->'added', '{}'::jsonb), u.id, a.created_at
+         FROM audit_logs a
+         LEFT JOIN players p ON p.id = CAST(COALESCE(a.details->>'linked_to', a.details->>'player_id') AS UUID)
+         LEFT JOIN users u ON u.id = a.user_id
+        WHERE a.action = 'fill_in_stats_added' AND a.target_id ~* '^[0-9a-f-]{36}$'
+          AND a.details->>'participant_id' IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM fill_in_additions f
+                           WHERE f.organisation_id = a.org_id AND f.game_id = CAST(a.target_id AS UUID)
+                             AND f.participant_id = a.details->>'participant_id')""",
+]
+
+RECORD_DOWNGRADE: list[str] = [
+    "DROP TABLE IF EXISTS fill_in_additions",
+]

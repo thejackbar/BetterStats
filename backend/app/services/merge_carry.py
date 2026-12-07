@@ -47,6 +47,8 @@ CARRIED: tuple[tuple[str, str, str, Optional[tuple[str, ...]]], ...] = (
     # A hidden (********) fill-in a club linked to this player (migration 412): it re-applies their
     # rows on a Full Rebuild and its Remove deletes them, so it follows the player.
     ("fill_in_hidden_links", "player_id", "int", None),
+    # The record of a fill-in's figures added from a game (migration 413).
+    ("fill_in_additions", "player_id", "int", None),
     ("manual_bowler_wickets", "bowler_id", "int", None),
     ("manual_bowler_wickets", "fielder_id", "int", None),
     ("manual_fall_of_wickets", "player_id", "int", None),

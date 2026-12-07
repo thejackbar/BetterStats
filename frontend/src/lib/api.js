@@ -705,6 +705,8 @@ export const api = {
   linkHiddenFillIn: (body) =>
     request('/admin/fill-ins/link-hidden', { method: 'POST', body: JSON.stringify(body) }),
   hiddenFillInLinks: () => request('/admin/fill-ins/links'),
+  // Every game where a fill-in's figures were added (Manual Entries' Fill-in Players tab)
+  fillInRecords: () => request('/admin/fill-ins/records'),
   removeHiddenFillInLink: (linkId) =>
     request(`/admin/fill-ins/links/${linkId}/remove`, { method: 'POST' }),
 

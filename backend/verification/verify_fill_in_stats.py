@@ -170,7 +170,7 @@ async def main() -> None:
         for st in EXCL_DDL:
             await conn.execute(text(st))
         from app.services import fill_in_link_ddl
-        for st in getattr(fill_in_link_ddl, "STATEMENTS", []):
+        for st in getattr(fill_in_link_ddl, "STATEMENTS", []) + getattr(fill_in_link_ddl, "RECORD_STATEMENTS", []):
             await conn.execute(text(st))
     from fastapi import HTTPException
     from app.routers import admin, players
@@ -468,6 +468,43 @@ async def main() -> None:
         check("a removed link is not re-applied by sync", n == 0 and not (await emily_rows())["bat"])
         r = await look(str(GAME))
         check("the spot reads hidden again", rows_of(r).get("hidden:1:7", {}).get("status") == "hidden")
+
+        print("\n— The record Manual Entries lists —")
+        fr = getattr(admin, "fill_ins_records", None)
+        recs = (await fr(db=s, _=user, club=club))["records"] if fr else []
+        by = {(x["source"], x["sheet_name"]): x for x in recs}
+        check("every add and the hidden link is recorded (Fred, Ben, Gus, Holly, Ivy, hidden)", len(recs) == 6,
+              [(x["source"], x["sheet_name"], x["kind"]) for x in recs])
+        fred_r = by.get(("add", "Fred Fillin"), {})
+        check("Fred: a new player, with his rows counted", fred_r.get("kind") == "new" and fred_r.get("player_id") == G_FRED
+              and (fred_r.get("added") or {}).get("batting") == 1 and fred_r.get("by") == "verifier", fred_r)
+        check("Ben: a held player's missing rows", by.get(("add", "Ben Batter"), {}).get("kind") == "attached", by.get(("add", "Ben Batter")))
+        gus_r = by.get(("add", "Gus Guest"), {})
+        check("Gus: added to Carl, the record follows the merge", gus_r.get("kind") == "linked"
+              and gus_r.get("player_id") == str(CARL) and gus_r.get("player_name") == "Carl Regular", gus_r)
+        check("Ivy (Claim on the match page) is recorded", by.get(("add", "Ivy Ink"), {}).get("kind") == "new", by.get(("add", "Ivy Ink")))
+        hid_r = by.get(("hidden", "********"), {})
+        check("the hidden link is listed, marked removed, with its spot", hid_r.get("removed_at") and hid_r.get("bat_order") == 7
+              and hid_r.get("player_name") == "Emily Ballantyne", hid_r)
+        check("each record carries its game", all(x.get("home_team") == US and x.get("played_at") == DAY.isoformat() for x in recs),
+              [(x.get("home_team"), x.get("played_at")) for x in recs])
+
+        print("\n— Adds made before the record existed come in once from the activity log —")
+        from app.services import fill_in_link_ddl as fld
+        old_guid = str(uuid.uuid4())
+        await s.execute(text("""INSERT INTO audit_logs (org_id, user_id, action, target_type, target_id, details)
+            VALUES (:o, :u, 'fill_in_stats_added', 'game', :g, CAST(:d AS JSONB))"""),
+            {"o": ORG, "u": user.id, "g": str(GAME),
+             "d": '{"participant_id": "%s", "sheet_name": "Old Add", "player_id": "%s", "linked_to": null, "added": {"batting": 1}}' % (old_guid, BEN)})
+        await s.commit()
+        for _ in range(2):
+            for st in getattr(fld, "RECORD_STATEMENTS", []):
+                await s.execute(text(st))
+            await s.commit()
+        old_rows = await q("SELECT kind, player_id FROM fill_in_additions WHERE participant_id = :p", p=old_guid)
+        check("the logged add is filled in once, even run twice", old_rows == [("new", BEN)], old_rows)
+        n_after = (await q("SELECT COUNT(*) FROM fill_in_additions"))[0][0] if old_rows else -1
+        check("...and the adds already recorded are not doubled", n_after == 6, n_after)
 
     print(f"\n{base.PASS} passed, {base.FAIL} failed")
     for f in base.FAILURES:

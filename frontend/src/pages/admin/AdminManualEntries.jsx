@@ -8,6 +8,7 @@ import { GRAND_FINAL_HELP, grandFinalMessage, withFinalTick, withGrandFinalTick 
 import ManualGamesImportWizard from '../../components/admin/ManualGamesImportWizard'
 import { BigSheets, GamesToCheck, PlayerGamePicker } from '../../components/admin/GameExclusions'
 import { ExcludedMatchesTab } from '../../components/admin/StatExclusions'
+import FillInRecords from '../../components/admin/FillInRecords'
 
 const INPUT_CLS = 'w-full bg-pb-surface2 border pb-hairline text-pb-text text-sm rounded px-3 py-2 focus:outline-none focus:border-pb-accent'
 const SMALL_INPUT = 'w-full bg-pb-surface2 border pb-hairline text-pb-text text-sm rounded px-2 py-1 focus:outline-none focus:border-pb-accent'
@@ -21,6 +22,7 @@ const TABS = [
   { key: 'check', label: 'Games to Check', hint: 'Players counted for a game they may not have played, such as 12th man' },
   { key: 'excluded', label: 'Excluded Matches', hint: 'Leave a friendly or pre-season match out of career stats. It stays on Results.' },
   { key: 'game', label: 'Manual Games', hint: 'Add full or partial historical scorecards' },
+  { key: 'fillins', label: 'Fill-in Players', hint: 'Games where a fill-in\'s figures were added from the scorecard, and hidden players linked to who they were' },
   { key: 'import', label: 'Import Scorecards', hint: 'Bring a whole history in from a spreadsheet, creating the seasons, grades and players it needs' },
   { key: 'audit', label: 'Audit & Undo', hint: 'Reverse any previous change' },
 ]
@@ -2128,6 +2130,7 @@ export default function AdminManualEntries() {
         {activeTab === 'game' && (
           <ManualGamesTab key={tick + ':game'} players={players} seasons={seasons} grades={grades} knownValues={knownValues} refreshAll={refreshAll} onPending={onPending} onNotice={setNotice} onSeasonCreated={onSeasonCreated} onGradeCreated={onGradeCreated} />
         )}
+        {activeTab === 'fillins' && <FillInRecords key={tick + ':fillins'} />}
         {activeTab === 'import' && (
           // A STABLE key, deliberately: the wizard owns its own state and
           // reports what it just imported, so remounting it on the refresh
