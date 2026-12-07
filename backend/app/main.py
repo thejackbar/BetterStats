@@ -4665,8 +4665,8 @@ async def lifespan(app: FastAPI):
         from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
         for _stmt in _EVENT_HEADCOUNT_DDL:
             await conn.execute(text(_stmt))
-        # Migration 414: card deposits (merchant_payouts, merchant_payout_lines, online_payments.merchant_payment_id).
-        # Same one-copy rule: this list and alembic's 414 both run services/merchant_payouts_ddl.STATEMENTS.
+        # Migration 415: card deposits (merchant_payouts, merchant_payout_lines, online_payments.merchant_payment_id).
+        # Same one-copy rule: this list and alembic's 415 both run services/merchant_payouts_ddl.STATEMENTS.
         from app.services.merchant_payouts_ddl import STATEMENTS as _MERCHANT_PAYOUTS_DDL
         for _stmt in _MERCHANT_PAYOUTS_DDL:
             await conn.execute(text(_stmt))

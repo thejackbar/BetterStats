@@ -1,6 +1,6 @@
-"""Card deposits (migration 414): the one copy of its DDL.
+"""Card deposits (migration 415): the one copy of its DDL.
 
-Alembic's 414 and the ``main.py`` lifespan both run ``STATEMENTS``, so every statement is idempotent.
+Alembic's 415 and the ``main.py`` lifespan both run ``STATEMENTS``, so every statement is idempotent.
 
 Stripe and Square do not pay each card payment into the club's bank one by one. They pay out in batches, a few
 days later, less their fees, and the batch can also hold refunds, adjustments and sales the club took outside
@@ -76,8 +76,8 @@ STATEMENTS: list[str] = [
     "ALTER TABLE online_payments ADD COLUMN IF NOT EXISTS merchant_payment_id TEXT",
 ]
 
-# Drops only what 414 added. online_payments belongs to 403 and stays.
-DOWNGRADE_414: list[str] = [
+# Drops only what 415 added. online_payments belongs to 403 and stays.
+DOWNGRADE_415: list[str] = [
     "DROP TABLE IF EXISTS merchant_payout_lines",
     "DROP TABLE IF EXISTS merchant_payouts",
     "ALTER TABLE online_payments DROP COLUMN IF EXISTS merchant_payment_id",

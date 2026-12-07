@@ -277,7 +277,7 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "  AND player_id = ANY(CAST(:ids AS uuid[]))) x GROUP BY player_id"), {"o": org, "ids": pids})).fetchall():
             owing_fines[pid] = bal
 
-    # Which deposit carried each card payment (card deposits, migration 414).
+    # Which deposit carried each card payment (card deposits, migration 415).
     from app.services import merchant_payouts
     deposits_of = await merchant_payouts.deposits_for_sources(db, club, [r["source"] for r in rows if r["card"] and r["source"]])
     for r in rows:

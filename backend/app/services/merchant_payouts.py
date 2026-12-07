@@ -4,7 +4,7 @@ player's card payment.
 A processor does not pay each card payment into the bank on its own. It pays out a batch a few days later, less
 its fees, and the batch can also hold refunds, adjustments and sales the club took outside BetterCricket. So the
 amount that reaches the bank never matches the payments recorded against players one for one. This module copies
-what the processor says (``merchant_payouts`` and ``merchant_payout_lines``, migration 414) and matches each line
+what the processor says (``merchant_payouts`` and ``merchant_payout_lines``, migration 415) and matches each line
 to the BetterCricket record it was, whoever paid: a player settling fees or fines, a member paying through the
 member portal, a teamwear order, a merch shop order or an event ticket (players, members who do not play, and
 people outside the club alike). ``SOURCES`` lists them.
@@ -96,7 +96,7 @@ def _square_kind(t: str) -> str:
 
 
 def square_can_read(conn: Optional[MerchSquareConnection]) -> bool:
-    """A Square connection can read deposits once it was made with the PAYOUTS_READ scope (migration 414)."""
+    """A Square connection can read deposits once it was made with the PAYOUTS_READ scope (migration 415)."""
     return bool(conn and conn.access_token and conn.location_id and "PAYOUTS_READ" in (conn.scopes or ""))
 
 
@@ -317,7 +317,7 @@ def _square_payment_id(entry: dict) -> Optional[str]:
 
 
 async def backfill_square_payment_ids(db: AsyncSession, club, token: str, limit: int = 50) -> int:
-    """Square deposit lines name a payment id; a card payment taken before migration 414 only kept its order id.
+    """Square deposit lines name a payment id; a card payment taken before migration 415 only kept its order id.
     Read the order back for those (a few at a time) and keep the payment id it was paid with."""
     from app.services import square_client
     rows = (await db.execute(text(

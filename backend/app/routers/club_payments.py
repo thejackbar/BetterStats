@@ -77,7 +77,7 @@ def _square_status(conn) -> dict:
         # A connection made before card payments were asked for reads sales but cannot take money.
         "needs_reconnect": bool(has and not conn.can_take_payments),
         "can_take_payments": bool(has and conn.can_take_payments and conn.location_id),
-        # Made before card deposits (migration 414) asked Square for PAYOUTS_READ: payments work, deposits cannot be read.
+        # Made before card deposits (migration 415) asked Square for PAYOUTS_READ: payments work, deposits cannot be read.
         "can_read_deposits": merchant_payouts.square_can_read(conn),
     }
 

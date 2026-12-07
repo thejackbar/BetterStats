@@ -26,7 +26,7 @@ READ_SCOPES = ["MERCHANT_PROFILE_READ", "ITEMS_READ", "INVENTORY_READ", "ORDERS_
 # PAYMENTS_READ (added with the payments report) lets us read a payment's processing fee. A connection made
 # before then still takes payments; its fees simply stay "pending" until the club reconnects.
 PAYMENT_SCOPES = ["ORDERS_WRITE", "PAYMENTS_WRITE", "PAYMENTS_READ"]
-# PAYOUTS_READ (card deposits, migration 414) lets the club see what each Square deposit to its bank contained. A
+# PAYOUTS_READ (card deposits, migration 415) lets the club see what each Square deposit to its bank contained. A
 # connection made before then still works for everything else; its deposits simply cannot be read until the club
 # reconnects (``merchant_payouts.square_can_read``).
 PAYOUT_SCOPES = ["PAYOUTS_READ"]
