@@ -25,8 +25,8 @@ const money = (n) => `${n < 0 ? '-' : ''}$${Math.abs(Number(n) || 0).toLocaleStr
 const day = (iso) => {
   try { return new Date(`${iso}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) } catch { return iso }
 }
-const COLS = '100px minmax(150px, 1.1fr) minmax(190px, 1.5fr) 84px 84px 88px 76px 88px'
-const MIN_W = 880
+const COLS = '100px minmax(150px, 1.1fr) minmax(190px, 1.5fr) 84px 84px 88px 76px 88px 128px'
+const MIN_W = 1010
 
 // A spreadsheet reads a cell that starts with = + - or @ as a formula, so those are quoted as text.
 const csvCell = (v) => {
@@ -36,7 +36,7 @@ const csvCell = (v) => {
 }
 
 function exportCsv(report) {
-  const head = ['Date', 'Player', 'Teams', 'Description', 'Reference', 'Method', 'Membership tier', 'Balance owing now', 'Amount', 'Merchant fee', 'Net received']
+  const head = ['Date', 'Player', 'Teams', 'Description', 'Reference', 'Method', 'Membership tier', 'Balance owing now', 'Amount', 'Merchant fee', 'Net received', 'Deposit', 'Deposit reference']
   const lines = [
     [`Payments report: ${report.period.label}, ${report.period.start} to ${report.period.end}`],
     [],
@@ -44,6 +44,7 @@ function exportCsv(report) {
     ...report.rows.map((r) => [
       r.date, r.player, r.teams.join('; '), r.description, r.reference, r.method, r.tier || '', r.balance_owing.toFixed(2),
       r.amount.toFixed(2), r.fee === null ? 'pending' : r.fee.toFixed(2), r.net === null ? 'pending' : r.net.toFixed(2),
+      depositWords(r), (r.deposits || []).map((d) => d.reference).join('; '),
     ]),
     [],
     ['Total', '', '', '', '', '', '', '', report.totals.gross.toFixed(2), report.totals.fees.toFixed(2), report.totals.net.toFixed(2)],
@@ -54,6 +55,31 @@ function exportCsv(report) {
   a.href = url; a.download = `payments-${report.period.start}-to-${report.period.end}.csv`
   document.body.appendChild(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+// Where a card payment's money is: in a deposit (its date), on its way, or not paid out yet. A payment recorded by
+// hand never went through Stripe or Square, so it has none.
+function depositWords(r) {
+  if (!r.card) return ''
+  const charge = (r.deposits || []).filter((d) => d.kind === 'charge')
+  if (r.deposit_status === 'awaiting' || !charge.length) return 'Awaiting deposit'
+  const when = charge.map((d) => day(d.arrival_date)).join(', ')
+  return r.deposit_status === 'in_transit' ? `In transit, arrives ${when}` : `Deposited ${when}`
+}
+
+function DepositCell({ r }) {
+  if (!r.card) return <span className="text-pb-faint">-</span>
+  const charge = (r.deposits || []).filter((d) => d.kind === 'charge')
+  if (r.deposit_status === 'awaiting' || !charge.length) return <span className="text-pb-faint" data-deposit-status="awaiting">Awaiting deposit</span>
+  return (
+    <span data-deposit-status={r.deposit_status}>
+      {charge.map((d) => (
+        <Link key={d.id} to={`/admin/clubhouse/payments/deposits?deposit=${d.id}`} className="underline block">
+          {r.deposit_status === 'in_transit' ? 'Arrives ' : ''}{day(d.arrival_date)}
+        </Link>
+      ))}
+    </span>
+  )
 }
 
 function FeeText({ r }) {
@@ -81,6 +107,7 @@ function PaymentCard({ r }) {
         <span>Tier: {r.tier || 'none'}</span>
         <span>Fee: <FeeText r={r} /></span>
         <span>Owes now: {money(r.balance_owing)}</span>
+        {r.card && <span>Deposit: <DepositCell r={r} /></span>}
       </div>
     </div>
   )
@@ -133,7 +160,8 @@ export default function ClubhousePaymentsReport() {
       <div className="max-w-[78rem]" data-payments-report>
         <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[66ch] mb-4">
           Every payment players made to the club in the period: card payments through Stripe or Square with the fee the
-          processor took, and payments recorded by hand. Set up the merchant account on{' '}
+          processor took, and payments recorded by hand. The Deposit column shows which Stripe or Square deposit carried each
+          card payment (see <Link to="/admin/clubhouse/payments/deposits" className="underline">Card deposits</Link>). Set up the merchant account on{' '}
           <Link to="/admin/clubhouse/payments" className="underline">Card payments</Link>.
         </p>
 
@@ -188,7 +216,7 @@ export default function ClubhousePaymentsReport() {
               <TableWrap>
                 <TableHead cols={COLS} minWidth={MIN_W}>
                   <Cell head first>Date</Cell><Cell head>Player</Cell><Cell head>Payment</Cell><Cell head>Tier</Cell>
-                  <Cell head num>Owes now</Cell><Cell head num>Amount</Cell><Cell head num>Fee</Cell><Cell head num last>Net</Cell>
+                  <Cell head num>Owes now</Cell><Cell head num>Amount</Cell><Cell head num>Fee</Cell><Cell head num>Net</Cell><Cell head last>Deposit</Cell>
                 </TableHead>
                 {rows.map((r) => (
                   <TableRow key={r.id} cols={COLS} minWidth={MIN_W}>
@@ -205,7 +233,8 @@ export default function ClubhousePaymentsReport() {
                     <Cell num>{money(r.balance_owing)}</Cell>
                     <Cell num>{money(r.amount)}</Cell>
                     <Cell num><FeeText r={r} /></Cell>
-                    <Cell num last>{r.net === null ? <span className="text-pb-faint">pending</span> : money(r.net)}</Cell>
+                    <Cell num>{r.net === null ? <span className="text-pb-faint">pending</span> : money(r.net)}</Cell>
+                    <Cell last className="text-[12.5px]"><DepositCell r={r} /></Cell>
                   </TableRow>
                 ))}
               </TableWrap>

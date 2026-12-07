@@ -54,13 +54,13 @@ check = base.check
 
 async def main():
     await base.build_schema()
-    from app.services import fines_ddl, online_pay_ddl, online_pay_report_ddl
+    from app.services import fines_ddl, online_pay_ddl, online_pay_report_ddl, merchant_payouts_ddl
     import importlib
     later = [importlib.import_module(f"app.services.{m}") for m in ("fines_note_ddl", "fines_cap_ddl")
              if importlib.util.find_spec(f"app.services.{m}")]
     async with engine.begin() as conn:
         for _ in range(2):  # the lifespan re-runs every list on every boot
-            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS + online_pay_report_ddl.STATEMENTS:
+            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS + online_pay_report_ddl.STATEMENTS + merchant_payouts_ddl.STATEMENTS:
                 await conn.execute(text(stmt))
         for mod in ("selection_lock_ddl", "team_sides_ddl", "fixture_side_ddl", "fixture_pin_ddl", "audit_ddl",
                     "availability_maybe_ddl", "player_dashboard_custom_ddl", "player_registration_ddl", "player_contact_ddl",

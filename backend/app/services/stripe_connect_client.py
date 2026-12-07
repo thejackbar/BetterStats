@@ -326,6 +326,28 @@ async def retrieve_payment_fee(connected_account_id: str, payment_intent_id: str
         return None
 
 
+# ── Deposits (payouts) on the club's own account ────────────────────────────
+
+async def list_payouts(connected_account_id: str, *, created_gte: int, starting_after: str | None = None):
+    """One page (up to 100) of the club's payouts to its bank, newest first, created since ``created_gte``."""
+    _require_configured()
+    kw = {"limit": 100, "created": {"gte": int(created_gte)}, "stripe_account": connected_account_id}
+    if starting_after:
+        kw["starting_after"] = starting_after
+    return await stripe.Payout.list_async(**kw)
+
+
+async def list_payout_transactions(connected_account_id: str, payout_id: str, starting_after: str | None = None):
+    """One page of what a payout settled: balance transactions with gross, fee and net. ``data.source`` is
+    expanded so a charge or refund carries its payment intent, which is how a line is matched to a player's
+    payment. Stripe only answers this for automatic payouts; a manual payout raises an InvalidRequestError."""
+    _require_configured()
+    kw = {"limit": 100, "payout": payout_id, "expand": ["data.source"], "stripe_account": connected_account_id}
+    if starting_after:
+        kw["starting_after"] = starting_after
+    return await stripe.BalanceTransaction.list_async(**kw)
+
+
 def construct_connect_webhook_event(payload: bytes, sig_header: str):
     """Verifies the Stripe-Signature header against the Connect endpoint's
     OWN signing secret (distinct from the platform-billing webhook's

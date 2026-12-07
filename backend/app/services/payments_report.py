@@ -87,6 +87,22 @@ def resolve_period(period: str, start: Optional[date], end: Optional[date], toda
     return start, end, "Custom range"
 
 
+def _deposit_fields(r: dict, deposits_of: dict) -> dict:
+    """For a card payment: the deposit(s) that carried it, and in one word where it is. A payment recorded by hand
+    never went through a processor, so it has neither."""
+    if r["kind"] != "card":
+        return {"deposits": [], "deposit_status": None}
+    deps = deposits_of.get(uuid.UUID(r["key"].split(":", 1)[1]), [])
+    charge = [d for d in deps if d["kind"] == "charge"]
+    if not charge:
+        status = "awaiting"
+    elif all(d["status"] == "paid" for d in charge):
+        status = "deposited"
+    else:
+        status = "in_transit"
+    return {"deposits": deps, "deposit_status": status}
+
+
 async def build(db: AsyncSession, club: Organisation, *, start: date, end: date, q: Optional[str] = None,
                 team_id: Optional[str] = None, card_only: bool = False) -> dict:
     org = club.id
@@ -198,6 +214,11 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "  AND player_id = ANY(CAST(:ids AS uuid[]))) x GROUP BY player_id"), {"o": org, "ids": pids})).fetchall():
             owing_fines[pid] = bal
 
+    # Which deposit carried each card payment (card deposits, migration 412).
+    from app.services import merchant_payouts
+    card_ids = [uuid.UUID(r["key"].split(":", 1)[1]) for r in rows if r["kind"] == "card"]
+    deposits_of = await merchant_payouts.deposits_for_payments(db, club, card_ids)
+
     needle = (q or "").strip().lower()
     out: list[dict] = []
     for r in rows:
@@ -220,6 +241,7 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "amount": float(r["amount"]), "fee": float(fee) if fee is not None else None,
             "net": float(r["amount"] - fee) if fee is not None else None, "fee_pending": fee is None,
             "balance_owing": round(fees_bal + fines_bal, 2),
+            **_deposit_fields(r, deposits_of),
         })
     out.sort(key=lambda x: (x["date"], x["player"].lower()), reverse=True)
     truncated = len(out) > MAX_ROWS
