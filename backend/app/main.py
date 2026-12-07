@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.config.settings import settings
 from app.auth.modules import require_module
 from app.routers import instructional_videos
+from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
@@ -4840,6 +4841,10 @@ async def lifespan(app: FastAPI):
         from app.services.starter_brand_ddl import STATEMENTS as _STARTER_BRAND_DDL
         for _stmt in _STARTER_BRAND_DDL:
             await conn.execute(text(_stmt))
+        # Migration 418: BetterComms Campaigns, the automated email sequences (comms_sequence_ddl).
+        from app.services.comms_sequence_ddl import STATEMENTS as _COMMS_SEQUENCE_DDL
+        for _stmt in _COMMS_SEQUENCE_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
@@ -6891,6 +6896,7 @@ app.include_router(scout_search_router.router)  # BetterScout — the one global
 # admin.py (it shares the admin router). See app/auth/modules.py.
 app.include_router(fees.router, dependencies=[Depends(require_module("fees"))])           # BetterFees (BetterAdmin)
 app.include_router(comms.router, dependencies=[Depends(require_module("comms"))])         # BetterComms (BetterAdmin)
+app.include_router(comms_sequences_router.router, dependencies=[Depends(require_module("comms"))])  # BetterComms Campaigns (super admin, outreach org only for now)
 app.include_router(merch.router, dependencies=[Depends(require_module("merch"))])         # BetterMerch (BetterAdmin)
 app.include_router(teamwear.router, dependencies=[Depends(require_module("merch"))])      # Teamwear ordering (BetterAdmin > Stock)
 app.include_router(public_teamwear.router)         # Teamwear Kit page on the Player Dashboard (PIN cookie, checks module itself)

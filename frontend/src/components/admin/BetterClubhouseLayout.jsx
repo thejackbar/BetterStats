@@ -113,6 +113,7 @@ function buildInternalNav({ counts }) {
     { to: '/admin/comms', label: 'Emails', icon: 'list', exact: true, badge: counts.drafts },
     { to: '/admin/comms/segments', label: 'Segments', icon: 'filter' },
     { to: '/admin/comms/templates', label: 'Templates', icon: 'sheet' },
+    { to: '/admin/comms/campaigns', label: 'Campaigns', icon: 'rotation' },
     { to: '/admin/comms/settings', label: 'Email settings', icon: 'settings' },
   ]
 }

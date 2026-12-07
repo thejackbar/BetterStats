@@ -274,6 +274,7 @@ const CommsCampaigns = lazy(() => import('./pages/admin/bettercomms/CommsCampaig
 const CommsContacts = lazy(() => import('./pages/admin/bettercomms/CommsContacts'))
 const CommsTemplates = lazy(() => import('./pages/admin/bettercomms/CommsTemplates'))
 const CommsSettings = lazy(() => import('./pages/admin/bettercomms/CommsSettings'))
+const CommsSequences = lazy(() => import('./pages/admin/bettercomms/CommsSequences'))
 
 // Public club pages — lazy loaded (not needed for marketing visitors)
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -710,6 +711,10 @@ export default function App() {
           <Route path="/admin/comms/lists" element={<Navigate to="/admin/comms/segments" replace />} />
           <Route path="/admin/comms/templates" element={<ProtectedRoute requireModule="comms"><CommsTemplates /></ProtectedRoute>} />
           <Route path="/admin/comms/settings" element={<ProtectedRoute requireModule="comms"><CommsSettings /></ProtectedRoute>} />
+          {/* Campaigns (automated sequences): BetterCricket internal for now, so super admin only.
+              These static paths sit above /admin/comms/:id, which is the Emails detail route. */}
+          <Route path="/admin/comms/campaigns" element={<ProtectedRoute requireModule="comms" requireRole="super_admin"><CommsSequences /></ProtectedRoute>} />
+          <Route path="/admin/comms/campaigns/:id" element={<ProtectedRoute requireModule="comms" requireRole="super_admin"><CommsSequences /></ProtectedRoute>} />
           <Route path="/admin/comms/:id" element={<ProtectedRoute requireModule="comms"><CommsCampaigns /></ProtectedRoute>} />
 
           {/* Game-level pages */}

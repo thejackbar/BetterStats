@@ -7,6 +7,7 @@
 - Anything in club notifications: `notification_events.py`, `notification_scan.py`, `notifications.py`, `milestone_scan.py`, `NotificationBell`, `NotificationModal`, `/club-admin/notifications/*`.
 - Anything in sending limits: `comms_limits.py`, `comms_tier`, `_run_send`, `resume_deferred_campaigns`, `sync_comms_tiers`.
 - Symptoms: an email that reached everyone days late; `a[r.key] is not iterable`; a segment matching everyone; Comms reaching far fewer people than the Directory; a certificate warning raised twice or never; a bell that opens nothing; a club admin missing from the internal list.
+- Anything in Campaigns (automated email sequences): `services/comms_sequences.py`, `comms_sequence_reports.py`, `comms_sequence_ddl.py`, `routers/comms_sequences.py`, the `comms_campaigns_tick` job, `pages/admin/bettercomms/CommsSequences.jsx`.
 - Shipping a release (changelog file format).
 - Anything in the daily product update: `product_blast.py`, `product_updates.py`, `SuperProductUpdates.jsx`, `emitChangelog.js`.
 
@@ -103,6 +104,14 @@
 51. A rejected draft is retried with the reason (up to `MAX_ATTEMPTS`), never relaxed: only `check_output` decides what posts. A new limit belongs in `check_output` AND the prompt, or the model keeps tripping it.
 52. A backfilled note (`backfilled` TRUE) is history only: every notification path (fan-out, scan catch-up, staff bell, the log) must filter `NOT backfilled`, whatever its date. APScheduler jobs are in memory, so a restart across 09:00 loses the run: `run_missed_today` (start-up and hourly) is what covers it, and it needs the one-per-day rows to know the day is done.
 
+**Campaigns, the automated sequences (migration 418, v9.172.0)**
+
+53. Naming: the UI says Campaigns, the code says `comms_sequences` (API `/club-admin/comms/sequences`, tables `comms_sequence*`), because `comms_campaigns` and `/comms/campaigns` are the Emails screen's single sends. Every send a campaign makes still writes a `comms_campaigns` ledger row (audience type `sequence`, one per sequence, step, template and cycle) and `comms_recipients` rows with provider message ids, so SES events, unsubscribe attribution and the contact's Email history work unchanged. `delete_campaign` refuses a `sequence` row.
+54. Super admin acting as the outreach org only: every route depends on `require_super_outreach`, and the nav item is in `buildInternalNav` only. Opening it to clubs means replacing that one dependency and widening what `run_sequence` accepts. The unit of enrolment is a club (`club:<marketing_club_id>`) or a club-less contact; recipients are resolved live before each send and every candidate passes `comms_segments.sendable_where`.
+55. A send is advance-before-send: the step advances and a `queued` event commits first, then the provider is called, then `sent` or `failed` is recorded. A `queued` event older than 30 minutes becomes `failed` ("interrupted") and is never retried, so a crash cannot double-send. A daily limit, a block or the console provider HOLDS the step (readable `hold_reason`), it does not skip it.
+56. Trial-anchored steps (`trial_end`, `trial_end_after`) are computed live from `club_trial_window` on every tick and never stored, so an extension moves unsent emails. The step is due when `days_left == offset` (same floor maths as rule 17); a day that has already passed when a club joins is skipped with a reason. Segments and templates have deliberately no foreign keys from the sequence tables: a deleted segment fails closed (nobody enrolled, nothing sent) and activation names it.
+57. Editing is draft or paused only; ending stops every enrolment, logs `cancelled`, and cannot be undone. A goal (`paid_module`: a Stripe subscription or an active Stripe or invoice `org_module_subscriptions` row; or a `segment`) is re-checked before every send and marks the enrolment `goal_reached`. Rolling "enrol only from now on" is a baseline table, and a baseline club that stops qualifying and returns counts as new.
+
 ## Traps and failure signatures
 
 - `a[r.key] is not iterable`: `facetOptionsFrom` spread `opts[f.key]` for every `FACETS` key but `opts` was a hardcoded literal predating `role`. Throws for empty and `null` lists; `Cannot read properties of undefined (reading 'add')` once a contact has a role. Not the rows. Fix: rule 27. 
@@ -112,6 +121,7 @@
 - "0 days left", literal `{{trial_days_left}}`, expired off by one, open-ended trial dropped: rules 16 to 18.
 - Club admin on the internal list with no club (`{{club}}` blank): registered before the club had a Directory row (rule 21a). Club admin never on the internal list: hook before commit, or no email at create (rules 21, 23). Dry-run backfill said "0 to add" because it queried contacts that do not exist yet; it must project rows it would create.
 - Bell opens nothing (37). Certificate never re-announced (32, 33). Empty capability check for a volunteer coordinator (35). Notice period reset on save (31). MissingGreenlet (38). Stale HTML sent from Design mode (29). Fresh draft wiped (26).
+- Campaigns: two migrations sharing revision 418 (check `origin/main` at merge). A `comms_limits` DB error swallowed without a rollback aborts the transaction under a send preflight (pre-existing; the verifier creates `platform_settings`). A segment row with no segment chosen reads as the default row and shadows the rows beneath it, so the form refuses it.
 - Harness: a control run that crashes is not one (guard reads and imports so absence is REPORTED). A check comparing two widened sets cannot fail. Locators can match the sidebar nav, not the open panel. CSS-`uppercase` text reads transformed. `uncheck({ force: true })` throws. Lifespan-only tables (`member_membership_types`, `player_achievements`) are invisible to `create_all`.
 
 ## How to verify a change here
@@ -120,6 +130,8 @@
 - `backend/verification/verify_primary_admin_segment.py` (control: every naming rule matches the WHOLE audience; case folding reverted makes `"Won"` match all clubs), `verify_club_trial_segments.py` (SQL and Python day counts agree; controls: engine reverted, scope guard removed so `emailed` returns everyone), `verify_audience_clubs.py` (6001 contacts across 6000 clubs proves the cap does not apply; real JS `clubCount` run against Python), `verify_admin_contact_list.py` (dry run equals apply; controls: hooks reverted, create form reverted; reads the static SEGMENT, the retired `comms_lists` tables it once read made it fail from migration 304 on, and it applies `club_teaser_ddl` for `_send_vars`), `verify_trial_registration_contact.py` (the real `/trial` submit with the hook live and the CRM task run: club in the Directory or not, already a contact, opted out, no outreach org; control: original `crm.py` fails exactly the club-link check), `verify_admin_directory_contacts.py` (rule 23a; controls: first-name threshold lowered on BOTH index sides, opt-out check removed, `source='api'`). `verify_trial_registration_contact.py` also covers the registration's Directory contact (committee member by full name not duplicated, first name alone is, same address once, suppressed address flagged; control: original `engagement.py` fails the first and last).
 - `frontend/verification/verify_comms_facets.mjs`: shipped functions lifted from the file; control shows `opts[f.key] is not iterable`.
 
+- `backend/verification/verify_comms_sequences.py` (88 checks against real Postgres through the shipped engine and report functions; controls `VERIFY_CONTROL=sendable` and `goal` fail exactly the suppression and goal checks) and `frontend/verification/verify_comms_campaigns_browser.mjs` (exact bodies on the wire for create, save, activate `include_existing`, recipients `q` and `state`; a club admin does not get the screen; 390px). The browser run was not repeated against the previous commit because the screen did not exist there; the club-admin check is the present-versus-absent pair.
+
 ## Operator commands and scripts
 
 - `python -m app.scripts.sync_admin_contact_list [<org-id-or-slug>] [--apply]`: backfill club admins onto the internal list. Dry run by default; no arg means whole platform.
@@ -127,6 +139,7 @@
 
 ## Open follow-ups
 
+- Campaigns: failed sends are not retried; there is no "onboarding complete" segment field (a variant can use any saved segment); a rolling campaign enrols a club once; a "contact" goal and a per-contact (rather than per-club) enrolment are not built. Opening Campaigns to clubs needs a club-scoped sender, quota and consent review first.
 - A tier lift by a super admin does not trigger an immediate resume (waits for 00:15 UTC). `_run_send` has no overlap guard (a resume during a live send of the same campaign can double-send its `queued` rows).
 - Nothing asserts a key added to `FACETS`, `MODE_FILTERS` or the engagement filter reaches every consumer (only `FACETS` covered).
 - `admin_contact_list.ensure_segment` makes the "Super Admin User Contact List" with `rules: []`. A segment with no rules, no members and no included segments resolves to EVERYONE sendable (`comms_segments.resolve_contacts`), so if every admin were suppressed the segment would exist with no members and a send to it would reach the whole outreach audience. Not reachable today (a member is added in the same sync); worth a guard before anything else creates that segment empty.

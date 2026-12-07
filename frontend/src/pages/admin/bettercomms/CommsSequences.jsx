@@ -1,0 +1,1089 @@
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useParams, useNavigate, Link } from 'react-router-dom'
+import { api } from '../../../lib/api'
+import BetterCommsLayout from '../../../components/admin/BetterCommsLayout'
+import {
+  Button, Badge, Note, Empty, Toast, Modal, Drawer, Field, TextInput, TextArea, Select, Checkbox,
+  SearchInput, FilterPill, SegButtons, StatCard, TableWrap, TableHead, TableRow, Cell, SectionHeading, Caption,
+} from '../../../components/admin/ui'
+
+// Campaigns: automated email sequences, BetterCricket internal for now.
+//
+// A campaign joins three things the Comms section already has: a Segment (who),
+// Templates (what) and Email (how it is sent and recorded). The server owns every
+// rule about timing and stopping; this screen sets the definition and reports on
+// what happened. The URL says "campaigns" and the API says "sequences", because
+// /admin/comms/:id and /club-admin/comms/campaigns are the Emails screen's single sends.
+
+const DEFAULT_TZ = 'Australia/Melbourne'
+
+const STATUS_TONE = { draft: 'calm', active: 'ok', paused: 'warn', ended: 'calm' }
+const STATUS_LABEL = { draft: 'Draft', active: 'Running', paused: 'Paused', ended: 'Ended' }
+
+const GOAL_OPTIONS = [
+  { key: 'none', label: 'No goal. The sequence just runs to the end.' },
+  { key: 'paid_module', label: 'The club subscribes to a paid module' },
+  { key: 'segment', label: 'The club joins a chosen segment' },
+]
+const RECIPIENT_OPTIONS = [
+  { key: 'primary_admin', label: 'The Primary Club Admin' },
+  { key: 'all_contacts', label: 'Every contact at the club' },
+  { key: 'roles', label: 'Contacts with chosen roles' },
+  { key: 'segment_contacts', label: 'Only contacts in the entry segment' },
+]
+const ANCHOR_OPTIONS = [
+  { key: 'enrolment', label: 'days after the club joins the campaign' },
+  { key: 'previous_step', label: 'days after the previous email' },
+  { key: 'trial_end', label: 'days before the trial ends' },
+  { key: 'trial_end_after', label: 'days after the trial ended' },
+]
+const FREQ_OPTIONS = [
+  { key: 'daily', label: 'Every day' },
+  { key: 'weekly', label: 'Every week' },
+  { key: 'fortnightly', label: 'Every fortnight' },
+  { key: 'monthly', label: 'Every month' },
+]
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+const EVENT_LABEL = {
+  enrolled: 'Qualified and joined',
+  queued: 'Queued to send',
+  sent: 'Email sent',
+  failed: 'Send failed',
+  skipped: 'Skipped',
+  cancelled: 'Cancelled',
+  goal_reached: 'Goal reached',
+  completed: 'Finished the sequence',
+  stopped: 'Stopped',
+}
+const EVENT_TONE = {
+  enrolled: 'accent', queued: 'calm', sent: 'ok', failed: 'block', skipped: 'warn',
+  cancelled: 'warn', goal_reached: 'ok', completed: 'calm', stopped: 'calm',
+}
+const STATE_TONE = { sent: 'ok', waiting: 'calm', skipped: 'warn', failed: 'block', goal_reached: 'accent' }
+const STATE_LABEL = { sent: 'Sent', waiting: 'Waiting', skipped: 'Skipped', failed: 'Failed', goal_reached: 'Goal reached' }
+const DELIVERY_TONE = { sent: 'calm', delivered: 'ok', bounced: 'block', complained: 'block', rejected: 'block' }
+const DELIVERY_LABEL = { sent: 'Sent', delivered: 'Delivered', bounced: 'Bounced', complained: 'Marked as spam', rejected: 'Rejected' }
+
+const RECIPIENT_FILTERS = [
+  { key: '', label: 'All' },
+  { key: 'sent', label: 'Sent' },
+  { key: 'waiting', label: 'Waiting' },
+  { key: 'skipped', label: 'Skipped' },
+  { key: 'failed', label: 'Failed' },
+  { key: 'goal_reached', label: 'Goal reached' },
+]
+
+function fmtWhen(iso, tz = DEFAULT_TZ) {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleString('en-AU', {
+      timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+    })
+  } catch {
+    return new Date(iso).toLocaleString('en-AU')
+  }
+}
+
+function emptyStep(n) {
+  return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, variants: [{ template_id: '', segment_id: '' }] }
+}
+
+// What the form edits. Everything the server wants back is in here, so a PUT is this object as it stands.
+function formFrom(seq) {
+  return {
+    name: seq.name || '',
+    description: seq.description || '',
+    goal_kind: seq.goal_kind || 'none',
+    goal_label: seq.goal_label || '',
+    goal_segment_id: seq.goal_segment_id || '',
+    entry_segment_id: seq.entry_segment_id || '',
+    recipient_mode: seq.recipient_mode || 'primary_admin',
+    recipient_roles: seq.recipient_roles || [],
+    schedule_mode: seq.schedule_mode || 'rolling',
+    recurrence: seq.recurrence || {},
+    send_time: seq.send_time || '09:00',
+    timezone: seq.timezone || DEFAULT_TZ,
+    steps: (seq.steps || []).map(s => ({
+      name: s.name || '',
+      anchor: s.anchor || 'enrolment',
+      offset_days: s.offset_days ?? 0,
+      variants: withDefaultRow((s.variants && s.variants.length ? s.variants : [{}]).map(v => ({
+        template_id: v.template_id || '', segment_id: v.segment_id || '',
+      }))),
+    })),
+  }
+}
+
+// The form always ends a step with a default row (no segment): the template every club gets when no
+// segment row above it matches. A saved step that only had segment rows gets an empty one back.
+function withDefaultRow(variants) {
+  const last = variants[variants.length - 1]
+  return last && last.segment_id ? [...variants, { template_id: '', segment_id: '' }] : variants
+}
+
+// A segment row with no segment would be read as a default row and shadow everything beneath it.
+function formProblems(f) {
+  const out = []
+  f.steps.forEach((s, i) => {
+    s.variants.forEach((v, vi) => {
+      if (vi < s.variants.length - 1 && !v.segment_id) out.push(`${s.name || `Step ${i + 1}`}: pick the segment for each segment row.`)
+    })
+  })
+  return out
+}
+
+// The body the API takes. Empty strings become null so "not picked" is never a bogus id.
+function bodyFrom(f) {
+  return {
+    ...f,
+    goal_segment_id: f.goal_kind === 'segment' ? (f.goal_segment_id || null) : null,
+    entry_segment_id: f.entry_segment_id || null,
+    steps: f.steps.map(s => ({
+      ...s,
+      offset_days: Number.parseInt(s.offset_days, 10) || 0,
+      // An empty default row beside segment rows means "only those clubs", so it is not sent.
+      variants: s.variants
+        .filter((v, vi) => !(vi === s.variants.length - 1 && s.variants.length > 1 && !v.segment_id && !v.template_id))
+        .map(v => ({ template_id: v.template_id || null, segment_id: v.segment_id || null })),
+    })),
+  }
+}
+
+function describeStepTiming(step, i) {
+  const n = Number.parseInt(step.offset_days, 10) || 0
+  const days = `${n} day${n === 1 ? '' : 's'}`
+  if (step.anchor === 'trial_end') return n === 0 ? 'On the day the trial ends' : `${days} before the trial ends`
+  if (step.anchor === 'trial_end_after') return n === 0 ? 'On the day the trial ended' : `${days} after the trial ended`
+  if (step.anchor === 'previous_step') return i === 0 ? 'After the previous email' : `${days} after the previous email`
+  return n === 0 ? 'As soon as the club joins' : `${days} after the club joins`
+}
+
+/* ── The campaign list ───────────────────────────────────────────────── */
+
+function NewCampaignModal({ options, onClose, onCreated }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const create = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const seq = await api.commsSeqCreate({
+        name: name.trim(), goal_kind: 'none', recipient_mode: 'primary_admin', schedule_mode: 'rolling',
+        send_time: '09:00', timezone: options?.timezone || DEFAULT_TZ, steps: [emptyStep(1)].map(s => ({ ...s, variants: [] })),
+      })
+      onCreated(seq)
+    } catch (e) {
+      setErr(e.message)
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      onClose={onClose} title="New campaign"
+      subtitle="Name it now. Who it goes to, what it sends and when are set on the next screen, and nothing is sent until you activate it."
+      footer={<>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={!name.trim() || busy} onClick={create}>{busy ? 'Creating…' : 'Create draft'}</Button>
+      </>}
+    >
+      <Field label="Campaign name">
+        <TextInput autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Trial onboarding"
+          onKeyDown={e => { if (e.key === 'Enter' && name.trim() && !busy) create() }} />
+      </Field>
+      {err && <div className="text-[12.5px] text-pb-red mt-2">{err}</div>}
+    </Modal>
+  )
+}
+
+const LIST_COLS = 'minmax(220px,1.6fr) 100px minmax(160px,1fr) 90px 90px 100px minmax(150px,1fr)'
+const LIST_MIN = 900
+
+function CampaignList() {
+  const navigate = useNavigate()
+  const [rows, setRows] = useState(null)
+  const [options, setOptions] = useState(null)
+  const [error, setError] = useState('')
+  const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api.commsSeqList().then(r => { if (live) setRows(r) }).catch(e => { if (live) setError(e.message) })
+    api.commsSeqOptions().then(r => { if (live) setOptions(r) }).catch(() => {})
+    return () => { live = false }
+  }, [])
+
+  const running = (rows || []).filter(r => r.status === 'active').length
+  return (
+    <BetterCommsLayout
+      title="Campaigns"
+      caption={rows ? `${rows.length} campaign${rows.length === 1 ? '' : 's'} · ${running} running` : 'Loading'}
+      actions={<Button variant="primary" icon="plus" onClick={() => setCreating(true)}>New campaign</Button>}
+    >
+      <Note className="mb-4" title="BetterCricket internal">
+        A campaign sends a planned run of emails to the clubs in a segment, using the templates you pick, and stops for a
+        club when it reaches the goal. Only super admins see this screen for now.
+      </Note>
+      {error && <div className="text-pb-red text-sm mb-3">{error}</div>}
+      {!rows && !error && <Empty>Loading…</Empty>}
+      {rows && rows.length === 0 && <Empty>No campaigns yet. Start one with New campaign.</Empty>}
+      {rows && rows.length > 0 && (
+        <TableWrap>
+          <TableHead cols={LIST_COLS} minWidth={LIST_MIN}>
+            <Cell head first>Campaign</Cell>
+            <Cell head>Status</Cell>
+            <Cell head>Next activity</Cell>
+            <Cell head num>Enrolled</Cell>
+            <Cell head num>Reached goal</Cell>
+            <Cell head num>Emails sent</Cell>
+            <Cell head last>Goal</Cell>
+          </TableHead>
+          {rows.map(r => (
+            <TableRow key={r.id} cols={LIST_COLS} minWidth={LIST_MIN} onClick={() => navigate(`/admin/comms/campaigns/${r.id}`)}>
+              <Cell first>
+                <div className="font-semibold text-pb-text truncate">{r.name}</div>
+                <div className="text-[11.5px] text-pb-faint truncate">{r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · {r.steps?.length || 0} step{(r.steps?.length || 0) === 1 ? '' : 's'}</div>
+              </Cell>
+              <Cell><Badge toneKey={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status] || r.status}</Badge></Cell>
+              <Cell className="text-pb-dim">
+                {r.summary?.next_activity_at
+                  ? <><div>{fmtWhen(r.summary.next_activity_at, r.timezone)}</div><div className="text-[11.5px] text-pb-faint">{r.summary.next_activity_label}</div></>
+                  : <span className="text-pb-faint">None scheduled</span>}
+              </Cell>
+              <Cell num>{r.summary?.enrolled ?? 0}</Cell>
+              <Cell num>{r.summary?.goal_reached ?? 0}</Cell>
+              <Cell num>{r.summary?.emails_sent ?? 0}</Cell>
+              <Cell last className="text-pb-dim truncate">{r.goal_label || (r.goal_kind === 'paid_module' ? 'Subscribes to a paid module' : r.goal_kind === 'segment' ? 'Joins a segment' : 'No goal')}</Cell>
+            </TableRow>
+          ))}
+        </TableWrap>
+      )}
+      {creating && (
+        <NewCampaignModal options={options} onClose={() => setCreating(false)}
+          onCreated={seq => navigate(`/admin/comms/campaigns/${seq.id}`)} />
+      )}
+    </BetterCommsLayout>
+  )
+}
+
+/* ── Setup form ──────────────────────────────────────────────────────── */
+
+function SegmentSelect({ value, onChange, segments, disabled, placeholder = 'Choose a segment' }) {
+  return (
+    <Select value={value || ''} onChange={e => onChange(e.target.value)} disabled={disabled}>
+      <option value="">{placeholder}</option>
+      {segments.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+    </Select>
+  )
+}
+
+function TemplateSelect({ value, onChange, templates, disabled }) {
+  return (
+    <Select value={value || ''} onChange={e => onChange(e.target.value)} disabled={disabled}>
+      <option value="">Choose a template</option>
+      {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </Select>
+  )
+}
+
+function StepEditor({ step, index, count, options, editable, onChange, onMove, onRemove }) {
+  const set = patch => onChange({ ...step, ...patch })
+  const setVariant = (vi, patch) => set({ variants: step.variants.map((v, i) => (i === vi ? { ...v, ...patch } : v)) })
+  // Segment rows come first and are tried in order; the default row is always last.
+  const defaultIdx = step.variants.length - 1
+  const segRows = step.variants.slice(0, defaultIdx).map((v, i) => ({ v, i }))
+  const addSegmentRow = () => {
+    const vs = step.variants.slice()
+    vs.splice(defaultIdx, 0, { template_id: '', segment_id: '' })
+    set({ variants: vs })
+  }
+  const removeVariant = vi => set({ variants: step.variants.filter((_, i) => i !== vi) })
+  return (
+    <div className="border border-pb-hairline rounded-[10px] bg-pb-surface p-4">
+      <div className="flex items-center gap-2 mb-3">
+        <span className="font-mono text-[10px] tracking-wide2 uppercase text-pb-faint shrink-0">Step {index + 1}</span>
+        <div className="min-w-0 flex-1">
+          <TextInput value={step.name} onChange={e => set({ name: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} name`} />
+        </div>
+        {editable && (
+          <div className="flex items-center gap-1 shrink-0">
+            <Button variant="quiet" size="sm" disabled={index === 0} onClick={() => onMove(-1)} title="Move up">Up</Button>
+            <Button variant="quiet" size="sm" disabled={index === count - 1} onClick={() => onMove(1)} title="Move down">Down</Button>
+            <Button variant="quiet-danger" size="sm" onClick={onRemove}>Remove</Button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <div style={{ width: 84 }}>
+          <TextInput type="number" min={0} max={365} value={step.offset_days}
+            onChange={e => set({ offset_days: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} days`} />
+        </div>
+        <div className="min-w-0" style={{ width: 300, maxWidth: '100%' }}>
+          <Select value={step.anchor} onChange={e => set({ anchor: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} timing`}>
+            {ANCHOR_OPTIONS.filter(a => !(index === 0 && a.key === 'previous_step')).map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+          </Select>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        {segRows.map(({ v, i }) => (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <span className="text-[12.5px] text-pb-faint shrink-0">If the club is in</span>
+            <div className="min-w-0" style={{ width: 220, maxWidth: '100%' }}>
+              <SegmentSelect value={v.segment_id} onChange={val => setVariant(i, { segment_id: val })} segments={options.segments} disabled={!editable} />
+            </div>
+            <span className="text-[12.5px] text-pb-faint shrink-0">send</span>
+            <div className="min-w-0" style={{ width: 240, maxWidth: '100%' }}>
+              <TemplateSelect value={v.template_id} onChange={val => setVariant(i, { template_id: val })} templates={options.templates} disabled={!editable} />
+            </div>
+            {editable && <Button variant="quiet-danger" size="sm" onClick={() => removeVariant(i)}>Remove</Button>}
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12.5px] text-pb-faint shrink-0">{step.variants.length > 1 ? 'Every other club gets' : 'Send'}</span>
+          <div className="min-w-0" style={{ width: 280, maxWidth: '100%' }}>
+            <TemplateSelect value={step.variants[defaultIdx]?.template_id} onChange={val => setVariant(defaultIdx, { template_id: val, segment_id: '' })}
+              templates={options.templates} disabled={!editable} />
+          </div>
+        </div>
+      </div>
+      {editable && (
+        <div className="mt-3">
+          <Button variant="quiet" size="sm" onClick={addSegmentRow}>Use a different template for a segment</Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
+  const [form, setForm] = useState(() => formFrom(seq))
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const base = useRef(JSON.stringify(formFrom(seq)))
+  const dirty = JSON.stringify(form) !== base.current
+  const set = patch => setForm(f => ({ ...f, ...patch }))
+
+  const setStep = (i, step) => setForm(f => ({ ...f, steps: f.steps.map((s, j) => (j === i ? step : s)) }))
+  const moveStep = (i, d) => setForm(f => {
+    const steps = f.steps.slice()
+    const [x] = steps.splice(i, 1)
+    steps.splice(i + d, 0, x)
+    return { ...f, steps }
+  })
+  const removeStep = i => setForm(f => ({ ...f, steps: f.steps.filter((_, j) => j !== i) }))
+  const addStep = () => setForm(f => ({ ...f, steps: [...f.steps, emptyStep(f.steps.length + 1)] }))
+  const toggleRole = role => set({
+    recipient_roles: form.recipient_roles.includes(role) ? form.recipient_roles.filter(r => r !== role) : [...form.recipient_roles, role],
+  })
+  const setRec = patch => set({ recurrence: { ...form.recurrence, ...patch } })
+
+  const save = async () => {
+    const problems = formProblems(form)
+    if (problems.length) {
+      setErr(problems.join(' '))
+      return null
+    }
+    setBusy(true)
+    setErr('')
+    try {
+      const saved = await api.commsSeqUpdate(seq.id, bodyFrom(form))
+      base.current = JSON.stringify(formFrom(saved))
+      setForm(formFrom(saved))
+      onSaved(saved)
+      onToast({ title: 'Saved', body: 'The campaign has been updated.' })
+      return saved
+    } catch (e) {
+      setErr(e.message)
+      return null
+    } finally {
+      setBusy(false)
+    }
+  }
+  const saveAndPreview = async () => {
+    if (dirty) {
+      const ok = await save()
+      if (!ok) return
+    }
+    onPreview()
+  }
+
+  const rec = form.recurrence || {}
+  return (
+    <div className="max-w-3xl space-y-6">
+      {!editable && (
+        <Note toneKey="warn">
+          A {seq.status === 'active' ? 'running' : 'ended'} campaign cannot be edited. Pause it first to change the setup.
+          {seq.status === 'ended' ? ' An ended campaign stays as a record of what it did.' : ''}
+        </Note>
+      )}
+
+      <section className="space-y-3">
+        <SectionHeading>1. Name and goal</SectionHeading>
+        <Field label="Campaign name">
+          <TextInput value={form.name} onChange={e => set({ name: e.target.value })} disabled={!editable} />
+        </Field>
+        <Field label="Notes" hint="Only your team sees this.">
+          <TextArea value={form.description} onChange={e => set({ description: e.target.value })} disabled={!editable} rows={2} />
+        </Field>
+        <Field label="What counts as success for a club">
+          <Select value={form.goal_kind} onChange={e => set({ goal_kind: e.target.value })} disabled={!editable}>
+            {GOAL_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </Select>
+        </Field>
+        {form.goal_kind === 'segment' && (
+          <Field label="Segment that means the goal is reached">
+            <SegmentSelect value={form.goal_segment_id} onChange={v => set({ goal_segment_id: v })} segments={options.segments} disabled={!editable} />
+          </Field>
+        )}
+        {form.goal_kind !== 'none' && (
+          <Field label="Goal wording" hint="Shown in reports, for example “Club subscribes to its first paid module”.">
+            <TextInput value={form.goal_label} onChange={e => set({ goal_label: e.target.value })} disabled={!editable} />
+          </Field>
+        )}
+        <div className="text-[12px] text-pb-faint">
+          Before every email the campaign checks whether the club has reached the goal. If it has, the remaining emails are cancelled
+          and the club is marked Goal reached.
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading>2. Who qualifies and who receives</SectionHeading>
+        <Field label="Entry segment" hint="Clubs in this segment qualify. Build it in Segments first.">
+          <SegmentSelect value={form.entry_segment_id} onChange={v => set({ entry_segment_id: v })} segments={options.segments} disabled={!editable} />
+        </Field>
+        <Field label="Who at the club gets the email">
+          <Select value={form.recipient_mode} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable}>
+            {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </Select>
+        </Field>
+        {form.recipient_mode === 'roles' && (
+          <Field label="Roles" composite>
+            <div className="flex flex-wrap gap-2 mt-1">
+              {options.roles.length === 0 && <span className="text-[12.5px] text-pb-faint">No contact has a role set yet.</span>}
+              {options.roles.map(r => (
+                <FilterPill key={r.role} active={form.recipient_roles.includes(r.role)}
+                  onClick={() => editable && toggleRole(r.role)} count={r.contacts}>{r.role}</FilterPill>
+              ))}
+            </div>
+          </Field>
+        )}
+        <div className="text-[12px] text-pb-faint">
+          Recipients are worked out again before each send, so a new Primary Club Admin receives the next email, not the old one.
+          Anyone who has unsubscribed, bounced or been suppressed is left out.
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading>3. Schedule</SectionHeading>
+        <Field label="How clubs are picked up" composite>
+          <SegButtons
+            tabs={[{ key: 'rolling', label: 'Keep enrolling clubs as they qualify' }, { key: 'recurring', label: 'Pick the audience again on a schedule' }]}
+            value={form.schedule_mode} onChange={v => editable && set({ schedule_mode: v })} />
+        </Field>
+        {form.schedule_mode === 'rolling' ? (
+          <div className="text-[12px] text-pb-faint">
+            Enrolment stays open. A club that starts to qualify tomorrow is added tomorrow and follows its own timeline.
+            A club is enrolled once.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <Field label="How often">
+              <Select value={rec.frequency || ''} onChange={e => setRec({ frequency: e.target.value })} disabled={!editable}>
+                <option value="">Choose how often</option>
+                {FREQ_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+              </Select>
+            </Field>
+            {(rec.frequency === 'weekly' || rec.frequency === 'fortnightly') && (
+              <Field label="On">
+                <Select value={rec.weekday ?? ''} onChange={e => setRec({ weekday: e.target.value === '' ? undefined : Number(e.target.value) })} disabled={!editable}>
+                  <option value="">Choose a day</option>
+                  {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+                </Select>
+              </Field>
+            )}
+            {rec.frequency === 'monthly' && (
+              <Field label="Day of the month" hint="1 to 28, so every month has one.">
+                <TextInput type="number" min={1} max={28} value={rec.day_of_month ?? ''} disabled={!editable}
+                  onChange={e => setRec({ day_of_month: e.target.value === '' ? undefined : Number(e.target.value) })} />
+              </Field>
+            )}
+            <div className="text-[12px] text-pb-faint">
+              Each run picks the audience afresh and gives every club its own run of the steps. Runs repeat until you end the campaign.
+              For a monthly newsletter use a single step.
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-3">
+          <Field label="Send time" className="w-32">
+            <TextInput value={form.send_time} onChange={e => set({ send_time: e.target.value })} placeholder="09:00" disabled={!editable} />
+          </Field>
+          <Field label="Time zone" className="min-w-0" >
+            <TextInput value={form.timezone} onChange={e => set({ timezone: e.target.value })} disabled={!editable} style={{ width: 240, maxWidth: '100%' }} />
+          </Field>
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading>4. The emails</SectionHeading>
+        {form.steps.length === 0 && <Empty>No emails yet. Add the first step.</Empty>}
+        {form.steps.map((st, i) => (
+          <StepEditor key={i} step={st} index={i} count={form.steps.length} options={options} editable={editable}
+            onChange={s => setStep(i, s)} onMove={d => moveStep(i, d)} onRemove={() => removeStep(i)} />
+        ))}
+        {editable && <Button icon="plus" onClick={addStep}>Add an email</Button>}
+        <div className="text-[12px] text-pb-faint">
+          A trial-based step follows each club's current trial end date. If a trial is extended, emails that have not been sent move with it.
+          If the day for a step has already passed when a club joins, that step is skipped and the history says why.
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading>5. When it stops</SectionHeading>
+        <ul className="text-[13px] text-pb-dim list-disc pl-5 space-y-1">
+          <li>The club has had every email in the sequence.</li>
+          <li>The club reaches the goal.</li>
+          <li>You end the campaign.</li>
+          <li>A contact unsubscribes: they get no more campaign emails, and the rest of the club carries on.</li>
+        </ul>
+      </section>
+
+      {err && <div className="text-[13px] text-pb-red">{err}</div>}
+      {editable && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 pb-6">
+          <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
+          <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+          {dirty && <span className="text-[12px] text-pb-faint">Unsaved changes</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── Preview and activate ────────────────────────────────────────────── */
+
+const PREVIEW_COLS = 'minmax(180px,1.2fr) minmax(220px,1.6fr) minmax(150px,1fr) minmax(160px,1fr)'
+const PREVIEW_MIN = 760
+
+function PreviewModal({ seq, onClose, onActivated }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [includeExisting, setIncludeExisting] = useState(true)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    api.commsSeqPreview(seq.id).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
+    return () => { live = false }
+  }, [seq.id])
+
+  const blocking = data?.blocking || []
+  const rolling = seq.schedule_mode === 'rolling'
+  const activate = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await api.commsSeqActivate(seq.id, rolling ? includeExisting : true)
+      onActivated()
+    } catch (e) {
+      setError(e.message)
+      setBusy(false)
+    }
+  }
+  const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
+  return (
+    <Modal
+      width={900} onClose={onClose} title="Preview and activate"
+      subtitle="This is what activating would do right now. Nothing has been sent."
+      footer={<>
+        <Button onClick={onClose}>Back</Button>
+        <Button variant="primary" disabled={!canActivate} onClick={activate}>{busy ? 'Activating…' : 'Activate campaign'}</Button>
+      </>}
+    >
+      {!data && !error && <Empty>Working it out…</Empty>}
+      {error && <div className="text-[13px] text-pb-red mb-2">{error}</div>}
+      {data?.problem && <Note toneKey="warn" className="mb-3">{data.problem}</Note>}
+      {blocking.length > 0 && (
+        <Note toneKey="block" title="Fix before activating" className="mb-3">
+          <ul className="list-disc pl-4">{blocking.map((b, i) => <li key={i}>{b}</li>)}</ul>
+        </Note>
+      )}
+      {data && !data.problem && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+            <StatCard value={data.clubs_qualify} label="Clubs qualify" />
+            <StatCard value={data.clubs_to_enrol} label="Would be enrolled" detail={data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined} />
+            <StatCard value={data.contacts_first_email} label="Contacts get the first email" />
+            <StatCard value={data.clubs_without_recipients} label="Clubs with nobody to email" ink={data.clubs_without_recipients ? '#f5b542' : undefined} />
+          </div>
+          {rolling && (
+            <div className="mb-4 space-y-2" role="radiogroup" aria-label="Who to enrol">
+              <Caption>Clubs that already qualify</Caption>
+              <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
+                <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
+                <span><strong className="text-pb-text font-semibold">Include them.</strong> The {data.clubs_to_enrol} clubs that qualify now start the sequence, then newly qualifying clubs are added.</span>
+              </label>
+              <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
+                <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
+                <span><strong className="text-pb-text font-semibold">Only clubs that qualify from now on.</strong> The clubs that qualify today are left alone.</span>
+              </label>
+            </div>
+          )}
+          {!rolling && (
+            <Note className="mb-4">This campaign picks its audience afresh on each scheduled run. The table shows who would be picked today.</Note>
+          )}
+          {data.rows.length === 0 ? <Empty>No club qualifies today.</Empty> : (
+            <>
+              <TableWrap>
+                <TableHead cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
+                  <Cell head first>Club</Cell>
+                  <Cell head>Would email</Cell>
+                  <Cell head>First send</Cell>
+                  <Cell head last>Template</Cell>
+                </TableHead>
+                {data.rows.map(r => (
+                  <TableRow key={r.unit_key} cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
+                    <Cell first>
+                      <div className="font-semibold text-pb-text truncate">{r.club}</div>
+                      {r.trial_days_left != null && <div className="text-[11.5px] text-pb-faint">{r.trial_days_left} days left on trial</div>}
+                    </Cell>
+                    <Cell>
+                      {r.recipients.length === 0
+                        ? <span className="text-pb-faint">{r.note || 'Nobody to email'}</span>
+                        : r.recipients.map(c => <div key={c.email} className="truncate text-pb-dim">{c.name ? `${c.name} · ` : ''}{c.email}</div>)}
+                      {r.not_emailable.length > 0 && (
+                        <div className="text-[11.5px] text-pb-faint">Left out: {r.not_emailable.map(c => `${c.email} (${c.reason})`).join(', ')}</div>
+                      )}
+                    </Cell>
+                    <Cell className="text-pb-dim">
+                      {r.send_at ? fmtWhen(r.send_at, seq.timezone) : <span className="text-pb-faint">{r.note || 'Not scheduled'}</span>}
+                      {r.step && <div className="text-[11.5px] text-pb-faint truncate">{r.step}</div>}
+                    </Cell>
+                    <Cell last className="text-pb-dim">
+                      <div className="truncate">{r.template || 'None'}</div>
+                      {r.matched_segment && <div className="text-[11.5px] text-pb-faint truncate">Because in {r.matched_segment}</div>}
+                    </Cell>
+                  </TableRow>
+                ))}
+              </TableWrap>
+              {data.shown < data.clubs_to_enrol && (
+                <div className="text-[12px] text-pb-faint mt-2">Showing the first {data.shown} of {data.clubs_to_enrol}.</div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </Modal>
+  )
+}
+
+/* ── Overview ────────────────────────────────────────────────────────── */
+
+function Overview({ seq, ov }) {
+  if (!ov) return <Empty>Loading…</Empty>
+  return (
+    <div className="space-y-5 max-w-5xl">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard value={STATUS_LABEL[ov.status] || ov.status} label="Status" accent={ov.status === 'active'}
+          detail={ov.next_activity_at ? `${ov.next_activity_label}: ${fmtWhen(ov.next_activity_at, seq.timezone)}` : 'Nothing scheduled'} />
+        <StatCard value={ov.enrolled} label="Clubs enrolled" detail={`${ov.active} active`} />
+        <StatCard value={ov.completed} label="Completed the sequence" />
+        <StatCard value={ov.goal_reached} label="Goal reached" accent />
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard value={ov.unique_contacts_emailed} label="People emailed" detail="Counted once however many emails they got" />
+        <StatCard value={ov.emails_sent} label="Emails sent" detail="Every send counted" />
+        <StatCard value={ov.delivered} label="Confirmed delivered" detail={ov.bounced ? `${ov.bounced} bounced` : 'Where the mail service has confirmed'} />
+        <StatCard value={ov.emails_failed + ov.emails_skipped} label="Failed or skipped" detail={`${ov.emails_failed} failed · ${ov.emails_skipped} skipped`}
+          ink={ov.emails_failed ? '#ef5b5b' : undefined} />
+      </div>
+      {ov.held > 0 && (
+        <Note toneKey="warn" title="Held back">
+          {ov.held} club{ov.held === 1 ? ' is' : 's are'} waiting because a send was held (the daily sending limit, or email not set up to send for real).
+          They go out on a later run. Open Recipients to see the reason for each.
+        </Note>
+      )}
+      {ov.last_run_at && (
+        <div className="text-[12.5px] text-pb-faint">Last run {fmtWhen(ov.last_run_at, seq.timezone)}{ov.last_run_note ? `. ${ov.last_run_note}` : ''}</div>
+      )}
+      {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped when the campaign ended or paused for good.</div>}
+    </div>
+  )
+}
+
+/* ── Recipients and the individual history ───────────────────────────── */
+
+const REC_COLS = 'minmax(170px,1.1fr) minmax(190px,1.2fr) minmax(150px,1fr) 100px minmax(170px,1fr) minmax(150px,1fr)'
+const REC_MIN = 980
+const PAGE = 50
+
+function DeliveryBadge({ value }) {
+  if (!value) return null
+  return <Badge toneKey={DELIVERY_TONE[value] || 'calm'}>{DELIVERY_LABEL[value] || value}</Badge>
+}
+
+function Recipients({ seq, onOpen }) {
+  const [q, setQ] = useState('')
+  const [state, setState] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const seqRef = useRef(0)
+
+  const load = useCallback(() => {
+    const n = ++seqRef.current
+    api.commsSeqRecipients(seq.id, { q, state, limit: PAGE, offset })
+      .then(r => { if (n === seqRef.current) { setData(r); setError('') } })
+      .catch(e => { if (n === seqRef.current) setError(e.message) })
+  }, [seq.id, q, state, offset])
+
+  // Typing waits a beat so every keystroke is not a request.
+  useEffect(() => {
+    const t = setTimeout(load, q ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [load, q])
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <SearchInput value={q} onChange={v => { setQ(v); setOffset(0) }} placeholder="Search club, name or email" />
+        <div className="flex flex-wrap gap-1.5">
+          {RECIPIENT_FILTERS.map(f => (
+            <FilterPill key={f.key || 'all'} active={state === f.key} onClick={() => { setState(f.key); setOffset(0) }}>{f.label}</FilterPill>
+          ))}
+        </div>
+      </div>
+      {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
+      {!data && !error && <Empty>Loading…</Empty>}
+      {data && data.rows.length === 0 && <Empty>{q || state ? 'Nobody matches that.' : 'No club has been enrolled yet.'}</Empty>}
+      {data && data.rows.length > 0 && (
+        <>
+          <TableWrap>
+            <TableHead cols={REC_COLS} minWidth={REC_MIN}>
+              <Cell head first>Club</Cell>
+              <Cell head>Contact</Cell>
+              <Cell head>Last email</Cell>
+              <Cell head>Delivery</Cell>
+              <Cell head>Current step</Cell>
+              <Cell head last>Next scheduled</Cell>
+            </TableHead>
+            {data.rows.map(r => (
+              <TableRow key={r.enrolment_id} cols={REC_COLS} minWidth={REC_MIN} onClick={() => onOpen(r.enrolment_id)}
+                attention={r.state === 'failed'}>
+                <Cell first>
+                  <div className="font-semibold text-pb-text truncate">{r.club}</div>
+                  <div className="mt-0.5"><Badge toneKey={STATE_TONE[r.state]}>{STATE_LABEL[r.state] || r.state}</Badge></div>
+                </Cell>
+                <Cell>
+                  {r.email
+                    ? <><div className="truncate text-pb-dim">{r.contact_name || r.email}</div>{r.contact_name && <div className="text-[11.5px] text-pb-faint truncate">{r.email}</div>}</>
+                    : <span className="text-pb-faint">No email yet</span>}
+                </Cell>
+                <Cell className="text-pb-dim">
+                  {r.last_email
+                    ? <><div>{fmtWhen(r.last_email.at, seq.timezone)}</div><div className="text-[11.5px] text-pb-faint truncate">{r.last_email.template}</div></>
+                    : <span className="text-pb-faint">Nothing sent</span>}
+                </Cell>
+                <Cell><DeliveryBadge value={r.delivery} /></Cell>
+                <Cell className="text-pb-dim"><div className="truncate">{r.current_step}</div>{r.end_reason && <div className="text-[11.5px] text-pb-faint truncate">{r.end_reason}</div>}</Cell>
+                <Cell last className="text-pb-dim">
+                  {r.next_email_at ? fmtWhen(r.next_email_at, seq.timezone) : <span className="text-pb-faint">None</span>}
+                  {r.hold_reason && <div className="text-[11.5px] truncate" style={{ color: '#f5b542' }}>{r.hold_reason}</div>}
+                </Cell>
+              </TableRow>
+            ))}
+          </TableWrap>
+          <div className="flex items-center justify-between mt-3 text-[12.5px] text-pb-faint">
+            <span>{offset + 1} to {Math.min(offset + PAGE, data.total)} of {data.total}</span>
+            <span className="flex gap-2">
+              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
+              <Button size="sm" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</Button>
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function HistoryDrawer({ seq, enrolmentId, onClose }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    api.commsSeqEnrolment(seq.id, enrolmentId).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
+    return () => { live = false }
+  }, [seq.id, enrolmentId])
+
+  const tz = seq.timezone
+  return (
+    <Drawer width={560} onClose={onClose}>
+      <div className="p-5">
+        <div className="flex items-start gap-3 mb-4">
+          <div className="min-w-0 flex-1">
+            <Caption>Individual history</Caption>
+            <h2 className="font-display font-bold text-[18px] text-pb-text leading-snug">{data?.enrolment?.club || 'Loading…'}</h2>
+            {data && (
+              <div className="text-[12.5px] text-pb-faint mt-1">
+                Joined {fmtWhen(data.enrolment.enrolled_at, tz)}
+                {data.enrolment.status !== 'active' && ` · ${data.enrolment.end_reason || data.enrolment.status}`}
+              </div>
+            )}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 p-1.5 rounded-lg text-pb-faint hover:text-pb-text hover:bg-pb-surface2">✕</button>
+        </div>
+        {error && <div className="text-pb-red text-sm">{error}</div>}
+        {data && (
+          <div className="space-y-6">
+            {data.enrolment.entry_criteria?.matched_segment && (
+              <Note>Qualified through {data.enrolment.entry_criteria.matched_segment}.</Note>
+            )}
+            <div>
+              <SectionHeading>What has happened</SectionHeading>
+              {data.events.length === 0 && <Empty>Nothing yet.</Empty>}
+              <ol className="mt-3 space-y-3">
+                {data.events.map(ev => (
+                  <li key={ev.id} className="border-l-2 pl-3" style={{ borderColor: 'var(--pb-hairline2)' }}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge toneKey={EVENT_TONE[ev.type] || 'calm'}>{EVENT_LABEL[ev.type] || ev.type}</Badge>
+                      {ev.type === 'sent' && <DeliveryBadge value={ev.delivery} />}
+                      <span className="text-[12px] text-pb-faint">{fmtWhen(ev.at, tz)}</span>
+                    </div>
+                    {ev.step_name && <div className="text-[13px] text-pb-text mt-1">{ev.step_name}</div>}
+                    {ev.email && <div className="text-[12.5px] text-pb-dim">To {ev.contact_name ? `${ev.contact_name} · ` : ''}{ev.email}</div>}
+                    {ev.template && <div className="text-[12.5px] text-pb-dim">Template: {ev.template}{ev.criteria?.matched_segment ? ` (because in ${ev.criteria.matched_segment})` : ''}</div>}
+                    {ev.reason && <div className="text-[12.5px] text-pb-faint">{ev.reason}</div>}
+                    {ev.type === 'sent' && ev.contact_id && (
+                      <div className="text-[12px] text-pb-faint mt-0.5">The message is also in this contact's Email history.</div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </div>
+            {data.enrolment.status === 'active' && (
+              <div>
+                <SectionHeading>Due next</SectionHeading>
+                {data.upcoming.length === 0 && <Empty>No more emails in the sequence.</Empty>}
+                <ol className="mt-3 space-y-3">
+                  {data.upcoming.map(u => (
+                    <li key={u.step} className="border border-pb-hairline rounded-lg p-3">
+                      <div className="text-[13px] font-semibold text-pb-text">{u.step_name}</div>
+                      <div className="text-[12.5px] text-pb-dim">
+                        {u.due_at ? fmtWhen(u.due_at, tz) : <span style={{ color: '#f5b542' }}>{u.skip_reason || 'Will be skipped'}</span>}
+                      </div>
+                      <div className="text-[12.5px] text-pb-faint">
+                        Template: {u.template || 'none matches'}{u.matched_segment ? ` (in ${u.matched_segment})` : ''}
+                      </div>
+                      <div className="text-[12.5px] text-pb-faint">
+                        {u.to.length > 0 ? `To ${u.to.map(c => c.email).join(', ')}` : (u.to_note || 'Nobody to email right now')}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                {data.enrolment.hold_reason && <div className="text-[12.5px] mt-2" style={{ color: '#f5b542' }}>Held: {data.enrolment.hold_reason}</div>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  )
+}
+
+/* ── Step and template results ───────────────────────────────────────── */
+
+const STEP_COLS = 'minmax(200px,1.4fr) 80px 80px 80px 80px 90px 90px'
+const STEP_MIN = 780
+
+function StepResults({ seq }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    api.commsSeqSteps(seq.id).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
+    return () => { live = false }
+  }, [seq.id])
+  if (error) return <div className="text-pb-red text-sm">{error}</div>
+  if (!data) return <Empty>Loading…</Empty>
+  if (data.steps.length === 0) return <Empty>This campaign has no steps.</Empty>
+  return (
+    <div className="space-y-4">
+      <TableWrap>
+        <TableHead cols={STEP_COLS} minWidth={STEP_MIN}>
+          <Cell head first>Step and template</Cell>
+          <Cell head num>Clubs</Cell>
+          <Cell head num>Sent</Cell>
+          <Cell head num>Skipped</Cell>
+          <Cell head num>Failed</Cell>
+          <Cell head num>Delivered</Cell>
+          <Cell head num last>Bounced</Cell>
+        </TableHead>
+        {data.steps.map(st => (
+          <div key={st.step}>
+            <TableRow cols={STEP_COLS} minWidth={STEP_MIN} selected>
+              <Cell first>
+                <div className="font-semibold text-pb-text truncate">{st.step + 1}. {st.name}</div>
+                <div className="text-[11.5px] text-pb-faint truncate">{describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
+              </Cell>
+              <Cell num>{st.clubs_reached}</Cell>
+              <Cell num>{st.sent}</Cell>
+              <Cell num>{st.skipped}</Cell>
+              <Cell num>{st.failed}</Cell>
+              <Cell num>{st.templates.reduce((a, t) => a + t.delivered, 0)}</Cell>
+              <Cell num last>{st.templates.reduce((a, t) => a + t.bounced, 0)}</Cell>
+            </TableRow>
+            {st.templates.map(t => (
+              <TableRow key={t.template_id || t.template || 'none'} cols={STEP_COLS} minWidth={STEP_MIN}>
+                <Cell first className="pl-8 text-pb-dim"><div className="truncate">{t.template || 'No template'}</div></Cell>
+                <Cell num>{t.unique_contacts}</Cell>
+                <Cell num>{t.sent}</Cell>
+                <Cell num>{t.skipped}</Cell>
+                <Cell num>{t.failed}</Cell>
+                <Cell num>{t.delivered}</Cell>
+                <Cell num last>{t.bounced}</Cell>
+              </TableRow>
+            ))}
+          </div>
+        ))}
+      </TableWrap>
+      <div className="text-[12px] text-pb-faint">
+        Sent counts every email. Delivered and bounced only count what the mail service has confirmed, so a recent send can show as sent for a while.
+        On a template row, the first figure counts people rather than clubs.
+      </div>
+    </div>
+  )
+}
+
+/* ── One campaign ────────────────────────────────────────────────────── */
+
+function CampaignDetail({ id }) {
+  const navigate = useNavigate()
+  const [seq, setSeq] = useState(null)
+  const [options, setOptions] = useState(null)
+  const [ov, setOv] = useState(null)
+  const [tab, setTab] = useState(null)
+  const [error, setError] = useState('')
+  const [toast, setToast] = useState(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [openEnrolment, setOpenEnrolment] = useState(null)
+  const [confirmEnd, setConfirmEnd] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const loadSeq = useCallback(async () => {
+    const s = await api.commsSeqGet(id)
+    setSeq(s)
+    return s
+  }, [id])
+  const loadOverview = useCallback(() => {
+    api.commsSeqOverview(id).then(setOv).catch(() => {})
+  }, [id])
+
+  useEffect(() => {
+    let live = true
+    Promise.all([api.commsSeqGet(id), api.commsSeqOptions()])
+      .then(([s, o]) => { if (!live) return; setSeq(s); setOptions(o); setTab(t => t || (s.status === 'draft' ? 'setup' : 'overview')) })
+      .catch(e => { if (live) setError(e.message) })
+    loadOverview()
+    return () => { live = false }
+  }, [id, loadOverview])
+
+  const act = async (fn, done) => {
+    setBusy(true)
+    try {
+      await fn()
+      await loadSeq()
+      loadOverview()
+      if (done) setToast(done)
+    } catch (e) {
+      setToast({ title: 'That did not work', body: e.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const status = seq?.status
+  const editable = status === 'draft' || status === 'paused'
+  const everRan = !!seq?.activated_at
+
+  const actions = useMemo(() => {
+    if (!seq) return null
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {status === 'active' && <Button disabled={busy} onClick={() => act(() => api.commsSeqRunNow(id), { title: 'Checking now', body: 'The campaign is looking for anything due.' })}>Run now</Button>}
+        {status === 'active' && <Button disabled={busy} icon="pause" onClick={() => act(() => api.commsSeqPause(id), { title: 'Paused', body: 'Nothing will send until you resume.' })}>Pause</Button>}
+        {status === 'paused' && <Button variant="primary" disabled={busy} icon="play" onClick={() => act(() => api.commsSeqResume(id), { title: 'Resumed', body: 'The campaign picks up where it left off.' })}>Resume</Button>}
+        {(status === 'active' || status === 'paused') && <Button variant="danger" disabled={busy} onClick={() => setConfirmEnd(true)}>End campaign</Button>}
+        {status === 'draft' && !everRan && (
+          <Button variant="quiet-danger" disabled={busy} onClick={async () => {
+            if (!window.confirm('Delete this draft campaign?')) return
+            try { await api.commsSeqDelete(id); navigate('/admin/comms/campaigns') } catch (e) { setToast({ title: 'Could not delete', body: e.message }) }
+          }}>Delete draft</Button>
+        )}
+      </div>
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq, status, busy, everRan, id])
+
+  if (error) {
+    return <BetterCommsLayout title="Campaigns"><div className="text-pb-red text-sm">{error}</div><Link to="/admin/comms/campaigns" className="text-sm underline">Back to campaigns</Link></BetterCommsLayout>
+  }
+  if (!seq || !options) {
+    return <BetterCommsLayout title="Campaigns"><Empty>Loading…</Empty></BetterCommsLayout>
+  }
+
+  const tabs = [
+    { key: 'overview', label: 'Overview' },
+    { key: 'recipients', label: 'Recipients' },
+    { key: 'steps', label: 'Steps and templates' },
+    { key: 'setup', label: editable ? 'Setup' : 'Setup (read only)' },
+  ]
+  return (
+    <BetterCommsLayout
+      title={seq.name}
+      caption={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
+      actions={actions}
+    >
+      <div className="mb-3">
+        <Link to="/admin/comms/campaigns" className="text-[12.5px] text-pb-faint hover:text-pb-text">All campaigns</Link>
+      </div>
+      <div className="mb-5 overflow-x-auto pb-scroll">
+        <SegButtons tabs={tabs} value={tab} onChange={setTab} />
+      </div>
+      {tab === 'overview' && <Overview seq={seq} ov={ov} />}
+      {tab === 'recipients' && <Recipients seq={seq} onOpen={setOpenEnrolment} />}
+      {tab === 'steps' && <StepResults seq={seq} />}
+      {tab === 'setup' && (
+        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}
+          onSaved={s => setSeq(s)} onPreview={() => setPreviewing(true)} onToast={setToast} />
+      )}
+
+      {previewing && (
+        <PreviewModal seq={seq} onClose={() => setPreviewing(false)}
+          onActivated={async () => {
+            setPreviewing(false)
+            await loadSeq()
+            loadOverview()
+            setTab('overview')
+            setToast({ title: 'Activated', body: 'The first emails go out at their scheduled time.' })
+          }} />
+      )}
+      {openEnrolment && <HistoryDrawer seq={seq} enrolmentId={openEnrolment} onClose={() => setOpenEnrolment(null)} />}
+      {confirmEnd && (
+        <Modal onClose={() => setConfirmEnd(false)} title="End this campaign?"
+          subtitle="Every club still in the sequence is stopped and its remaining emails are cancelled. This cannot be undone, and an ended campaign cannot be started again."
+          footer={<>
+            <Button onClick={() => setConfirmEnd(false)}>Keep it running</Button>
+            <Button variant="danger" disabled={busy} onClick={() => { setConfirmEnd(false); act(() => api.commsSeqEnd(id), { title: 'Campaign ended', body: 'Remaining emails were cancelled.' }) }}>End campaign</Button>
+          </>}
+        />
+      )}
+      <Toast toast={toast} onClose={() => setToast(null)} />
+    </BetterCommsLayout>
+  )
+}
+
+export default function CommsSequences() {
+  const { id } = useParams()
+  return id ? <CampaignDetail key={id} id={id} /> : <CampaignList />
+}

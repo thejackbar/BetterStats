@@ -4490,6 +4490,38 @@ export const api = {
   commsAudiencePreview: (audience) =>
     request('/club-admin/comms/audience/preview', { method: 'POST', body: JSON.stringify(audience) }),
 
+  // Campaigns: automated email sequences (BetterCricket internal). The API path says
+  // "sequences" because /comms/campaigns is the Emails screen's single sends.
+  commsSeqOptions: () => request('/club-admin/comms/sequences/options'),
+  commsSeqList: () => request('/club-admin/comms/sequences'),
+  commsSeqCreate: (data) =>
+    request('/club-admin/comms/sequences', { method: 'POST', body: JSON.stringify(data) }),
+  commsSeqGet: (id) => request(`/club-admin/comms/sequences/${id}`),
+  commsSeqUpdate: (id, data) =>
+    request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
+  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  commsSeqActivate: (id, includeExisting) =>
+    request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
+  commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),
+  commsSeqResume: (id) => request(`/club-admin/comms/sequences/${id}/resume`, { method: 'POST' }),
+  commsSeqEnd: (id) => request(`/club-admin/comms/sequences/${id}/end`, { method: 'POST' }),
+  commsSeqRunNow: (id) => request(`/club-admin/comms/sequences/${id}/run-now`, { method: 'POST' }),
+  commsSeqOverview: (id) => request(`/club-admin/comms/sequences/${id}/overview`),
+  commsSeqRecipients: (id, { q = '', state = '', limit = 50, offset = 0 } = {}) => {
+    const qs = new URLSearchParams()
+    if (q) qs.set('q', q)
+    if (state) qs.set('state', state)
+    qs.set('limit', String(limit))
+    qs.set('offset', String(offset))
+    return request(`/club-admin/comms/sequences/${id}/recipients?${qs.toString()}`)
+  },
+  commsSeqEnrolment: (id, enrolmentId) =>
+    request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}`),
+  commsSeqSteps: (id) => request(`/club-admin/comms/sequences/${id}/steps`),
+  commsSeqContactHistory: (contactId) =>
+    request(`/club-admin/comms/sequences/contacts/${contactId}/history`),
+
   commsListCampaigns: () => request('/club-admin/comms/campaigns'),
   commsCampaignEngagement: () => request('/club-admin/comms/campaigns/engagement'),
   commsCreateCampaign: (data) =>

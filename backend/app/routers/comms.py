@@ -1606,6 +1606,10 @@ async def delete_campaign(
     c = await _campaign_or_404(db, club, campaign_id)
     if c.status == "sending":
         raise HTTPException(status_code=409, detail="Can't delete a campaign while it's sending")
+    if (c.audience or {}).get("type") == "sequence":
+        # The record of one step of an automated Campaign: deleting it would take the recipient rows,
+        # and so the history of who was emailed, with it.
+        raise HTTPException(status_code=409, detail="This email was sent by a campaign, which keeps its history.")
     await db.delete(c)
     await db.commit()
     return {"status": "ok"}
