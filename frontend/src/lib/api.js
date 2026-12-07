@@ -701,6 +701,12 @@ export const api = {
   fillInLookup: (link) => request(`/admin/fill-ins/lookup?link=${encodeURIComponent(link)}`),
   addFillInStats: (body) =>
     request('/admin/fill-ins/add', { method: 'POST', body: JSON.stringify(body) }),
+  // A hidden (********) player, picked by batting spot, linked to one of the club's players
+  linkHiddenFillIn: (body) =>
+    request('/admin/fill-ins/link-hidden', { method: 'POST', body: JSON.stringify(body) }),
+  hiddenFillInLinks: () => request('/admin/fill-ins/links'),
+  removeHiddenFillInLink: (linkId) =>
+    request(`/admin/fill-ins/links/${linkId}/remove`, { method: 'POST' }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>

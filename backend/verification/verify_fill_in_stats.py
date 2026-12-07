@@ -52,7 +52,7 @@ SEASON, GRADE = uuid.uuid4(), uuid.uuid4()
 US, THEM = "Our Club 3rd XI", "Rivals 3rd XI"
 # Players the club holds. ANNA is counted in the game; BEN is on the sheet but his rows are missing;
 # CARL and DORA are held, not on this card (link targets); DORA has another game the same day.
-ANNA, BEN, CARL, DORA, OPPO = (uuid.uuid4() for _ in range(5))
+ANNA, BEN, CARL, DORA, OPPO, EMILY, FAYE = (uuid.uuid4() for _ in range(7))
 G_ANNA, G_BEN, G_FRED, G_GUS, G_HOLLY, G_OPP, G_IVY = (str(uuid.uuid4()) for _ in range(7))
 HIDDEN = "00000000-0000-0000-0000-000000000001"
 GAME, MANUAL, UNSTORED, DORA_OTHER = (uuid.uuid4() for _ in range(4))
@@ -88,12 +88,16 @@ def card(gid) -> dict:
              "bowling": [{"participantId": G_OPP, "oversBowled": 8, "maidensBowled": 0, "runsConceded": 30, "wicketsTaken": 3}],
              "fielding": []},
             {"inningsOrder": 2,
-             "batting": [{"participantId": G_OPP, "batOrder": 1, "runsScored": 50, "dismissalTypeId": 3, "dismissalType": "Caught"}],
+             "batting": [{"participantId": G_OPP, "batOrder": 1, "runsScored": 50, "dismissalTypeId": 3, "dismissalType": "Caught"},
+                         # The OTHER side's hidden junior: never ours, whatever a link says.
+                         {"participantId": HIDDEN, "batOrder": 2, "runsScored": 99, "ballsFaced": 80, "dismissalTypeId": 2, "dismissalType": "Bowled"}],
              "bowling": [
                  {"participantId": G_ANNA, "oversBowled": 6, "maidensBowled": 1, "runsConceded": 20, "wicketsTaken": 1},
+                 {"participantId": HIDDEN, "oversBowled": 3, "maidensBowled": 0, "runsConceded": 11, "wicketsTaken": 2},
                  {"participantId": G_FRED, "oversBowled": 7.2, "maidensBowled": 2, "runsConceded": 18, "wicketsTaken": 4, "wideBalls": 1, "noBalls": 0, "economy": "2.45"},
              ],
-             "fielding": [{"participantId": G_FRED, "playerShortName": "F Fillin", "totalCatches": 2, "wicketKeeperCatches": 0, "runOuts": 1, "stumpings": 0}]},
+             "fielding": [{"participantId": G_FRED, "playerShortName": "F Fillin", "totalCatches": 2, "wicketKeeperCatches": 0, "runOuts": 1, "stumpings": 0},
+                          {"participantId": HIDDEN, "playerShortName": "********", "totalCatches": 1, "wicketKeeperCatches": 0, "runOuts": 0, "stumpings": 0}]},
         ],
     }
 
@@ -108,6 +112,7 @@ async def seed(s) -> None:
     await ex("INSERT INTO grades (id, season_id, name, category) VALUES (:i, :s, '3rd Grade', 'senior')", i=GRADE, s=SEASON)
     for pid, org, nm, gid in ((ANNA, ORG, "Anna Allrounder", G_ANNA), (BEN, ORG, "Ben Batter", G_BEN),
                               (CARL, ORG, "Carl Regular", None), (DORA, ORG, "Dora Double", None),
+                              (EMILY, ORG, "Emily Ballantyne", None), (FAYE, ORG, "Faye Keeper", None),
                               (OPPO, OTHER, "Otto Opp", G_OPP)):
         await ex("INSERT INTO players (id, organisation_id, name, grassroots_id) VALUES (:i, :o, :n, :g)",
                  i=pid, o=org, n=nm, g=gid)
@@ -164,6 +169,9 @@ async def main() -> None:
         from app.services.game_exclusion_ddl import STATEMENTS as EXCL_DDL
         for st in EXCL_DDL:
             await conn.execute(text(st))
+        from app.services import fill_in_link_ddl
+        for st in getattr(fill_in_link_ddl, "STATEMENTS", []):
+            await conn.execute(text(st))
     from fastapi import HTTPException
     from app.routers import admin, players
 
@@ -180,6 +188,8 @@ async def main() -> None:
 
     async with base.Session() as s:
         await seed(s)
+        await s.execute(text("INSERT INTO users (id, username, failed_login_count) VALUES (:i, 'verifier', 0)"), {"i": user.id})
+        await s.commit()
 
         async def look(link):
             fn = getattr(admin, "fill_ins_lookup", None)
@@ -235,8 +245,14 @@ async def main() -> None:
         check("...his bowling", (fred.get("bowling") or [{}])[0].get("wickets") == 4, fred.get("bowling"))
         check("...and his catches and run out", (fred.get("fielding") or {}).get("catches") == 2
               and fred["fielding"].get("run_outs") == 1, fred.get("fielding"))
-        check("the hidden junior is listed as hidden", sheet.get(HIDDEN, {}).get("status") == "hidden"
-              and sheet[HIDDEN].get("name") == "********", sheet.get(HIDDEN))
+        hid = sheet.get("hidden:1:7", {})
+        check("the hidden junior is listed by batting spot (1:7), not by the shared id",
+              hid.get("status") == "hidden" and hid.get("slot") == "1:7" and hid.get("name") == "********"
+              and HIDDEN not in sheet, hid)
+        check("...with their batting, and (only hidden player) the hidden bowling and catch, not the opposition's 99",
+              [b.get("runs") for b in hid.get("batting") or []] == [1]
+              and [w.get("wickets") for w in hid.get("bowling") or []] == [2]
+              and (hid.get("fielding") or {}).get("catches") == 1, hid)
 
         print("\n— Refusals that write nothing —")
         n_players = (await q("SELECT COUNT(*) FROM players"))[0][0]
@@ -324,6 +340,134 @@ async def main() -> None:
         check("Anna's and the opposition's rows are unchanged", await others_snapshot() == before)
         ap = await q("SELECT COUNT(*) FROM game_appearances WHERE game_id = :g", g=GAME)
         check("appearances: Anna, Otto, Fred, Ben, Carl, Dora, Ivy", ap[0][0] == 7, ap)
+
+        print("\n— Link a hidden (********) player to Emily —")
+        from app.services import fill_in_stats as _fis
+
+        class fis:  # presence-safe: against the previous commit these do not exist and are reported
+            @staticmethod
+            async def reapply_in_sync(*a):
+                fn = getattr(_fis, "reapply_in_sync", None)
+                return await fn(*a) if fn else -1
+
+            @staticmethod
+            def _plan(*a):
+                fn = getattr(_fis, "_plan", None)
+                return fn(*a) if fn else "missing"
+
+        async def link(**body):
+            fn, req = getattr(admin, "fill_ins_link_hidden", None), getattr(admin, "FillInLinkRequest", None)
+            if fn is None or req is None:
+                return {"error": "missing route"}
+            try:
+                return await fn(body=req(**body), db=s, current_user=user, club=club)
+            except HTTPException as e:
+                await s.rollback()
+                return {"error": e.status_code, "detail": e.detail}
+            except Exception as e:  # noqa: BLE001
+                await s.rollback()
+                return {"error": f"crash {type(e).__name__}: {str(e)[:300]}"}
+
+        async def emily_rows():
+            return {
+                "bat": await q("SELECT innings_number, runs, batting_position FROM batting_innings WHERE game_id = :g AND player_id = :p", g=GAME, p=EMILY),
+                "bowl": await q("SELECT innings_number, wickets, runs FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=GAME, p=EMILY),
+                "field": await q("SELECT catches FROM fielding_stats WHERE game_id = :g AND player_id = :p", g=GAME, p=EMILY),
+                "app": await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=GAME, p=EMILY),
+            }
+
+        r = await link(game_id=str(GAME), slot="1:3", player_id=str(EMILY))
+        check("a spot where no hidden player batted is refused", r.get("error") == 404, r)
+        r = await link(game_id=str(GAME), slot="1:7", player_id=str(ANNA))
+        check("linking to a player already on the card is refused", r.get("error") == 409, r)
+        before_all = await q("SELECT COUNT(*) FROM batting_innings")
+        r = await link(game_id=str(GAME), slot="1:7", player_id=str(EMILY))
+        check("Link succeeds", r.get("player_name") == "Emily Ballantyne" and r.get("link_id"), r)
+        link_id = r.get("link_id")
+        er = await emily_rows()
+        check("Emily gets the 1 at seven", er["bat"] == [(1, 1, 7)], er)
+        check("...the hidden 2/11 in their innings, and the catch", er["bowl"] == [(2, 2, 11)] and er["field"] == [(1,)], er)
+        check("...and an appearance", bool(er["app"]), er)
+        check("the opposition's hidden 99 is nobody's", not await q("SELECT 1 FROM batting_innings WHERE game_id = :g AND runs = 99", g=GAME))
+        check("only Emily's one batting row was added", (await q("SELECT COUNT(*) FROM batting_innings"))[0][0] == before_all[0][0] + 1)
+        lk = await q("SELECT player_id, innings_number, bat_order, row_ids->'batting', removed_at FROM fill_in_hidden_links WHERE id = :i", i=link_id)
+        check("the link is kept with the ids it wrote", lk and lk[0][0] == EMILY and lk[0][1:3] == (1, 7)
+              and len(lk[0][3]) == 1 and lk[0][4] is None, lk)
+        check("an audit row is written", await q("SELECT 1 FROM audit_logs WHERE action = 'fill_in_hidden_linked'"))
+        r = await look(str(GAME))
+        hid = rows_of(r).get("hidden:1:7", {})
+        check("the lookup reads the spot as linked to Emily", hid.get("status") == "linked" and hid.get("player_name") == "Emily Ballantyne", hid)
+        r = await link(game_id=str(GAME), slot="1:7", player_id=str(CARL))
+        check("a second link on the same spot is refused", r.get("error") == 409, r)
+        _fl = getattr(admin, "fill_ins_links", None)
+        lst = await _fl(db=s, _=user, club=club) if _fl else {"links": []}
+        check("the links list shows it", [x["player_name"] for x in lst["links"]] == ["Emily Ballantyne"], lst)
+
+        print("\n— A Full Rebuild puts the link back —")
+        await s.execute(text("DELETE FROM batting_innings WHERE game_id = :g AND player_id = :p"), {"g": GAME, "p": EMILY})
+        await s.execute(text("DELETE FROM bowling_spells WHERE game_id = :g AND player_id = :p"), {"g": GAME, "p": EMILY})
+        await s.execute(text("DELETE FROM fielding_stats WHERE game_id = :g AND player_id = :p"), {"g": GAME, "p": EMILY})
+        await s.execute(text("DELETE FROM game_appearances WHERE game_id = :g AND player_id = :p"), {"g": GAME, "p": EMILY})
+        n = await fis.reapply_in_sync(s, ORG, GAME, card(GAME))
+        await s.commit()
+        er = await emily_rows()
+        check("sync's re-apply stores Emily's rows again", n == 1 and er["bat"] == [(1, 1, 7)] and er["bowl"] == [(2, 2, 11)], (n, er))
+        _ni = await q("SELECT row_ids->'batting' FROM fill_in_hidden_links WHERE id = :i", i=link_id or 0)
+        new_ids = _ni[0][0] if _ni else None
+        now_ids = [x[0] for x in await q("SELECT id FROM batting_innings WHERE game_id = :g AND player_id = :p", g=GAME, p=EMILY)]
+        check("...and the link holds the new row ids", new_ids == now_ids, (new_ids, now_ids))
+        n = await fis.reapply_in_sync(s, ORG, GAME, card(GAME))
+        check("a second re-apply adds nothing", n == 0 and len((await emily_rows())["bat"]) == 1)
+        named = card(GAME)
+        named["innings"][0]["batting"][6] = {**named["innings"][0]["batting"][6], "participantId": str(uuid.uuid4()), "playerShortName": "E Ballantyne"}
+        named["teams"][0]["players"][6] = {"participantId": named["innings"][0]["batting"][6]["participantId"], "displayName": "Emily Ballantyne"}
+        plan = fis._plan(named, named["teams"][0], 1, 7)
+        check("once the card names whoever batted at seven, the link takes nothing", plan is None, plan)
+        plan_hidden = fis._plan(card(GAME), card(GAME)["teams"][0], 1, 7)
+        check("...while the hidden card still gives that spot a plan", isinstance(plan_hidden, dict), plan_hidden)
+
+        print("\n— Two hidden players: only the batting is anyone's —")
+        two = card(GAME)
+        two["teams"][0]["players"].append({"participantId": HIDDEN, "displayName": "********"})
+        two["innings"][0]["batting"].append({"participantId": HIDDEN, "batOrder": 8, "runsScored": 4, "dismissalTypeId": 2, "dismissalType": "Bowled"})
+        plan = fis._plan(two, two["teams"][0], 1, 8)
+        took = ({n: (len(t["batting"]), len(t["bowling"]), len(t["fielding"])) for n, t in plan.get("take", {}).items()}
+                if isinstance(plan, dict) else {})
+        check("the spot at eight takes its batting row and no hidden bowling or catch", isinstance(plan, dict) and not plan["only_hidden"]
+              and sum(v[0] for v in took.values()) == 1 and sum(v[1] + v[2] for v in took.values()) == 0, took)
+
+        print("\n— A merge carries the link —")
+        from app.routers.admin import _merge_players_core
+        await _merge_players_core(s, FAYE, EMILY, ORG, user)
+        lk = await q("SELECT player_id FROM fill_in_hidden_links WHERE id = :i", i=link_id)
+        check("merging Emily into another record moves the link with her", lk == [(FAYE,)], lk)
+        from app.routers.admin import undo_merge, UndoMergeRequest
+        mids = await q("SELECT id FROM merge_logs WHERE keep_player_id = :k AND undone_at IS NULL", k=FAYE)
+        if mids:
+            await undo_merge(UndoMergeRequest(merge_log_id=mids[0][0], org_id=str(ORG)), db=s, current_user=user)
+        lk = await q("SELECT player_id FROM fill_in_hidden_links WHERE id = :i", i=link_id)
+        check("...and undoing the merge moves it back", lk == [(EMILY,)], lk)
+
+        print("\n— Remove the link (she registered) —")
+        others = await others_snapshot()
+        fred_before = await q("SELECT COUNT(*) FROM batting_innings WHERE player_id = :p", p=uuid.UUID(G_FRED))
+        fn = getattr(admin, "fill_ins_link_remove", None)
+        try:
+            r = await fn(link_id=link_id, db=s, current_user=user, club=club) if fn and link_id else {"error": "missing route or link"}
+        except Exception as e:  # noqa: BLE001
+            await s.rollback()
+            r = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+        check("Remove succeeds", (r.get("removed") or {}).get("batting") == 1, r)
+        er = await emily_rows()
+        check("Emily's rows from the link are gone, appearance too", not er["bat"] and not er["bowl"] and not er["field"] and not er["app"], er)
+        lk = await q("SELECT removed_at IS NOT NULL FROM fill_in_hidden_links WHERE id = :i", i=link_id)
+        check("the link is kept, marked removed", lk == [(True,)], lk)
+        check("nobody else's rows moved", await others_snapshot() == others
+              and await q("SELECT COUNT(*) FROM batting_innings WHERE player_id = :p", p=uuid.UUID(G_FRED)) == fred_before)
+        n = await fis.reapply_in_sync(s, ORG, GAME, card(GAME))
+        check("a removed link is not re-applied by sync", n == 0 and not (await emily_rows())["bat"])
+        r = await look(str(GAME))
+        check("the spot reads hidden again", rows_of(r).get("hidden:1:7", {}).get("status") == "hidden")
 
     print(f"\n{base.PASS} passed, {base.FAIL} failed")
     for f in base.FAILURES:

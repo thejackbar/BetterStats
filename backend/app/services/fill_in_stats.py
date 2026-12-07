@@ -27,6 +27,7 @@ its players are the club's by construction.
 """
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from typing import Optional
@@ -121,7 +122,9 @@ async def sheet(db: AsyncSession, org_id, game_id: str, scorecard: dict) -> list
 
     ``fill_in``: no player record (Add makes one or links one); ``missing``: a player the club
     holds whose rows the stored game lacks (Add attaches them); ``stored``: already counted;
-    ``hidden``: a privacy-redacted participant, nobody to claim.
+    ``hidden``: a privacy-redacted participant (``********``), listed once per batting slot in the
+    club's first innings (`slot` "innings:bat_order") so a club that knows who it was can link them;
+    ``linked``: a hidden slot already linked to a player (`link_id`).
 
     Who is "held" is decided the way sync and the relink decide it: the raw id, a merge redirect,
     then a full name exactly one of the club's players holds."""
@@ -145,20 +148,23 @@ async def sheet(db: AsyncSession, org_id, game_id: str, scorecard: dict) -> list
             names = {str(r[0]): r[1] for r in (await db.execute(text(
                 "SELECT id, COALESCE(display_name_override, name) FROM players WHERE id = ANY(CAST(:i AS uuid[]))"),
                 {"i": [str(v) for v in pids.values()]})).all()}
+        hidden_on_sheet = 0
         for p in roster:
             guid = p.get("participantId") or ""
             name = _sheet_name(p)
+            if is_hidden(p):
+                hidden_on_sheet += 1
+                continue
             row = {"participant_id": guid, "name": name, "team": team.get("displayName") or team.get("name"),
                    "player_id": None, "player_name": None, **_figures(scorecard, guid)}
-            if _looks_redacted(name) or not guid or participant_names.is_placeholder_id(guid):
-                row.update(status="hidden", name="********")
-            elif guid in pids:
+            if guid in pids:
                 pid = str(pids[guid])
                 row.update(player_id=pid, player_name=names.get(pid),
                            status="stored" if pid in have else "missing")
             else:
                 row["status"] = "fill_in"
             out.append(row)
+        out.extend(await _hidden_rows(db, org_id, gid, scorecard, team, hidden_on_sheet))
     return out
 
 
@@ -212,6 +218,9 @@ async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, gui
     if (game["source"] or "api") != "api":
         raise FillInError("This game was typed in, uploaded or imported, so its players are already yours. "
                           "Change it in its own editor.", 409)
+    if not guid or participant_names.is_placeholder_id(guid):
+        raise FillInError("This player's name is hidden on the scorecard for privacy. Use Link to a player "
+                          "beside them instead.", 409)
     entry = next((r for r in await sheet(db, org, game_id, scorecard) if r["participant_id"] == guid), None)
     if entry is None:
         raise FillInError("That person isn't on your side of this scorecard.", 404)
@@ -299,3 +308,326 @@ async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, gui
     except Exception:  # a cache refresh never fails the save itself
         logger.exception("fill-in stats: cache refresh not scheduled")
     return {"player_id": str(out_pid), "player_name": pname, "added": added, "merged": merged}
+
+
+# ── Hidden (********) fill-ins ────────────────────────────────────────────────
+# Cricket Australia hides some participants for privacy: the card names them ``********`` and gives
+# every one of them the same placeholder id, so they cannot be claimed or merged by id (that would
+# hand one player every hidden participant's rows on every card). The one thing that tells one
+# hidden player from another on a card is where they batted, so a link is anchored to a batting slot
+# in the club's first innings: "the hidden player who batted at 1 is Emily Ballantyne".
+#
+# What the link stores for them: that batting row, their appearance, and, only when they are the
+# ONLY hidden player on the club's side, the club's other innings' hidden batting rows plus the
+# hidden bowling and fielding rows (with two or more hidden players, nothing tells whose they are).
+# The rows sit on the player like any other; the match page still shows ``********``, as the card does.
+# Kept in `fill_in_hidden_links` (no FK to games) and re-applied by sync when a Full Rebuild stores
+# the game again. Remove deletes exactly the rows the link wrote.
+
+_MARK = "fill-in-hidden-link"   # stands in for the placeholder id on the rows a link takes
+
+
+def is_hidden(p: dict) -> bool:
+    guid = p.get("participantId") or ""
+    return (not guid or participant_names.is_placeholder_id(guid)
+            or _looks_redacted(p.get("displayName") or p.get("name") or p.get("playerShortName")))
+
+
+def _row_hidden(row: dict) -> bool:
+    guid = row.get("participantId") or ""
+    if not guid or participant_names.is_placeholder_id(guid):
+        return True
+    nm = row.get("playerShortName") or row.get("displayName") or row.get("name")
+    return nm is not None and _looks_redacted(nm)
+
+
+def _inn_num(inn: dict) -> int:
+    return inn.get("inningsOrder") or inn.get("inningsNumber") or 1
+
+
+def _club_batting(inn: dict, team: dict) -> bool:
+    """Is this innings the club team batting? The batting team's id when the card carries one,
+    else most of its named batters are on the team sheet (the vote sync uses)."""
+    for key in ("battingTeamId", "teamId"):
+        if inn.get(key):
+            return str(inn[key]).lower() == str(team.get("id") or "").lower()
+    for key in ("battingTeam", "team"):
+        o = inn.get(key)
+        if isinstance(o, dict) and o.get("id"):
+            return str(o["id"]).lower() == str(team.get("id") or "").lower()
+    roster = {(p.get("participantId") or "").lower() for p in team.get("players") or [] if not is_hidden(p)}
+    named = [(b.get("participantId") or "").lower() for b in inn.get("batting") or [] if not _row_hidden(b)]
+    return bool(named) and sum(1 for g in named if g in roster) * 2 > len(named)
+
+
+def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int) -> Optional[dict]:
+    """The rows a link at (innings, bat order) takes: ``{"innings": [...], "only_hidden": bool}``,
+    each innings ``{"number", "batting": [row], "bowling": [rows], "fielding": [rows]}``.
+    None when the card has no hidden batter in that slot (unredacted since, or a different card)."""
+    innings = scorecard.get("innings") or []
+    club_inns = [i for i in innings if _club_batting(i, team)]
+    if not club_inns or _inn_num(club_inns[0]) != inn_no:
+        return None
+    anchor = next((b for b in club_inns[0].get("batting") or []
+                   if b.get("batOrder") == bat_order and _row_hidden(b)), None)
+    if anchor is None:
+        return None
+    only = sum(1 for p in team.get("players") or [] if is_hidden(p)) <= 1
+    take: dict[int, dict] = {inn_no: {"batting": [anchor], "bowling": [], "fielding": []}}
+    if only:
+        for inn in innings:
+            n = _inn_num(inn)
+            bucket = take.setdefault(n, {"batting": [], "bowling": [], "fielding": []})
+            if inn in club_inns[1:]:
+                bucket["batting"] += [b for b in inn.get("batting") or [] if _row_hidden(b)]
+            if inn not in club_inns:
+                # The other side batting: the club's hidden player bowled and fielded here.
+                bucket["bowling"] += [b for b in inn.get("bowling") or [] if _row_hidden(b)]
+                bucket["fielding"] += [f for f in inn.get("fielding") or [] if _row_hidden(f)]
+    return {"take": take, "only_hidden": only}
+
+
+def _plan_card(scorecard: dict, team: dict, plan: dict) -> dict:
+    """A copy of the card where the rows the link takes carry `_MARK` and every other hidden row
+    keeps the placeholder, so `participant_relink.attach` stores exactly the link's rows."""
+    take = plan["take"]
+    innings = []
+    for inn in scorecard.get("innings") or []:
+        t = take.get(_inn_num(inn)) or {"batting": [], "bowling": [], "fielding": []}
+        def took(r, key):
+            return any(r is x for x in t[key])
+        innings.append({**inn,
+                        "batting": [{**r, "participantId": _MARK} if took(r, "batting") else r for r in inn.get("batting") or []],
+                        "bowling": [{**r, "participantId": _MARK} if took(r, "bowling") else r for r in inn.get("bowling") or []],
+                        "fielding": [{**r, "participantId": _MARK, "playerShortName": None} if took(r, "fielding") else r
+                                     for r in inn.get("fielding") or []]})
+    teams = [{**team, "players": [*(team.get("players") or []), {"participantId": _MARK, "roles": []}]}]
+    teams += [t for t in scorecard.get("teams") or [] if t is not team and t.get("id") != team.get("id")]
+    return {**scorecard, "teams": teams, "innings": innings}
+
+
+async def _player_rows(db: AsyncSession, game_id, pid) -> dict:
+    q = lambda t: text(f"SELECT id FROM {t} WHERE game_id = CAST(:g AS UUID) AND player_id = :p ORDER BY id")  # noqa: E731
+    args = {"g": str(game_id), "p": pid}
+    return {"batting": [r[0] for r in (await db.execute(q("batting_innings"), args)).all()],
+            "bowling": [r[0] for r in (await db.execute(q("bowling_spells"), args)).all()],
+            "fielding": [r[0] for r in (await db.execute(q("fielding_stats"), args)).all()],
+            "appearance": bool((await db.execute(text(
+                "SELECT 1 FROM game_appearances WHERE game_id = CAST(:g AS UUID) AND player_id = :p"), args)).first())}
+
+
+async def _apply_link(db: AsyncSession, org_id, game_id, scorecard: dict, link: dict) -> Optional[dict]:
+    """Store a link's rows on its player. Returns the ids written (`row_ids`), or None when the card
+    no longer has a hidden batter in the slot, or the player already has rows on the game (nothing
+    is written: those rows came from somewhere else, such as a sync once the card named them)."""
+    pid = link["player_id"] if isinstance(link["player_id"], uuid.UUID) else uuid.UUID(str(link["player_id"]))
+    before = await _player_rows(db, game_id, pid)
+    if before["appearance"] or before["batting"] or before["bowling"] or before["fielding"]:
+        return None
+    for team in club_teams(scorecard, org_id):
+        plan = _plan(scorecard, team, link["innings_number"], link["bat_order"])
+        if plan is None:
+            continue
+        await attach(db, str(org_id), uuid.UUID(str(game_id)), _plan_card(scorecard, team, plan), {_MARK: pid})
+        return await _player_rows(db, game_id, pid)
+    return None
+
+
+async def _hidden_rows(db: AsyncSession, org_id, game_id: str, scorecard: dict, team: dict, on_sheet: int) -> list[dict]:
+    """The screen's rows for the hidden players of one club team: one per hidden batting slot in the
+    club's first innings, `linked` where a link holds it."""
+    if not on_sheet:
+        return []
+    links = {(r["innings_number"], r["bat_order"]): r for r in (await db.execute(text("""
+        SELECT l.id, l.innings_number, l.bat_order, l.player_id::text AS player_id,
+               COALESCE(p.display_name_override, p.name) AS player_name
+        FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
+        WHERE l.organisation_id = CAST(:o AS UUID) AND l.game_id = CAST(:g AS UUID) AND l.removed_at IS NULL
+    """), {"o": str(org_id), "g": game_id})).mappings().all()}
+    club_inns = [i for i in scorecard.get("innings") or [] if _club_batting(i, team)]
+    slots = []
+    if club_inns:
+        n = _inn_num(club_inns[0])
+        slots = [(n, b.get("batOrder")) for b in club_inns[0].get("batting") or []
+                 if _row_hidden(b) and b.get("batOrder") is not None]
+    out = []
+    for n, order in slots:
+        plan = _plan(scorecard, team, n, order) or {"take": {}, "only_hidden": False}
+        bat = [r for t in plan["take"].values() for r in t["batting"]]
+        bowl = [r for t in plan["take"].values() for r in t["bowling"]]
+        fld = [r for t in plan["take"].values() for r in t["fielding"]]
+        figs = _figures({"innings": [{"inningsOrder": 1, "batting": [{**r, "participantId": _MARK} for r in bat],
+                                      "bowling": [{**r, "participantId": _MARK} for r in bowl],
+                                      "fielding": [{**r, "participantId": _MARK} for r in fld]}]}, _MARK)
+        link = links.get((n, order))
+        out.append({"participant_id": f"hidden:{n}:{order}", "slot": f"{n}:{order}", "bat_order": order,
+                    "name": "********", "team": team.get("displayName") or team.get("name"),
+                    "only_hidden": plan["only_hidden"], "status": "linked" if link else "hidden",
+                    "link_id": link["id"] if link else None,
+                    "player_id": link["player_id"] if link else None,
+                    "player_name": link["player_name"] if link else None, **figs})
+    for _ in range(max(0, on_sheet - len(slots))):
+        out.append({"participant_id": f"hidden:none:{len(out)}", "slot": None, "name": "********",
+                    "team": team.get("displayName") or team.get("name"), "status": "hidden",
+                    "only_hidden": False, "link_id": None, "player_id": None, "player_name": None,
+                    "batting": [], "bowling": [], "fielding": {"catches": 0, "run_outs": 0, "stumpings": 0}})
+    return out
+
+
+def _parse_slot(slot: str) -> tuple[int, int]:
+    try:
+        a, b = str(slot).split(":")
+        return int(a), int(b)
+    except (ValueError, AttributeError):
+        raise FillInError("Pick the hidden player from the list.")
+
+
+async def link_hidden(db: AsyncSession, org_id, game_id: str, scorecard: dict, slot: str, player_id: str, *,
+                      confirm_same_day_clash: bool = False, user=None) -> dict:
+    """Link the hidden player at `slot` ("innings:bat_order") to one of the club's players and store
+    their rows. Raises `FillInError` for anything the screen should say instead."""
+    from app.services import merge_safety
+    from app.services.audit_log import log_activity
+
+    org = str(org_id)
+    inn_no, order = _parse_slot(slot)
+    game = await game_row(db, org, game_id)
+    if game is None:
+        raise FillInError("That match isn't one of your club's games.", 404)
+    if (game["source"] or "api") != "api":
+        raise FillInError("This game was typed in, uploaded or imported. Change it in its own editor.", 409)
+    if not await _club_has_side_stored(db, org, game_id):
+        raise FillInError("None of your players' figures are stored for this game yet. Try again after the next sync.", 409)
+    row = next((r for r in await sheet(db, org, game_id, scorecard) if r.get("slot") == f"{inn_no}:{order}"), None)
+    if row is None:
+        raise FillInError("There is no hidden player at that batting spot on your side of this scorecard.", 404)
+    if row["status"] == "linked":
+        raise FillInError(f"That hidden player is already linked to {row['player_name']}.", 409)
+    try:
+        pid = uuid.UUID(str(player_id))
+    except ValueError:
+        raise FillInError("Pick a player from the list.")
+    player = await db.get(Player, pid)
+    if player is None or str(player.organisation_id) != org:
+        raise FillInError("That player isn't one of your club's.", 404)
+    have = await _player_rows(db, game_id, pid)
+    if have["appearance"] or have["batting"] or have["bowling"] or have["fielding"]:
+        raise FillInError(f"{player.display_name} is already on this game's card, so the hidden player is somebody else.", 409)
+    if not confirm_same_day_clash:
+        other = (await db.execute(text("""
+            SELECT g.played_at FROM game_appearances a JOIN games g ON g.id = a.game_id
+            WHERE a.player_id = :p AND g.id <> CAST(:g AS UUID)
+              AND g.played_at = (SELECT played_at FROM v_effective_games WHERE id = CAST(:g AS UUID) LIMIT 1)
+            LIMIT 1"""), {"p": pid, "g": str(game_id)})).first()
+        if other:
+            raise FillInError(f"{player.display_name} already has a different game on {other[0]}. One person is "
+                              "rarely in two games on one day. Link them only if you are sure.", 409, code="same_day_clash")
+
+    link_id = (await db.execute(text("""
+        INSERT INTO fill_in_hidden_links (organisation_id, game_id, innings_number, bat_order, player_id, created_by)
+        VALUES (CAST(:o AS UUID), CAST(:g AS UUID), :n, :b, :p, :u) RETURNING id
+    """), {"o": org, "g": str(game_id), "n": inn_no, "b": order, "p": pid, "u": getattr(user, "id", None)})).scalar()
+    ids = await _apply_link(db, org, game_id, scorecard,
+                            {"player_id": pid, "innings_number": inn_no, "bat_order": order})
+    if ids is None:
+        await db.rollback()
+        raise FillInError("The scorecard has nothing to store for that hidden player.", 409)
+    await db.execute(text("UPDATE fill_in_hidden_links SET row_ids = CAST(:r AS JSONB) WHERE id = :i"),
+                     {"r": json.dumps(ids), "i": link_id})
+    await log_activity(
+        db, org_id=org, user_id=getattr(user, "id", None), action="fill_in_hidden_linked",
+        target_type="game", target_id=str(game_id),
+        details={"link_id": link_id, "slot": f"{inn_no}:{order}", "player_id": str(pid), "player": player.display_name,
+                 "rows": ids, "match": f"{game['home_team']} v {game['away_team']}", "played_at": game["played_at"],
+                 "only_hidden": row["only_hidden"]})
+    await db.commit()
+    _refresh(org)
+    return {"link_id": link_id, "player_id": str(pid), "player_name": player.display_name, "rows": ids,
+            "only_hidden": row["only_hidden"]}
+
+
+async def remove_link(db: AsyncSession, org_id, link_id: int, *, user=None) -> dict:
+    """Take a hidden link off: delete exactly the rows it wrote (still on its game), its appearance
+    only when the player has no other row left on that game, and mark the link removed (kept)."""
+    from app.services.audit_log import log_activity
+    org = str(org_id)
+    link = (await db.execute(text("""
+        SELECT id, game_id, player_id, row_ids, innings_number, bat_order FROM fill_in_hidden_links
+        WHERE id = :i AND organisation_id = CAST(:o AS UUID) AND removed_at IS NULL
+    """), {"i": link_id, "o": org})).mappings().first()
+    if link is None:
+        raise FillInError("That link isn't there any more.", 404)
+    ids = link["row_ids"] if isinstance(link["row_ids"], dict) else json.loads(link["row_ids"] or "{}")
+    gid, pid = link["game_id"], link["player_id"]
+    n = {"batting": 0, "bowling": 0, "fielding": 0, "appearance": 0}
+    for key, table in (("batting", "batting_innings"), ("bowling", "bowling_spells"), ("fielding", "fielding_stats")):
+        if ids.get(key):
+            res = await db.execute(text(f"DELETE FROM {table} WHERE id = ANY(CAST(:ids AS int[])) AND game_id = :g"),
+                                   {"ids": [int(x) for x in ids[key]], "g": gid})
+            n[key] = res.rowcount or 0
+    if ids.get("appearance"):
+        left = await _player_rows(db, gid, pid)
+        if not (left["batting"] or left["bowling"] or left["fielding"]):
+            res = await db.execute(text("DELETE FROM game_appearances WHERE game_id = :g AND player_id = :p"),
+                                   {"g": gid, "p": pid})
+            n["appearance"] = res.rowcount or 0
+    await db.execute(text("UPDATE fill_in_hidden_links SET removed_at = NOW(), removed_by = :u WHERE id = :i"),
+                     {"u": getattr(user, "id", None), "i": link_id})
+    await log_activity(db, org_id=org, user_id=getattr(user, "id", None), action="fill_in_hidden_unlinked",
+                       target_type="game", target_id=str(gid),
+                       details={"link_id": link_id, "player_id": str(pid), "removed": n,
+                                "slot": f"{link['innings_number']}:{link['bat_order']}"})
+    await db.commit()
+    _refresh(org)
+    return {"removed": n}
+
+
+async def list_links(db: AsyncSession, org_id) -> list[dict]:
+    """The club's live hidden links, newest game first, for the screen's list (Remove lives there)."""
+    rows = (await db.execute(text("""
+        SELECT l.id, l.game_id::text AS game_id, l.innings_number, l.bat_order, l.player_id::text AS player_id,
+               COALESCE(p.display_name_override, p.name) AS player_name, l.created_at,
+               g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
+        FROM fill_in_hidden_links l
+        JOIN players p ON p.id = l.player_id
+        LEFT JOIN v_effective_games g ON g.id = l.game_id
+        LEFT JOIN grades gr ON gr.id = g.grade_id
+        WHERE l.organisation_id = CAST(:o AS UUID) AND l.removed_at IS NULL
+        ORDER BY g.played_at DESC NULLS LAST, l.id DESC
+    """), {"o": str(org_id)})).mappings().all()
+    return [{**dict(r), "played_at": r["played_at"].isoformat() if r["played_at"] else None,
+             "created_at": r["created_at"].isoformat() if r["created_at"] else None} for r in rows]
+
+
+async def reapply_in_sync(session: AsyncSession, org_id, game_id, scorecard: dict) -> int:
+    """Put a club's hidden links back on a game sync has just stored again (a Full Rebuild deletes
+    and re-stores every synced game). A slot the card no longer hides is left to sync, which now
+    knows who batted there. Runs in a savepoint: a problem here never takes the game's rows with it."""
+    n = 0
+    try:
+        async with session.begin_nested():
+            links = (await session.execute(text("""
+                SELECT id, player_id, innings_number, bat_order FROM fill_in_hidden_links
+                WHERE organisation_id = CAST(:o AS UUID) AND game_id = CAST(:g AS UUID) AND removed_at IS NULL
+            """), {"o": str(org_id), "g": str(game_id)})).mappings().all()
+            if not links:
+                return 0
+            await session.flush()
+            for link in links:
+                ids = await _apply_link(session, org_id, game_id, scorecard, dict(link))
+                if ids is not None:
+                    await session.execute(text("UPDATE fill_in_hidden_links SET row_ids = CAST(:r AS JSONB) WHERE id = :i"),
+                                          {"r": json.dumps(ids), "i": link["id"]})
+                    n += 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fill-in hidden links: could not re-apply to %s: %s", game_id, exc)
+        return 0
+    return n
+
+
+def _refresh(org: str) -> None:
+    try:
+        from app.services import public_cache
+        public_cache.schedule(org, "fill_in_stats")
+    except Exception:  # a cache refresh never fails the save itself
+        logger.exception("fill-in stats: cache refresh not scheduled")

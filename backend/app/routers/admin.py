@@ -3697,6 +3697,65 @@ async def fill_ins_add(
         raise HTTPException(status_code=e.status, detail=detail)
 
 
+class FillInLinkRequest(BaseModel):
+    game_id: str
+    slot: str
+    player_id: str
+    confirm_same_day_clash: bool = False
+
+
+@router.post("/fill-ins/link-hidden")
+async def fill_ins_link_hidden(
+    body: FillInLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Link a hidden (********) player, picked by batting spot (`slot` "innings:bat_order"), to one of
+    the club's players and store their rows. Re-applied by sync after a Full Rebuild; undone with
+    `/fill-ins/links/{id}/remove`. 409 `same_day_clash` as `/fill-ins/add`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.link_hidden(db, club.id, str(game_uuid), sc, body.slot, body.player_id,
+                                               confirm_same_day_clash=body.confirm_same_day_clash, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
+
+
+@router.get("/fill-ins/links")
+async def fill_ins_links(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's hidden players linked to a player, newest game first."""
+    from app.services import fill_in_stats
+    return {"links": await fill_in_stats.list_links(db, club.id)}
+
+
+@router.post("/fill-ins/links/{link_id}/remove")
+async def fill_ins_link_remove(
+    link_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take a hidden link off: the rows it stored go, the link is kept marked removed."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.remove_link(db, club.id, link_id, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+
 # ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
 # One opposition club can reach us under two names ("Curtin Victoria Park" and "Curtin Victoria
 # Park CC 5th XI (OD3 Red)"), so the player profile's by-opposition table and BetterIQ list it

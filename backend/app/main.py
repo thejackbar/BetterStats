@@ -4814,6 +4814,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _FOW_OVERRIDE_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 412: hidden (********) fill-ins linked to a club player. Same one-copy rule:
+        # this and alembic's 412 both run services/fill_in_link_ddl.STATEMENTS.
+        from app.services.fill_in_link_ddl import STATEMENTS as _FILL_IN_LINK_DDL
+        for _stmt in _FILL_IN_LINK_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
         from app.services.association_workspace_ddl import STATEMENTS as _ASSOC_WORKSPACE_DDL

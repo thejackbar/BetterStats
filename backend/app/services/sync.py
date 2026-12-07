@@ -3205,6 +3205,9 @@ async def sync_grassroots_game_level_data(
                     await fow_overrides.apply_in_sync(
                         session, org_uuid, match_uuid, scorecard,
                         lambda g: _team_pid(_parse_uuid(g)))
+                    # A hidden (********) fill-in the club linked to one of its players is put back.
+                    from app.services import fill_in_stats
+                    await fill_in_stats.reapply_in_sync(session, org_uuid, match_uuid, scorecard)
                 # A player the club marked as not having played this game (12th man, late
                 # withdrawal) was just re-stored with the app's own judgement; put the mark back.
                 if appear_count:

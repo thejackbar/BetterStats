@@ -964,3 +964,14 @@ Asked for: a club had a fill-in for one game and wanted their figures counted, w
 - Frontend: `pages/admin/AdminFillIns.jsx`; `MatchLinkFinder` takes a `lookup` prop and `label`; the match page's Claim modal sends `game_id`.
 - Checks: `backend/verification/verify_fill_in_stats.py` (43; the previous commit fails 37, the 6 it passes are "nothing written" checks), `frontend/verification/verify_admin_fill_ins_browser.mjs` (19).
 - Not done: a synced game hidden behind a paired import the club preferred (`pair_prefers_import`) is not in `v_effective_games`, so the lookup says it does not hold it. Partnerships and fall of wickets are not rebuilt for the added player (same as the relink); a Full Rebuild writes them.
+
+## Hidden (********) fill-ins linked to a player (v9.170.15, migration 412)
+
+Asked for: a hidden junior at the top of the order was a fill-in the club knew (Emily Ballantyne); link them, and be able to take it off later if she registers, the way manual stats can be removed.
+
+- A hidden participant carries CA's shared placeholder id (`participant_names.is_placeholder_id`), so claim-and-merge by id would give one player every hidden row on every card. The link is anchored to a BATTING SLOT in the club's first innings instead: `fill_in_hidden_links (organisation_id, game_id, innings_number, bat_order, player_id, row_ids, removed_at)`, no FK to `games` (Full Rebuild), one live link per slot (partial unique index). DDL in `services/fill_in_link_ddl.py`, run by alembic 412 and the lifespan. On `merge_carry.CARRIED`, so a merge moves it and Undo moves it back.
+- What a link takes (`fill_in_stats._plan`): the anchor batting row and an appearance; ONLY when the club side has one hidden player, also the hidden batting rows of the club's later innings and the hidden bowling and fielding rows in the other side's innings. Never the opposition's hidden batters. Rows are written by `participant_relink.attach` on a copy of the card where the taken rows carry a marker id (`_plan_card`), so row building is the sync's own.
+- `row_ids` records exactly what the link wrote, refreshed on every apply. `reapply_in_sync` runs in sync's new-game branch beside `fow_overrides.apply_in_sync` (savepoint). It writes nothing when the slot is no longer hidden (the card now names the batter, so sync attributes it) or the player already has rows on the game.
+- Remove (`POST /admin/fill-ins/links/{id}/remove`) deletes those ids only, the appearance only when the player has no row left on the game, marks `removed_at` (kept) and audits. `GET /admin/fill-ins/links` lists live links; the screen lists them under the finder.
+- The public match page keeps `********` for the row; only the player's own stats count it.
+- Checks: `verify_fill_in_stats.py` now 71 (the previous commit fails 26, runs to the end), `verify_merge_carry.py` 31, `verify_admin_fill_ins_browser.mjs` 25.
