@@ -5,8 +5,10 @@ WHY
 The post designer's opponent crest comes from one of two places: Cricket Australia's
 own address for the club, or the crest WE hold on the club's ``organisations`` row
 (``logo_data``, served at ``/api/images/organisations/<id>/logo``). Nothing in the
-sync writes ``logo_data``; only an upload does. So a wrong crest (a football club's on
-a cricket club, say) is a wrong upload, and the code cannot tell from the bytes alone.
+sync writes ``logo_data``; an upload does, and so does a new club's starter brand
+(``services/starter_brand``: the club's own Cricket Australia crest, confirmed on its id and
+recorded in ``organisations.starter_brand``). So a wrong crest (a football club's on a cricket
+club, say) is usually a wrong upload, and the code cannot tell from the bytes alone.
 This lists what is stored so a person can see it.
 
 WHAT IT PRINTS

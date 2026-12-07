@@ -66,6 +66,7 @@ from app.services.game_status import NOT_PLAYED_SQL_LIST
 from app.services.name_format import name_sort_key
 from app.services import fonts as font_service
 from app.services import theme_config as theme_config_service
+from app.services import starter_brand as starter_brand_service
 from app.services import grade_scope
 from app.services import player_age
 
@@ -1102,6 +1103,9 @@ async def get_settings(
         "theme_config": club.theme_config or {},
         **font_service.public_font_fields(club),
         "logo_url": club.logo_url,
+        # What of the crest and colours given at setup the club still shows
+        # (services/starter_brand.still_starter), so Branding can say so.
+        "starter_brand": starter_brand_service.still_starter(club),
         "hero_image_url": club.hero_image_url,
         "is_active": club.is_active,
         "playhq_id": club.playhq_id,

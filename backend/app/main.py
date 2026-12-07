@@ -4836,6 +4836,10 @@ async def lifespan(app: FastAPI):
         from app.services.fill_in_link_ddl import EXTRA_STATEMENTS as _FILL_IN_EXTRA_DDL
         for _stmt in _FILL_IN_EXTRA_DDL:
             await conn.execute(text(_stmt))
+        # Migration 417: the starter crest and colours a new club was given (starter_brand_ddl).
+        from app.services.starter_brand_ddl import STATEMENTS as _STARTER_BRAND_DDL
+        for _stmt in _STARTER_BRAND_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.

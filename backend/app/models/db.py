@@ -354,6 +354,9 @@ class Organisation(Base):
     # only in the menu bar, and turning this on for everyone would change every
     # existing club's public site without anyone asking for it.
     public_header_logo = Column(Boolean, nullable=False, server_default="false", default=False)
+    # What services/starter_brand put on this club at setup (migration 417): a record, read
+    # against logo_url / theme_config to tell whether the club still shows it. NULL = never.
+    starter_brand = Column(JSONB, nullable=True)
     # Show the Competition filter row on the club's public stats pages. Off by
     # default: a club that has grouped its grades into competitions still keeps
     # the filter to itself until it opts in, and while it is on the "All" pill
