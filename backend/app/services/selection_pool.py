@@ -515,11 +515,46 @@ def side_size(club, team=None) -> int:
     return club_size if club_size is not None else 11
 
 
-async def assemble_selection(db: AsyncSession, club, fx) -> dict:
+# Whiteboard only: how many days inside the "Played within" edge a player is still sent,
+# so a boundary-day or timezone difference between server and browser can never hide
+# someone the screen would have shown.
+POOL_TRIM_MARGIN_DAYS = 3
+
+
+def pool_trim_cutoff(years, today: date | None = None) -> date | None:
+    """The date before which a player's last game is far enough back that the
+    screens' "Played within N years" window hides them, or None when the window
+    does not trim (0 = any time, -1 = this season, nothing set).
+
+    It sits POOL_TRIM_MARGIN_DAYS earlier than the window's own edge, so it only
+    ever removes someone the browser would hide anyway."""
+    try:
+        n = int(years)
+    except (TypeError, ValueError):
+        return None
+    if n < 1:
+        return None
+    today = today or date.today()
+    try:
+        edge = today.replace(year=today.year - n)
+    except ValueError:  # 29 February, N years back is not a date
+        edge = date(today.year - n, 3, 1)
+    return edge - timedelta(days=POOL_TRIM_MARGIN_DAYS)
+
+
+async def assemble_selection(db: AsyncSession, club, fx, *, trim_years=None) -> dict:
     """A fixture's lineup + the pickable pool with per-date availability,
     recency, squad tier, gender wall and a composite form score per player.
 
     Identical to the data BetterSelect's selection board is built from.
+
+    ``trim_years`` (the Selection Whiteboard only; everything else leaves it off and
+    reads the whole pool, BetterIQ included) leaves out players whose last game is
+    outside the club's "Played within" window. Kept whatever their last game: anyone
+    in this side's XI or draft, and anyone in another side's XI or draft that day (a
+    drag between teams needs them in both pools). What was left out is summarised in
+    ``pool_trimmed`` so the screen's gender, squad and juniors controls read as they
+    did with everyone in. A typed search asks again without it.
     """
     # Existing lineup for this fixture.
     lu_res = await db.execute(select(FixtureLineup).where(FixtureLineup.fixture_id == fx.id))
@@ -832,10 +867,40 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
     # it either way, server-side (services/player_age.visible_age).
     age_at = rules.age_as_at if any(r["kind"] == "age" for r in rules.rules) else None
 
+    trim_edge = pool_trim_cutoff(trim_years)
+    keep_always: set[str] = set()
+    omitted = {"count": 0, "ids": [], "genders": set(), "squads": set(), "junior_ids": []}
+    if trim_edge is not None:
+        keep_always = set(lineup) | set(clash) | set(also_in) | set(in_other_draft)
+        own = (await db.execute(
+            text("SELECT draft FROM selection_drafts WHERE fixture_id = :fid AND organisation_id = :org"),
+            {"fid": fx.id, "org": club.id},
+        )).scalar()
+        if isinstance(own, dict):
+            keep_always.update(str(v) for v in (own.get("slots") or []) if v)
+            keep_always.update(str(own[k]) for k in ("captain_id", "wicket_keeper_id") if own.get(k))
+            for d in own.get("demotions") or []:
+                if isinstance(d, dict):
+                    keep_always.update(str(d[k]) for k in ("player_id", "callup_id") if d.get(k))
+
     pool = []
     for p in players:
         pid = str(p.id)
         lp = last_played.get(pid)
+        if trim_edge is not None and lp is not None and pid not in keep_always:
+            # The date the screen judges: the later of their last game and the day
+            # the club cleared them as dormant (ui.jsx recencyOf).
+            back = p.dormancy_cleared_on
+            if (back if back and back > lp else lp) < trim_edge:
+                omitted["count"] += 1
+                if p.status != "inactive":
+                    sq_names = _ordered_squads(squads.get(pid, ()), active_teams)
+                    omitted["ids"].append(pid)
+                    omitted["genders"].add(p.gender)
+                    omitted["squads"].update(sq_names)
+                    if _is_junior(squads.get(pid, ()), junior_squad):
+                        omitted["junior_ids"].append(pid)
+                continue
         dormant = dormancy.is_dormant(lp, p.dormancy_cleared_on, cutoff)
         manual_inactive = p.status == "inactive"
         sq_tid = str(p.squad_team_id) if p.squad_team_id else None
@@ -1113,6 +1178,16 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
             "age_basis_label": selection_rules.age_basis_label(rules.age_basis),
         },
         "dormancy_months": months,
+        **({"pool_trimmed": {
+            "years": int(trim_years),
+            "count": omitted["count"],
+            # The ones who would have been listed (not marked inactive): the board counts
+            # them into "N of M" and its controls, so those read as they did with everyone in.
+            "ids": omitted["ids"],
+            "genders": sorted(g for g in omitted["genders"] if g),
+            "squads": sorted(omitted["squads"]),
+            "junior_ids": omitted["junior_ids"],
+        }} if trim_edge is not None else {}),
         "default_team_size": side_size(club, fx_team_obj),
         "team_size_own": fx_team_obj.default_team_size if fx_team_obj is not None else None,
         "team_min": effective_min(fx_team_obj.min_team_size, side_size(club, fx_team_obj)) if fx_team_obj is not None else None,

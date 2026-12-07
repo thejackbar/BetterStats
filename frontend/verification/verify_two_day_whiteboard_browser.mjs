@@ -82,8 +82,8 @@ const run = async () => {
   await page.route(/\/api\/selection\/[^/]+\/previous-xi/, (r) => json(r, { source_fixture_id: null, player_ids: [], captain_id: null, wicket_keeper_id: null }))
   await page.route(/\/api\/selection\/selected-players/, (r) => json(r, { player_ids: [] }))
   await page.route(/\/api\/selection\/([0-9a-f-]{36})\/draft(\?.*)?$/, (r) => json(r, r.request().method() === 'PUT' ? { status: 'ok', version: 1 } : { draft: null, version: 0 }))
-  await page.route(/\/api\/selection\/([0-9a-f-]{36})$/, async (r) => {
-    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})$/)[1]
+  await page.route(/\/api\/selection\/([0-9a-f-]{36})(\?.*)?$/, async (r) => {
+    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})(\?.*)?$/)[1]
     const f = FX.find((x) => x.id === fid)
     return json(r, {
       fixture: { ...f, home_team: 'Club', away_team: f.opponent_name, team_id: `t-${fid}`, grade_id: `g-${fid}` },

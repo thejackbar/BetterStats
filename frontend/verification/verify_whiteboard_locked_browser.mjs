@@ -103,8 +103,8 @@ const run = async () => {
     if (m === 'DELETE') { delete server.drafts[fid]; return json(r, { status: 'ok', version: 0 }) }
     return json(r, cur ? { draft: cur.draft, version: cur.version, updated_at: new Date().toISOString(), updated_by: cur.by } : { draft: null, version: 0 })
   })
-  await page.route(/\/api\/selection\/([0-9a-f-]{36})$/, async (r) => {
-    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})$/)[1]
+  await page.route(/\/api\/selection\/([0-9a-f-]{36})(\?.*)?$/, async (r) => {
+    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})(\?.*)?$/)[1]
     if (r.request().method() === 'PUT') {
       const b = JSON.parse(r.request().postData())
       log.push(`confirm:${fid}`)

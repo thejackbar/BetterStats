@@ -514,15 +514,27 @@ async def get_selection(
     fixture_id: str,
     db: AsyncSession = Depends(get_db),
     club: Organisation = Depends(get_current_club),
+    # Last, so a caller that passes db and club positionally is unaffected.
+    trim_old: bool = False,
 ):
     """A fixture's lineup + the pickable pool with per-date availability.
 
     Pool players carry availability for the fixture date, squads, recency
     (last_played / is_dormant), squad tier, gender wall and a form score.
     Delegates to the shared assembler so BetterIQ analyses the same pool.
+
+    ``trim_old`` is the Selection Whiteboard's: it leaves out players the club's
+    "Played within" window (Settings, Players listed) would hide anyway, which on a
+    club with a long history is most of the pool. Off by default, so every other
+    reader gets the whole pool as before. A window of "any time" or "this season"
+    trims nothing.
     """
     fx = await _get_owned_fixture(db, fixture_id, club.id)
-    return await assemble_selection(db, club, fx)
+    trim_years = None
+    if trim_old:
+        years = selection_rules.club_config(club)["played_years"].get("selection")
+        trim_years = years if isinstance(years, int) and years > 0 else None
+    return await assemble_selection(db, club, fx, trim_years=trim_years)
 
 
 @router.get("/{fixture_id}/previous-xi", dependencies=[Depends(require_any_cap(SELECT_SELECTION, MANAGE_SELECTIONS))])

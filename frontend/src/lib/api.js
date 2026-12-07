@@ -4060,7 +4060,9 @@ export const api = {
   // ─── BetterSelect: Selection (lineups) ──────────────────
   bsSelectionOverview: ({ hideJuniors = false } = {}) =>
     request(`/selection/overview${hideJuniors ? '?hide_juniors=true' : ''}`),
-  bsGetSelection: (fixtureId) => request(`/selection/${fixtureId}`),
+  // `trimOld` is the Selection Whiteboard's: the server leaves out players the club's "Played within"
+  // window hides anyway. Everything else reads the whole pool.
+  bsGetSelection: (fixtureId, { trimOld = false } = {}) => request(`/selection/${fixtureId}${trimOld ? '?trim_old=true' : ''}`),
   // `lock` locks the side as it is confirmed (Confirm on the board does).
   bsSetSelection: (fixtureId, players, demotions = [], { lock = false } = {}) =>
     request(`/selection/${fixtureId}`, { method: 'PUT', body: JSON.stringify({ players, demotions, lock }) }),
