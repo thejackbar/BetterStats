@@ -995,3 +995,7 @@ Asked for: after the link, an admin switch on the BetterCricket scorecard to sho
 - Bug fixed on the way: the stored fielding row a link wrote showed the player's name (fielding is built from stored rows, not the live card), next to sync's `********` copy of the same catch, and with the card unavailable every link row showed the name. Now the link's rows read `********` while the switch is off, and the `********` twin with the same figures is dropped. Only when every row the player holds on the game is in the link's `row_ids`: rows sync stored once CA named the person are left alone.
 - Frontend: `components/admin/HiddenFillInNames.jsx` on `MatchScorecard.jsx` for `CAP.MANAGE_PLAYERS`, synced games only.
 - Checks: `verify_fill_in_stats.py` 100 (the previous commit fails 13, runs to the end, including the fielding name leak), `verify_hidden_fill_in_names_browser.mjs` 14, `audit_route_access` passes.
+
+## Show name on Manual Entries' Fill-in Players tab (v9.170.18)
+
+Asked for: the same switch on the Manual Entries tab. `fill_in_stats.records` now returns `show_name` (null for an add) and `privacy_hidden` per record; `FillInRecords.jsx` shows the state under How and a Show name / Hide name button on a live hidden link (CAP.MANAGE_PLAYERS, the route's cap), none for a privacy-hidden player. Same route as the match page, `POST /admin/fill-ins/links/{id}/show-name`. Checks: `verify_fill_in_stats.py` 102, `verify_fill_in_records_browser.mjs` 16.

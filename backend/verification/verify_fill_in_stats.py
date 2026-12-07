@@ -499,6 +499,13 @@ async def main() -> None:
         r = await show(True)
         check("Show name is saved", r.get("show_name") is True, r)
         check("...and audited", await q("SELECT 1 FROM audit_logs WHERE action = 'fill_in_hidden_name_shown'"))
+        _fr = getattr(admin, "fill_ins_records", None)
+        _recs = (await _fr(db=s, _=user, club=club))["records"] if _fr else []
+        _hid = next((x for x in _recs if x.get("source") == "hidden"), {})
+        _add = next((x for x in _recs if x.get("source") == "add"), {})
+        check("Manual Entries' record carries the switch: on, and can be shown",
+              _hid.get("show_name") is True and _hid.get("privacy_hidden") is False, _hid)
+        check("...and an add carries none", "show_name" in _add and _add.get("show_name") is None, _add)
         pg = await page()
         check("shown: seven reads Emily, linked to her profile", seven(pg).get("player_name") == "Emily Ballantyne"
               and seven(pg).get("player_id") == str(EMILY) and not seven(pg).get("is_redacted"), seven(pg))

@@ -660,6 +660,7 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
                f.player_id::text AS player_id,
                COALESCE(p.display_name_override, p.name, f.player_name) AS player_name,
                f.added, f.created_at, NULL::timestamptz AS removed_at, NULL::int AS bat_order,
+               NULL::boolean AS show_name, FALSE AS privacy_hidden,
                COALESCE(u.display_name, u.username) AS by_name,
                g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
         FROM fill_in_additions f
@@ -674,6 +675,7 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
                NULL::text AS participant_id, l.player_id::text AS player_id,
                COALESCE(p.display_name_override, p.name) AS player_name, l.row_ids AS added,
                l.created_at, l.removed_at, l.bat_order,
+               l.show_name, COALESCE(p.privacy_hidden_at IS NOT NULL, FALSE) AS privacy_hidden,
                COALESCE(u.display_name, u.username) AS by_name,
                g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
         FROM fill_in_hidden_links l
@@ -696,6 +698,10 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
         out.append({"source": r["source"], "id": r["id"], "game_id": r["game_id"], "kind": r["kind"],
                     "sheet_name": r["sheet_name"], "player_id": r["player_id"], "player_name": r["player_name"],
                     "bat_order": r["bat_order"], "added": added, "by": r["by_name"],
+                    # A hidden link only: is the player's name shown on the match page (migration 414),
+                    # and can it be (never for a person who asked to be hidden).
+                    "show_name": None if r["show_name"] is None else bool(r["show_name"]),
+                    "privacy_hidden": bool(r["privacy_hidden"]),
                     "created_at": iso(r["created_at"]), "removed_at": iso(r["removed_at"]),
                     "played_at": iso(r["played_at"]), "home_team": r["home_team"], "away_team": r["away_team"],
                     "grade": r["grade"]})
