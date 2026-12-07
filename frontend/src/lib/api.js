@@ -709,6 +709,10 @@ export const api = {
   fillInRecords: () => request('/admin/fill-ins/records'),
   removeHiddenFillInLink: (linkId) =>
     request(`/admin/fill-ins/links/${linkId}/remove`, { method: 'POST' }),
+  // The match page's admin switch: show a linked hidden player's own name in place of ********
+  hiddenFillInGameLinks: (gameId) => request(`/admin/fill-ins/game-links?game_id=${encodeURIComponent(gameId)}`),
+  setHiddenFillInShowName: (linkId, show) =>
+    request(`/admin/fill-ins/links/${linkId}/show-name`, { method: 'POST', body: JSON.stringify({ show }) }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>

@@ -336,7 +336,8 @@ async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, gui
 # What the link stores for them: that batting row, their appearance, and, only when they are the
 # ONLY hidden player on the club's side, the club's other innings' hidden batting rows plus the
 # hidden bowling and fielding rows (with two or more hidden players, nothing tells whose they are).
-# The rows sit on the player like any other; the match page still shows ``********``, as the card does.
+# The rows sit on the player like any other; the match page shows ``********``, as the card does,
+# unless an admin turns the player's name on for that link (`show_name`, below).
 # Kept in `fill_in_hidden_links` (no FK to games) and re-applied by sync when a Full Rebuild stores
 # the game again. Remove deletes exactly the rows the link wrote.
 
@@ -700,3 +701,184 @@ async def records(db: AsyncSession, org_id) -> list[dict]:
                     "grade": r["grade"]})
     out.sort(key=lambda x: (x["played_at"] or "", x["created_at"] or ""), reverse=True)
     return out
+
+
+# ── Showing a linked hidden player's name on the match page (migration 414) ──────────────────────
+# A link stores the hidden person's rows on the club's player; the match page still reads
+# ``********``, as Cricket Australia's card does. An admin can choose to show the player's own name
+# there instead (`show_name`, off by default). That is the club's call about a player it knows,
+# and it is a different thing from a person who asked to be hidden (`players.privacy_hidden_at`):
+# their name never shows, whatever `show_name` says, and the screen says why.
+#
+# What the page swaps, for a live link with the name shown:
+#   * the hidden batting row at the link's spot (innings, bat order) on the club's side;
+#   * when the link holds bowling, fielding or a second innings' batting (it was the side's ONLY
+#     hidden player, see `_plan`), every other hidden batting, bowling and fielding row of the
+#     club's side and the hidden names in the club's partnerships;
+# and, with the name NOT shown, any row the link wrote that still reads the player's name (the
+# stored fielding rows, and every row when Cricket Australia's card could not be read) is put back
+# to ``********``, so a link alone never shows a name. A viewer who may not see the player (a junior
+# a club hides, a private player) keeps ``********`` too.
+
+
+async def game_links(db: AsyncSession, org_id, game_id) -> list[dict]:
+    """The club's live links on one game, for the match page's admin panel."""
+    rows = (await db.execute(text("""
+        SELECT l.id, l.innings_number, l.bat_order, l.player_id::text AS player_id, l.show_name,
+               COALESCE(p.display_name_override, p.name) AS player_name,
+               p.privacy_hidden_at IS NOT NULL AS privacy_hidden
+        FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
+        WHERE l.organisation_id = CAST(:o AS UUID) AND l.game_id = CAST(:g AS UUID) AND l.removed_at IS NULL
+        ORDER BY l.innings_number, l.bat_order
+    """), {"o": str(org_id), "g": str(game_id)})).mappings().all()
+    return [{**dict(r), "show_name": bool(r["show_name"]), "privacy_hidden": bool(r["privacy_hidden"]),
+             # A person who asked to be hidden is never named, so their name is not sent either.
+             "player_name": None if r["privacy_hidden"] else r["player_name"]} for r in rows]
+
+
+async def set_show_name(db: AsyncSession, org_id, link_id: int, show: bool, *, user=None) -> dict:
+    """Turn the match page's name on or off for one live link. Refuses to turn it on for a person
+    who asked to be hidden."""
+    from app.services.audit_log import log_activity
+    org = str(org_id)
+    link = (await db.execute(text("""
+        SELECT l.id, l.game_id, l.player_id, l.show_name, p.privacy_hidden_at IS NOT NULL AS privacy_hidden
+        FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
+        WHERE l.id = :i AND l.organisation_id = CAST(:o AS UUID) AND l.removed_at IS NULL
+    """), {"i": link_id, "o": org})).mappings().first()
+    if link is None:
+        raise FillInError("That link isn't there any more.", 404)
+    if show and link["privacy_hidden"]:
+        raise FillInError("This player asked for their name to be hidden, so it can't be shown on a scorecard.",
+                          409, code="privacy_hidden")
+    if bool(link["show_name"]) != bool(show):
+        await db.execute(text("""UPDATE fill_in_hidden_links SET show_name = :s, show_name_by = :u, show_name_at = NOW()
+                                 WHERE id = :i"""), {"s": bool(show), "u": getattr(user, "id", None), "i": link_id})
+        await log_activity(db, org_id=org, user_id=getattr(user, "id", None),
+                           action="fill_in_hidden_name_shown" if show else "fill_in_hidden_name_hidden",
+                           target_type="game", target_id=str(link["game_id"]),
+                           details={"link_id": link_id, "player_id": str(link["player_id"])})
+        await db.commit()
+        _refresh(org)
+    return {"link_id": link_id, "show_name": bool(show)}
+
+
+def _redact(row: dict, n: str = "") -> None:
+    row[f"batter{n}_id" if n else "player_id"] = None
+    row[f"batter{n}_name" if n else "player_name"] = "********"
+    row[f"batter{n}_is_redacted" if n else "is_redacted"] = True
+    row[f"batter{n}_is_fill_in" if n else "is_fill_in"] = False
+
+
+def _name(row: dict, pid: str, name: str, n: str = "") -> None:
+    row[f"batter{n}_id" if n else "player_id"] = pid
+    row[f"batter{n}_name" if n else "player_name"] = name
+    row[f"batter{n}_is_redacted" if n else "is_redacted"] = False
+    row[f"batter{n}_is_fill_in" if n else "is_fill_in"] = False
+    if not n:
+        row.pop("grassroots_participant_id", None)
+
+
+def _unnamed_hidden(row: dict) -> bool:
+    return not row.get("player_id") and bool(row.get("is_redacted"))
+
+
+_FIELD_FIGS = ("catches", "catches_wk", "run_outs", "stumpings")
+
+
+async def _may_see(db: AsyncSession, org_id, viewer, link, cache: dict) -> bool:
+    """May this viewer read the linked player's name? Never for a person who asked to be hidden;
+    not for a junior the club hides from this viewer, or a private player they may not see."""
+    if link["privacy_hidden"]:
+        return False
+    pid = str(link["player_id"])
+    if "hiding" not in cache:
+        from app.routers.auth import public_junior_hiding
+        cache["hiding"] = await public_junior_hiding(db, viewer, org_id)
+    hiding = cache["hiding"]
+    if hiding.enabled and pid in {str(x) for x in hiding.player_ids}:
+        return False
+    if link["is_public"] is False:
+        if "private" not in cache:
+            from app.routers.auth import user_can_view_org_private
+            cache["private"] = await user_can_view_org_private(db, viewer, str(org_id))
+        return bool(cache["private"])
+    return True
+
+
+async def apply_to_scorecard(db: AsyncSession, org_id, game_id, viewer, *, batting: list, bowling: list,
+                             fielding: list, partnerships: list) -> None:
+    """Rewrite the club side's rows of a match page for the club's links on that game (in place).
+    `batting`, `bowling` and `fielding` are the club's side only, as `get_scorecard` builds them.
+    Never raises: a problem here leaves the page as it was. The reads run in a savepoint, so a
+    failed one never aborts the request's transaction (and no rollback expires the page's objects)."""
+    try:
+        async with db.begin_nested():
+            await _apply_to_scorecard(db, org_id, game_id, viewer, batting, bowling, fielding, partnerships)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fill-in hidden links: could not apply names to %s: %s", game_id, exc)
+
+
+async def _apply_to_scorecard(db, org_id, game_id, viewer, batting, bowling, fielding, partnerships) -> None:
+    links = (await db.execute(text("""
+        SELECT l.innings_number, l.bat_order, l.player_id, l.show_name, l.row_ids,
+               COALESCE(p.display_name_override, p.name) AS player_name, p.is_public,
+               p.privacy_hidden_at IS NOT NULL AS privacy_hidden
+        FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
+        WHERE l.organisation_id = CAST(:o AS UUID) AND l.game_id = CAST(:g AS UUID) AND l.removed_at IS NULL
+    """), {"o": str(org_id), "g": str(game_id)})).mappings().all()
+    cache: dict = {}
+    # The innings the club batted in: those with a named batter of ours. Every hidden participant can
+    # share one placeholder id, so the page can file the OTHER side's hidden batter or bowler with
+    # ours; an innings holding only hidden batters is not taken as the club's.
+    club_inns = {r.get("innings_number") for r in batting
+                 if r.get("player_id") or (r.get("player_name") and not r.get("is_redacted"))}
+    for link in links:
+        pid, name = str(link["player_id"]), link["player_name"]
+        shown = bool(link["show_name"]) and await _may_see(db, org_id, viewer, link, cache)
+        ids = link["row_ids"] if isinstance(link["row_ids"], dict) else json.loads(link["row_ids"] or "{}")
+        # The link holds more than its one batting row only when it was the side's ONLY hidden
+        # player (`_plan`); then every hidden row of the club's side is theirs.
+        took_more = len(ids.get("batting") or []) > 1 or bool(ids.get("bowling")) or bool(ids.get("fielding"))
+
+        # Rows on the player that the link wrote (none of them came from anywhere else: once
+        # Cricket Australia names the person and sync stores their own rows, those are theirs).
+        held = await _player_rows(db, game_id, link["player_id"])
+        owned = not any(set(held[k]) - {int(x) for x in ids.get(k) or []} for k in ("batting", "bowling", "fielding"))
+        if not owned:
+            continue
+        # A catch the link stored on the player and the copy sync kept under ``********`` are one
+        # catch: the hidden copy goes when the figures agree, so the page never counts it twice.
+        for r in [r for r in fielding if str(r.get("player_id") or "") == pid]:
+            twin = next((x for x in fielding if _unnamed_hidden(x)
+                         and all((x.get(k) or 0) == (r.get(k) or 0) for k in _FIELD_FIGS)), None)
+            if twin is not None:
+                fielding.remove(twin)
+        # Those rows (the stored fielding, or every row when the live card could not be read)
+        # read ``********`` unless the name is shown.
+        if not shown:
+            for rows in (batting, bowling, fielding):
+                for r in rows:
+                    if str(r.get("player_id") or "") == pid:
+                        _redact(r)
+            continue
+        for r in batting:
+            if _unnamed_hidden(r) and (
+                    (r.get("innings_number") == link["innings_number"] and r.get("batting_position") == link["bat_order"])
+                    or (took_more and r.get("innings_number") != link["innings_number"]
+                        and r.get("innings_number") in club_inns)):
+                _name(r, pid, name)
+        if took_more:
+            for r in bowling:
+                # The club bowls in the innings it did not bat in.
+                if _unnamed_hidden(r) and r.get("innings_number") not in club_inns:
+                    _name(r, pid, name)
+            for r in fielding:
+                if _unnamed_hidden(r):
+                    _name(r, pid, name)
+            for pt in partnerships:
+                if pt.get("innings_number") not in club_inns:
+                    continue
+                for n in ("1", "2"):
+                    if not pt.get(f"batter{n}_id") and pt.get(f"batter{n}_is_redacted"):
+                        _name(pt, pid, name, n)

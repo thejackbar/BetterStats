@@ -79,3 +79,19 @@ RECORD_STATEMENTS: list[str] = [
 RECORD_DOWNGRADE: list[str] = [
     "DROP TABLE IF EXISTS fill_in_additions",
 ]
+
+# Migration 414. ``show_name``: an admin's choice to show the linked player's own name on the match
+# page in place of ``********``. Off by default, so a link alone changes nothing a visitor reads. It
+# is the club's call about its own player, separate from a person who asked to be hidden
+# (``players.privacy_hidden_at``): the page never shows that person's name, whatever this says.
+NAME_STATEMENTS: list[str] = [
+    "ALTER TABLE fill_in_hidden_links ADD COLUMN IF NOT EXISTS show_name BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE fill_in_hidden_links ADD COLUMN IF NOT EXISTS show_name_by UUID REFERENCES users(id) ON DELETE SET NULL",
+    "ALTER TABLE fill_in_hidden_links ADD COLUMN IF NOT EXISTS show_name_at TIMESTAMPTZ",
+]
+
+NAME_DOWNGRADE: list[str] = [
+    "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name_at",
+    "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name_by",
+    "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name",
+]

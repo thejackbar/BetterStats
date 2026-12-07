@@ -4823,6 +4823,10 @@ async def lifespan(app: FastAPI):
         from app.services.fill_in_link_ddl import RECORD_STATEMENTS as _FILL_IN_RECORD_DDL
         for _stmt in _FILL_IN_RECORD_DDL:
             await conn.execute(text(_stmt))
+        # Migration 414: show a linked hidden player's name on the match page (NAME_STATEMENTS).
+        from app.services.fill_in_link_ddl import NAME_STATEMENTS as _FILL_IN_NAME_DDL
+        for _stmt in _FILL_IN_NAME_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.

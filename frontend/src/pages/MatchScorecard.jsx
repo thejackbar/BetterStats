@@ -14,6 +14,7 @@ import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
+import HiddenFillInNames from '../components/admin/HiddenFillInNames'
 import { MatchStatsExclusion } from '../components/admin/StatExclusions'
 
 // Cricket overs are base-6: 3.4 + 2.3 = 6.1 (3 ov 4 balls + 2 ov 3 balls = 6 ov 1 ball)
@@ -1104,6 +1105,14 @@ export default function MatchScorecard() {
 
         <PremiershipBanner gameId={gameId} orgId={effectiveOrgId} refreshKey={premiersKey} />
         <PremiersTick gameId={gameId} onChanged={() => setPremiersKey(k => k + 1)} />
+
+        {/* A hidden (********) player the club linked to one of its players: an admin can show the name here. */}
+        {canManage && !game.is_manual && (
+          <HiddenFillInNames
+            gameId={gameId}
+            onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+          />
+        )}
 
         {orderKnownNote && (
           <p data-testid="innings-order-note" className="-mt-2 mb-4 text-[12px] text-pb-dim">
