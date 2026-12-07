@@ -975,3 +975,13 @@ Asked for: a hidden junior at the top of the order was a fill-in the club knew (
 - Remove (`POST /admin/fill-ins/links/{id}/remove`) deletes those ids only, the appearance only when the player has no row left on the game, marks `removed_at` (kept) and audits. `GET /admin/fill-ins/links` lists live links; the screen lists them under the finder.
 - The public match page keeps `********` for the row; only the player's own stats count it.
 - Checks: `verify_fill_in_stats.py` now 71 (the previous commit fails 26, runs to the end), `verify_merge_carry.py` 31, `verify_admin_fill_ins_browser.mjs` 25.
+
+## Manual Entries: the record of fill-in adds (v9.170.16, migration 413)
+
+Asked for: show these in Manual Entries so there is a record of the games where it was done.
+
+- `fill_in_additions` (migration 413, `fill_in_link_ddl.RECORD_STATEMENTS`, same module as 412): one row per add, written by `fill_in_stats.add_stats` in the SAME transaction as the rows, `kind` new / attached / linked. Claim on the match page passes `record_kind` (its own player was made a moment before, so the add would otherwise read as `attached`). `player_id` is `ON DELETE SET NULL` with the names kept, and on `merge_carry.CARRIED`, so a link into an existing player lands on the kept player. The activity log is not the record: `log_activity` swallows its own failures.
+- The last RECORD statement fills the table once from `audit_logs` (`fill_in_stats_added`) for adds made between v9.170.14 and this release, guarded by `NOT EXISTS` so the lifespan re-run adds nothing.
+- `GET /admin/fill-ins/records` (`require_any_cap(MANAGE_PLAYERS, MANAGE_MANUAL_ENTRIES)`, the tab's own cap) unions adds with hidden links, removed links included and marked. Remove on the tab is shown only with `MANAGE_PLAYERS` (the remove route's cap).
+- Frontend: `components/admin/FillInRecords.jsx`, tab `fillins` in `AdminManualEntries.jsx`.
+- Checks: `verify_fill_in_stats.py` 80, `verify_fill_in_records_browser.mjs` 11.

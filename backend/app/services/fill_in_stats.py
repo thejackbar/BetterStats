@@ -203,8 +203,10 @@ async def claim_participant(db: AsyncSession, org_id, guid: str, name: str) -> P
 
 async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, guid: str, *,
                     name: Optional[str] = None, existing_player_id: Optional[str] = None,
-                    confirm_same_day_clash: bool = False, user=None) -> dict:
+                    confirm_same_day_clash: bool = False, user=None, record_kind: Optional[str] = None) -> dict:
     """Store one participant's rows on the club's stored game. See the module docstring.
+    `record_kind` names the add in the record when the caller knows better (Claim made the player
+    a moment ago, so the add reads as a new player, or a link, not as missing rows).
 
     Returns ``{"player_id", "player_name", "added": {...counts}, "merged": bool}``. Raises
     `FillInError` for anything the screen should say instead."""
@@ -281,6 +283,16 @@ async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, gui
         details={"participant_id": guid, "sheet_name": entry["name"], "player_id": str(pid),
                  "linked_to": str(keep.id) if keep is not None else None, "added": added,
                  "match": f"{game['home_team']} v {game['away_team']}", "played_at": game["played_at"]})
+    await db.flush()
+    rec_id = (await db.execute(text("""
+        INSERT INTO fill_in_additions (organisation_id, game_id, participant_id, sheet_name, player_id, player_name,
+                                       kind, added, created_by)
+        VALUES (CAST(:o AS UUID), CAST(:g AS UUID), :pt, :sn, :p,
+                (SELECT COALESCE(display_name_override, name) FROM players WHERE id = :p),
+                :k, CAST(:a AS JSONB), :u) RETURNING id
+    """), {"o": org, "g": str(game_id), "pt": guid, "sn": entry["name"], "p": pid,
+           "k": record_kind or ("linked" if keep is not None else ("attached" if entry["status"] == "missing" else "new")),
+           "a": json.dumps(added), "u": getattr(user, "id", None)})).scalar()
     await db.commit()
 
     merged = False
@@ -302,6 +314,10 @@ async def add_stats(db: AsyncSession, org_id, game_id: str, scorecard: dict, gui
 
     pname = (await db.execute(text("SELECT COALESCE(display_name_override, name) FROM players WHERE id = :p"),
                               {"p": out_pid})).scalar()
+    if merged:
+        # The merge carried player_id to the kept player; the name follows it.
+        await db.execute(text("UPDATE fill_in_additions SET player_name = :n WHERE id = :i"), {"n": pname, "i": rec_id})
+        await db.commit()
     try:
         from app.services import public_cache
         public_cache.schedule(org, "fill_in_stats")
@@ -631,3 +647,56 @@ def _refresh(org: str) -> None:
         public_cache.schedule(org, "fill_in_stats")
     except Exception:  # a cache refresh never fails the save itself
         logger.exception("fill-in stats: cache refresh not scheduled")
+
+
+
+async def records(db: AsyncSession, org_id) -> list[dict]:
+    """Every game where the club added a fill-in's figures, newest first: adds (a new player, a held
+    player's missing rows, or a fill-in added to an existing player) and hidden links, live or removed."""
+    o = {"o": str(org_id)}
+    adds = (await db.execute(text("""
+        SELECT 'add' AS source, f.id, f.game_id::text AS game_id, f.kind, f.sheet_name, f.participant_id,
+               f.player_id::text AS player_id,
+               COALESCE(p.display_name_override, p.name, f.player_name) AS player_name,
+               f.added, f.created_at, NULL::timestamptz AS removed_at, NULL::int AS bat_order,
+               COALESCE(u.display_name, u.username) AS by_name,
+               g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
+        FROM fill_in_additions f
+        LEFT JOIN players p ON p.id = f.player_id
+        LEFT JOIN users u ON u.id = f.created_by
+        LEFT JOIN v_effective_games g ON g.id = f.game_id
+        LEFT JOIN grades gr ON gr.id = g.grade_id
+        WHERE f.organisation_id = CAST(:o AS UUID)
+    """), o)).mappings().all()
+    links = (await db.execute(text("""
+        SELECT 'hidden' AS source, l.id, l.game_id::text AS game_id, 'hidden' AS kind, '********' AS sheet_name,
+               NULL::text AS participant_id, l.player_id::text AS player_id,
+               COALESCE(p.display_name_override, p.name) AS player_name, l.row_ids AS added,
+               l.created_at, l.removed_at, l.bat_order,
+               COALESCE(u.display_name, u.username) AS by_name,
+               g.played_at, g.home_team, g.away_team, COALESCE(gr.display_name_override, gr.name) AS grade
+        FROM fill_in_hidden_links l
+        LEFT JOIN players p ON p.id = l.player_id
+        LEFT JOIN users u ON u.id = l.created_by
+        LEFT JOIN v_effective_games g ON g.id = l.game_id
+        LEFT JOIN grades gr ON gr.id = g.grade_id
+        WHERE l.organisation_id = CAST(:o AS UUID)
+    """), o)).mappings().all()
+
+    def iso(v):
+        return v.isoformat() if v is not None else None
+
+    out = []
+    for r in [*adds, *links]:
+        added = r["added"] if isinstance(r["added"], dict) else json.loads(r["added"] or "{}")
+        if r["source"] == "hidden":
+            # row_ids holds lists of ids; say how many of each it holds.
+            added = {k: (len(v) if isinstance(v, list) else int(bool(v))) for k, v in added.items()}
+        out.append({"source": r["source"], "id": r["id"], "game_id": r["game_id"], "kind": r["kind"],
+                    "sheet_name": r["sheet_name"], "player_id": r["player_id"], "player_name": r["player_name"],
+                    "bat_order": r["bat_order"], "added": added, "by": r["by_name"],
+                    "created_at": iso(r["created_at"]), "removed_at": iso(r["removed_at"]),
+                    "played_at": iso(r["played_at"]), "home_team": r["home_team"], "away_team": r["away_team"],
+                    "grade": r["grade"]})
+    out.sort(key=lambda x: (x["played_at"] or "", x["created_at"] or ""), reverse=True)
+    return out

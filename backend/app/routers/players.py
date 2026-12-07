@@ -1696,7 +1696,8 @@ class ClaimFillInRequest(BaseModel):
     game_id: Optional[str] = None
 
 
-async def _claim_game_stats(db: AsyncSession, club, game_id: Optional[str], guid: str, user) -> Optional[dict]:
+async def _claim_game_stats(db: AsyncSession, club, game_id: Optional[str], guid: str, user,
+                            kind: str = "new") -> Optional[dict]:
     """Store the claimed person's figures from the match the claim was made from. Returns the
     stored counts, or a note saying why nothing was stored; never fails the claim itself."""
     if not game_id:
@@ -1709,7 +1710,7 @@ async def _claim_game_stats(db: AsyncSession, club, game_id: Optional[str], guid
         if not sc:
             return {"stored": False, "note": "Cricket Australia didn't send the scorecard, so this game's figures "
                     "weren't stored. Add them on the Fill-in Players screen."}
-        res = await fill_in_stats.add_stats(db, club.id, gid, sc, guid, user=user)
+        res = await fill_in_stats.add_stats(db, club.id, gid, sc, guid, user=user, record_kind=kind)
         return {"stored": True, "added": res["added"]}
     except fill_in_stats.FillInError as e:
         await db.rollback()
@@ -1815,7 +1816,7 @@ async def claim_fill_in(
                 current_user=current_user,
             )
             return {"status": "merged", "player_id": str(keep_id),
-                    "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user)}
+                    "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user, "linked")}
 
     player_id = str(player.id)
     return {"status": "created", "player_id": player_id,

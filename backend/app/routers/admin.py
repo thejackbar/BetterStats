@@ -10,7 +10,7 @@ import logging
 from difflib import SequenceMatcher
 
 from app.auth.capabilities import (
-    MANAGE_MERGES, MANAGE_PLAYERS, MANAGE_SOCIAL, require_cap,
+    MANAGE_MANUAL_ENTRIES, MANAGE_MERGES, MANAGE_PLAYERS, MANAGE_SOCIAL, require_any_cap, require_cap,
 )  # route gates added by the access audit
 from app.services.session_safety import rollback_keeping
 
@@ -3739,6 +3739,18 @@ async def fill_ins_links(
     """The club's hidden players linked to a player, newest game first."""
     from app.services import fill_in_stats
     return {"links": await fill_in_stats.list_links(db, club.id)}
+
+
+@router.get("/fill-ins/records")
+async def fill_ins_records(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_any_cap(MANAGE_PLAYERS, MANAGE_MANUAL_ENTRIES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every game where the club added a fill-in's figures (Manual Entries lists them): adds and hidden
+    links, removed links included and marked."""
+    from app.services import fill_in_stats
+    return {"records": await fill_in_stats.records(db, club.id)}
 
 
 @router.post("/fill-ins/links/{link_id}/remove")
