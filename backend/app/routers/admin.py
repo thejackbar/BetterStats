@@ -3768,6 +3768,43 @@ async def fill_ins_link_remove(
         raise HTTPException(status_code=e.status, detail=e.message)
 
 
+@router.get("/fill-ins/game-links")
+async def fill_ins_game_links(
+    game_id: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's live hidden links on one game, for the match page's Show name switch."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(str(game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    return {"links": await fill_in_stats.game_links(db, club.id, game_uuid)}
+
+
+class FillInShowNameRequest(BaseModel):
+    show: bool
+
+
+@router.post("/fill-ins/links/{link_id}/show-name")
+async def fill_ins_link_show_name(
+    link_id: int,
+    body: FillInShowNameRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Show the linked player's own name on the match page in place of ********, or hide it again.
+    Refused (409 `privacy_hidden`) for a person who asked to be hidden."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.set_show_name(db, club.id, link_id, body.show, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
+
+
 # ── Opposition merges (v9.170.8) ─────────────────────────────────────────────
 # One opposition club can reach us under two names ("Curtin Victoria Park" and "Curtin Victoria
 # Park CC 5th XI (OD3 Red)"), so the player profile's by-opposition table and BetterIQ list it

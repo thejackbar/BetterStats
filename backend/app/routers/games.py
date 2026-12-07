@@ -1616,6 +1616,15 @@ async def get_scorecard(
             _row["player_name"] = "********"
             _row["is_redacted"] = True
 
+    # A hidden (********) player the club linked to one of its players (Fill-in Players): the name
+    # shows only where an admin turned it on and this viewer may see that player, and never for a
+    # person who asked to be hidden. Rows the link stored read ******** otherwise.
+    if not is_manual and org is not None:
+        from app.services import fill_in_stats
+        await fill_in_stats.apply_to_scorecard(db, org.id, game.id, viewer, batting=batting_flat,
+                                               bowling=bowling_flat, fielding=fielding_flat,
+                                               partnerships=partnerships)
+
     # A match imported from a club's own scorebook often names its opposition
     # and never says who was home. Rather than a header of two blank sides, name
     # them from the club and the opposition, and say the home/away is unknown so

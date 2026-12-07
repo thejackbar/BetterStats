@@ -170,7 +170,8 @@ async def main() -> None:
         for st in EXCL_DDL:
             await conn.execute(text(st))
         from app.services import fill_in_link_ddl
-        for st in getattr(fill_in_link_ddl, "STATEMENTS", []) + getattr(fill_in_link_ddl, "RECORD_STATEMENTS", []):
+        for st in (getattr(fill_in_link_ddl, "STATEMENTS", []) + getattr(fill_in_link_ddl, "RECORD_STATEMENTS", [])
+                   + getattr(fill_in_link_ddl, "NAME_STATEMENTS", [])):
             await conn.execute(text(st))
     from fastapi import HTTPException
     from app.routers import admin, players
@@ -447,6 +448,120 @@ async def main() -> None:
             await undo_merge(UndoMergeRequest(merge_log_id=mids[0][0], org_id=str(ORG)), db=s, current_user=user)
         lk = await q("SELECT player_id FROM fill_in_hidden_links WHERE id = :i", i=link_id)
         check("...and undoing the merge moves it back", lk == [(EMILY,)], lk)
+
+        print("\n— The match page: ******** until an admin shows the name —")
+        from app.routers import games as games_router
+        # Sync kept the hidden player's catch under ******** with no id.
+        await s.execute(text("INSERT INTO fielding_stats (game_id, player_id, player_name, catches, catches_wk, run_outs, stumpings) "
+                             "VALUES (:g, NULL, '********', 1, 0, 0, 0)"), {"g": GAME})
+        await s.commit()
+
+        async def page(viewer=None):
+            try:
+                return await games_router.get_scorecard(game_id=str(GAME), db=s, viewer=viewer, org_param=None)
+            except Exception as e:  # noqa: BLE001
+                await s.rollback()
+                return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+        def seven(pg):
+            return next((r for r in pg.get("batting") or [] if r.get("innings_number") == 1 and r.get("batting_position") == 7), {})
+
+        def hid_bowl(pg):
+            return next((r for r in pg.get("bowling") or [] if r.get("wickets") == 2 and r.get("runs") == 11), {})
+
+        def field_names(pg):
+            return sorted((r.get("player_name") or "") for r in pg.get("fielding") or [] if (r.get("catches") or 0) == 1)
+
+        async def show(on):
+            fn, req = getattr(admin, "fill_ins_link_show_name", None), getattr(admin, "FillInShowNameRequest", None)
+            if fn is None or req is None:
+                return {"error": "missing route"}
+            try:
+                return await fn(link_id=link_id, body=req(show=on), db=s, current_user=user, club=club)
+            except HTTPException as e:
+                await s.rollback()
+                return {"error": e.status_code, "detail": e.detail}
+
+        async def game_links():
+            fn = getattr(admin, "fill_ins_game_links", None)
+            return (await fn(game_id=str(GAME), db=s, _=user, club=club))["links"] if fn else []
+
+        pg = await page()
+        check("the page builds", "error" not in pg, pg)
+        check("default: the spot at seven reads ********, unlinked", seven(pg).get("player_name") == "********"
+              and not seven(pg).get("player_id"), seven(pg))
+        check("default: the hidden 2/11 reads ********", hid_bowl(pg).get("player_name") == "********", hid_bowl(pg))
+        check("default: the catch reads ******** once, never Emily's name", field_names(pg) == ["********"], field_names(pg))
+        gl = await game_links()
+        check("the admin panel lists the link with the name off", [(x.get("player_name"), x.get("show_name")) for x in gl]
+              == [("Emily Ballantyne", False)], gl)
+
+        r = await show(True)
+        check("Show name is saved", r.get("show_name") is True, r)
+        check("...and audited", await q("SELECT 1 FROM audit_logs WHERE action = 'fill_in_hidden_name_shown'"))
+        _fr = getattr(admin, "fill_ins_records", None)
+        _recs = (await _fr(db=s, _=user, club=club))["records"] if _fr else []
+        _hid = next((x for x in _recs if x.get("source") == "hidden"), {})
+        _add = next((x for x in _recs if x.get("source") == "add"), {})
+        check("Manual Entries' record carries the switch: on, and can be shown",
+              _hid.get("show_name") is True and _hid.get("privacy_hidden") is False, _hid)
+        check("...and an add carries none", "show_name" in _add and _add.get("show_name") is None, _add)
+        pg = await page()
+        check("shown: seven reads Emily, linked to her profile", seven(pg).get("player_name") == "Emily Ballantyne"
+              and seven(pg).get("player_id") == str(EMILY) and not seven(pg).get("is_redacted"), seven(pg))
+        check("shown: the hidden 2/11 is hers", hid_bowl(pg).get("player_name") == "Emily Ballantyne", hid_bowl(pg))
+        check("shown: the catch is hers, once", field_names(pg) == ["Emily Ballantyne"], field_names(pg))
+        opp99 = next((x for x in [*(pg.get("opp_batting") or []), *(pg.get("batting") or [])] if x.get("runs") == 99), {})
+        check("the other side's hidden 99 stays hidden", opp99.get("player_name") == "********" and not opp99.get("player_id"), opp99)
+        alt = card(GAME)
+        alt["innings"][0]["bowling"].append({"participantId": HIDDEN, "oversBowled": 5, "maidensBowled": 0, "runsConceded": 40, "wicketsTaken": 0})
+        saved_card, cards[str(GAME)] = cards[str(GAME)], alt
+        pg2 = await page()
+        cards[str(GAME)] = saved_card
+        their_bowler = next((x for x in [*(pg2.get("bowling") or []), *(pg2.get("opp_bowling") or [])] if x.get("runs") == 40), {})
+        check("...and so does a hidden bowler of theirs (0/40 while we batted)", their_bowler.get("player_name") == "********"
+              and seven(pg2).get("player_name") == "Emily Ballantyne", their_bowler)
+        check("the other named players are unchanged", next((x for x in pg.get("batting") or [] if x.get("batting_position") == 1), {})
+              .get("player_name") == "Anna Allrounder")
+
+        await s.execute(text("UPDATE players SET is_public = false WHERE id = :p"), {"p": EMILY})
+        await s.commit()
+        pg = await page()
+        check("a visitor who may not see a private player still reads ********", seven(pg).get("player_name") == "********", seven(pg))
+        await s.execute(text("UPDATE players SET is_public = true WHERE id = :p"), {"p": EMILY})
+        await s.execute(text("UPDATE players SET privacy_hidden_at = NOW() WHERE id = :p"), {"p": EMILY})
+        await s.commit()
+        pg = await page()
+        check("a person who asked to be hidden is never named, switch on or not",
+              seven(pg).get("player_name") == "********" and "Emily Ballantyne" not in str(pg), seven(pg))
+        gl = await game_links()
+        check("...the admin panel says so and does not send the name",
+              gl and gl[0].get("privacy_hidden") is True and gl[0].get("player_name") is None, gl)
+        try:  # the column is new: against the previous commit this is reported, not crashed on
+            await s.execute(text("UPDATE fill_in_hidden_links SET show_name = false WHERE id = :i"), {"i": link_id or 0})
+            await s.commit()
+        except Exception:  # noqa: BLE001
+            await s.rollback()
+        r = await show(True)
+        check("...and Show name is refused for them", r.get("error") == 409 and (r.get("detail") or {}).get("code") == "privacy_hidden", r)
+        await s.execute(text("UPDATE players SET privacy_hidden_at = NULL WHERE id = :p"), {"p": EMILY})
+        await s.commit()
+
+        r = await show(True)
+        saved = cards[str(GAME)]
+        cards[str(GAME)] = None  # Cricket Australia down: the page falls back to the stored rows
+        pg = await page()
+        check("card unavailable, shown: Emily's stored batting reads her name", seven(pg).get("player_name") == "Emily Ballantyne", seven(pg))
+        r = await show(False)
+        pg = await page()
+        check("card unavailable, hidden: her stored rows read ********",
+              seven(pg).get("player_name") == "********" and hid_bowl(pg).get("player_name") == "********"
+              and "Emily Ballantyne" not in str(pg), (seven(pg), hid_bowl(pg)))
+        cards[str(GAME)] = saved
+        pg = await page()
+        check("Hide name puts ******** back", seven(pg).get("player_name") == "********" and "Emily Ballantyne" not in str(pg), seven(pg))
+        await s.execute(text("DELETE FROM fielding_stats WHERE game_id = :g AND player_id IS NULL AND player_name = '********'"), {"g": GAME})
+        await s.commit()
 
         print("\n— Remove the link (she registered) —")
         others = await others_snapshot()
