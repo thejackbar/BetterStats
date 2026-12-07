@@ -1,4 +1,4 @@
-"""BetterAdmin > Payments report: every payment a player made to the club in a period.
+"""BetterAdmin > Payments report: every payment the club received in a period, whoever paid.
 
 One row per payment received, from the three places money comes in:
 
@@ -34,6 +34,8 @@ PERIODS = ("today", "this_week", "last_week", "this_month", "last_month", "this_
 MAX_ROWS = 5000
 MAX_SPAN_DAYS = 1100
 KIND_LABEL = {"membership": "Membership", "match_day": "Match fees"}
+# What a payment was for. Payments come from players, members who do not play and people outside the club alike.
+CATEGORIES = {"fees_fines": "Fees and fines", "events": "Events", "merch": "Merchandise", "teamwear": "Teamwear"}
 TZ = "Australia/Perth"
 
 
@@ -90,9 +92,9 @@ def resolve_period(period: str, start: Optional[date], end: Optional[date], toda
 def _deposit_fields(r: dict, deposits_of: dict) -> dict:
     """For a card payment: the deposit(s) that carried it, and in one word where it is. A payment recorded by hand
     never went through a processor, so it has neither."""
-    if r["kind"] != "card":
+    if not r["card"]:
         return {"deposits": [], "deposit_status": None}
-    deps = deposits_of.get(uuid.UUID(r["key"].split(":", 1)[1]), [])
+    deps = deposits_of.get(r["source"], [])
     charge = [d for d in deps if d["kind"] == "charge"]
     if not charge:
         status = "awaiting"
@@ -100,11 +102,19 @@ def _deposit_fields(r: dict, deposits_of: dict) -> dict:
         status = "deposited"
     else:
         status = "in_transit"
-    return {"deposits": deps, "deposit_status": status}
+    return {"deposits": [{k: v for k, v in d.items() if k not in ("gross", "fee", "net")} for d in deps], "deposit_status": status}
+
+
+def _fee_from_deposit(r: dict, deposits_of: dict) -> Optional[Decimal]:
+    """The processor's fee on a card payment, from the deposit line that carried it, when we have read it."""
+    charge = [d for d in deposits_of.get(r["source"], []) if d["kind"] == "charge"]
+    if not charge:
+        return None
+    return sum((Decimal(str(d["fee"])) for d in charge), Decimal(0)).quantize(Decimal("0.01"))
 
 
 async def build(db: AsyncSession, club: Organisation, *, start: date, end: date, q: Optional[str] = None,
-                team_id: Optional[str] = None, card_only: bool = False) -> dict:
+                team_id: Optional[str] = None, card_only: bool = False, category: Optional[str] = None) -> dict:
     org = club.id
     rows: list[dict] = []
 
@@ -118,7 +128,8 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
         lines = r["lines"] if not isinstance(r["lines"], str) else json.loads(r["lines"])
         what = ", ".join(l.get("label") or KIND_LABEL.get(l.get("kind"), "Payment") for l in lines or [])
         rows.append({
-            "key": f"card:{r['id']}", "kind": "card", "date": r["completed_at"].astimezone(fee_service.FEE_TZ).date(),
+            "key": f"card:{r['id']}", "kind": "card", "card": True, "source": ("player_payment", r["id"]), "category": "fees_fines",
+            "date": r["completed_at"].astimezone(fee_service.FEE_TZ).date(),
             "player_id": r["player_id"], "member_id": None, "fallback_name": None,
             "amount": _dec(r["paid_amount"] if r["paid_amount"] is not None else r["amount"]),
             "fee": _dec(r["merchant_fee"]) if r["merchant_fee"] is not None else None,
@@ -130,7 +141,7 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
 
     # ── fee payments the club recorded ──
     for r in (await db.execute(text(
-        "SELECT fp.id, fp.amount, fp.paid_at, fp.kind, fp.method, fp.bank_ref, fp.notes, m.id AS member_id, "
+        "SELECT fp.id, fp.amount, fp.paid_at, fp.kind, fp.method, fp.bank_ref, fp.notes, fp.source, fp.external_ref, m.id AS member_id, "
         "m.player_id, m.full_name, fs.name AS tier FROM fee_payments fp "
         "JOIN fee_member_seasons ms ON ms.id = fp.member_season_id "
         "JOIN fee_members m ON m.id = ms.member_id "
@@ -138,11 +149,16 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
         "WHERE fp.organisation_id = :o AND fp.amount > 0 AND fp.paid_at BETWEEN :s AND :e "
         "AND (fp.external_ref IS NULL OR fp.external_ref NOT LIKE 'playerpay:%')"),
             {"o": org, "s": start, "e": end})).mappings().all():
+        # A member who paid through the member portal paid by card on the club's Stripe: a processor fee applies.
+        portal = r["source"] == "stripe_connect" and (r["external_ref"] or "").startswith("stripe:")
         rows.append({
-            "key": f"fee:{r['id']}", "kind": "fee", "date": r["paid_at"], "player_id": r["player_id"],
-            "member_id": r["member_id"], "fallback_name": r["full_name"], "amount": _dec(r["amount"]), "fee": Decimal("0.00"),
-            "method": r["method"] or "Recorded by the club", "reference": r["bank_ref"] or "",
-            "description": " · ".join(x for x in [KIND_LABEL.get(r["kind"], "Fees"), (r["notes"] or "").strip()] if x),
+            "key": f"fee:{r['id']}", "kind": "fee", "card": portal, "source": ("member_fee", r["id"]) if portal else None,
+            "category": "fees_fines", "date": r["paid_at"], "player_id": r["player_id"],
+            "member_id": r["member_id"], "fallback_name": r["full_name"], "amount": _dec(r["amount"]),
+            "fee": None if portal else Decimal("0.00"),
+            "method": "Stripe" if portal else (r["method"] or "Recorded by the club"),
+            "reference": (r["external_ref"][7:] if portal else (r["bank_ref"] or "")),
+            "description": " · ".join(x for x in [KIND_LABEL.get(r["kind"], "Fees"), "member portal" if portal else (r["notes"] or "").strip()] if x),
             "tier": r["tier"],
         })
 
@@ -154,9 +170,56 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
         "AND (p.external_ref IS NULL OR p.external_ref NOT LIKE 'playerpay:%')"),
             {"o": org, "s": start, "e": end})).mappings().all():
         rows.append({
-            "key": f"fine:{r['id']}", "kind": "fine", "date": r["paid_on"], "player_id": r["player_id"], "member_id": None,
+            "key": f"fine:{r['id']}", "kind": "fine", "card": False, "source": None, "category": "fees_fines",
+            "date": r["paid_on"], "player_id": r["player_id"], "member_id": None,
             "fallback_name": None, "amount": _dec(r["amount"]), "fee": Decimal("0.00"), "method": r["method"] or "Recorded by the club",
             "reference": "", "description": " · ".join(x for x in [f"Fines: {r['squad']}", (r["note"] or "").strip()] if x), "tier": None,
+        })
+
+    # ── teamwear payments (card or bank) ──
+    for r in (await db.execute(text(
+        "SELECT tp.id, tp.amount, tp.paid_on, tp.method, tp.source, tp.reference, o.reference AS order_ref, "
+        "o.contact_name, o.placed_by_player_id FROM teamwear_payments tp JOIN teamwear_orders o ON o.id = tp.order_id "
+        "WHERE tp.organisation_id = :o AND tp.voided_at IS NULL AND tp.amount > 0 AND tp.paid_on BETWEEN :s AND :e"),
+            {"o": org, "s": start, "e": end})).mappings().all():
+        card = r["source"] in ("stripe", "square")
+        rows.append({
+            "key": f"teamwear:{r['id']}", "kind": "teamwear", "card": card, "source": ("teamwear", r["id"]) if card else None,
+            "category": "teamwear", "date": r["paid_on"], "player_id": r["placed_by_player_id"], "member_id": None,
+            "fallback_name": r["contact_name"], "amount": _dec(r["amount"]), "fee": None if card else Decimal("0.00"),
+            "method": {"stripe": "Stripe", "square": "Square"}.get(r["source"], (r["method"] or "bank").capitalize()),
+            "reference": r["reference"] or "", "description": f"Teamwear order {r['order_ref']}", "tier": None,
+        })
+
+    # ── merch shop orders ──
+    for r in (await db.execute(text(
+        "SELECT id, customer_name, member_id, total_cents, stripe_payment_intent_id, created_at FROM merch_orders "
+        "WHERE organisation_id = :o AND status NOT IN ('pending_payment', 'cancelled') AND total_cents > 0 "
+        "AND (created_at AT TIME ZONE :tz)::date BETWEEN :s AND :e"), {"o": org, "tz": TZ, "s": start, "e": end})).mappings().all():
+        card = bool(r["stripe_payment_intent_id"])
+        rows.append({
+            "key": f"merch:{r['id']}", "kind": "merch", "card": card, "source": ("merch", r["id"]) if card else None,
+            "category": "merch", "date": r["created_at"].astimezone(fee_service.FEE_TZ).date(), "player_id": None,
+            "member_id": r["member_id"], "fallback_name": r["customer_name"], "amount": _dec(Decimal(r["total_cents"]) / 100),
+            "fee": None if card else Decimal("0.00"), "method": "Stripe" if card else "Recorded by the club",
+            "reference": r["stripe_payment_intent_id"] or "", "description": "Merch shop order", "tier": None,
+        })
+
+    # ── event tickets ──
+    for r in (await db.execute(text(
+        "SELECT er.id, er.full_name, er.quantity, er.amount_cents, er.stripe_payment_intent_id, er.created_at, ev.title "
+        "FROM event_registrations er JOIN club_events ev ON ev.id = er.event_id "
+        "WHERE er.organisation_id = :o AND er.payment_status = 'paid' AND er.amount_cents > 0 "
+        "AND (er.created_at AT TIME ZONE :tz)::date BETWEEN :s AND :e"), {"o": org, "tz": TZ, "s": start, "e": end})).mappings().all():
+        card = bool(r["stripe_payment_intent_id"])
+        qty = int(r["quantity"] or 1)
+        rows.append({
+            "key": f"event:{r['id']}", "kind": "event", "card": card, "source": ("event", r["id"]) if card else None,
+            "category": "events", "date": r["created_at"].astimezone(fee_service.FEE_TZ).date(), "player_id": None,
+            "member_id": None, "fallback_name": r["full_name"], "amount": _dec(Decimal(r["amount_cents"]) / 100),
+            "fee": None if card else Decimal("0.00"), "method": "Stripe" if card else "Recorded by the club",
+            "reference": r["stripe_payment_intent_id"] or "",
+            "description": f"Event: {r['title']}" + (f" ({qty} tickets)" if qty > 1 else ""), "tier": None,
         })
 
     teams_all = [{"id": str(i), "name": n} for i, n in (await db.execute(text(
@@ -214,18 +277,22 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "  AND player_id = ANY(CAST(:ids AS uuid[]))) x GROUP BY player_id"), {"o": org, "ids": pids})).fetchall():
             owing_fines[pid] = bal
 
-    # Which deposit carried each card payment (card deposits, migration 412).
+    # Which deposit carried each card payment (card deposits, migration 414).
     from app.services import merchant_payouts
-    card_ids = [uuid.UUID(r["key"].split(":", 1)[1]) for r in rows if r["kind"] == "card"]
-    deposits_of = await merchant_payouts.deposits_for_payments(db, club, card_ids)
+    deposits_of = await merchant_payouts.deposits_for_sources(db, club, [r["source"] for r in rows if r["card"] and r["source"]])
+    for r in rows:
+        if r["card"] and r["fee"] is None:
+            r["fee"] = _fee_from_deposit(r, deposits_of)   # else stays pending until the processor posts it
 
     needle = (q or "").strip().lower()
     out: list[dict] = []
     for r in rows:
-        name = names.get(r["player_id"]) or r["fallback_name"] or "Unknown player"
+        name = names.get(r["player_id"]) or r["fallback_name"] or "Unknown"
         if needle and needle not in name.lower():
             continue
-        if card_only and r["kind"] != "card":
+        if card_only and not r["card"]:
+            continue
+        if category in CATEGORIES and r["category"] != category:
             continue
         if team_players is not None and r["player_id"] not in team_players:
             continue
@@ -237,10 +304,14 @@ async def build(db: AsyncSession, club: Organisation, *, start: date, end: date,
             "id": r["key"], "date": r["date"].isoformat(), "player_id": str(r["player_id"]) if r["player_id"] else None,
             "player": name, "teams": teams_of.get(r["player_id"], []),
             "tier": r["tier"] or tier_of.get(mid),
-            "reference": r["reference"], "description": r["description"], "method": r["method"], "card": r["kind"] == "card",
+            "reference": r["reference"], "description": r["description"], "method": r["method"], "card": r["card"],
+            "category": r["category"], "category_label": CATEGORIES[r["category"]],
+            # Only someone the club knows as a player (or a fee-paying member) has teams, a tier and a balance.
+            "is_player": bool(r["player_id"] and r["player_id"] in names),
             "amount": float(r["amount"]), "fee": float(fee) if fee is not None else None,
             "net": float(r["amount"] - fee) if fee is not None else None, "fee_pending": fee is None,
-            "balance_owing": round(fees_bal + fines_bal, 2),
+            # Someone the club has no player or member record for (a shop customer, an event guest) owes nothing here.
+            "balance_owing": round(fees_bal + fines_bal, 2) if (mid or r["player_id"] in names) else None,
             **_deposit_fields(r, deposits_of),
         })
     out.sort(key=lambda x: (x["date"], x["player"].lower()), reverse=True)

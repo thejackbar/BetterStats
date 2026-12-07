@@ -1145,7 +1145,7 @@ export const api = {
   },
   clubPaymentsDeposit: (id) => request(`/club-admin/payments/deposits/${id}`),
   clubPaymentsDepositsRefresh: () => request('/club-admin/payments/deposits/refresh', { method: 'POST' }),
-  // The payments report: every payment a player made, for a period, filterable by player name and team.
+  // The payments report: every payment the club received, for a period, filterable by name, team and category.
   clubPaymentsReport: (params) => {
     const q = new URLSearchParams()
     Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '' && v !== false) q.set(k, String(v)) })

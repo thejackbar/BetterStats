@@ -5,8 +5,11 @@ Drives the SHIPPED services and route bodies (`services/merchant_payouts`, `rout
 `services/payments_report`) against a real Postgres. Only Stripe and Square are stubbed, with responses shaped like
 theirs (Stripe payouts and balance transactions with an expanded source; Square payouts and payout entries).
 
-CONTROL MODE (`--control`): line matching is switched off (`_ref_map` answers nothing), as if deposits were only
-listed. Every "this line is Sam's payment" and "this payment went in that deposit" check must FAIL; nothing may
+Payments come from players, members who do not play and people outside the club, for fees and fines, teamwear,
+the merch shop and events. Each kind is put through the same deposits and must be named for what it was.
+
+CONTROL MODE (`--control`): line matching is switched off (the reference maps answer nothing), as if deposits were
+only listed. Every "this line is that payment" and "this payment went in that deposit" check must FAIL; nothing may
 crash.
 
 Run:  DATABASE_URL=postgresql+asyncpg://... python verification/verify_card_deposits.py [--control]
@@ -32,7 +35,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import verify_selection_same_day as base
-from app.models.db import FeeMember, FeeMemberSeason, FeePayment, FeeSchedule, MerchSquareConnection, Organisation, Player, Season, Team, User
+from app.models.db import (ClubEvent, EventRegistration, FeeMember, FeeMemberSeason, FeePayment, FeeSchedule, MerchOrder,
+                           MerchSquareConnection, Organisation, Player, Season, Team, User)
 
 CONTROL = "--control" in sys.argv
 engine = create_async_engine(os.environ["DATABASE_URL"], echo=False)
@@ -69,9 +73,12 @@ async def main():
     settings.stripe_secret_key, settings.stripe_publishable_key = "sk_test_x", "pk_test_x"
 
     if CONTROL:
-        async def no_refs(db, club, provider):
+        async def no_stripe(db, club):
             return {}
-        mp._ref_map = no_refs
+
+        async def no_square(db, club):
+            return {}, {}
+        mp._stripe_refs, mp._square_refs = no_stripe, no_square
 
     today = datetime.now(ZoneInfo("Australia/Perth")).date()
     d1, d2, d3 = today - timedelta(days=10), today - timedelta(days=6), today - timedelta(days=2)
@@ -79,7 +86,7 @@ async def main():
     # ── the processors' records ──
     calls = {"stripe_lines": 0, "square_entries": 0, "orders": 0}
     stripe_payouts = [
-        {"id": "po_1", "status": "paid", "arrival_date": ts(d1), "created": ts(d1 - timedelta(days=2)), "amount": 10441, "currency": "aud", "automatic": True},
+        {"id": "po_1", "status": "paid", "arrival_date": ts(d1), "created": ts(d1 - timedelta(days=2)), "amount": 23121, "currency": "aud", "automatic": True},
         {"id": "po_2", "status": "in_transit", "arrival_date": ts(d3), "created": ts(d3 - timedelta(days=2)), "amount": 5850, "currency": "aud", "automatic": True},
         {"id": "po_manual", "status": "paid", "arrival_date": ts(d2), "created": ts(d2), "amount": 2000, "currency": "aud", "automatic": False},
     ]
@@ -91,7 +98,15 @@ async def main():
              "description": "Card payment", "source": {"id": "ch_a", "object": "charge", "payment_intent": "pi_sam"}},
             {"id": "txn_b", "type": "charge", "amount": 2700, "fee": 100, "net": 2600, "created": ts(d1 - timedelta(days=4)),
              "description": "Raffle tickets", "source": {"id": "ch_b", "object": "charge", "payment_intent": "pi_raffle"}},
-            {"id": "txn_po", "type": "payout", "amount": -10441, "fee": 0, "net": -10441, "created": ts(d1), "source": "po_1"},
+            # A member who does not play paying through the member portal, a parent's teamwear order and a guest's merch
+            # shop order: all BetterCricket payments, none of them a player's balance payment.
+            {"id": "txn_portal", "type": "charge", "amount": 5000, "fee": 120, "net": 4880, "created": ts(d1 - timedelta(days=4)),
+             "description": "Membership", "source": {"id": "ch_p", "object": "charge", "payment_intent": "pi_portal"}},
+            {"id": "txn_tw", "type": "charge", "amount": 4500, "fee": 110, "net": 4390, "created": ts(d1 - timedelta(days=4)),
+             "description": "Teamwear", "source": {"id": "ch_t", "object": "charge", "payment_intent": "pi_tw"}},
+            {"id": "txn_merch", "type": "charge", "amount": 3500, "fee": 90, "net": 3410, "created": ts(d1 - timedelta(days=4)),
+             "description": "Shop", "source": {"id": "ch_m", "object": "charge", "payment_intent": "pi_merch"}},
+            {"id": "txn_po", "type": "payout", "amount": -23121, "fee": 0, "net": -23121, "created": ts(d1), "source": "po_1"},
         ],
         # Bea's 60.00 (fee 1.30), and a refund of 0.70 on Sam's payment.
         "po_2": [
@@ -112,7 +127,7 @@ async def main():
         return {"data": stripe_txns.get(payout_id, []), "has_more": False}
 
     square_payouts = [{"id": "sqpo_1", "status": "PAID", "arrival_date": d2.isoformat(), "created_at": f"{(d2 - timedelta(days=2)).isoformat()}T01:00:00Z",
-                       "amount_money": {"amount": 3770, "currency": "AUD"}}]
+                       "amount_money": {"amount": 6695, "currency": "AUD"}}]
     square_entries = {"sqpo_1": [
         {"id": "ent_1", "type": "CHARGE", "effective_at": f"{(d2 - timedelta(days=3)).isoformat()}T03:00:00Z",
          "gross_amount_money": {"amount": 1200}, "fee_amount_money": {"amount": -30}, "net_amount_money": {"amount": 1170},
@@ -122,7 +137,15 @@ async def main():
          "type_charge_details": {"payment_id": "sqpay_bar"}},
         {"id": "ent_3", "type": "FEE", "effective_at": f"{(d2 - timedelta(days=2)).isoformat()}T04:00:00Z",
          "gross_amount_money": {"amount": -30}, "fee_amount_money": {"amount": 0}, "net_amount_money": {"amount": -30}},
+        # A teamwear order paid on a Square link: Square names the payment; the order it belongs to is read back.
+        {"id": "ent_tw", "type": "CHARGE", "effective_at": f"{(d2 - timedelta(days=3)).isoformat()}T05:00:00Z",
+         "gross_amount_money": {"amount": 3000}, "fee_amount_money": {"amount": -75}, "net_amount_money": {"amount": 2925},
+         "type_charge_details": {"payment_id": "sqpay_tw"}},
     ]}
+
+    async def fake_sq_payment(token, payment_id):
+        calls["payments"] = calls.get("payments", 0) + 1
+        return {"id": payment_id, "order_id": {"sqpay_tw": "sqord_tw", "sqpay_bar": "sqord_bar"}.get(payment_id)}
 
     async def fake_sq_payouts(token, *, location_id, begin_time=None, cursor=None):
         return {"payouts": square_payouts}
@@ -140,6 +163,7 @@ async def main():
 
     scc.list_payouts, scc.list_payout_transactions = fake_payouts, fake_txns
     sqc.list_payouts, sqc.list_payout_entries, sqc.retrieve_order = fake_sq_payouts, fake_sq_entries, fake_order
+    sqc.retrieve_payment = fake_sq_payment
     sqs.ensure_fresh_token = fake_token
 
     # ── the club ──
@@ -182,6 +206,39 @@ async def main():
                 {"id": pays[key], "o": org, "p": pid, "pr": prov, "x": f"x_{key}", "po": order, "a": amount, "r": ref,
                  "l": json.dumps([{"kind": "membership", "amount": str(amount), "label": "Membership" if key != "sam_square" else "Fines: 1st XI"}]),
                  "t": datetime(when.year, when.month, when.day, 3, tzinfo=timezone.utc)})
+        # A member who does not play, paying her membership through the member portal (on the club's Stripe).
+        nm = FeeMember(id=uuid.uuid4(), organisation_id=org, player_id=None, full_name="Nora Member")
+        db.add(nm)
+        await db.flush()
+        nms = FeeMemberSeason(id=uuid.uuid4(), member_id=nm.id, season_id=season, organisation_id=org, fee_schedule_id=sched.id)
+        db.add(nms)
+        await db.flush()
+        portal = FeePayment(id=uuid.uuid4(), member_season_id=nms.id, organisation_id=org, amount=50, paid_at=d1 - timedelta(days=4),
+                            kind="membership", method="Stripe", source="stripe_connect", external_ref="stripe:pi_portal")
+        db.add(portal)
+        # A parent's teamwear order paid on Stripe, and Sam's teamwear order paid on a Square link.
+        tw = {}
+        for key, contact, placed, ref, src, pref, amount, when in (
+            ("tw_stripe", "Pat Parent", None, "TW-0007", "stripe", "pi_tw", 45, d1 - timedelta(days=4)),
+            ("tw_square", "Sam Sledge", ids["sam"], "TW-0008", "square", "sqord_tw", 30, d2 - timedelta(days=3)),
+        ):
+            oid = uuid.uuid4()
+            await db.execute(text("INSERT INTO teamwear_orders (id, organisation_id, placed_by_player_id, contact_name, reference) "
+                                  "VALUES (:i, :o, :p, :c, :r)"), {"i": oid, "o": org, "p": placed, "c": contact, "r": ref})
+            tw[key] = uuid.uuid4()
+            await db.execute(text("INSERT INTO teamwear_payments (id, organisation_id, order_id, amount, method, source, paid_on, reference, external_ref) "
+                                  "VALUES (:i, :o, :ord, :a, 'card', :s, :d, :r, :x)"),
+                             {"i": tw[key], "o": org, "ord": oid, "a": amount, "s": src, "d": when, "r": pref, "x": f"{src}:{pref}"})
+        # A guest buying from the merch shop, and a visitor's event tickets (not paid out yet).
+        merch = MerchOrder(id=uuid.uuid4(), organisation_id=org, customer_name="Gail Guest", status="paid", total_cents=3500,
+                           stripe_payment_intent_id="pi_merch", created_at=datetime(d1.year, d1.month, d1.day, 1, tzinfo=timezone.utc) - timedelta(days=4))
+        db.add(merch)
+        ev = ClubEvent(id=uuid.uuid4(), organisation_id=org, title="Presentation night", starts_at=datetime.now(timezone.utc) + timedelta(days=20))
+        db.add(ev)
+        await db.flush()
+        reg = EventRegistration(id=uuid.uuid4(), organisation_id=org, event_id=ev.id, full_name="Ivy Visitor", quantity=2, amount_cents=6000,
+                                payment_status="paid", stripe_payment_intent_id="pi_event", created_at=datetime.now(timezone.utc) - timedelta(hours=2))
+        db.add(reg)
         # Another club's deposit, which must never show.
         await db.execute(text(
             "INSERT INTO merchant_payouts (organisation_id, provider, external_id, status, arrival_date, amount, lines_status) "
@@ -213,9 +270,9 @@ async def main():
     rows = await sql("SELECT external_id, status, amount, lines_status FROM merchant_payouts WHERE organisation_id = :o ORDER BY external_id", o=org)
     check("each deposit is kept with its status and what reached the bank",
           [(r[0], r[1], float(r[2]), r[3]) for r in rows],
-          [("po_1", "paid", 104.41, "complete"), ("po_2", "in_transit", 58.5, "complete"),
-           ("po_manual", "paid", 20.0, "unavailable"), ("sqpo_1", "paid", 37.7, "complete")])
-    lines = {r[0]: r for r in await sql("SELECT external_id, kind, gross, fee, net, online_payment_id, payment_ref FROM merchant_payout_lines WHERE organisation_id = :o", o=org)}
+          [("po_1", "paid", 231.21, "complete"), ("po_2", "in_transit", 58.5, "complete"),
+           ("po_manual", "paid", 20.0, "unavailable"), ("sqpo_1", "paid", 66.95, "complete")])
+    lines = {r[0]: r for r in await sql("SELECT external_id, kind, gross, fee, net, online_payment_id, payment_ref, source_kind, source_id FROM merchant_payout_lines WHERE organisation_id = :o", o=org)}
     check("the payout itself is not a line of the deposit", "txn_po" in lines, False)
     check("Sam's 80.00 Stripe payment is matched, with Stripe's 1.59 fee and 78.41 net",
           (lines["txn_a"][1], float(lines["txn_a"][2]), float(lines["txn_a"][3]), float(lines["txn_a"][4]), lines["txn_a"][5]),
@@ -228,7 +285,13 @@ async def main():
     check("Square: Sam's payment id was read back from his order, and his payment matched",
           (lines["ent_1"][5], (await sql("SELECT merchant_payment_id FROM online_payments WHERE id = :i", i=pays["sam_square"]))[0][0]),
           (pays["sam_square"], "sqpay_sam"))
-    check("Square: a sale at the bar on the same account is kept and unmatched", lines["ent_2"][5], None)
+    check("Square: a sale at the bar on the same account is kept and unmatched", (lines["ent_2"][5], lines["ent_2"][7]), (None, None))
+    check("a member who does not play, paying through the member portal, is matched to her fee payment", (lines["txn_portal"][7], lines["txn_portal"][8]), ("member_fee", portal.id))
+    check("a parent's Stripe teamwear payment is matched to the teamwear payment", (lines["txn_tw"][7], lines["txn_tw"][8]), ("teamwear", tw["tw_stripe"]))
+    check("a guest's merch shop order is matched to the order", (lines["txn_merch"][7], lines["txn_merch"][8]), ("merch", merch.id))
+    check("a Square teamwear payment is matched through its order, read back from Square once",
+          (lines["ent_tw"][7], lines["ent_tw"][8], calls.get("payments", 0) <= 2), ("teamwear", tw["tw_square"], True))
+    check("a player's balance payment is still marked as one", (lines["txn_a"][7], lines["ent_1"][7]), ("player_payment", "player_payment"))
 
     print("\n# B. Reading again is safe and cheap")
     before = dict(calls)
@@ -248,13 +311,15 @@ async def main():
     deps = {d["reference"]: d for d in out["deposits"]}
     check("the club's four deposits, newest first, never another club's", [d["reference"] for d in out["deposits"]], ["po_2", "po_manual", "sqpo_1", "po_1"])
     po1 = deps["po_1"]
-    check("po_1: charges 107.00, fees 2.59, net 104.41, which is what reached the bank", (po1["charges"], po1["fees"], po1["net"], po1["amount"], po1["ties"]), (107.0, 2.59, 104.41, 104.41, True))
-    check("po_1: one player payment and one other charge", (po1["player_payments"], po1["other_charges"]), (1, 1))
+    check("po_1: charges 237.00, fees 5.79, net 231.21, which is what reached the bank", (po1["charges"], po1["fees"], po1["net"], po1["amount"], po1["ties"]), (237.0, 5.79, 231.21, 231.21, True))
+    check("po_1: four BetterCricket payments, from players, members and outsiders, and one other charge", (po1["bc_payments"], po1["other_charges"]), (4, 1))
+    check("...counted by what they were for", po1["by_category"], {"Fees and fines": 2, "Teamwear": 1, "Merchandise": 1})
     po2 = deps["po_2"]
     check("po_2: a refund of 0.20 shows, and it still ties to the bank", (po2["refunds"], po2["net"], po2["ties"], po2["status"]), (-0.2, 58.5, True, "in_transit"))
-    check("Square's deposit: fees include the separate fee line (0.30 + 0.70 + 0.30)", (deps["sqpo_1"]["fees"], deps["sqpo_1"]["ties"]), (1.3, True))
+    check("Square's deposit: fees include the separate fee line (0.30 + 0.70 + 0.75 + 0.30)", (deps["sqpo_1"]["fees"], deps["sqpo_1"]["ties"]), (2.05, True))
     check("a manual Stripe payout says its lines cannot be read, with no tie claimed", (deps["po_manual"]["lines_status"], deps["po_manual"]["ties"]), ("unavailable", None))
-    check("payments not yet in any deposit: Bea's 15.00 today", (out["awaiting"]["count"], out["awaiting"]["amount"]), (1, 15.0))
+    check("payments not yet in any deposit, from any feature: Bea's 15.00 and Ivy's event tickets", (out["awaiting"]["count"], out["awaiting"]["amount"]), (2, 75.0))
+    check("...by what they were for", out["awaiting"]["by_category"], {"Fees and fines": {"count": 1, "amount": 15.0}, "Events": {"count": 1, "amount": 60.0}})
     out_s, _ = await route(cp.deposits, period="custom", start=today - timedelta(days=30), end=today, provider="square")
     check("filter by processor", [d["reference"] for d in out_s["deposits"]], ["sqpo_1"])
     out_p, _ = await route(cp.deposits, period="custom", start=d1, end=d1)
@@ -266,8 +331,14 @@ async def main():
     print("\n# D. One deposit, line by line")
     det, _ = await route(cp.deposit_detail, deps["po_1"]["id"])
     by = {l["reference"]: l for l in det["lines"]}
-    check("Sam's line names him and what he paid for", (by.get("pi_sam", {}).get("player"), by.get("pi_sam", {}).get("covered"), by.get("pi_sam", {}).get("ours")), ("Sam Sledge", "Membership", True))
-    check("the other charge says it is not from BetterCricket, with Stripe's description", (by.get("pi_raffle", {}).get("ours"), by.get("pi_raffle", {}).get("player"), by.get("pi_raffle", {}).get("description")), (False, None, "Raffle tickets"))
+    check("Sam's line names him and what he paid for", (by.get("pi_sam", {}).get("payer"), by.get("pi_sam", {}).get("what"), by.get("pi_sam", {}).get("ours"), by.get("pi_sam", {}).get("category")), ("Sam Sledge", "Membership", True, "Fees and fines"))
+    check("the member portal line names the member (not a player) and what she paid", (by.get("pi_portal", {}).get("payer"), by.get("pi_portal", {}).get("what"), by.get("pi_portal", {}).get("player_id")), ("Nora Member", "Membership (member portal)", None))
+    check("the teamwear line names who ordered and the order", (by.get("pi_tw", {}).get("payer"), by.get("pi_tw", {}).get("what"), by.get("pi_tw", {}).get("category")), ("Pat Parent", "Teamwear order TW-0007", "Teamwear"))
+    check("the merch line names the shop customer", (by.get("pi_merch", {}).get("payer"), by.get("pi_merch", {}).get("what"), by.get("pi_merch", {}).get("category")), ("Gail Guest", "Merch shop order", "Merchandise"))
+    check("the other charge says it is not from BetterCricket, with Stripe's description", (by.get("pi_raffle", {}).get("ours"), by.get("pi_raffle", {}).get("payer"), by.get("pi_raffle", {}).get("description")), (False, None, "Raffle tickets"))
+    dsq, _ = await route(cp.deposit_detail, deps["sqpo_1"]["id"])
+    bsq = {l["reference"]: l for l in dsq["lines"]}
+    check("on Square's deposit the teamwear payment is named, matched through its order", (bsq.get("sqpay_tw", {}).get("payer"), bsq.get("sqpay_tw", {}).get("what")), ("Sam Sledge", "Teamwear order TW-0008"))
     check("the detail ties to the bank with no difference", (det["ties"], det["difference"]), (True, 0.0))
     _, err = await route(cp.deposit_detail, deps["po_1"]["id"], club_id=other)
     check("another club cannot open this deposit", getattr(err, "status_code", None), 404)
@@ -278,9 +349,9 @@ async def main():
         await db.execute(text("UPDATE merchant_payouts SET amount = 100.00 WHERE external_id = 'po_1'"))
         await db.commit()
     det, _ = await route(cp.deposit_detail, deps["po_1"]["id"])
-    check("if the lines ever do not add up to the deposit, the report says so and by how much", (det["ties"], det["difference"]), (False, -4.41))
+    check("if the lines ever do not add up to the deposit, the report says so and by how much", (det["ties"], det["difference"]), (False, -131.21))
     async with Session() as db:
-        await db.execute(text("UPDATE merchant_payouts SET amount = 104.41 WHERE external_id = 'po_1'"))
+        await db.execute(text("UPDATE merchant_payouts SET amount = 231.21 WHERE external_id = 'po_1'"))
         await db.commit()
 
     # ── E. the payments report knows the deposit ──
@@ -295,6 +366,26 @@ async def main():
     check("Sam's Square 12.00 went in Square's deposit", ([d["reference"] for d in rows_.get(("Sam Sledge", 12.0, "Square"), {}).get("deposits", [])]), ["sqpo_1"])
     check("Bea's 15.00 today is awaiting deposit", rows_.get(("Bea Bowler", 15.0, "Stripe"), {}).get("deposit_status"), "awaiting")
     check("a cash payment has no deposit at all", (rows_.get(("Sam Sledge", 20.0, "Cash"), {}).get("deposit_status"), rows_.get(("Sam Sledge", 20.0, "Cash"), {}).get("deposits")), (None, []))
+
+    print("\n# E2. The payments report covers everyone who paid, for anything")
+    nora = rows_.get(("Nora Member", 50.0, "Stripe"), {})
+    check("a member portal payment is a card payment, with the fee Stripe took on it and its deposit",
+          (nora.get("card"), nora.get("fee"), nora.get("net"), [d["reference"] for d in nora.get("deposits", [])], nora.get("category")),
+          (True, 1.2, 48.8, ["po_1"], "fees_fines"))
+    check("...a member who does not play has a tier and a balance but no teams", (nora.get("is_player"), nora.get("tier"), nora.get("balance_owing") is not None, nora.get("teams")), (False, "Senior", True, []))
+    pat = rows_.get(("Pat Parent", 45.0, "Stripe"), {})
+    check("a parent's teamwear payment: category, fee and net from its deposit, no balance", (pat.get("category"), pat.get("fee"), pat.get("net"), pat.get("deposit_status"), pat.get("balance_owing")), ("teamwear", 1.1, 43.9, "deposited", None))
+    gail = rows_.get(("Gail Guest", 35.0, "Stripe"), {})
+    check("a guest's merch order: category, fee and deposit", (gail.get("category"), gail.get("fee"), [d["reference"] for d in gail.get("deposits", [])]), ("merch", 0.9, ["po_1"]))
+    ivy = rows_.get(("Ivy Visitor", 60.0, "Stripe"), {})
+    check("a visitor's event tickets not paid out yet: awaiting, fee pending", (ivy.get("category"), ivy.get("description"), ivy.get("deposit_status"), ivy.get("fee_pending")), ("events", "Event: Presentation night (2 tickets)", "awaiting", True))
+    sqtw = rows_.get(("Sam Sledge", 30.0, "Square"), {})
+    check("Sam's Square teamwear payment shows the Square deposit and its fee", ([d["reference"] for d in sqtw.get("deposits", [])], sqtw.get("fee")), (["sqpo_1"], 0.75))
+    async with Session() as db:
+        only_events = await pr.build(db, await db.get(Organisation, org), start=today - timedelta(days=30), end=today, category="events")
+        only_merch = await pr.build(db, await db.get(Organisation, org), start=today - timedelta(days=30), end=today, category="merch")
+    check("filter by what it was for: events", [r["player"] for r in only_events["rows"]], ["Ivy Visitor"])
+    check("filter by what it was for: merchandise", [r["player"] for r in only_merch["rows"]], ["Gail Guest"])
 
     # ── F. Square without the permission ──
     print("\n# F. A Square connection made before deposits")

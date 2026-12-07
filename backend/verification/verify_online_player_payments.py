@@ -66,7 +66,8 @@ async def main():
                     "availability_maybe_ddl", "player_dashboard_custom_ddl", "player_registration_ddl", "player_contact_ddl",
                     "player_action_photo_ddl", "player_cards_ddl", "player_card_swaps_ddl", "player_card_social_ddl",
                     "player_card_community_ddl", "player_card_packs_ddl", "player_card_designs_ddl", "player_card_gifts_ddl",
-                    "player_card_photos_ddl", "player_card_looks_ddl", "player_card_challenges_ddl", "player_card_winner_ddl"):
+                    "player_card_photos_ddl", "player_card_looks_ddl", "player_card_challenges_ddl", "player_card_winner_ddl",
+                    "teamwear_ddl"):  # the payments report also lists teamwear payments
             try:
                 m = __import__(f"app.services.{mod}", fromlist=["STATEMENTS"])
             except ImportError:

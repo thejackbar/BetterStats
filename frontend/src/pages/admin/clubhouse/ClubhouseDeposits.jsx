@@ -8,9 +8,11 @@ import {
 } from '../../../components/admin/ui'
 
 // Card deposits: what each Stripe or Square deposit to the club's bank was made of. A processor pays card payments
-// out in batches a few days later, less its fees, so a deposit never matches the payments recorded against players
-// one for one. Open a deposit to see each player payment in it (who, what for, gross, fee, net), anything else it
-// carried (a refund, a fee, a sale taken outside BetterCricket) and that the lines add up to what reached the bank.
+// out in batches a few days later, less its fees, so a deposit never matches the payments the club recorded one for
+// one. Open a deposit to see each BetterCricket payment in it, whoever paid (a player, a member who does not play, a
+// shop customer, an event guest) and what for (fees and fines, teamwear, merchandise, events), with gross, fee and
+// net; anything else it carried (a refund, a fee, a sale taken outside BetterCricket); and that the lines add up to
+// what reached the bank.
 
 const PERIODS = [
   { key: 'this_week', label: 'This week' },
@@ -34,8 +36,12 @@ const day = (iso) => {
   if (!iso) return '-'
   try { return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) } catch { return iso }
 }
-const COLS = '110px minmax(170px, 1.3fr) 96px 104px 90px 96px 110px 92px'
-const MIN_W = 900
+const COLS = '110px minmax(170px, 1.3fr) 96px minmax(150px, 1fr) 90px 96px 110px 92px'
+const MIN_W = 960
+
+// {"Fees and fines": 2, "Events": 1} as "Fees and fines 2, Events 1".
+const categoryWords = (by) => Object.entries(by || {}).map(([k, v]) => `${k} ${typeof v === 'object' ? v.count : v}`).join(', ')
+const paymentCount = (d) => `${d.bc_payments} payment${d.bc_payments === 1 ? '' : 's'}${d.other_charges ? `, ${d.other_charges} other` : ''}`
 
 function StatusBadge({ status }) {
   const s = STATUS[status] || { tone: 'calm', label: status || 'Unknown' }
@@ -65,7 +71,7 @@ function DepositCard({ d, onOpen }) {
         </div>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[12px] text-pb-dim mt-2">
-        <span>{d.player_payments} player payment{d.player_payments === 1 ? '' : 's'}{d.other_charges ? `, ${d.other_charges} other` : ''}</span>
+        <span data-deposit-count>{paymentCount(d)}{d.bc_payments ? ` (${categoryWords(d.by_category)})` : ''}</span>
         <span>Card payments {money(d.charges)}</span>
         <span>Fees {money(d.fees)}</span>
         {d.refunds !== 0 && <span>Refunds {money(d.refunds)}</span>}
@@ -81,10 +87,11 @@ function LineRow({ l }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[13px] font-semibold break-words">
-            {l.ours ? l.player : (l.kind === 'charge' ? 'Not from BetterCricket' : l.kind_label)}
+            {l.ours ? (l.payer || 'Unknown') : (l.kind === 'charge' ? 'Not from BetterCricket' : l.kind_label)}{' '}
+            {l.ours && l.category && <span className="ml-2 font-normal text-[11px] text-pb-faint" data-line-category>{l.category}</span>}
           </div>
           <div className="text-[12px] text-pb-dim break-words">
-            {l.ours ? `${l.kind_label}${l.covered ? ` · ${l.covered}` : ''}` : (l.description || l.kind_label)}
+            {l.ours ? `${l.kind_label}${l.what ? ` · ${l.what}` : ''}` : (l.description || l.kind_label)}
           </div>
           {l.reference && <div className="text-[11px] text-pb-faint font-mono break-all">{l.reference}</div>}
         </div>
@@ -124,7 +131,7 @@ function DepositDetail({ id, onClose }) {
         {d && d.lines_status === 'unavailable' && (
           <Note toneKey="calm" className="mt-3">
             {PROVIDER_NAME[d.provider]} does not list what this deposit contained. For Stripe this happens when the club pays out by hand
-            rather than on Stripe's automatic schedule. The card payments are still recorded against each player.
+            rather than on Stripe's automatic schedule. Each card payment is still recorded against the player, member or order it paid for.
           </Note>
         )}
         {d && d.lines_status === 'complete' && (
@@ -213,8 +220,9 @@ export default function ClubhouseDeposits() {
       <div className="max-w-[78rem]" data-deposits>
         <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[66ch] mb-2">
           Stripe and Square pay card payments into the club's bank in batches, a few days later, less their fees. Each deposit
-          below shows which player payments it carried, the fees taken and anything else in it, and checks that it adds up to
-          what reached the bank. To see which deposit carried a particular payment, use
+          below shows the BetterCricket payments it carried, whoever paid them: fees and fines from players and members,
+          teamwear, merch shop orders and event tickets. It also shows the fees taken and anything else in it, and checks that
+          it adds up to what reached the bank. To see which deposit carried a particular payment, use
           the <Link to="/admin/clubhouse/payments/report" className="underline">Payments report</Link>.
         </p>
         <div className="text-[12px] text-pb-faint mb-4" data-last-read>
@@ -259,7 +267,8 @@ export default function ClubhouseDeposits() {
         )}
         {data?.awaiting?.count > 0 && (
           <div className="text-[12.5px] text-pb-dim mb-3" data-awaiting>
-            {data.awaiting.count} card payment{data.awaiting.count === 1 ? '' : 's'} ({money(data.awaiting.amount)}) not paid out in a deposit yet.
+            {data.awaiting.count} card payment{data.awaiting.count === 1 ? '' : 's'} ({money(data.awaiting.amount)}) not paid out in a deposit
+            yet{data.awaiting.by_category && Object.keys(data.awaiting.by_category).length > 1 ? ` (${categoryWords(data.awaiting.by_category)})` : ''}.
             They show as awaiting deposit in the Payments report.
           </div>
         )}
@@ -279,7 +288,10 @@ export default function ClubhouseDeposits() {
                     <Cell first>{day(d.arrival_date)}</Cell>
                     <Cell><div data-deposit-row={d.reference}>{PROVIDER_NAME[d.provider]}</div><div className="text-[11px] text-pb-faint font-mono break-all">{d.reference}</div></Cell>
                     <Cell><StatusBadge status={d.status} /></Cell>
-                    <Cell className="text-[12.5px]">{d.player_payments}{d.other_charges ? ` + ${d.other_charges} other` : ''}</Cell>
+                    <Cell className="text-[12.5px]">
+                      <div data-deposit-count>{d.bc_payments}{d.other_charges ? ` + ${d.other_charges} other` : ''}</div>
+                      {d.bc_payments > 0 && <div className="text-[11px] text-pb-faint break-words">{categoryWords(d.by_category)}</div>}
+                    </Cell>
                     <Cell num>{money(d.charges)}</Cell>
                     <Cell num>{money(d.fees)}</Cell>
                     <Cell num><b>{money(d.amount)}</b></Cell>

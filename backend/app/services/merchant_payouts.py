@@ -4,13 +4,16 @@ player's card payment.
 A processor does not pay each card payment into the bank on its own. It pays out a batch a few days later, less
 its fees, and the batch can also hold refunds, adjustments and sales the club took outside BetterCricket. So the
 amount that reaches the bank never matches the payments recorded against players one for one. This module copies
-what the processor says (``merchant_payouts`` and ``merchant_payout_lines``, migration 413) and matches each line
-to the BetterCricket card payment it was:
+what the processor says (``merchant_payouts`` and ``merchant_payout_lines``, migration 414) and matches each line
+to the BetterCricket record it was, whoever paid: a player settling fees or fines, a member paying through the
+member portal, a teamwear order, a merch shop order or an event ticket (players, members who do not play, and
+people outside the club alike). ``SOURCES`` lists them.
 
 * Stripe: the club's payouts, and for each one the balance transactions it settled (gross, fee, net). A charge or
-  refund names its payment intent, which is the ``merchant_reference`` we kept when the player paid.
-* Square: the location's payouts and their entries. A charge or refund entry names its Square payment id, which
-  we keep on the card payment as ``merchant_payment_id``.
+  refund names its payment intent, which every one of those records keeps.
+* Square: the location's payouts and their entries. An entry names a Square payment id. A player's payment keeps
+  it (``merchant_payment_id``); anything else is matched through the payment's order (a teamwear order keeps the
+  Square order id), read back from Square once per unknown payment, a bounded number per run.
 
 What is stored is a mirror of the processor's own records, re-read from it. Nothing here changes what a player
 owes: that came from the payment itself when it was paid (``online_pay.record_paid``). A line that is not one of
@@ -93,7 +96,7 @@ def _square_kind(t: str) -> str:
 
 
 def square_can_read(conn: Optional[MerchSquareConnection]) -> bool:
-    """A Square connection can read deposits once it was made with the PAYOUTS_READ scope (migration 413)."""
+    """A Square connection can read deposits once it was made with the PAYOUTS_READ scope (migration 414)."""
     return bool(conn and conn.access_token and conn.location_id and "PAYOUTS_READ" in (conn.scopes or ""))
 
 
@@ -120,18 +123,22 @@ async def _upsert_payout(db: AsyncSession, club, *, provider: str, external_id: 
 
 async def _put_line(db: AsyncSession, club, payout_id, *, external_id: str, kind: str, provider_type: str,
                     gross: Decimal, net: Decimal, description: Optional[str], payment_ref: Optional[str],
-                    online_payment_id, occurred_at: Optional[datetime]) -> None:
+                    source: Optional[tuple], occurred_at: Optional[datetime]) -> None:
+    kind_, sid = source if source else (None, None)
     await db.execute(text(
         "INSERT INTO merchant_payout_lines (payout_id, organisation_id, external_id, kind, provider_type, gross, fee, net, "
-        "description, payment_ref, online_payment_id, occurred_at) VALUES (:pid, :o, :x, :k, :pt, :g, :f, :n, :d, :r, :op, :t) "
+        "description, payment_ref, online_payment_id, source_kind, source_id, occurred_at) "
+        "VALUES (:pid, :o, :x, :k, :pt, :g, :f, :n, :d, :r, :op, :sk, :si, :t) "
         "ON CONFLICT (payout_id, external_id) DO UPDATE SET kind = EXCLUDED.kind, provider_type = EXCLUDED.provider_type, "
         "gross = EXCLUDED.gross, fee = EXCLUDED.fee, net = EXCLUDED.net, description = EXCLUDED.description, "
         "payment_ref = EXCLUDED.payment_ref, "
         "online_payment_id = COALESCE(EXCLUDED.online_payment_id, merchant_payout_lines.online_payment_id), "
+        "source_kind = COALESCE(EXCLUDED.source_kind, merchant_payout_lines.source_kind), "
+        "source_id = COALESCE(EXCLUDED.source_id, merchant_payout_lines.source_id), "
         "occurred_at = EXCLUDED.occurred_at"),
         {"pid": payout_id, "o": club.id, "x": external_id, "k": kind, "pt": provider_type, "g": gross,
          "f": gross - net, "n": net, "d": (description or "")[:300] or None, "r": payment_ref,
-         "op": online_payment_id, "t": occurred_at})
+         "op": sid if kind_ == "player_payment" else None, "sk": kind_, "si": sid, "t": occurred_at})
 
 
 async def _mark_lines(db: AsyncSession, payout_id, status: str) -> None:
@@ -140,13 +147,93 @@ async def _mark_lines(db: AsyncSession, payout_id, status: str) -> None:
         {"s": status, "i": payout_id})
 
 
-async def _ref_map(db: AsyncSession, club, provider: str) -> dict:
-    """{processor reference: card payment id} for the club's paid card payments on one processor."""
-    col = "merchant_reference" if provider == "stripe" else "merchant_payment_id"
+# What a deposit line can be, and how each is named on the screens.
+SOURCES = {
+    "player_payment": "Fees and fines",
+    "member_fee": "Fees and fines",
+    "teamwear": "Teamwear",
+    "merch": "Merchandise",
+    "event": "Events",
+}
+
+
+async def _stripe_refs(db: AsyncSession, club) -> dict:
+    """{Stripe payment intent: (source kind, record id)} for every card payment BetterCricket took for the club."""
     rows = (await db.execute(text(
-        f"SELECT {col}, id FROM online_payments WHERE organisation_id = :o AND provider = :p AND status = 'paid' "
-        f"AND {col} IS NOT NULL"), {"o": club.id, "p": provider})).fetchall()
-    return {r[0]: r[1] for r in rows}
+        "SELECT merchant_reference, 'player_payment', id FROM online_payments WHERE organisation_id = :o "
+        "  AND provider = 'stripe' AND status = 'paid' AND merchant_reference IS NOT NULL "
+        "UNION ALL SELECT substring(external_ref from 8), 'member_fee', id FROM fee_payments WHERE organisation_id = :o "
+        "  AND source = 'stripe_connect' AND external_ref LIKE 'stripe:%' "
+        "UNION ALL SELECT reference, 'teamwear', id FROM teamwear_payments WHERE organisation_id = :o "
+        "  AND source = 'stripe' AND voided_at IS NULL AND reference IS NOT NULL "
+        "UNION ALL SELECT stripe_payment_intent_id, 'merch', id FROM merch_orders WHERE organisation_id = :o "
+        "  AND stripe_payment_intent_id IS NOT NULL "
+        "UNION ALL SELECT stripe_payment_intent_id, 'event', id FROM event_registrations WHERE organisation_id = :o "
+        "  AND stripe_payment_intent_id IS NOT NULL"), {"o": club.id})).fetchall()
+    return {r[0]: (r[1], r[2]) for r in rows}
+
+
+async def _square_refs(db: AsyncSession, club) -> tuple[dict, dict]:
+    """({Square payment id: source}, {Square order id: source}) for the club's Square card payments."""
+    by_pay = {r[0]: (r[1], r[2]) for r in (await db.execute(text(
+        "SELECT merchant_payment_id, 'player_payment', id FROM online_payments WHERE organisation_id = :o "
+        "AND provider = 'square' AND status = 'paid' AND merchant_payment_id IS NOT NULL"), {"o": club.id})).fetchall()}
+    by_order = {r[0]: (r[1], r[2]) for r in (await db.execute(text(
+        "SELECT provider_order_id, 'player_payment', id FROM online_payments WHERE organisation_id = :o "
+        "  AND provider = 'square' AND status = 'paid' AND provider_order_id IS NOT NULL "
+        "UNION ALL SELECT reference, 'teamwear', id FROM teamwear_payments WHERE organisation_id = :o "
+        "  AND source = 'square' AND voided_at IS NULL AND reference IS NOT NULL"), {"o": club.id})).fetchall()}
+    return by_pay, by_order
+
+
+ORDER_LOOKUPS = 100   # Square payments read back per run to find their order
+
+
+class _SquareResolver:
+    """Find the BetterCricket record behind a Square payment id: directly, or through its order (read once)."""
+
+    def __init__(self, token: str, by_pay: dict, by_order: dict):
+        self.token, self.by_pay, self.by_order = token, by_pay, by_order
+        self.cache: dict = {}
+        self.lookups = 0
+
+    async def __call__(self, payment_id: Optional[str]):
+        if not payment_id:
+            return None
+        if payment_id in self.by_pay:
+            return self.by_pay[payment_id]
+        if payment_id in self.cache:
+            return self.cache[payment_id]
+        if self.lookups >= ORDER_LOOKUPS:
+            return None
+        self.lookups += 1
+        from app.services import square_client
+        try:
+            order_id = (await square_client.retrieve_payment(self.token, payment_id)).get("order_id")
+        except Exception:
+            logger.info("square payment read failed for %s", payment_id)
+            return None
+        self.cache[payment_id] = self.by_order.get(order_id) if order_id else None
+        return self.cache[payment_id]
+
+
+async def _rematch(db: AsyncSession, club, provider: str, resolve) -> int:
+    """Lines already stored without a match, looked at again: a record can arrive after the deposit was read."""
+    rows = (await db.execute(text(
+        "SELECT l.id, l.payment_ref FROM merchant_payout_lines l JOIN merchant_payouts p ON p.id = l.payout_id "
+        "WHERE p.organisation_id = :o AND p.provider = :p AND l.source_kind IS NULL AND l.payment_ref IS NOT NULL "
+        "AND l.kind IN ('charge', 'refund') AND p.created_at > NOW() - make_interval(days => :d)"),
+        {"o": club.id, "p": provider, "d": FIRST_SYNC_DAYS})).fetchall()
+    n = 0
+    for line_id, ref in rows:
+        src = await resolve(ref)
+        if src:
+            await db.execute(text(
+                "UPDATE merchant_payout_lines SET source_kind = :k, source_id = :i, "
+                "online_payment_id = CASE WHEN :k = 'player_payment' THEN CAST(:i AS UUID) ELSE online_payment_id END "
+                "WHERE id = :l"), {"k": src[0], "i": src[1], "l": line_id})
+            n += 1
+    return n
 
 
 # ── Stripe ──────────────────────────────────────────────────────────────────
@@ -177,7 +264,7 @@ async def _sync_stripe(db: AsyncSession, club, days: int) -> dict:
         if not _g(page, "has_more", False) or not data:
             break
         after = _g(data[-1], "id")
-    refs = await _ref_map(db, club, "stripe")
+    refs = await _stripe_refs(db, club)
     read = 0
     for p in payouts:
         arrival = datetime.fromtimestamp(int(_g(p, "arrival_date")), timezone.utc).date() if _g(p, "arrival_date") else None
@@ -208,12 +295,16 @@ async def _sync_stripe(db: AsyncSession, club, days: int) -> dict:
             await _put_line(
                 db, club, pid, external_id=_g(bt, "id"), kind=_stripe_kind(t), provider_type=t,
                 gross=_cents(_g(bt, "amount", 0)), net=_cents(_g(bt, "net", 0)), description=_g(bt, "description"),
-                payment_ref=ref, online_payment_id=refs.get(ref) if ref else None,
+                payment_ref=ref, source=refs.get(ref) if ref else None,
                 occurred_at=datetime.fromtimestamp(int(_g(bt, "created")), timezone.utc) if _g(bt, "created") else None)
         await _mark_lines(db, pid, "complete")
         read += 1
+
+    async def resolve(ref):
+        return refs.get(ref)
+    rematched = await _rematch(db, club, "stripe", resolve)
     await db.commit()
-    return {"payouts": len(payouts), "read": read}
+    return {"payouts": len(payouts), "read": read, "rematched": rematched}
 
 
 # ── Square ──────────────────────────────────────────────────────────────────
@@ -226,7 +317,7 @@ def _square_payment_id(entry: dict) -> Optional[str]:
 
 
 async def backfill_square_payment_ids(db: AsyncSession, club, token: str, limit: int = 50) -> int:
-    """Square deposit lines name a payment id; a card payment taken before migration 413 only kept its order id.
+    """Square deposit lines name a payment id; a card payment taken before migration 414 only kept its order id.
     Read the order back for those (a few at a time) and keep the payment id it was paid with."""
     from app.services import square_client
     rows = (await db.execute(text(
@@ -259,7 +350,8 @@ async def _sync_square(db: AsyncSession, club, conn: MerchSquareConnection, days
         if not cursor:
             break
     await backfill_square_payment_ids(db, club, token)
-    refs = await _ref_map(db, club, "square")
+    by_pay, by_order = await _square_refs(db, club)
+    resolve = _SquareResolver(token, by_pay, by_order)
     read = 0
     for p in payouts:
         arrival = date.fromisoformat(p["arrival_date"][:10]) if p.get("arrival_date") else None
@@ -291,11 +383,13 @@ async def _sync_square(db: AsyncSession, club, conn: MerchSquareConnection, days
                 gross=_cents((e.get("gross_amount_money") or {}).get("amount")),
                 net=_cents((e.get("net_amount_money") or {}).get("amount")),
                 description=t.replace("_", " ").capitalize() if t else None,
-                payment_ref=ref, online_payment_id=refs.get(ref) if ref else None, occurred_at=occurred)
+                payment_ref=ref, source=await resolve(ref) if ref and _square_kind(t) in ("charge", "refund") else None,
+                occurred_at=occurred)
         await _mark_lines(db, pid, "complete")
         read += 1
+    rematched = await _rematch(db, club, "square", resolve)
     await db.commit()
-    return {"payouts": len(payouts), "read": read}
+    return {"payouts": len(payouts), "read": read, "rematched": rematched}
 
 
 # ── running a read ──────────────────────────────────────────────────────────
@@ -383,7 +477,7 @@ async def deposits(db: AsyncSession, club: Organisation, *, start: date, end: da
     lines_by: dict = {}
     if payouts:
         for l in (await db.execute(text(
-            "SELECT payout_id, kind, gross, fee, net, online_payment_id FROM merchant_payout_lines "
+            "SELECT payout_id, kind, gross, fee, net, source_kind FROM merchant_payout_lines "
             "WHERE payout_id = ANY(CAST(:ids AS uuid[]))"), {"ids": [p["id"] for p in payouts]})).mappings().all():
             lines_by.setdefault(l["payout_id"], []).append(dict(l))
     out = []
@@ -391,12 +485,18 @@ async def deposits(db: AsyncSession, club: Organisation, *, start: date, end: da
         lines = lines_by.get(p["id"], [])
         t = _totals(lines)
         complete = p["lines_status"] == "complete"
+        ours = [l for l in lines if l["kind"] == "charge" and l["source_kind"]]
+        by_kind: dict = {}
+        for l in ours:
+            label = SOURCES.get(l["source_kind"], "Other")
+            by_kind[label] = by_kind.get(label, 0) + 1
         out.append({
             "id": str(p["id"]), "provider": p["provider"], "reference": p["external_id"], "status": p["status"],
             "arrival_date": p["arrival_date"].isoformat() if p["arrival_date"] else None, "amount": _money(p["amount"]),
             "currency": p["currency"], "lines_status": p["lines_status"], **t,
-            "player_payments": sum(1 for l in lines if l["kind"] == "charge" and l["online_payment_id"]),
-            "other_charges": sum(1 for l in lines if l["kind"] == "charge" and not l["online_payment_id"]),
+            # BetterCricket payments in it, whoever paid, counted by what they were for.
+            "bc_payments": len(ours), "by_category": by_kind,
+            "other_charges": sum(1 for l in lines if l["kind"] == "charge" and not l["source_kind"]),
             "lines": len(lines),
             # The lines must add up to what reached the bank; if they ever do not, the screen says so.
             "ties": (abs(Decimal(str(t["net"])) - Decimal(str(p["amount"]))) < Decimal("0.005")) if complete else None,
@@ -408,15 +508,86 @@ async def deposits(db: AsyncSession, club: Organisation, *, start: date, end: da
     }}
 
 
+# Every card payment BetterCricket took, from every feature, as (kind, id, amount, when).
+_CARD_PAYMENTS_SQL = (
+    "SELECT 'player_payment' AS kind, id, COALESCE(paid_amount, amount) AS amount, completed_at AS at FROM online_payments "
+    "  WHERE organisation_id = :o AND status = 'paid' "
+    "UNION ALL SELECT 'member_fee', id, amount, created_at FROM fee_payments "
+    "  WHERE organisation_id = :o AND source = 'stripe_connect' AND external_ref LIKE 'stripe:%' "
+    "UNION ALL SELECT 'teamwear', id, amount, created_at FROM teamwear_payments "
+    "  WHERE organisation_id = :o AND source IN ('stripe', 'square') AND voided_at IS NULL "
+    "UNION ALL SELECT 'merch', id, total_cents / 100.0, created_at FROM merch_orders "
+    "  WHERE organisation_id = :o AND stripe_payment_intent_id IS NOT NULL AND status NOT IN ('pending_payment', 'cancelled') "
+    "UNION ALL SELECT 'event', id, amount_cents / 100.0, created_at FROM event_registrations "
+    "  WHERE organisation_id = :o AND stripe_payment_intent_id IS NOT NULL AND payment_status = 'paid'"
+)
+
+
 async def awaiting(db: AsyncSession, club: Organisation) -> dict:
-    """Card payments the processor has not yet paid out in any deposit we have read."""
+    """Card payments, from any feature and anyone, that no deposit we have read has carried yet. Only the window the
+    deposits are read over is looked at, so a payment from before then is never shown as waiting forever."""
     rows = (await db.execute(text(
-        "SELECT op.provider, COUNT(*), COALESCE(SUM(COALESCE(op.paid_amount, op.amount)), 0) FROM online_payments op "
-        "WHERE op.organisation_id = :o AND op.status = 'paid' AND NOT EXISTS (SELECT 1 FROM merchant_payout_lines l "
-        "WHERE l.online_payment_id = op.id AND l.kind = 'charge') GROUP BY op.provider"), {"o": club.id})).fetchall()
-    by = {p: {"count": int(n), "amount": _money(a)} for p, n, a in rows}
+        f"SELECT x.kind, COUNT(*), COALESCE(SUM(x.amount), 0) FROM ({_CARD_PAYMENTS_SQL}) x "
+        "WHERE x.at > NOW() - make_interval(days => :d) AND NOT EXISTS (SELECT 1 FROM merchant_payout_lines l "
+        "WHERE l.source_kind = x.kind AND l.source_id = x.id AND l.kind = 'charge') GROUP BY x.kind"),
+        {"o": club.id, "d": FIRST_SYNC_DAYS})).fetchall()
+    by: dict = {}
+    for kind, n, amount in rows:
+        label = SOURCES.get(kind, "Other")
+        cur = by.setdefault(label, {"count": 0, "amount": 0.0})
+        cur["count"] += int(n)
+        cur["amount"] = _money(Decimal(str(cur["amount"])) + Decimal(str(amount)))
     return {"count": sum(v["count"] for v in by.values()),
-            "amount": _money(sum(Decimal(str(v["amount"])) for v in by.values())), "by_provider": by}
+            "amount": _money(sum(Decimal(str(v["amount"])) for v in by.values())), "by_category": by}
+
+
+async def describe_sources(db: AsyncSession, club: Organisation, pairs: list) -> dict:
+    """{(kind, id): {"payer", "what", "category", "player_id"}} for BetterCricket records, read from the records
+    themselves (who paid is whoever the feature recorded: a player, a member, or someone outside the club)."""
+    out: dict = {}
+    by_kind: dict = {}
+    for kind, sid in pairs:
+        if kind and sid:
+            by_kind.setdefault(kind, set()).add(sid)
+    o = club.id
+    if by_kind.get("player_payment"):
+        for r in (await db.execute(text(
+            "SELECT op.id, op.lines, op.player_id, pl.name, pl.display_name_override FROM online_payments op "
+            "LEFT JOIN players pl ON pl.id = op.player_id AND pl.organisation_id = :o "
+            "WHERE op.organisation_id = :o AND op.id = ANY(CAST(:ids AS uuid[]))"), {"o": o, "ids": list(by_kind["player_payment"])})).fetchall():
+            plan = r[1] if not isinstance(r[1], str) else json.loads(r[1])
+            out[("player_payment", r[0])] = {
+                "payer": r[4] or r[3] or "Unknown player", "player_id": str(r[2]) if r[2] else None,
+                "what": ", ".join(l.get("label") or "" for l in (plan or []) if l.get("label")) or "Fees and fines",
+                "category": SOURCES["player_payment"]}
+    if by_kind.get("member_fee"):
+        for r in (await db.execute(text(
+            "SELECT fp.id, fp.kind, m.full_name, m.player_id FROM fee_payments fp "
+            "JOIN fee_member_seasons ms ON ms.id = fp.member_season_id JOIN fee_members m ON m.id = ms.member_id "
+            "WHERE fp.organisation_id = :o AND fp.id = ANY(CAST(:ids AS uuid[]))"), {"o": o, "ids": list(by_kind["member_fee"])})).fetchall():
+            out[("member_fee", r[0])] = {
+                "payer": r[2] or "Member", "player_id": str(r[3]) if r[3] else None,
+                "what": f"{'Match fees' if r[1] == 'match_day' else 'Membership'} (member portal)", "category": SOURCES["member_fee"]}
+    if by_kind.get("teamwear"):
+        for r in (await db.execute(text(
+            "SELECT tp.id, o.reference, o.contact_name, o.placed_by_player_id FROM teamwear_payments tp "
+            "JOIN teamwear_orders o ON o.id = tp.order_id WHERE tp.organisation_id = :o AND tp.id = ANY(CAST(:ids AS uuid[]))"),
+            {"o": o, "ids": list(by_kind["teamwear"])})).fetchall():
+            out[("teamwear", r[0])] = {"payer": r[2] or "Teamwear order", "player_id": str(r[3]) if r[3] else None,
+                                       "what": f"Teamwear order {r[1]}", "category": SOURCES["teamwear"]}
+    if by_kind.get("merch"):
+        for r in (await db.execute(text(
+            "SELECT id, customer_name FROM merch_orders WHERE organisation_id = :o AND id = ANY(CAST(:ids AS uuid[]))"),
+            {"o": o, "ids": list(by_kind["merch"])})).fetchall():
+            out[("merch", r[0])] = {"payer": r[1] or "Shop customer", "player_id": None, "what": "Merch shop order",
+                                    "category": SOURCES["merch"]}
+    if by_kind.get("event"):
+        for r in (await db.execute(text(
+            "SELECT er.id, er.full_name, ev.title FROM event_registrations er JOIN club_events ev ON ev.id = er.event_id "
+            "WHERE er.organisation_id = :o AND er.id = ANY(CAST(:ids AS uuid[]))"), {"o": o, "ids": list(by_kind["event"])})).fetchall():
+            out[("event", r[0])] = {"payer": r[1] or "Guest", "player_id": None, "what": f"Event: {r[2]}",
+                                    "category": SOURCES["event"]}
+    return out
 
 
 async def deposit_detail(db: AsyncSession, club: Organisation, payout_id) -> dict:
@@ -430,27 +601,21 @@ async def deposit_detail(db: AsyncSession, club: Organisation, payout_id) -> dic
     if p is None:
         raise PayoutError("Deposit not found")
     rows = (await db.execute(text(
-        "SELECT l.id, l.kind, l.provider_type, l.gross, l.fee, l.net, l.description, l.payment_ref, l.occurred_at, "
-        "l.online_payment_id, op.lines AS covered, op.completed_at, op.player_id, "
-        "pl.name AS player_name, pl.display_name_override AS player_override "
-        "FROM merchant_payout_lines l LEFT JOIN online_payments op ON op.id = l.online_payment_id "
-        "LEFT JOIN players pl ON pl.id = op.player_id AND pl.organisation_id = :o "
-        "WHERE l.payout_id = :i ORDER BY l.occurred_at NULLS LAST, l.external_id"), {"i": pid, "o": club.id})).mappings().all()
+        "SELECT id, kind, provider_type, gross, fee, net, description, payment_ref, occurred_at, source_kind, source_id "
+        "FROM merchant_payout_lines WHERE payout_id = :i ORDER BY occurred_at NULLS LAST, external_id"), {"i": pid})).mappings().all()
+    described = await describe_sources(db, club, [(r["source_kind"], r["source_id"]) for r in rows])
     lines = []
     for r in rows:
-        covered = r["covered"]
-        if isinstance(covered, str):
-            covered = json.loads(covered)
-        ours = r["online_payment_id"] is not None
+        src = described.get((r["source_kind"], r["source_id"])) if r["source_kind"] else None
         lines.append({
             "id": str(r["id"]), "kind": r["kind"], "kind_label": KIND_WORD.get(r["kind"], "Other"),
             "date": r["occurred_at"].isoformat() if r["occurred_at"] else None,
             "gross": _money(r["gross"]), "fee": _money(r["fee"]), "net": _money(r["net"]),
-            "reference": r["payment_ref"], "ours": ours,
-            "player": (r["player_override"] or r["player_name"]) if ours else None,
-            "player_id": str(r["player_id"]) if ours and r["player_id"] else None,
-            "covered": ", ".join(l.get("label") or "" for l in (covered or []) if l.get("label")) if ours else None,
-            "description": r["description"] if not ours else None,
+            "reference": r["payment_ref"], "ours": src is not None,
+            "category": src["category"] if src else None,
+            "payer": src["payer"] if src else None, "player_id": src["player_id"] if src else None,
+            "what": src["what"] if src else None,
+            "description": r["description"] if not src else None,
         })
     t = _totals([{"kind": l["kind"], "gross": l["gross"], "fee": l["fee"], "net": l["net"]} for l in lines])
     complete = p["lines_status"] == "complete"
@@ -464,21 +629,25 @@ async def deposit_detail(db: AsyncSession, club: Organisation, payout_id) -> dic
     }
 
 
-async def deposits_for_payments(db: AsyncSession, club: Organisation, online_payment_ids: list) -> dict:
-    """{card payment id: [the deposits that carried it]} for the payments report. Usually one; a later refund can
-    add another."""
-    if not online_payment_ids:
+async def deposits_for_sources(db: AsyncSession, club: Organisation, pairs: list) -> dict:
+    """{(kind, id): [each deposit line for that record, with its deposit]} for the payments report: which deposit
+    carried a payment (usually one; a later refund can add another), and the fee the processor took on it."""
+    if not pairs:
         return {}
+    kinds = [k for k, _ in pairs]
+    ids = [i for _, i in pairs]
     rows = (await db.execute(text(
-        "SELECT l.online_payment_id, p.id, p.provider, p.external_id, p.status, p.arrival_date, l.kind "
+        "SELECT l.source_kind, l.source_id, p.id, p.provider, p.external_id, p.status, p.arrival_date, l.kind, l.gross, l.fee, l.net "
         "FROM merchant_payout_lines l JOIN merchant_payouts p ON p.id = l.payout_id "
-        "WHERE p.organisation_id = :o AND l.online_payment_id = ANY(CAST(:ids AS uuid[])) "
-        "ORDER BY p.arrival_date NULLS LAST"), {"o": club.id, "ids": list(online_payment_ids)})).fetchall()
+        "JOIN unnest(CAST(:kinds AS text[]), CAST(:ids AS uuid[])) AS w(k, i) ON w.k = l.source_kind AND w.i = l.source_id "
+        "WHERE p.organisation_id = :o ORDER BY p.arrival_date NULLS LAST"),
+        {"o": club.id, "kinds": kinds, "ids": ids})).fetchall()
     out: dict = {}
-    for op_id, dep_id, prov, ext, status, arrival, kind in rows:
-        out.setdefault(op_id, []).append({
-            "id": str(dep_id), "provider": prov, "reference": ext, "status": status, "kind": kind,
-            "arrival_date": arrival.isoformat() if arrival else None})
+    for kind, sid, dep_id, prov, ext, status, arrival, lkind, gross, fee, net in rows:
+        out.setdefault((kind, sid), []).append({
+            "id": str(dep_id), "provider": prov, "reference": ext, "status": status, "kind": lkind,
+            "arrival_date": arrival.isoformat() if arrival else None,
+            "gross": _money(gross), "fee": _money(fee), "net": _money(net)})
     return out
 
 

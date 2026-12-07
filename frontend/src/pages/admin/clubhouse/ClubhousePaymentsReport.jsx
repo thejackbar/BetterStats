@@ -7,10 +7,12 @@ import {
   Button, Cell, Checkbox, Empty, Note, SearchInput, SegButtons, Select, StatCard, TableHead, TableRow, TableWrap, TextInput,
 } from '../../../components/admin/ui'
 
-// Payments report: every payment a player made to the club in a period, for the treasurer. Card payments show
-// the processor's reference, the merchant fee it took and the net the club kept; payments the club recorded by
-// hand (cash, bank transfer) are listed beside them with no merchant fee. The balance owing is each player's
-// balance NOW, read from the same fee and fines records the rest of BetterAdmin reads.
+// Payments report: every payment the club received in a period, for the treasurer, whoever paid (a player, a member
+// who does not play, a shop customer, an event guest) and whatever it was for (fees and fines, events, merchandise,
+// teamwear). Card payments show the processor's reference, the merchant fee it took and the net the club kept;
+// payments the club recorded by hand (cash, bank transfer) are listed beside them with no merchant fee. The balance
+// owing is the payer's balance NOW, read from the same fee and fines records the rest of BetterAdmin reads; someone
+// the club has no player or member record for has none.
 
 const PERIODS = [
   { key: 'this_week', label: 'This week' },
@@ -26,6 +28,7 @@ const day = (iso) => {
   try { return new Date(`${iso}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) } catch { return iso }
 }
 const COLS = '100px minmax(150px, 1.1fr) minmax(190px, 1.5fr) 84px 84px 88px 76px 88px 128px'
+const owes = (r) => (r.balance_owing === null || r.balance_owing === undefined ? '-' : money(r.balance_owing))
 const MIN_W = 1010
 
 // A spreadsheet reads a cell that starts with = + - or @ as a formula, so those are quoted as text.
@@ -36,18 +39,19 @@ const csvCell = (v) => {
 }
 
 function exportCsv(report) {
-  const head = ['Date', 'Player', 'Teams', 'Description', 'Reference', 'Method', 'Membership tier', 'Balance owing now', 'Amount', 'Merchant fee', 'Net received', 'Deposit', 'Deposit reference']
+  const head = ['Date', 'Type', 'Paid by', 'Teams', 'Description', 'Reference', 'Method', 'Membership tier', 'Balance owing now', 'Amount', 'Merchant fee', 'Net received', 'Deposit', 'Deposit reference']
   const lines = [
     [`Payments report: ${report.period.label}, ${report.period.start} to ${report.period.end}`],
     [],
     head,
     ...report.rows.map((r) => [
-      r.date, r.player, r.teams.join('; '), r.description, r.reference, r.method, r.tier || '', r.balance_owing.toFixed(2),
+      r.date, r.category_label || '', r.player, r.teams.join('; '), r.description, r.reference, r.method, r.tier || '',
+      r.balance_owing === null || r.balance_owing === undefined ? '' : r.balance_owing.toFixed(2),
       r.amount.toFixed(2), r.fee === null ? 'pending' : r.fee.toFixed(2), r.net === null ? 'pending' : r.net.toFixed(2),
       depositWords(r), (r.deposits || []).map((d) => d.reference).join('; '),
     ]),
     [],
-    ['Total', '', '', '', '', '', '', '', report.totals.gross.toFixed(2), report.totals.fees.toFixed(2), report.totals.net.toFixed(2)],
+    ['Total', '', '', '', '', '', '', '', '', report.totals.gross.toFixed(2), report.totals.fees.toFixed(2), report.totals.net.toFixed(2)],
   ]
   const csv = '﻿' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
@@ -102,11 +106,12 @@ function PaymentCard({ r }) {
         </div>
       </div>
       <div className="text-[12.5px] text-pb-dim mt-1.5 break-words">{r.method}{r.description ? ` · ${r.description}` : ''}</div>
+      {r.category_label && <div className="text-[11.5px] text-pb-faint mt-0.5" data-row-category>{r.category_label}</div>}
       {r.reference && <div className="text-[11.5px] text-pb-faint font-mono mt-0.5 break-all">{r.reference}</div>}
       <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[12px] text-pb-dim mt-1.5">
-        <span>Tier: {r.tier || 'none'}</span>
+        {r.balance_owing !== null && r.balance_owing !== undefined && <span>Tier: {r.tier || 'none'}</span>}
         <span>Fee: <FeeText r={r} /></span>
-        <span>Owes now: {money(r.balance_owing)}</span>
+        {r.balance_owing !== null && r.balance_owing !== undefined && <span>Owes now: {money(r.balance_owing)}</span>}
         {r.card && <span>Deposit: <DepositCell r={r} /></span>}
       </div>
     </div>
@@ -124,6 +129,8 @@ export default function ClubhousePaymentsReport() {
   const [q, setQ] = useState('')
   const [teamId, setTeamId] = useState('')
   const [cardOnly, setCardOnly] = useState(false)
+  const [category, setCategory] = useState('')
+  const [categories, setCategories] = useState([])
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -140,12 +147,12 @@ export default function ClubhousePaymentsReport() {
     if (!ready) return undefined
     let alive = true
     setLoading(true)
-    api.clubPaymentsReport({ period, start: period === 'custom' ? start : '', end: period === 'custom' ? end : '', q, team_id: teamId, card_only: cardOnly })
-      .then((r) => { if (!alive) return; setReport(r); setTeams(r.teams || []); setError('') })
+    api.clubPaymentsReport({ period, start: period === 'custom' ? start : '', end: period === 'custom' ? end : '', q, team_id: teamId, card_only: cardOnly, category })
+      .then((r) => { if (!alive) return; setReport(r); setTeams(r.teams || []); setCategories(r.categories || []); setError('') })
       .catch((e) => { if (alive) { setError(e.message || 'The report could not be loaded.'); setReport(null) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [period, start, end, q, teamId, cardOnly, ready])
+  }, [period, start, end, q, teamId, cardOnly, category, ready])
 
   const rows = report?.rows || []
   const totals = report?.totals
@@ -159,8 +166,9 @@ export default function ClubhousePaymentsReport() {
       actions={report && rows.length > 0 ? <Button size="inline" onClick={() => exportCsv(report)} data-export-csv>Export CSV</Button> : null}>
       <div className="max-w-[78rem]" data-payments-report>
         <p className="text-[13px] text-pb-dim leading-[1.65] max-w-[66ch] mb-4">
-          Every payment players made to the club in the period: card payments through Stripe or Square with the fee the
-          processor took, and payments recorded by hand. The Deposit column shows which Stripe or Square deposit carried each
+          Every payment the club received in the period, whoever paid: players, members who do not play and people from
+          outside the club, for fees and fines, events, merchandise and teamwear. Card payments through Stripe or Square show
+          the fee the processor took; payments recorded by hand are listed beside them. The Deposit column shows which Stripe or Square deposit carried each
           card payment (see <Link to="/admin/clubhouse/payments/deposits" className="underline">Card deposits</Link>). Set up the merchant account on{' '}
           <Link to="/admin/clubhouse/payments" className="underline">Card payments</Link>.
         </p>
@@ -168,6 +176,11 @@ export default function ClubhousePaymentsReport() {
         <div className="flex flex-wrap items-center gap-2.5 mb-3">
           <SegButtons tabs={PERIODS} value={period} onChange={setPeriod} />
         </div>
+        {categories.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2.5 mb-3" data-filter-category>
+            <SegButtons tabs={[{ key: '', label: 'Everything' }, ...categories]} value={category} onChange={setCategory} />
+          </div>
+        )}
         {period === 'custom' && (
           <div className="flex flex-wrap items-end gap-3 mb-3" data-custom-range>
             <label className="text-[12px] text-pb-faint">From
@@ -181,7 +194,7 @@ export default function ClubhousePaymentsReport() {
         )}
 
         <div className="flex flex-wrap items-center gap-2.5 mb-4">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search by player name" aria-label="Search by player name" data-filter-name />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search by name" aria-label="Search by name" data-filter-name />
           <Select aria-label="Team" value={teamId} onChange={(e) => setTeamId(e.target.value)} style={{ width: 200 }} data-filter-team>
             <option value="">All teams</option>
             {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -208,14 +221,14 @@ export default function ClubhousePaymentsReport() {
         {report?.truncated && <Note toneKey="warn" className="mb-3">Showing the first 5,000 payments. Narrow the period or filter to see the rest.</Note>}
 
         {loading && !report && <div className="text-[13px] text-pb-faint py-6">Loading the report…</div>}
-        {report && rows.length === 0 && <Empty>No payments in this period{q || teamId || cardOnly ? ' with those filters' : ''}.</Empty>}
+        {report && rows.length === 0 && <Empty>No payments in this period{q || teamId || cardOnly || category ? ' with those filters' : ''}.</Empty>}
 
         {rows.length > 0 && (
           <>
             <div className="hidden md:block" data-report-table>
               <TableWrap>
                 <TableHead cols={COLS} minWidth={MIN_W}>
-                  <Cell head first>Date</Cell><Cell head>Player</Cell><Cell head>Payment</Cell><Cell head>Tier</Cell>
+                  <Cell head first>Date</Cell><Cell head>Paid by</Cell><Cell head>Payment</Cell><Cell head>Tier</Cell>
                   <Cell head num>Owes now</Cell><Cell head num>Amount</Cell><Cell head num>Fee</Cell><Cell head num>Net</Cell><Cell head last>Deposit</Cell>
                 </TableHead>
                 {rows.map((r) => (
@@ -227,10 +240,11 @@ export default function ClubhousePaymentsReport() {
                     </Cell>
                     <Cell>
                       <div className="break-words" data-payment-row={r.id}>{r.method}{r.description ? ` · ${r.description}` : ''}</div>
+                      {r.category_label && <div className="text-[11px] text-pb-faint" data-row-category>{r.category_label}</div>}
                       {r.reference && <div className="text-[11px] text-pb-faint font-mono break-all">{r.reference}</div>}
                     </Cell>
                     <Cell className="text-pb-dim">{r.tier || '-'}</Cell>
-                    <Cell num>{money(r.balance_owing)}</Cell>
+                    <Cell num>{owes(r)}</Cell>
                     <Cell num>{money(r.amount)}</Cell>
                     <Cell num><FeeText r={r} /></Cell>
                     <Cell num>{r.net === null ? <span className="text-pb-faint">pending</span> : money(r.net)}</Cell>
