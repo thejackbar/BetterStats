@@ -1000,12 +1000,12 @@ Asked for: after the link, an admin switch on the BetterCricket scorecard to sho
 
 Asked for: the same switch on the Manual Entries tab. `fill_in_stats.records` now returns `show_name` (null for an add) and `privacy_hidden` per record; `FillInRecords.jsx` shows the state under How and a Show name / Hide name button on a live hidden link (CAP.MANAGE_PLAYERS, the route's cap), none for a privacy-hidden player. Same route as the match page, `POST /admin/fill-ins/links/{id}/show-name`. Checks: `verify_fill_in_stats.py` 102, `verify_fill_in_records_browser.mjs` 16.
 
-## Hidden fill-ins who did not bat, and picked bowling and fielding lines (v9.170.19, migration 415)
+## Hidden fill-ins who did not bat, and picked bowling and fielding lines (v9.171.1, migration 416)
 
 Reported: the link only looked at batting. A hidden fill-in who only fielded or bowled (or just played) was listed with no slot and could not be linked (example given: betterat.cricket/games/0b3510be-5899-4fc7-bb32-af478cde8401, not reachable from the sandbox).
 
 - A link for a hidden player with no hidden batting spot in the club's first innings is keyed `innings_number = 0, bat_order = k` (the k-th of `hidden on the team sheet - hidden batting spots`), slot `"0:k"`. No new column for that; the unique index already covers it. It always stores the appearance.
 - Side with ONE hidden player: the link (batting spot or `0:1`) takes every hidden line of the club's side, as before, now including when they did not bat.
-- Side with two or more: `_extra_choices` lists the hidden bowling and fielding lines in the innings the club did not bat, keyed `bowling|fielding:<innings>:<n>`; the club ticks theirs and they are kept in `fill_in_hidden_links.extra_rows` (migration 415, `fill_in_link_ddl.EXTRA_STATEMENTS`), re-applied by sync with the link. A line held by another live link is refused (409); an unknown key 404.
+- Side with two or more: `_extra_choices` lists the hidden bowling and fielding lines in the innings the club did not bat, keyed `bowling|fielding:<innings>:<n>`; the club ticks theirs and they are kept in `fill_in_hidden_links.extra_rows` (migration 416, `fill_in_link_ddl.EXTRA_STATEMENTS`), re-applied by sync with the link. A line held by another live link is refused (409); an unknown key 404.
 - `row_ids` now also carries `only_hidden` (ignored by Remove and the records counts). The match page names lines by matching the figures of the rows the link stored (batting in club innings, bowling in the other innings), instead of "every hidden line" (`took_more` only decides partnerships and the did-not-bat line now).
 - Checks: `verify_fill_in_stats.py` 124 (the previous commit fails the 20 new ones, runs to the end), `verify_admin_fill_ins_browser.mjs` 31.

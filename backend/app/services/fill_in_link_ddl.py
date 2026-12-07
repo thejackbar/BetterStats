@@ -96,7 +96,7 @@ NAME_DOWNGRADE: list[str] = [
     "ALTER TABLE fill_in_hidden_links DROP COLUMN IF EXISTS show_name",
 ]
 
-# Migration 415. ``extra_rows``: the hidden bowling and fielding lines a club said were this player's,
+# Migration 416. ``extra_rows``: the hidden bowling and fielding lines a club said were this player's,
 # keyed ``bowling:<innings>:<n>`` / ``fielding:<innings>:<n>`` (see ``fill_in_stats._extra_choices``).
 # Only used when the side had two or more hidden players; with one, every hidden line is theirs. A link
 # for a hidden player who did not bat is keyed ``innings_number = 0`` and ``bat_order = k`` (the k-th
