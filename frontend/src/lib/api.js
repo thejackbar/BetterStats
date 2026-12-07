@@ -245,6 +245,12 @@ export const api = {
     items.forEach((it) => { qs.append('o', it.opponent || ''); qs.append('g', it.grade || '') })
     return request(`/admin/social/head-to-head/batch?${qs}`)
   },
+  // Each roundup row's team form (last five in its grade, anyone): items [{ grade, on, opponent, outcome }].
+  getSocialRecentFormBatch: (items = []) => {
+    const qs = new URLSearchParams()
+    items.forEach((it) => { qs.append('g', it.grade || ''); qs.append('on', it.on || ''); qs.append('o', it.opponent || ''); qs.append('r', it.outcome || '') })
+    return request(`/admin/social/recent-form/batch?${qs}`)
+  },
   // Our past results against one opponent (matched by club name), optionally one grade.
   getSocialHeadToHead: (opponent, grade = '') => request(`/admin/social/head-to-head?opponent=${encodeURIComponent(opponent || '')}${grade ? `&grade=${encodeURIComponent(grade)}` : ''}`),
   getSocialResults: (q, { live = false } = {}) => {

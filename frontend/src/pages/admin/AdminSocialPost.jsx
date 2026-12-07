@@ -70,7 +70,18 @@ const PAST_BLOCK_SPOTS = {
 }
 const PAST_ROOM_C4 = 76
 const shapeOf = (w, h) => (h <= w ? 'square' : h / w > 1.5 ? 'story' : 'portrait')
-const rowPastKey = (r, gradeOnly) => `${String(r.oppClub || r.opp || '').trim().toLowerCase()}|${gradeOnly ? String(r.grade || '').trim().toLowerCase() : ''}`
+// What the chips beside a roundup row show, the club's choice (socials_style.round_chips):
+// the team's recent form in its grade, its record against that row's opponent in
+// the same grade, or nothing. Head to head is always one team's games, never the
+// whole club's, because a 1st grade row is about the 1st grade side.
+const ROUND_CHIPS = ['form', 'h2h', 'off']
+const cleanRoundChips = (v) => (ROUND_CHIPS.includes(v) ? v : 'form')
+const lc = (v) => String(v || '').trim().toLowerCase()
+// One answer per key. A form answer also hangs off the round day, the opponent and
+// the row's own result (on a Results post it is the newest chip).
+const rowPastKey = (r, mode) => (mode === 'form'
+  ? `form|${lc(r.grade)}|${r.day || ''}|${lc(r.oppClub || r.opp)}|${r.outcome === 'W' || r.outcome === 'L' ? r.outcome : ''}`
+  : `h2h|${lc(r.oppClub || r.opp)}|${lc(r.grade)}`)
 import { MilestoneCards, MilestoneBoard, MILESTONE_MAX } from '../../social/milestone-templates'
 import { ReviewWrap, ReviewPerformers, ReviewPlayer, ReviewMatch, ReviewResults, ReviewLeaders, ReviewMilestones, ReviewLadder, ReviewFixtures } from '../../social/round-review-templates'
 import { reviewPost } from '../../social/roundReviewPost'
@@ -1772,6 +1783,8 @@ const DEFAULT_STYLE_JSON = JSON.stringify({
   bg_finish: {},
   // The club's starred layouts (template ids), shown first in each post type's list.
   favourite_layouts: [],
+  // What the chips beside each roundup row show: 'form', 'h2h' or 'off'.
+  round_chips: 'form',
 })
 // Only real layout ids, once each: a stored list may name a layout this build
 // does not have (football, or one since removed), which is kept but never shown.
@@ -2031,6 +2044,12 @@ export default function AdminSocialPost() {
     return { on: true, gradeOnly: false }
   })
   useEffect(() => { try { localStorage.setItem('bs_social_past', JSON.stringify(pastOpts)) } catch { /* private window */ } }, [pastOpts])
+  // Roundup chips: recent form (default), head to head, or off. Saved with the
+  // club's Style so every admin's posts agree; the browser keeps a copy.
+  const [roundChips, setRoundChips] = useState(() => {
+    try { return cleanRoundChips(localStorage.getItem('bs_social_round_chips')) } catch { return 'form' }
+  })
+  useEffect(() => { try { localStorage.setItem('bs_social_round_chips', roundChips) } catch { /* private window */ } }, [roundChips])
   const [pastRec, setPastRec] = useState({ key: '', status: 'idle', data: null })
   // A photo look for the pictures a built-in layout draws (its cut-outs, the
   // Hero Image upload, the player of the match). Set in Effects with nothing
@@ -2711,6 +2730,7 @@ export default function AdminSocialPost() {
     bg_text: bgBigText, bg_text_op: bgBigTextOpacity,
     bg_finish: bgFinish,
     favourite_layouts: favLayouts,
+    round_chips: roundChips,
   })
   useEffect(() => {
     if (!settings) return undefined
@@ -2757,6 +2777,8 @@ export default function AdminSocialPost() {
             bg_finish: 'bg_finish' in st ? cleanFinish(st.bg_finish) : bgFinish,
             // Absent on a style stored before favourites: keep this browser's.
             favourite_layouts: 'favourite_layouts' in st ? cleanFavourites(st.favourite_layouts) : favLayouts,
+            // Absent on a style stored before the chips choice: keep this browser's.
+            round_chips: 'round_chips' in st ? cleanRoundChips(st.round_chips) : roundChips,
           }
           setPaletteKey(applied.palette)
           setDarkMode(applied.dark)
@@ -2775,6 +2797,7 @@ export default function AdminSocialPost() {
           setBgBigTextOpacity(applied.bg_text_op)
           setBgFinish(applied.bg_finish)
           setFavLayouts(applied.favourite_layouts)
+          setRoundChips(applied.round_chips)
           styleServerRef.current = JSON.stringify(applied)
         }
         setAllPlayers(p)
@@ -3354,7 +3377,8 @@ export default function AdminSocialPost() {
   const applyFxDate = useCallback((d, season, off) => {
     if (!d) return
     // A workspace's rows are one grade, home team first: kept in draw order, not by grade.
-    const rows = filterByCats(d.fixtures || [], off).map(f => ({ ...f }))
+    // Each row carries its round day, so its recent form stops at that round.
+    const rows = filterByCats(d.fixtures || [], off).map(f => ({ ...f, day: d.date || '' }))
     setFixtures(d.comp ? rows : sortByGrade(rows))
     setMatch(m => ({ ...m, round: d.round || m.round, date: d.label || m.date, season: season || m.season, competition: d.comp || m.competition }))
   }, [])
@@ -3371,7 +3395,7 @@ export default function AdminSocialPost() {
 
   const applyRrDate = useCallback((d, season, off) => {
     if (!d) return
-    const rows = filterByCats(d.results || [], off).map(r => ({ ...r }))
+    const rows = filterByCats(d.results || [], off).map(r => ({ ...r, day: d.date || '' }))
     setResults(d.comp ? rows : sortByGrade(rows))
     setMatch(m => ({ ...m, round: d.round || m.round, date: d.label || m.date, season: season || m.season, competition: d.comp || m.competition }))
   }, [])
@@ -3785,29 +3809,36 @@ export default function AdminSocialPost() {
   // answered by row key. A row naming two other clubs (a workspace) has none.
   const roundRowsAll = templateId && PAST_ROUND_TEMPLATES.includes(templateId) ? (TAB_MAP[templateId] === 'fixtures' ? fixtures : TAB_MAP[templateId] === 'results' ? results : []) : []
   const roundPastItems = (() => {
-    if (!pastOpts.on || IS_AFL || !settings || settings.workspace_kind === 'association') return []
+    if (roundChips === 'off' || IS_AFL || !settings || settings.workspace_kind === 'association') return []
     const seen = new Map()
     for (const r of roundRowsAll || []) {
       if (!r || r.neutral) continue
       const name = String(r.oppClub || r.opp || '').trim()
-      if (!name) continue
-      const k = rowPastKey(r, pastOpts.gradeOnly)
-      if (!seen.has(k)) seen.set(k, { key: k, opponent: name, grade: pastOpts.gradeOnly ? String(r.grade || '') : '' })
+      const grade = String(r.grade || '').trim()
+      // Both need the row's grade: the chips are one team's, never the whole club's.
+      if (!grade || (roundChips === 'h2h' && !name)) continue
+      const k = rowPastKey(r, roundChips)
+      if (!seen.has(k)) {
+        seen.set(k, roundChips === 'form'
+          ? { key: k, grade, on: r.day || '', opponent: name, outcome: r.outcome === 'W' || r.outcome === 'L' ? r.outcome : '' }
+          : { key: k, opponent: name, grade })
+      }
     }
     return [...seen.values()].slice(0, 40)
   })()
-  const roundPastSig = roundPastItems.map((x) => x.key).join('\n')
+  const roundPastSig = roundPastItems.length ? `${roundChips}\n${roundPastItems.map((x) => x.key).join('\n')}` : ''
   const [roundPast, setRoundPast] = useState({ sig: '', status: 'idle', map: {} })
   useEffect(() => {
     if (!roundPastSig || roundPast.sig === roundPastSig) return undefined
     let live = true
     const t = setTimeout(() => {
       setRoundPast({ sig: roundPastSig, status: 'loading', map: {} })
-      api.getSocialHeadToHeadBatch(roundPastItems)
+      const kind = roundChips
+      ;(kind === 'form' ? api.getSocialRecentFormBatch(roundPastItems) : api.getSocialHeadToHeadBatch(roundPastItems))
         .then((d) => {
           const res = (d && d.results) || []
           const map = {}
-          roundPastItems.forEach((it, i) => { if (res[i]) map[it.key] = res[i] })
+          roundPastItems.forEach((it, i) => { if (res[i]) map[it.key] = { ...res[i], kind } })
           if (live) setRoundPast({ sig: roundPastSig, status: 'ok', map })
         })
         .catch(() => { if (live) setRoundPast({ sig: roundPastSig, status: 'error', map: {} }) })
@@ -3816,7 +3847,7 @@ export default function AdminSocialPost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roundPastSig])
   const roundPastMap = roundPastSig && roundPast.sig === roundPastSig && roundPast.status === 'ok' ? roundPast.map : null
-  const withRowPast = (rows) => (roundPastMap ? (rows || []).map((r) => (r && !r.neutral && roundPastMap[rowPastKey(r, pastOpts.gradeOnly)] ? { ...r, past: roundPastMap[rowPastKey(r, pastOpts.gradeOnly)] } : r)) : rows)
+  const withRowPast = (rows) => (roundPastMap && roundChips !== 'off' ? (rows || []).map((r) => (r && !r.neutral && roundPastMap[rowPastKey(r, roundChips)] ? { ...r, past: roundPastMap[rowPastKey(r, roundChips)] } : r)) : rows)
   const leaderKey = activeTab === 'standings' && settings?.id && standingsPick.leaderSeason !== null
     ? `${standingsPick.leaderKind}|${standingsPick.leaderSeason}|${standingsPick.leaderGrade}` : ''
   useEffect(() => {
@@ -7290,22 +7321,27 @@ export default function AdminSocialPost() {
             })()}
             {PAST_ROUND_TEMPLATES.includes(templateId) && !IS_AFL && !isAssoc && (
               <section className="pb-card p-4" data-testid="past-meetings">
-                <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-1">Past results against each opponent</h2>
-                <label className="flex items-center gap-2 text-[12px] text-pb-text mb-1.5">
-                  <input type="checkbox" checked={pastOpts.on} data-testid="past-on" onChange={(e) => setPastOpts((o) => ({ ...o, on: e.target.checked }))} />
-                  Show our last five results against each opponent beside their name
-                </label>
-                <label className="flex items-center gap-2 text-[12px] text-pb-text mb-2">
-                  <input type="checkbox" checked={pastOpts.gradeOnly} disabled={!pastOpts.on} data-testid="past-grade" onChange={(e) => setPastOpts((o) => ({ ...o, gradeOnly: e.target.checked }))} />
-                  Only games in each row’s own grade
-                </label>
+                <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-1">Results beside each team</h2>
+                <div className="flex flex-col gap-1.5 mb-2" role="radiogroup" aria-label="What the chips beside each team show">
+                  {[
+                    ['form', 'Recent form', 'Each team’s last five results in its grade, against anyone.'],
+                    ['h2h', 'Head to head', 'Each team’s last five results against that opponent, in its grade only.'],
+                    ['off', 'Off', 'No chips beside the teams.'],
+                  ].map(([v, label, hint]) => (
+                    <label key={v} className="flex items-start gap-2 text-[12px] text-pb-text">
+                      <input type="radio" name="round-chips" value={v} className="mt-0.5" checked={roundChips === v} data-testid={`round-chips-${v}`} onChange={() => setRoundChips(v)} />
+                      <span><span className="font-semibold">{label}</span> <span className="text-pb-dim">{hint}</span></span>
+                    </label>
+                  ))}
+                </div>
                 <p className="text-[11px] text-pb-dim leading-snug" data-testid="past-status">
-                  {!pastOpts.on ? 'Off: no past results on the rows.'
+                  {roundChips === 'off' ? 'Off: no chips on the rows.'
                     : !roundPastItems.length ? 'Pull the round in Data first.'
-                      : !roundPastMap ? (roundPast.status === 'error' ? 'Your past results could not be read just now.' : `Looking up your games against ${roundPastItems.length} opponent${roundPastItems.length === 1 ? '' : 's'}…`)
+                      : !roundPastMap ? (roundPast.status === 'error' ? 'Those results could not be read just now.' : `Looking up results for ${roundPastItems.length} team${roundPastItems.length === 1 ? '' : 's'}…`)
                         : (() => {
                           const found = roundPastItems.filter((it) => roundPastMap[it.key]?.found && roundPastMap[it.key]?.meetings > 0).length
-                          return `Past games found against ${found} of ${roundPastItems.length} opponent${roundPastItems.length === 1 ? '' : 's'}${pastOpts.gradeOnly ? ' in their grade' : ''}, from your club’s results. A row with none shows nothing.`
+                          const what = roundChips === 'form' ? 'recent form' : 'past games against this week’s opponent'
+                          return `Found ${what} for ${found} of ${roundPastItems.length} team${roundPastItems.length === 1 ? '' : 's'}, from your club’s results. Oldest on the left, latest on the right, with ${roundChips === 'form' ? 'FORM' : 'H2H'} in front so people know what they are looking at. Byes and washouts take no chip. A row with nothing shows nothing.`
                         })()}
                 </p>
               </section>
