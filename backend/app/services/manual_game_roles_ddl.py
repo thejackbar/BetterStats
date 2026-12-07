@@ -83,8 +83,9 @@ _BASE_ROLES = """
         FROM manual_game_roles r
         WHERE r.is_captain OR r.is_wicket_keeper"""
 
-VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [
-    f"""
+# Migration 409's view, kept so 411 can put it back on downgrade: a typed captain counted only
+# while the card named none from that club.
+_VIEW_409 = f"""
     CREATE OR REPLACE VIEW v_game_roles AS{_BASE_ROLES}
         UNION ALL
         SELECT f.game_id, f.player_id, TRUE AS is_captain, FALSE AS is_wicket_keeper
@@ -99,8 +100,49 @@ VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [
               SELECT 1 FROM manual_game_roles r
               JOIN players cp ON cp.id = r.player_id AND cp.organisation_id = f.org_id
               WHERE r.manual_game_id = f.game_id AND r.is_captain)
+"""
+
+# Migration 411: a typed captain wins over the card for THAT club. A card can be wrong, and the club
+# fixes it here: while a typed captain is live for a club and game, the card's captain flag for that
+# club's players reads false (their keeper flag stays). The card itself is never changed, so clearing
+# the typed captain puts the card's captain back. The other side of a shared fixture keeps its own
+# card captain. One row per game and player (BOOL_OR), so a player who keeps wicket on the card and is
+# typed as captain is one row, never two (StatLab joins this view per player per game).
+VIEW_STATEMENTS: list[str] = CAPTAIN_FILL_STATEMENTS + [
+    """
+    CREATE INDEX IF NOT EXISTS ix_game_captain_fills_game_live
+        ON game_captain_fills (game_id) WHERE cleared_at IS NULL
+    """,
+    """
+    CREATE OR REPLACE VIEW v_game_roles AS
+        SELECT r.game_id, r.player_id, BOOL_OR(r.is_captain) AS is_captain,
+               BOOL_OR(r.is_wicket_keeper) AS is_wicket_keeper
+        FROM (
+            SELECT ga.game_id, ga.player_id,
+                   ga.is_captain AND NOT EXISTS (
+                       SELECT 1 FROM game_captain_fills f
+                       JOIN players cp ON cp.id = ga.player_id AND cp.organisation_id = f.org_id
+                       WHERE f.game_id = ga.game_id AND f.cleared_at IS NULL) AS is_captain,
+                   ga.is_wicket_keeper
+            FROM game_appearances ga
+            WHERE ga.is_captain OR ga.is_wicket_keeper
+            UNION ALL
+            SELECT mr.manual_game_id AS game_id, mr.player_id, mr.is_captain, mr.is_wicket_keeper
+            FROM manual_game_roles mr
+            WHERE mr.is_captain OR mr.is_wicket_keeper
+            UNION ALL
+            SELECT f.game_id, f.player_id, TRUE AS is_captain, FALSE AS is_wicket_keeper
+            FROM game_captain_fills f
+            JOIN players fp ON fp.id = f.player_id AND fp.organisation_id = f.org_id
+            WHERE f.cleared_at IS NULL
+        ) r
+        GROUP BY r.game_id, r.player_id
+        HAVING BOOL_OR(r.is_captain) OR BOOL_OR(r.is_wicket_keeper)
     """,
 ]
+
+# Migration 411's downgrade: 409's view (the index is harmless and left).
+TYPED_WINS_DOWNGRADE: list[str] = [_VIEW_409]
 
 VIEW_DOWNGRADE: list[str] = [
     "DROP VIEW IF EXISTS v_game_roles",

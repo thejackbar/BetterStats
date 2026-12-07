@@ -3124,6 +3124,9 @@ async def games_missing_venue(
 class FillVenuesRequest(BaseModel):
     game_ids: list[str]
     venue: str
+    # Also set games whose card names a ground (the club is correcting the card). Off for the list's
+    # bulk fill, which only fills blanks; on for the one game found from a pasted link.
+    override: bool = False
 
 
 @router.post("/venues/fill")
@@ -3133,8 +3136,9 @@ async def fill_venues(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Type the ground for one or more games whose card names none. A game the club was not a side
-    in is refused; a game whose card now names a ground is skipped and listed (the card wins)."""
+    """Type the ground for one or more games. A game the club was not a side in is refused. A game
+    whose card names a ground is skipped and listed, unless `override` is set: then the typed ground
+    wins for the club, and the card is kept as it is, so clearing it puts the card's ground back."""
     org = str(club.id)
     venue = re.sub(r"\s+", " ", (req.venue or "").strip())
     if not venue:
@@ -3163,8 +3167,8 @@ async def fill_venues(
     unknown = [i for i in ids if i not in ours]
     if unknown:
         raise HTTPException(status_code=404, detail=f"{len(unknown)} of those games are not your club's")
-    skipped = [i for i in ids if ours[i]]
-    todo = [i for i in ids if not ours[i]]
+    skipped = [] if req.override else [i for i in ids if ours[i]]
+    todo = [i for i in ids if req.override or not ours[i]]
     if todo:
         await db.execute(text(
             "UPDATE game_venue_fills SET cleared_at = NOW() "
@@ -3378,9 +3382,9 @@ async def set_game_captain(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Name the captain of one game whose card names none for the club. The player must be one of
-    the club's own on that game's card. A game whose card now names a captain is refused (the card
-    wins); a game the club was not a side in is refused."""
+    """Name the captain of one game for the club. The player must be one of the club's own on that
+    game's card. When the card names a different captain, this pick wins for the club (the card is
+    kept as it is). A game the club was not a side in is refused."""
     org = str(club.id)
     try:
         gid = str(uuid.UUID(req.game_id))
@@ -3396,8 +3400,11 @@ async def set_game_captain(
     """), {"g": gid, "org": org})).mappings().first()
     if game is None:
         raise HTTPException(status_code=404, detail="That game is not your club's")
+    # A card that names a captain can be wrong: the club's pick wins for the club (v9.170.12). The card
+    # is never changed, so clearing the pick puts the card's captain back.
+    card_captain = None
     if game["has_card_captain"]:
-        raise HTTPException(status_code=409, detail="The scorecard already names a captain for this game")
+        card_captain = (await _captain_rows(db, org, game_id=gid) or [{}])[0].get("card_captain")
     ours = (await _our_players_in_games(db, org, [gid])).get(gid) or []
     pick = next((p for p in ours if p["id"] == pid), None)
     if pick is None:
@@ -3422,7 +3429,8 @@ async def set_game_captain(
     await log_activity(
         db, org_id=org, user_id=current_user.id,
         action="set_game_captain", target_type="game", target_id=gid,
-        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous},
+        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous,
+                 "card_captain": card_captain},
     )
     await db.commit()
     _refresh_after_captain_change(club.id)

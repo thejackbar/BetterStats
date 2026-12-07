@@ -21,14 +21,15 @@ def venue_key_sql(col: str) -> str:
 
 
 def raw_venue_sql(col: str = "g.venue", org: str = "CAST(:org_id AS UUID)", game_id: str | None = None) -> str:
-    """The ground before any merge: the card's own venue (trimmed), else the one the club typed
-    for that game (`game_venue_fills`) when `game_id` is given, else NULL."""
+    """The ground before any merge: the one the club typed for that game (`game_venue_fills`) when
+    `game_id` is given, else the card's own venue (trimmed), else NULL. A typed ground wins over the
+    card (v9.170.12): the club types one to fill a blank or to correct a wrong card."""
     card = f"NULLIF(TRIM({col}), '')"
     if not game_id:
         return card
-    return (f"COALESCE({card}, (SELECT gvf.venue FROM game_venue_fills gvf"
+    return (f"COALESCE((SELECT gvf.venue FROM game_venue_fills gvf"
             f" WHERE gvf.org_id = {org} AND gvf.game_id = {game_id}"
-            " AND gvf.cleared_at IS NULL LIMIT 1))")
+            f" AND gvf.cleared_at IS NULL LIMIT 1), {card})")
 
 
 def venue_sql(col: str = "g.venue", org: str = "CAST(:org_id AS UUID)", game_id: str | None = None) -> str:

@@ -298,13 +298,13 @@ async def merge_section() -> None:
             await s.commit()
         v = by_venue(await attempt(s, "record after rebuild", lambda: derived(s)))
         check("the typed ground survives the card being rewritten blank", (v.get(HOME) or {}).get("matches") == 6, v.get(HOME))
-        # The source sends the ground again: the card wins.
+        # The source sends a ground again: the club's typed ground still wins (v9.170.12, a card can be wrong).
         if n1:
             await s.execute(text("UPDATE games SET venue = 'Kingsway' WHERE id = CAST(:g AS uuid)"), {"g": n1})
             await s.commit()
         v = by_venue(await attempt(s, "record after card returns", lambda: derived(s)))
-        check("when the card names a ground again, the card wins", (v.get("Kingsway") or {}).get("matches") == 1
-              and (v.get(HOME) or {}).get("matches") == 5, {k: x.get("matches") for k, x in v.items()})
+        check("when the card names a ground again, the typed ground still wins", "Kingsway" not in v
+              and (v.get(HOME) or {}).get("matches") == 6, {k: x.get("matches") for k, x in v.items()})
         if n1:
             await s.execute(text("UPDATE games SET venue = '' WHERE id = CAST(:g AS uuid)"), {"g": n1})
             await s.commit()

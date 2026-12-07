@@ -677,8 +677,8 @@ export const api = {
   undoVenueMerge: (mergeId) =>
     request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
   gamesMissingVenue: () => request('/admin/venues/games?limit=10000'),
-  fillGameVenues: (gameIds, venue) =>
-    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
+  fillGameVenues: (gameIds, venue, { override = false } = {}) =>
+    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify(override ? { game_ids: gameIds, venue, override } : { game_ids: gameIds, venue }) }),
   clearGameVenue: (gameId) =>
     request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
   // Opposition merges (v9.170.8): two names of one opposition club read as one.
