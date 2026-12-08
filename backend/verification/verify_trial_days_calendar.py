@@ -142,6 +142,27 @@ async def main() -> int:
         check("a club with several module trials keeps one figure per module (the card shows the soonest)",
               sorted(by_club.get(mclubs["multi"].id, {}).values()) == [9, 14], by_club.get(mclubs["multi"].id))
 
+    print("All Clubs agrees")
+    try:
+        from app.routers.club_admin import _module_subs_payload
+    except ImportError:
+        _module_subs_payload = None
+    def sub(module, status, ends):
+        return OrgModuleSubscription(id=uuid.uuid4(), organisation_id=uuid.uuid4(), module_key=module, status=status, trial_ends_at=ends)
+    def rows_for(*subs):
+        return {r["module"]: r for r in _module_subs_payload(SimpleNamespace(module_subscriptions=list(subs)))}
+    if _module_subs_payload is None:
+        check("the All Clubs payload exists", False, "import failed")
+    else:
+        r = rows_for(sub("core", "trial", ends["today-early"]))["core"]
+        check("a trial row carries the same figure the segment uses (14 for a signup today)", r.get("trial_days_left") == 14, r.get("trial_days_left"))
+        r = rows_for(sub("core", "trial", ends["yesterday-pm"]))["core"]
+        check("and 13 for yesterday's", r.get("trial_days_left") == 13, r.get("trial_days_left"))
+        r = rows_for(sub("core", "trial", ends["expired-3"]))["core"]
+        check("a finished trial is negative", (r.get("trial_days_left") or 0) < 0, r.get("trial_days_left"))
+        r = rows_for(sub("core", "active", None))["core"]
+        check("a paying module has no trial figure", "trial_days_left" in r and r["trial_days_left"] is None, r.get("trial_days_left", "<absent>"))
+
     print("the Trial Summary agrees")
     for label in ("today-early", "today-late", "yesterday-pm", "ends-today"):
         plan = [{"status": "trial", "trial_ends_at": ends[label].isoformat()}]

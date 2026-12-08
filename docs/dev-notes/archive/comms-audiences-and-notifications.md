@@ -978,3 +978,9 @@ Not changed in v9.172.3: the Sales workspace and CRM card kept their own floor c
 
 Verification: `verify_trial_days_calendar.py` grew to 30 checks; the control run on the previous `crm.py` fails 3 (card reads 13 for today's signup, 6 for a trial ending in a week, and the per-module figures).
 
+## All Clubs uses the Perth day count and the Perth date (v9.172.5)
+
+All Clubs worked out its own trial days in the browser: hours until the soonest module trial ends, rounded UP, so every club that signed up in the last 24 hours read 14 (today's and yesterday's together), and its "Registered: Today" and "Ran today" filters compared dates in the browser's time zone. `_module_subs_payload` now sends `trial_days_left` (`club_trial_window.days_left`, null unless the module is on a trial) and the badge shows it. The "Ending soon" chip is unchanged: it tests the hours left against the 3-day window, which is what the trial nudge, the Trial Summary and the CSV export use. The date filters and the Created and Last synced columns format with `Australia/Perth`. The soonest-module rule on this screen is left as it was; Segments counts from the latest, deliberately, because it decides who is emailed.
+
+Verification: `verify_trial_days_calendar.py` (34 checks, control fails 4 on the missing field) and `verify_all_clubs_trial_days_browser.mjs` (6 checks in a browser pinned to Pacific/Auckland with "now" at 22:00 on the 8th in Perth and 03:00 on the 9th in Auckland; the control on the previous page fails 3: the badge, the Perth date and the Today filter).
+

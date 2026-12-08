@@ -42,10 +42,13 @@ const norm = (s) => (s || '').toString().toLowerCase()
 const clubHasLiveModule = (club, key) =>
   (club.module_subscriptions || []).some((s) => s.module === key && (s.status === 'trial' || s.status === 'active'))
 
-// Local (browser) calendar-day comparisons for the "newly registered" / "full
-// sync activity" date filters — coarse day granularity, so a local slice is fine.
-const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA') : null)
-const todayStr = () => new Date().toLocaleDateString('en-CA')
+// Calendar-day comparisons for the "newly registered" / "full sync activity" date
+// filters are made on the PERTH date, the same day BetterCricket counts trial days
+// in, so "today" does not move with the browser's own time zone.
+const PERTH = 'Australia/Perth'
+const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: PERTH }) : null)
+const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: PERTH })
+const perthDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-AU', { timeZone: PERTH }) : null)
 const isToday = (iso) => dateOnly(iso) === todayStr()
 const inDateRange = (iso, from, to) => {
   const d = dateOnly(iso)
@@ -673,8 +676,12 @@ export default function SuperClubs() {
     const expired = subs.filter((s) => s.status === 'trial' && s.is_trial_expired)
     if (live.length) {
       const soonest = live.reduce((a, b) => (new Date(a.trial_ends_at) < new Date(b.trial_ends_at) ? a : b))
-      const days = Math.ceil((new Date(soonest.trial_ends_at).getTime() - Date.now()) / 86400000)
-      return { kind: days <= TRIAL_ENDING_SOON_DAYS ? 'ending_soon' : 'trialing', days, count: live.length }
+      // The figure shown is the server's Perth calendar count (trial_days_left), the same number
+      // Segments, the Trial Summary and the CRM card use. "Ending soon" stays a test on the actual
+      // hours left (the trial-lifecycle nudge and the CSV export use the same window).
+      const daysCeil = Math.ceil((new Date(soonest.trial_ends_at).getTime() - Date.now()) / 86400000)
+      const days = soonest.trial_days_left ?? daysCeil
+      return { kind: daysCeil <= TRIAL_ENDING_SOON_DAYS ? 'ending_soon' : 'trialing', days, count: live.length }
     }
     if (expired.length) return { kind: 'expired', count: expired.length }
     return null
@@ -1482,7 +1489,7 @@ export default function SuperClubs() {
                       `${club.players_count ?? 0} player${(club.players_count ?? 0) === 1 ? '' : 's'}`,
                       club.onboarding_total > 0 && `setup ${club.onboarding_done}/${club.onboarding_total}`,
                       !club.full_sync_running && !club.full_sync_paused && club.last_full_sync_at
-                        && `last synced ${new Date(club.last_full_sync_at).toLocaleDateString('en-AU')}`,
+                        && `last synced ${perthDate(club.last_full_sync_at)}`,
                       club.last_active_at
                         ? `active ${new Date(club.last_active_at).toLocaleDateString('en-AU')}`
                         : 'no recent activity',
@@ -1501,7 +1508,7 @@ export default function SuperClubs() {
                   {club.is_active ? 'Active' : 'Inactive'}
                 </button>
                 <span className="font-mono text-[10px] text-pb-faintest mr-8">
-                  {club.created_at ? new Date(club.created_at).toLocaleDateString('en-AU') : '—'}
+                  {perthDate(club.created_at) || '—'}
                 </span>
                 <div className="flex items-center gap-3">
                   {club.archived_at ? (

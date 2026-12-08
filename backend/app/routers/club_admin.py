@@ -48,6 +48,7 @@ from app.services.milestone_rules import (
 )
 from app.services import sponsor_tiers
 from app.services import section_names
+from app.services import club_trial_window
 from app.services import honour_layout
 from app.services import honours as honours_service
 from app.services import post_sponsors
@@ -2220,6 +2221,10 @@ def _module_subs_payload(org) -> list[dict]:
             "is_trial_expired": mod_subs.sub_is_trial_expired(rep, now),
             "trial_started_at": rep.trial_started_at.isoformat() if rep.trial_started_at else None,
             "trial_ends_at": rep.trial_ends_at.isoformat() if rep.trial_ends_at else None,
+            # The one trial day count (club_trial_window.days_left): calendar days in Perth while
+            # the trial runs, negative once finished. All Clubs shows this, never its own sum.
+            "trial_days_left": (club_trial_window.days_left(rep.trial_ends_at, now)
+                                if rep.status == "trial" and rep.trial_ends_at else None),
             "renewal_date": rep.renewal_date.isoformat() if rep.renewal_date else None,
         })
     return sorted(out, key=lambda d: d["module"])
