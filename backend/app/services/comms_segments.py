@@ -28,7 +28,7 @@ from app.models.db import (
     CommsContact, CommsSegment, CommsSegmentMember, EmailSuppression, FeeMember, Player,
     PlayerSeasonStats, PlayerAvailability, Season,
     MarketingClub, Organisation, CommsRecipient, EmailEvent, ClubOnboardingRequest,
-    ClubMembership, CrmDeal, CrmPipeline, CrmStage,
+    ClubMembership, CrmDeal, CrmPipeline, CrmStage, User,
 )
 from app.services.club_directory import _RESOLVED_VISITS
 from app.services import club_trial_window
@@ -80,7 +80,15 @@ _CLUB_ROLE_SEG = {
 # track who has DONE something (was emailed, opened, clicked, enquired) or where
 # the club sits (its state, association, our outreach pipeline status, and whether
 # the club is already a customer). All read data we already hold — no new tracking.
-DIR_YESNO_FIELDS = {"exported", "emailed", "opened", "clicked", "enquired"}
+DIR_YESNO_FIELDS = {"exported", "emailed", "opened", "clicked", "enquired",
+                    "is_club_admin", "is_primary_club_admin"}
+# ``is_club_admin`` / ``is_primary_club_admin`` are facts about the PERSON, where
+# ``primary_admin`` below is a fact about the CLUB (does anybody run it). They pick
+# out the people who hold the role, so a campaign can reach "the person conducting
+# the trial" (the club's Primary Club Admin) or every admin at a club (there can be
+# several). Both are read live off the account (users + club_memberships), matched to
+# the contact by email, never stored as a tag: who the primary admin is can be
+# reassigned at any time and a stored tag would then email the old one.
 # Where the club sits on BetterCricket's OWN sales pipeline. Won / not won is a
 # clean partition of every directory club, so one single-select answers both
 # directions: pick Won to reach the clubs that bought, pick the other to reach
@@ -197,6 +205,22 @@ def _has_primary_admin_clause():
         ClubMembership.role == "club_admin",
         ClubMembership.is_primary_admin.is_(True),
     )
+
+
+def _admin_person_clause(*, primary: bool):
+    """Correlated EXISTS: this contact IS a club admin (``primary``: the club's Primary
+    Club Admin). Matched on the address, case-folded. A contact with no address, or whose
+    address is not any account's, is not one. The same two facts as
+    ``_has_primary_admin_clause`` (``role = 'club_admin'``, ``is_primary_admin``), read per
+    person instead of per club."""
+    conds = [
+        func.lower(User.email) == func.lower(CommsContact.email),
+        ClubMembership.user_id == User.id,
+        ClubMembership.role == "club_admin",
+    ]
+    if primary:
+        conds.append(ClubMembership.is_primary_admin.is_(True))
+    return exists().where(*conds)
 
 
 def _uuid_list(val) -> list:
@@ -500,6 +524,16 @@ def _visit_stats_subquery():
     ).subquery()
 
 
+def _compare(col, op, n):
+    """One numeric comparison for a "number" rule: ``lte`` is at most, ``eq`` is equal to, and
+    anything else (``gte`` or no op at all) is at least."""
+    if op == "lte":
+        return col <= n
+    if op == "eq":
+        return col == n
+    return col >= n
+
+
 def _trial_condition(rule: dict, trials):
     """A WHERE clause for one club-trial field, off the joined trial window.
 
@@ -507,9 +541,10 @@ def _trial_condition(rule: dict, trials):
     club_trial_window.trial_window_subquery), so a contact whose club has no
     tracked trial reads NULL in every column here.
 
-    The day count is FLOORed exactly as ``club_trial_window.days_left`` floors
-    it in Python, so "at most 7 days left" matches precisely the clubs whose
-    email will print ``{{trial_days_left}}`` as 7 or fewer.
+    The day count is ``club_trial_window.days_left_sql``, the SQL twin of the Python
+    ``days_left``: calendar days in Perth while the trial runs, so a club that signed up
+    today for 14 days reads 14, and "at most 7 days left" matches precisely the clubs
+    whose email will print ``{{trial_days_left}}`` as 7 or fewer.
 
     An OPEN-ENDED trial (a trial row with no end date) is excluded from both
     numeric answers and never reads as expired — it has no countdown, and
@@ -553,14 +588,12 @@ def _trial_condition(rule: dict, trials):
         # "at most N" is the scenario this exists for: the trial finishes within
         # N days. "at least N" is the mirror, for holding fire on a club that has
         # only just started.
-        cmp = days <= n if (rule or {}).get("op") == "lte" else days >= n
-        return and_(live, cmp)
+        return and_(live, _compare(days, (rule or {}).get("op"), n))
     if field == "trial_days_since_expiry":
         # Its own FLOOR, never the negation of days-left — see
         # club_trial_window.days_since for why that is off by one.
         since = club_trial_window.days_since_sql(ends)
-        cmp = since <= n if (rule or {}).get("op") == "lte" else since >= n
-        return and_(gone, cmp)
+        return and_(gone, _compare(since, (rule or {}).get("op"), n))
     return None
 
 
@@ -595,6 +628,9 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_toke
         return ex if _yes(val) else ~ex
     if field == "enquired":
         ex = exists().where(func.lower(ClubOnboardingRequest.email) == func.lower(CommsContact.email))
+        return ex if _yes(val) else ~ex
+    if field in ("is_club_admin", "is_primary_club_admin"):
+        ex = _admin_person_clause(primary=(field == "is_primary_club_admin"))
         return ex if _yes(val) else ~ex
 
     if field == "club_state":
@@ -697,17 +733,13 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_toke
         n = _num(val)
         if n is None:
             return None
-        if (rule or {}).get("op") == "lte":
-            return MarketingClub.engagement_score <= n
-        return MarketingClub.engagement_score >= n  # default / "gte"
+        return _compare(MarketingClub.engagement_score, (rule or {}).get("op"), n)
     if field in _DIR_VISIT_FIELDS and visits is not None:
         n = _num(val)
         if n is None:
             return None
         col = func.coalesce(visits.c.views if field == "page_views" else visits.c.visitors, 0)
-        if (rule or {}).get("op") == "lte":
-            return col <= n
-        return col >= n  # default / "gte"
+        return _compare(col, (rule or {}).get("op"), n)
     return None
 
 
@@ -824,11 +856,7 @@ def _condition(rule: dict, stats, club_id, owing_ids=None):
         n = _num(val)
         if n is None:
             return None
-        if op == "lte":
-            return col <= n
-        if op == "eq":
-            return col == n
-        return col >= n  # default / "gte"
+        return _compare(col, op, n)
     return None
 
 

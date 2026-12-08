@@ -515,17 +515,53 @@ def side_size(club, team=None) -> int:
     return club_size if club_size is not None else 11
 
 
-async def assemble_selection(db: AsyncSession, club, fx) -> dict:
-    """A fixture's lineup + the pickable pool with per-date availability,
-    recency, squad tier, gender wall and a composite form score per player.
+# Whiteboard only: how many days inside the "Played within" edge a player is still sent,
+# so a boundary-day or timezone difference between server and browser can never hide
+# someone the screen would have shown.
+POOL_TRIM_MARGIN_DAYS = 3
 
-    Identical to the data BetterSelect's selection board is built from.
-    """
-    # Existing lineup for this fixture.
-    lu_res = await db.execute(select(FixtureLineup).where(FixtureLineup.fixture_id == fx.id))
-    lineup_rows = lu_res.scalars().all()
-    lineup = {str(r.player_id): r for r in lineup_rows}
 
+def pool_trim_cutoff(years, today: date | None = None) -> date | None:
+    """The date before which a player's last game is far enough back that the
+    screens' "Played within N years" window hides them, or None when the window
+    does not trim (0 = any time, -1 = this season, nothing set).
+
+    It sits POOL_TRIM_MARGIN_DAYS earlier than the window's own edge, so it only
+    ever removes someone the browser would hide anyway."""
+    try:
+        n = int(years)
+    except (TypeError, ValueError):
+        return None
+    if n < 1:
+        return None
+    today = today or date.today()
+    try:
+        edge = today.replace(year=today.year - n)
+    except ValueError:  # 29 February, N years back is not a date
+        edge = date(today.year - n, 3, 1)
+    return edge - timedelta(days=POOL_TRIM_MARGIN_DAYS)
+
+
+class PoolContext:
+    """What `assemble_selection` reads that is the same for every fixture of a club.
+
+    Built once by `build_pool_context`. These are the expensive reads (a scan of the club's
+    whole history for each of last played, the squads, recent batting and bowling form and the
+    latest season figures), so a screen that shows several teams at once builds this once and
+    hands it to each fixture, instead of paying for it per team."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+        self._trained: dict = {}
+
+    async def trained_for(self, db, club, as_of):
+        if as_of not in self._trained:
+            self._trained[as_of] = await _trained_player_ids(db, club, as_of)
+        return self._trained[as_of]
+
+
+async def build_pool_context(db: AsyncSession, club) -> PoolContext:
+    # Moved here unchanged from assemble_selection.
     months = club.dormancy_months if club.dormancy_months else DEFAULT_DORMANCY_MONTHS
     cutoff = months_ago(date.today(), months)
 
@@ -599,6 +635,93 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
         player_squad_ids.setdefault(str(pid), set()).add(str(tid))
         squads.setdefault(str(pid), set()).add(active_teams[str(tid)][0])
 
+    sq_sides = await squad_sides.load(db, club.id)
+    pl_res = await db.execute(
+        select(Player).where(Player.organisation_id == club.id, Player.is_player.is_(True))
+    )
+    players = pl_res.scalars().all()
+    grade_categories = await org_grade_category_sets(db, club.id)
+
+    # Per-squad-team metadata: sequence + women's-grade flag.
+    squad_meta: dict[str, tuple] = {}
+    sq_meta_res = await db.execute(
+        select(Team.id, Team.sequence, Grade.fee_format, Team.short_name, Team.name, Grade.name)
+        .select_from(Team)
+        .outerjoin(Grade, Team.grade_id == Grade.id)
+        .where(Team.organisation_id == club.id)
+    )
+    squad_label: dict[str, str] = {}
+    for tid, seq, fee, short, nm, grade_nm in sq_meta_res.fetchall():
+        if str(tid) not in active_teams:
+            continue
+        sq_info = sq_sides.squads.get(str(tid))
+        women = grade_is_women(fee, grade_nm or nm, grade_categories)
+        if sq_info is not None and sq_info.multi:
+            # Judged by every team the squad covers, not only the first.
+            women = any(grade_is_women(None, sd.grade_name, grade_categories) for sd in sq_info.sides) or women
+        ranks = sq_info.ranks if sq_info is not None else frozenset()
+        squad_meta[str(tid)] = ((min(ranks) if ranks else (seq or 0)), women, ranks or frozenset(([seq] if seq else [])))
+        squad_label[str(tid)] = short or nm or ""
+
+    squad_place = _squad_order(active_teams)
+
+    # The two module-derived selection flags. Both can come back None — "we
+    # can't tell" — in which case only a per-player override answers, which is
+    # exactly the club that runs neither module ticking a box by hand.
+    owing_ids = await _owing_player_ids(db, club)
+
+    recent_bat = await _recent_batting_form(db, club.id)
+    recent_bowl = await _recent_bowling_form(db, club.id)
+    season_stats = await _latest_season_stats(db, club.id)
+
+    autofill_cutoff = months_ago(date.today(), AUTOFILL_RECENCY_MONTHS)
+
+    return PoolContext(
+        months=months, cutoff=cutoff, last_played=last_played, active_teams=active_teams,
+        active_by_name=active_by_name, squads=squads, player_squad_ids=player_squad_ids,
+        sq_sides=sq_sides, players=players, grade_categories=grade_categories,
+        squad_meta=squad_meta, squad_label=squad_label, squad_place=squad_place,
+        owing_ids=owing_ids, recent_bat=recent_bat, recent_bowl=recent_bowl,
+        season_stats=season_stats, autofill_cutoff=autofill_cutoff,
+    )
+
+
+async def assemble_selection(db: AsyncSession, club, fx, *, trim_years=None, ctx=None) -> dict:
+    """A fixture's lineup + the pickable pool with per-date availability,
+    recency, squad tier, gender wall and a composite form score per player.
+
+    Identical to the data BetterSelect's selection board is built from.
+
+    ``trim_years`` (the Selection Whiteboard only; everything else leaves it off and
+    reads the whole pool, BetterIQ included) leaves out players whose last game is
+    outside the club's "Played within" window. Kept whatever their last game: anyone
+    in this side's XI or draft, and anyone in another side's XI or draft that day (a
+    drag between teams needs them in both pools). What was left out is summarised in
+    ``pool_trimmed`` so the screen's gender, squad and juniors controls read as they
+    did with everyone in. A typed search asks again without it.
+    """
+    # Existing lineup for this fixture.
+    lu_res = await db.execute(select(FixtureLineup).where(FixtureLineup.fixture_id == fx.id))
+    lineup_rows = lu_res.scalars().all()
+    lineup = {str(r.player_id): r for r in lineup_rows}
+
+    # Everything below that does not depend on the fixture (who played when, the squads, the
+    # players, the grade categories, the form figures, who owes) is read once, by
+    # build_pool_context. A caller with several fixtures (the Whiteboard) passes the same `ctx`
+    # to each, so those reads are not repeated per team. Without one it is built here, so every
+    # other caller reads exactly what it always did.
+    ctx = ctx or await build_pool_context(db, club)
+    months, cutoff, last_played = ctx.months, ctx.cutoff, ctx.last_played
+    active_teams = ctx.active_teams
+    squads, player_squad_ids = ctx.squads, ctx.player_squad_ids
+    sq_sides, players, grade_categories = ctx.sq_sides, ctx.players, ctx.grade_categories
+    squad_meta, squad_label, squad_place = ctx.squad_meta, ctx.squad_label, ctx.squad_place
+    owing_ids, recent_bat, recent_bowl, season_stats = ctx.owing_ids, ctx.recent_bat, ctx.recent_bowl, ctx.season_stats
+    autofill_cutoff = ctx.autofill_cutoff
+    # Nets attendance is read as at the fixture's date, so it is kept per date, not per club.
+    trained_ids = await ctx.trained_for(db, club, fx.played_on or date.today())
+
+
     # Availability for each day this fixture is played on (explicit answer wins;
     # period fallback). A two-day game reads both days and the player's status is
     # the least favourable of them, so a player free in week 1 and away in week 2
@@ -640,7 +763,6 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
     clash_seqs: dict[str, list] = {}
     # Squads and the teams they cover: the other fixture's name and XI number below,
     # this fixture's further on.
-    sq_sides = await squad_sides.load(db, club.id)
     # Per clashing XI, the fixture id + this player's batting slot there, so the
     # board can cascade a bumped player down into a called-up player's vacated
     # slot in the lower team (see routers/selection save).
@@ -718,10 +840,6 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
             if (where_ or "another fixture") not in names_:
                 names_.append(where_ or "another fixture")
 
-    pl_res = await db.execute(
-        select(Player).where(Player.organisation_id == club.id, Player.is_player.is_(True))
-    )
-    players = pl_res.scalars().all()
 
     # Fixture's team sequence + grade gender, for autofill tier + gender wall.
     # Also capture the team/grade display names + seniority so the selection
@@ -753,7 +871,6 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
     # grade is (its category), so a club that classified "Women's B Grade" there
     # gets the gender wall without also setting a fee format. A fixture with no
     # grade of its own reads the grade of its team.
-    grade_categories = await org_grade_category_sets(db, club.id)
     junior_squad: dict[str, bool] = {}   # squad name (lowercase) -> junior, filled as names are met
 
     def _is_junior(names, cache) -> bool:
@@ -774,40 +891,7 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
     elif fx_team_obj:
         fx_is_women = grade_is_women(None, fx_team_obj.name, grade_categories)
 
-    # Per-squad-team metadata: sequence + women's-grade flag.
-    squad_meta: dict[str, tuple] = {}
-    sq_meta_res = await db.execute(
-        select(Team.id, Team.sequence, Grade.fee_format, Team.short_name, Team.name, Grade.name)
-        .select_from(Team)
-        .outerjoin(Grade, Team.grade_id == Grade.id)
-        .where(Team.organisation_id == club.id)
-    )
-    squad_label: dict[str, str] = {}
-    for tid, seq, fee, short, nm, grade_nm in sq_meta_res.fetchall():
-        if str(tid) not in active_teams:
-            continue
-        sq_info = sq_sides.squads.get(str(tid))
-        women = grade_is_women(fee, grade_nm or nm, grade_categories)
-        if sq_info is not None and sq_info.multi:
-            # Judged by every team the squad covers, not only the first.
-            women = any(grade_is_women(None, sd.grade_name, grade_categories) for sd in sq_info.sides) or women
-        ranks = sq_info.ranks if sq_info is not None else frozenset()
-        squad_meta[str(tid)] = ((min(ranks) if ranks else (seq or 0)), women, ranks or frozenset(([seq] if seq else [])))
-        squad_label[str(tid)] = short or nm or ""
 
-    squad_place = _squad_order(active_teams)
-
-    # The two module-derived selection flags. Both can come back None — "we
-    # can't tell" — in which case only a per-player override answers, which is
-    # exactly the club that runs neither module ticking a box by hand.
-    owing_ids = await _owing_player_ids(db, club)
-    trained_ids = await _trained_player_ids(db, club, fx.played_on or date.today())
-
-    recent_bat = await _recent_batting_form(db, club.id)
-    recent_bowl = await _recent_bowling_form(db, club.id)
-    season_stats = await _latest_season_stats(db, club.id)
-
-    autofill_cutoff = months_ago(date.today(), AUTOFILL_RECENCY_MONTHS)
     _fixture_team_id = str(fx.team_id) if fx.team_id else None
 
     financial_by_id, trained_by_id = _flag_maps(players, owing_ids, trained_ids)
@@ -832,10 +916,40 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
     # it either way, server-side (services/player_age.visible_age).
     age_at = rules.age_as_at if any(r["kind"] == "age" for r in rules.rules) else None
 
+    trim_edge = pool_trim_cutoff(trim_years)
+    keep_always: set[str] = set()
+    omitted = {"count": 0, "ids": [], "genders": set(), "squads": set(), "junior_ids": []}
+    if trim_edge is not None:
+        keep_always = set(lineup) | set(clash) | set(also_in) | set(in_other_draft)
+        own = (await db.execute(
+            text("SELECT draft FROM selection_drafts WHERE fixture_id = :fid AND organisation_id = :org"),
+            {"fid": fx.id, "org": club.id},
+        )).scalar()
+        if isinstance(own, dict):
+            keep_always.update(str(v) for v in (own.get("slots") or []) if v)
+            keep_always.update(str(own[k]) for k in ("captain_id", "wicket_keeper_id") if own.get(k))
+            for d in own.get("demotions") or []:
+                if isinstance(d, dict):
+                    keep_always.update(str(d[k]) for k in ("player_id", "callup_id") if d.get(k))
+
     pool = []
     for p in players:
         pid = str(p.id)
         lp = last_played.get(pid)
+        if trim_edge is not None and lp is not None and pid not in keep_always:
+            # The date the screen judges: the later of their last game and the day
+            # the club cleared them as dormant (ui.jsx recencyOf).
+            back = p.dormancy_cleared_on
+            if (back if back and back > lp else lp) < trim_edge:
+                omitted["count"] += 1
+                if p.status != "inactive":
+                    sq_names = _ordered_squads(squads.get(pid, ()), active_teams)
+                    omitted["ids"].append(pid)
+                    omitted["genders"].add(p.gender)
+                    omitted["squads"].update(sq_names)
+                    if _is_junior(squads.get(pid, ()), junior_squad):
+                        omitted["junior_ids"].append(pid)
+                continue
         dormant = dormancy.is_dormant(lp, p.dormancy_cleared_on, cutoff)
         manual_inactive = p.status == "inactive"
         sq_tid = str(p.squad_team_id) if p.squad_team_id else None
@@ -1113,7 +1227,53 @@ async def assemble_selection(db: AsyncSession, club, fx) -> dict:
             "age_basis_label": selection_rules.age_basis_label(rules.age_basis),
         },
         "dormancy_months": months,
+        **({"pool_trimmed": {
+            "years": int(trim_years),
+            "count": omitted["count"],
+            # The ones who would have been listed (not marked inactive): the board counts
+            # them into "N of M" and its controls, so those read as they did with everyone in.
+            "ids": omitted["ids"],
+            "genders": sorted(g for g in omitted["genders"] if g),
+            "squads": sorted(omitted["squads"]),
+            "junior_ids": omitted["junior_ids"],
+        }} if trim_edge is not None else {}),
         "default_team_size": side_size(club, fx_team_obj),
         "team_size_own": fx_team_obj.default_team_size if fx_team_obj is not None else None,
         "team_min": effective_min(fx_team_obj.min_team_size, side_size(club, fx_team_obj)) if fx_team_obj is not None else None,
     }
+
+
+async def assemble_board(db: AsyncSession, club, fixtures, *, trim_years=None) -> dict:
+    """Several fixtures' selections in one answer (the Selection Whiteboard: every team of a day).
+
+    Each fixture is `assemble_selection` for that fixture, exactly: the club-wide reads are made
+    once (`build_pool_context`) and shared, and the pool is sent once. A player appears once in
+    `players`, as their record in the first fixture that lists them; every fixture lists its pool
+    in `pool_order` and, per player, `pool_diff` holds only the keys whose value differs from that
+    record (`_drop` names a key the fixture's record lacks). Putting `{**players[id], **pool_diff[id]}`
+    back in `pool_order` gives the very list `assemble_selection` returns for that fixture."""
+    ctx = await build_pool_context(db, club)
+    players: dict[str, dict] = {}
+    out = []
+    for fx in fixtures:
+        sel = await assemble_selection(db, club, fx, trim_years=trim_years, ctx=ctx)
+        pool = sel.pop("pool")
+        order: list[str] = []
+        diffs: dict[str, dict] = {}
+        for rec in pool:
+            pid = rec["id"]
+            order.append(pid)
+            base = players.get(pid)
+            if base is None:
+                players[pid] = rec
+                continue
+            diff = {k: v for k, v in rec.items() if k not in base or base[k] != v}
+            gone = [k for k in base if k not in rec]
+            if gone:
+                diff["_drop"] = gone
+            if diff:
+                diffs[pid] = diff
+        sel["pool_order"] = order
+        sel["pool_diff"] = diffs
+        out.append(sel)
+    return {"fixtures": out, "players": players}

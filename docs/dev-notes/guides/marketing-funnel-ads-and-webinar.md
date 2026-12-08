@@ -171,3 +171,4 @@
 | sub: Counting-since cutoff + broader registration matching (migration 201), L15386-15457 | rules extracted | Rules 18, 20, 22; Flag 2 |
 | sub: The cutoff over-applied to the lead tables, conflated Meta "leads", shared-IP rate-limit bug, L15458-15509 | rules extracted | Rules 19, 21, 23 |
 | Usage tracking, session duration, time on page, visitor journeys (migration 165, v8.75.0), L15510-15559 | rules extracted | Rules 55, 56 |
+- Meta's `lead` metric counts club selections, not people (one Lead per successful prepare). Judge drop-off from the HQ funnel's distinct visitors, not leads over sign-ups.

@@ -27,9 +27,9 @@ const norm = (s) => s.replace(/\s+/g, ' ').trim()
 
 const ME = { id: 'u-1', username: 'admin', email: 'a@b.c', role: 'club_admin', organisation_id: 'o1', club_slug: 'gisborne', capabilities: ['*'], entitlements: { modules: ['select', 'fees', 'comms', 'merch', 'crm', 'admin'], core_live: true, status: 'active' } }
 const ROWS = [
-  { id: 'card:1', date: '2026-11-28', player_id: 'p1', player: 'Sam Sledge', teams: ['1st XI'], tier: 'Senior', reference: 'pi_3Qabc', description: 'Membership, Fines: 1st XI', method: 'Stripe', card: true, amount: 80, fee: 2.15, net: 77.85, fee_pending: false, balance_owing: 0 },
-  { id: 'card:2', date: '2026-11-27', player_id: 'p2', player: 'Bea Bowler', teams: ['1st XI', '3rd XI'], tier: 'Senior', reference: 'order_9z', description: 'Fines: 1st XI', method: 'Square', card: true, amount: 12, fee: null, net: null, fee_pending: true, balance_owing: 10 },
-  { id: 'fee:3', date: '2026-11-26', player_id: null, player: '=HYPERLINK("x")', teams: [], tier: null, reference: 'CBA 8812', description: 'Membership · cash at the bar', method: 'EFT', card: false, amount: 40, fee: 0, net: 40, fee_pending: false, balance_owing: 60 },
+  { id: 'card:1', category: 'fees_fines', category_label: 'Fees and fines', date: '2026-11-28', player_id: 'p1', player: 'Sam Sledge', teams: ['1st XI'], tier: 'Senior', reference: 'pi_3Qabc', description: 'Membership, Fines: 1st XI', method: 'Stripe', card: true, amount: 80, fee: 2.15, net: 77.85, fee_pending: false, balance_owing: 0 },
+  { id: 'card:2', category: 'fees_fines', category_label: 'Fees and fines', date: '2026-11-27', player_id: 'p2', player: 'Bea Bowler', teams: ['1st XI', '3rd XI'], tier: 'Senior', reference: 'order_9z', description: 'Fines: 1st XI', method: 'Square', card: true, amount: 12, fee: null, net: null, fee_pending: true, balance_owing: 10 },
+  { id: 'fee:3', category: 'fees_fines', category_label: 'Fees and fines', date: '2026-11-26', player_id: null, player: '=HYPERLINK("x")', teams: [], tier: null, reference: 'CBA 8812', description: 'Membership · cash at the bar', method: 'EFT', card: false, amount: 40, fee: 0, net: 40, fee_pending: false, balance_owing: 60 },
 ]
 const TOTALS = { count: 3, gross: 132, fees: 2.15, net: 117.85, pending_count: 1, pending_amount: 12 }
 const TEAMS = [{ id: 't1', name: '1st XI' }, { id: 't2', name: '3rd XI' }]
@@ -104,8 +104,8 @@ const run = async () => {
 
     const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('[data-export-csv]').click()])
     const csv = fs.readFileSync(await dl.path(), 'utf8')
-    check('Export CSV names the period and has a header row', /^\ufeff"?Payments report/.test(csv) && /Date,Player,Teams,Description,Reference,Method,Membership tier,Balance owing now,Amount,Merchant fee,Net received/.test(csv), JSON.stringify(csv.slice(0, 500)))
-    check('a card row has its amount, fee and net', /2026-11-28,Sam Sledge,1st XI,"Membership, Fines: 1st XI",pi_3Qabc,Stripe,Senior,0\.00,80\.00,2\.15,77\.85/.test(csv), csv)
+    check('Export CSV names the period and has a header row', /^\ufeff"?Payments report/.test(csv) && /Date,Type,Paid by,Teams,Description,Reference,Method,Membership tier,Balance owing now,Amount,Merchant fee,Net received/.test(csv), JSON.stringify(csv.slice(0, 500)))
+    check('a card row has its amount, fee and net', /2026-11-28,Fees and fines,Sam Sledge,1st XI,"Membership, Fines: 1st XI",pi_3Qabc,Stripe,Senior,0\.00,80\.00,2\.15,77\.85/.test(csv), csv)
     check('a pending fee exports as pending, not zero', /order_9z,Square,Senior,10\.00,12\.00,pending,pending/.test(csv), csv)
     check('a cell that starts with = is quoted as text so a spreadsheet will not run it', /,'=HYPERLINK/.test(csv) || /'=HYPERLINK/.test(csv), csv)
     check('the file name carries the dates', /payments-2026-11-01-to-2026-11-30\.csv/.test(dl.suggestedFilename()), dl.suggestedFilename())

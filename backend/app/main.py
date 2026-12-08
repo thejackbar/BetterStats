@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.config.settings import settings
 from app.auth.modules import require_module
 from app.routers import instructional_videos
+from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
@@ -4665,6 +4666,11 @@ async def lifespan(app: FastAPI):
         from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
         for _stmt in _EVENT_HEADCOUNT_DDL:
             await conn.execute(text(_stmt))
+        # Migration 415: card deposits (merchant_payouts, merchant_payout_lines, online_payments.merchant_payment_id).
+        # Same one-copy rule: this list and alembic's 415 both run services/merchant_payouts_ddl.STATEMENTS.
+        from app.services.merchant_payouts_ddl import STATEMENTS as _MERCHANT_PAYOUTS_DDL
+        for _stmt in _MERCHANT_PAYOUTS_DDL:
+            await conn.execute(text(_stmt))
         # Migration 373: a hand-entered game can be marked as the grand final, which the automatic
         # premierships read. Same one-copy rule: this list and alembic's 373 both run
         # services/manual_grand_final_ddl.STATEMENTS.
@@ -4812,6 +4818,32 @@ async def lifespan(app: FastAPI):
         # one-copy rule: this and alembic's 357 both run services/fow_override_ddl.STATEMENTS.
         from app.services.fow_override_ddl import STATEMENTS as _FOW_OVERRIDE_DDL
         for _stmt in _FOW_OVERRIDE_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 412: hidden (********) fill-ins linked to a club player. Same one-copy rule:
+        # this and alembic's 412 both run services/fill_in_link_ddl.STATEMENTS.
+        from app.services.fill_in_link_ddl import STATEMENTS as _FILL_IN_LINK_DDL
+        for _stmt in _FILL_IN_LINK_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 413: the record of fill-ins added (same module, RECORD_STATEMENTS).
+        from app.services.fill_in_link_ddl import RECORD_STATEMENTS as _FILL_IN_RECORD_DDL
+        for _stmt in _FILL_IN_RECORD_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 414: show a linked hidden player's name on the match page (NAME_STATEMENTS).
+        from app.services.fill_in_link_ddl import NAME_STATEMENTS as _FILL_IN_NAME_DDL
+        for _stmt in _FILL_IN_NAME_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 416: bowling and fielding lines picked for a hidden link (EXTRA_STATEMENTS).
+        from app.services.fill_in_link_ddl import EXTRA_STATEMENTS as _FILL_IN_EXTRA_DDL
+        for _stmt in _FILL_IN_EXTRA_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 417: the starter crest and colours a new club was given (starter_brand_ddl).
+        from app.services.starter_brand_ddl import STATEMENTS as _STARTER_BRAND_DDL
+        for _stmt in _STARTER_BRAND_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 418: BetterComms Campaigns, the automated email sequences (comms_sequence_ddl).
+        from app.services.comms_sequence_ddl import STATEMENTS as _COMMS_SEQUENCE_DDL
+        for _stmt in _COMMS_SEQUENCE_DDL:
             await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
@@ -6864,6 +6896,7 @@ app.include_router(scout_search_router.router)  # BetterScout — the one global
 # admin.py (it shares the admin router). See app/auth/modules.py.
 app.include_router(fees.router, dependencies=[Depends(require_module("fees"))])           # BetterFees (BetterAdmin)
 app.include_router(comms.router, dependencies=[Depends(require_module("comms"))])         # BetterComms (BetterAdmin)
+app.include_router(comms_sequences_router.router, dependencies=[Depends(require_module("comms"))])  # BetterComms Campaigns (super admin, outreach org only for now)
 app.include_router(merch.router, dependencies=[Depends(require_module("merch"))])         # BetterMerch (BetterAdmin)
 app.include_router(teamwear.router, dependencies=[Depends(require_module("merch"))])      # Teamwear ordering (BetterAdmin > Stock)
 app.include_router(public_teamwear.router)         # Teamwear Kit page on the Player Dashboard (PIN cookie, checks module itself)

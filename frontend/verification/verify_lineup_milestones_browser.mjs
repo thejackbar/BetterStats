@@ -28,7 +28,11 @@ import { chromium } from 'playwright'
 const BASE = process.argv[2] || 'http://127.0.0.1:5197'
 const EXECUTABLE = process.env.PW_CHROMIUM || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'
 const SHOTS = process.env.SHOTS || ''
-const ONLY = (process.env.ONLY || 'T1,T2,T3,T10,T11,T12').split(',')
+const ONLY = (process.env.ONLY || 'T1,T2,T3,T4,T5,T6,T8,T9,T10,T11,T12,DL1,DL2,DL8,DL20,DL24').split(',')
+// The layouts with room for the strip; the rest draw the badges alone. DL2 and DL8 print no
+// names, so they draw neither (the watch only picks their photo).
+const STRIP = new Set(['T1', 'T2', 'T3', 'T10', 'T11', 'T12'])
+const PHOTO_ONLY = new Set(['DL2', 'DL8'])
 const SIZES = (process.env.SIZES || 'square,portrait,story').split(',')
 const SQUADS = (process.env.SQUADS || '11,12').split(',').map(Number)
 if (SHOTS) mkdirSync(SHOTS, { recursive: true })
@@ -215,21 +219,31 @@ for (const template of ONLY) {
       const lastNames = PLAYERS.slice(0, squad).map((p) => lastOf(p.name))
       const m = await page.evaluate(measure, { lastNames, squad }).catch((e) => ({ err: String(e) }))
       if (!m || m.err) { ck(`${tag}: export node read`, false, m?.err || 'null'); await ed.ctx.close(); continue }
-      ck(`${tag}: strip drawn with the three items`, m.lines.length === 3 && /MILESTONE WATCH/.test(await page.locator('[data-milestone-watch]').first().innerText().catch(() => '')), JSON.stringify(m.lines.map((l) => l.text)))
-      ck(`${tag}: strip lines read "Name — label"`, m.lines.length === 3
-        && /CARTWRIGHT HILTON — 100TH CLUB GAME|HILTON CARTWRIGHT — 100TH CLUB GAME/.test(m.lines[0].text.toUpperCase())
-        && /40 RUNS TO 1,000 CLUB RUNS/.test(m.lines[1].text.toUpperCase())
-        && /3 WICKETS TO 100 CLUB WICKETS/.test(m.lines[2].text.toUpperCase()), JSON.stringify(m.lines.map((l) => l.text)))
-      ck(`${tag}: certain games item first`, m.lines.length > 0 && /100TH/.test(m.lines[0].text.toUpperCase()))
-      ck(`${tag}: no strip line overflows`, m.lines.length > 0 && m.lines.every((l) => !l.over && l.fs >= 9), JSON.stringify(m.lines.map((l) => [l.over, l.fs])))
-      ck(`${tag}: strip inside the post`, m.stripInside === true)
-      const wantBadges = squad === 12 ? 4 : 4
-      ck(`${tag}: a badge on each of the four players`, m.badges.filter((b) => !b.inStrip).length === wantBadges, JSON.stringify(m.badges.map((b) => b.text)))
-      ck(`${tag}: every name drawn, none clipped`, m.clipped.length === 0, m.clipped.join('; '))
-      ck(`${tag}: no name outside the post`, m.outside.length === 0, m.outside.join(', '))
-      ck(`${tag}: strip covers no name`, m.stripRect !== null && m.covered.length === 0, m.covered.join(', '))
-      ck(`${tag}: no badge under the strip or outside the post`, m.stripRect !== null && m.badgeOver === 0 && m.badgeOutside === 0, `${m.badgeOver}/${m.badgeOutside}`)
-      ck(`${tag}: no badge over a C / WK chip`, m.badges.length > 0 && m.chipHit === 0, String(m.chipHit))
+      if (STRIP.has(template)) {
+        ck(`${tag}: strip drawn with the three items`, m.lines.length === 3 && /MILESTONE WATCH/.test(await page.locator('[data-milestone-watch]').first().innerText().catch(() => '')), JSON.stringify(m.lines.map((l) => l.text)))
+        ck(`${tag}: strip lines read "Name — label"`, m.lines.length === 3
+          && /CARTWRIGHT HILTON — 100TH CLUB GAME|HILTON CARTWRIGHT — 100TH CLUB GAME/.test(m.lines[0].text.toUpperCase())
+          && /40 RUNS TO 1,000 CLUB RUNS/.test(m.lines[1].text.toUpperCase())
+          && /3 WICKETS TO 100 CLUB WICKETS/.test(m.lines[2].text.toUpperCase()), JSON.stringify(m.lines.map((l) => l.text)))
+        ck(`${tag}: certain games item first`, m.lines.length > 0 && /100TH/.test(m.lines[0].text.toUpperCase()))
+        ck(`${tag}: no strip line overflows`, m.lines.length > 0 && m.lines.every((l) => !l.over && l.fs >= 9), JSON.stringify(m.lines.map((l) => [l.over, l.fs])))
+        ck(`${tag}: strip inside the post`, m.stripInside === true)
+        const wantBadges = squad === 12 ? 4 : 4
+        ck(`${tag}: a badge on each of the four players`, m.badges.filter((b) => !b.inStrip).length === wantBadges, JSON.stringify(m.badges.map((b) => b.text)))
+        ck(`${tag}: every name drawn, none clipped`, m.clipped.length === 0, m.clipped.join('; '))
+        ck(`${tag}: no name outside the post`, m.outside.length === 0, m.outside.join(', '))
+        ck(`${tag}: strip covers no name`, m.stripRect !== null && m.covered.length === 0, m.covered.join(', '))
+        ck(`${tag}: no badge under the strip or outside the post`, m.stripRect !== null && m.badgeOver === 0 && m.badgeOutside === 0, `${m.badgeOver}/${m.badgeOutside}`)
+        ck(`${tag}: no badge over a C / WK chip`, m.badges.length > 0 && m.chipHit === 0, String(m.chipHit))
+      } else {
+        ck(`${tag}: no strip on a layout without room for one`, m.stripRect === null)
+        const want = PHOTO_ONLY.has(template) ? 0 : 4
+        ck(`${tag}: ${want ? 'a badge on each of the four players' : 'no badge (no name list)'}`, m.badges.length === want, JSON.stringify(m.badges.map((b) => b.text)))
+        ck(`${tag}: every name drawn, none clipped`, PHOTO_ONLY.has(template) || m.clipped.length === 0, m.clipped.join('; '))
+        ck(`${tag}: no name outside the post`, PHOTO_ONLY.has(template) || m.outside.length === 0, m.outside.join(', '))
+        ck(`${tag}: no badge outside the post`, m.badgeOutside === 0, String(m.badgeOutside))
+        ck(`${tag}: no badge over a C / WK chip`, m.chipHit === 0, String(m.chipHit))
+      }
       const wire = watchCalls[watchCalls.length - 1]
       ck(`${tag}: request carries the lineup ids and match day`, !!wire && wire.get('player_ids').split(',').length === squad && wire.get('on') === '2026-10-10', wire ? `${wire.get('player_ids')?.split(',').length} ${wire.get('on')}` : 'no call')
       ck(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '))
@@ -251,7 +265,8 @@ for (const template of ONLY) {
 }
 
 // ── Behaviour that does not depend on the layout, on the default layout ─────────
-const L = ONLY[0]
+// The empty, stale and switch-off checks need a layout that draws the strip.
+const L = ONLY.find((t) => STRIP.has(t)) || 'T1'
 {
   // An empty answer draws nothing, and the post is as it is with the switch off.
   const ed = await openEditor({ template: L, squad: 11, answer: EMPTY_ANSWER })
@@ -302,7 +317,7 @@ const L = ONLY[0]
 }
 {
   // A layout that does not draw milestones says so on screen.
-  const ed = await openEditor({ template: 'T4', squad: 11 })
+  const ed = await openEditor({ template: 'T7', squad: 11 })
   await loadLineup(ed.page)
   ck('layout without milestones: says which layouts do', /does not draw milestones/.test(await ed.page.locator('[data-testid="milestone-unsupported"]').innerText().catch(() => '')))
   ck('layout without milestones: no request is made', ed.watchCalls.length === 0)

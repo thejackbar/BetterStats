@@ -66,6 +66,7 @@ from app.services.game_status import NOT_PLAYED_SQL_LIST
 from app.services.name_format import name_sort_key
 from app.services import fonts as font_service
 from app.services import theme_config as theme_config_service
+from app.services import starter_brand as starter_brand_service
 from app.services import grade_scope
 from app.services import player_age
 
@@ -1010,6 +1011,9 @@ _SOCIALS_STYLE_KEYS = {
     # The club's starred layouts (template ids), listed first in each post
     # type's layout list for every admin of the club.
     "favourite_layouts",
+    # What the chips beside each roundup row show: the team's recent form
+    # ('form'), its record against that row's opponent ('h2h'), or nothing.
+    "round_chips",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
@@ -1102,6 +1106,9 @@ async def get_settings(
         "theme_config": club.theme_config or {},
         **font_service.public_font_fields(club),
         "logo_url": club.logo_url,
+        # What of the crest and colours given at setup the club still shows
+        # (services/starter_brand.still_starter), so Branding can say so.
+        "starter_brand": starter_brand_service.still_starter(club),
         "hero_image_url": club.hero_image_url,
         "is_active": club.is_active,
         "playhq_id": club.playhq_id,

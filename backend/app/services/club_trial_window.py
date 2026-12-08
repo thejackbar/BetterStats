@@ -29,8 +29,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Iterable, Optional
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Float, cast, func, literal, select
+from sqlalchemy import Date, Float, Integer, case, cast, func, literal, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.modules import STATUS_TRIAL
@@ -43,6 +44,13 @@ from app.models.db import OrgModuleSubscription
 TRIAL_VAR_KEYS = ("trial_days_left", "trial_days_since_expiry", "trial_end_date")
 
 _SECONDS_PER_DAY = 86400.0
+
+#: The time zone "days left" is counted in. BetterCricket works in Perth, and a trial is
+#: handed out in whole days: a club that signs up today has 14 days left today, not 13 and a
+#: bit. Counting the elapsed hours instead (the old way) could never read 14 for anybody, and
+#: split one signup day across two numbers depending on the time of day it happened.
+TRIAL_TZ_NAME = "Australia/Perth"
+TRIAL_TZ = ZoneInfo(TRIAL_TZ_NAME)
 
 
 def _now(now: Optional[datetime] = None) -> datetime:
@@ -80,24 +88,35 @@ def trial_window_subquery():
 
 
 def days_left_sql(ends_at_col):
-    """The SQL twin of :func:`days_left`. FLOOR of the whole-day difference, which
-    is what Python's ``timedelta.days`` already does in both directions (it floors,
-    so half a day past the end reads -1). Expressed the same way on both sides so
-    the segment matches on exactly the integer the email prints."""
-    return func.floor(
-        cast(func.extract("epoch", ends_at_col - func.now()), Float) / _SECONDS_PER_DAY
-    )
+    """The SQL twin of :func:`days_left`.
+
+    While the trial is running (``ends_at >= now()``) this is the CALENDAR days between today
+    and the end date in Perth: a trial that ends on the 22nd reads 14 on the 8th, whatever the
+    time of day. Once it has ended it is the old whole-day FLOOR of the elapsed time, which is
+    always negative, so ``days >= 0`` still means exactly "not finished yet" (a trial that ended
+    three hours ago reads -1, never 0). Expressed the same way as the Python twin so the segment
+    matches on exactly the integer the email prints."""
+    today = cast(func.timezone(TRIAL_TZ_NAME, func.now()), Date)
+    end_day = cast(func.timezone(TRIAL_TZ_NAME, ends_at_col), Date)
+    calendar = type_coerce(end_day - today, Integer)
+    elapsed = func.floor(cast(func.extract("epoch", ends_at_col - func.now()), Float) / _SECONDS_PER_DAY)
+    return case((ends_at_col >= func.now(), calendar), else_=elapsed)
 
 
 def days_left(ends_at: Optional[datetime], now: Optional[datetime] = None) -> Optional[int]:
-    """Whole days until the trial ends. SIGNED and NOT clamped — negative means it
-    has already finished, which is the entire distinction between the two
-    scenarios. Do not clamp this to 0 in a new caller: that is the exact bug
-    ``crm.trial_days_remaining_by_club`` documents, where every already-expired
+    """Days until the trial ends, counted as calendar days in Perth while it is running and as
+    a negative whole-day figure once it has finished (see :func:`days_left_sql`).
+
+    SIGNED and NOT clamped — negative means it has already finished, which is the entire
+    distinction between the two scenarios. Do not clamp this to 0 in a new caller: that is the
+    exact bug ``crm.trial_days_remaining_by_club`` documents, where every already-expired
     trial read identically to one expiring today."""
     if ends_at is None:
         return None
-    return (_aware(ends_at) - _now(now)).days
+    ends, current = _aware(ends_at), _now(now)
+    if ends < current:
+        return (ends - current).days
+    return (ends.astimezone(TRIAL_TZ).date() - current.astimezone(TRIAL_TZ).date()).days
 
 
 def days_since_sql(ends_at_col):

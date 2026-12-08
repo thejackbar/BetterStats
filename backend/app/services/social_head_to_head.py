@@ -25,7 +25,7 @@ Pure read. Nothing is written.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 from sqlalchemy import text
@@ -209,3 +209,117 @@ async def head_to_head_many(db: AsyncSession, club, items: list[dict]) -> list[d
     games = await _club_games(db, club)
     aliases = await grade_alias_map(db, club.id) if any((it or {}).get("grade") for it in items) else {}
     return [_record(games, club, (it or {}).get("opponent") or "", (it or {}).get("grade") or None, aliases) for it in items]
+
+
+# ── Recent form: one team's last results, whoever they played ────────────────
+# A roundup row's chips by default: the last five results of that row's team
+# (its grade), against anyone. Byes have no game row, so they never take a
+# chip; a game with no result (washout, abandoned) takes none either, so five
+# chips are five results.
+#
+# The form stops at the season break: walking back from the round, a gap of
+# more than SEASON_GAP_DAYS between two games ends it, so round 1 of a new
+# season does not lead with last March.
+#
+# On a Results post the row's own result is the newest chip. It comes from the
+# row (the live pull the post is drawn from), not from our stored copy, which
+# may not have synced yet; the stored copy of that game (same grade, same
+# opponent, up to THIS_GAME_DAYS before the round day, so a two-day game that
+# started the week before is the same game) is left out so it is not counted
+# twice. A row with no win or loss (a draw, a tie, no result) leaves the
+# stored game in place, where the card can say which it was.
+SEASON_GAP_DAYS = 120
+THIS_GAME_DAYS = 13
+
+
+def _grade_match(aliases: dict):
+    def _gk(name):
+        kk = grade_key(name or "")
+        return aliases.get(kk, kk)
+    return _gk
+
+
+def _parse_day(v) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _form(games: list[dict], club, grade: str, aliases: dict, on: Optional[date] = None,
+          opponent: str = "", outcome: str = "") -> dict:
+    grade = (grade or "").strip()
+    out = {**_empty("", grade), "kind": "form", "opponent": None}
+    if not grade:
+        return {**out, "reason": "no grade to match"}
+    gk = _grade_match(aliases)
+    want = gk(grade)
+    on = on or date.today()
+    mine = [gm for gm in games if gm["r"]["grade_name"] and gk(gm["r"]["grade_name"]) == want
+            and gm["r"]["played_at"] and gm["r"]["played_at"] <= on]
+
+    own = (outcome or "").upper()
+    own = own if own in ("W", "L") else ""
+    if own:
+        # Drop our stored copy of this same game: the row's own result stands in for it.
+        window = [gm for gm in mine if gm["r"]["played_at"] >= on - timedelta(days=THIS_GAME_DAYS)]
+        this_ids = set()
+        if (opponent or "").strip() and _club_core_tokens(opponent) and window:
+            cands = {}
+            for gm in window:
+                cands.setdefault(gm["key"], gm["club_name"])
+            best = _best_opp_key_by_name(cands.items(), opponent)
+            if best:
+                this_ids = {gm["r"]["id"] for gm in window if gm["key"] == best[0]}
+        mine = [gm for gm in mine if gm["r"]["id"] not in this_ids]
+
+    recent = []
+    prev = on
+    if own:
+        recent.append({"played_at": on.isoformat(), "grade_name": grade, "venue": None, "home_away": None,
+                       "our_team": None, "their_team": (opponent or None), "outcome": own, "source": "round"})
+    for gm in mine:  # newest first (the read is ordered)
+        r = gm["r"]
+        if (prev - r["played_at"]).days > SEASON_GAP_DAYS:
+            break
+        prev = r["played_at"]
+        oc = _outcome(r, gm["ours"], gm["theirs"], club)
+        if oc not in ("W", "L", "D", "T"):
+            continue
+        recent.append({
+            "played_at": r["played_at"].isoformat(), "grade_name": r["grade_name"], "venue": r["venue"],
+            "home_away": "HOME" if gm["side"] == "home" else "AWAY",
+            "our_team": gm["ours"], "their_team": gm["theirs"], "outcome": oc, "source": r["source"],
+        })
+        if len(recent) >= FORM_LIMIT:
+            break
+    tally = {"W": "wins", "L": "losses", "D": "draws", "T": "ties"}
+    for x in recent:
+        out[tally[x["outcome"]]] += 1
+    out["meetings"] = len(recent)
+    out["found"] = bool(recent)
+    out["recent"] = recent
+    out["form"] = [x["outcome"] for x in recent]
+    if not recent:
+        out["reason"] = "no results for that team this season"
+    return out
+
+
+async def recent_form_many(db: AsyncSession, club, items: list[dict]) -> list[dict]:
+    """Each roundup row's team form. ``items``: ``[{grade, on, opponent,
+    outcome}]`` (``on`` the round day, ISO; ``outcome`` the row's own W or L on
+    a Results post), answered in the same order. ``form`` is newest first, the
+    same as the head-to-head answer."""
+    items = list(items or [])[:MAX_BATCH]
+    if not items:
+        return []
+    games = await _club_games(db, club)
+    aliases = await grade_alias_map(db, club.id)
+    today = date.today()
+    out = []
+    for it in items:
+        it = it or {}
+        on = _parse_day(it.get("on"))
+        on = min(on, today) if on else today
+        out.append(_form(games, club, it.get("grade") or "", aliases, on, it.get("opponent") or "", it.get("outcome") or ""))
+    return out

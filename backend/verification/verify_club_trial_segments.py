@@ -54,6 +54,17 @@ def days(n: float) -> dt.datetime:
     return NOW + dt.timedelta(days=n)
 
 
+def perth_day(n: int, hour: int = 23, minute: int = 59) -> dt.datetime:
+    """A trial end on the Perth calendar date ``n`` days from today, late in the day.
+
+    "Days left" counts calendar days in Perth while a trial runs, so a live fixture is pinned
+    to a Perth DATE. An offset from the current instant (``days(5.4)``) lands on a different
+    date depending on the hour the suite runs, which made the expected figure flap."""
+    today = NOW.astimezone(ctw.TRIAL_TZ).date()
+    local = dt.datetime.combine(today + dt.timedelta(days=n), dt.time(hour, minute), tzinfo=ctw.TRIAL_TZ)
+    return local.astimezone(dt.timezone.utc)
+
+
 async def emails_for(db, org, rules) -> set:
     """The shipped segment engine, resolved to the set of addresses matched."""
     rows = await comms_segments.resolve_contacts(db, org, {"match": "all", "rules": rules})
@@ -87,20 +98,20 @@ async def main() -> int:
         # (label, trial rows as (module, status, ends_at))
         clubs = {
             # Scenario 1 — a live trial, 5 days from finishing.
-            "ends-in-5":      [("core", "trial", days(5.4))],
+            "ends-in-5":      [("core", "trial", perth_day(5))],
             # Live but a long way off, so an "ends within 7 days" segment must
             # not sweep it in.
-            "ends-in-40":     [("core", "trial", days(40.2))],
+            "ends-in-40":     [("core", "trial", perth_day(40))],
             # Ends later today — 0 days left, which must read as still running,
             # not as expired.
-            "ends-today":     [("core", "trial", days(0.3))],
+            "ends-today":     [("core", "trial", perth_day(0))],
             # Scenario 2 — finished 3 days ago.
             "expired-3":      [("core", "trial", days(-3.2))],
             # Finished long ago — in the expired set, out of a recent window.
             "expired-200":    [("core", "trial", days(-200.4))],
             # Several modules with different ends: one finished, one still live.
             # The club is still trialing until the LAST one runs out.
-            "mixed-live":     [("core", "trial", days(-9.0)), ("select", "trial", days(11.5))],
+            "mixed-live":     [("core", "trial", days(-9.0)), ("select", "trial", perth_day(11))],
             # Every module has run out — only now is the club expired, and the
             # window is the latest of them.
             "mixed-expired":  [("core", "trial", days(-30.0)), ("select", "trial", days(-4.1))],
@@ -290,7 +301,7 @@ async def main() -> int:
               f"{v['trial_days_left']!r}/{v['trial_days_since_expiry']!r}")
 
         v = await _send_vars(db, contacts["ends-in-5"], mclubs["ends-in-5"])
-        expected_date = ctw.TrialWindow(days(5.4)).ends_at.strftime("%-d %B %Y")
+        expected_date = ctw.TrialWindow(perth_day(5)).ends_at.strftime("%-d %B %Y")
         check("the end date is spelled out for an email read the next morning",
               v["trial_end_date"] == expected_date, f"{v['trial_end_date']!r}")
 
@@ -326,7 +337,7 @@ async def main() -> int:
                      if ctw.days_left(r[1]) != int(r[3])]
         mism_since = [(r[0], ctw.days_since(r[1]), int(r[4])) for r in dated
                       if ctw.days_since(r[1]) != int(r[4])]
-        check("days-left: FLOOR in SQL == timedelta.days in Python, every dated row",
+        check("days-left: calendar days in SQL == Python while running, and the same negative floor once finished, every dated row",
               not mism_left and len(dated) >= 8, mism_left or f"{len(dated)} dated rows")
         check("days-since: the two agree too, and are NOT the negation of days-left",
               not mism_since and any(ctw.days_since(r[1]) != -ctw.days_left(r[1])

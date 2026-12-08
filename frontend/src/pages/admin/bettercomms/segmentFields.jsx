@@ -17,7 +17,7 @@ import { api } from '../../../lib/api'
 //     listed and disabled. It is imported by the super-admin mount only.
 // Apply the same rule to any future module that gains a platform-side mode.
 
-const STAT_OPS = [['gte', 'at least'], ['lte', 'at most']]
+const STAT_OPS = [['gte', 'at least'], ['lte', 'at most'], ['eq', 'equal to']]
 const IS_OP = [['eq', 'is']]
 const YESNO = [['yes', 'yes'], ['no', 'no']]
 
@@ -138,6 +138,13 @@ export const DIRECTORY_FIELD_DEFS = {
       ['not_onboarded', 'Club is not on the platform'],
     ],
   },
+  // The PERSON, where "Club primary admin" above is about the club. These pick out the
+  // people who hold the role, read live off their account and matched by email, so
+  // "is the club's primary admin" follows a reassignment. A club can have several
+  // admins; only one is primary. Together with "Club trial" this reaches the person
+  // running a trial.
+  is_club_admin: { label: 'Is a club admin', input: 'select', ops: IS_OP, options: YESNO },
+  is_primary_club_admin: { label: 'Is the club\'s primary admin', input: 'select', ops: IS_OP, options: YESNO },
   // Whether the contact's club has a teaser snapshot (the pre-built dashboard
   // used in campaign emails and the landing page), and what state it is in.
   teaser_snapshot: {

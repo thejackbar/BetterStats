@@ -105,6 +105,7 @@ const ClubhouseSegments = lazy(() => import('./pages/admin/clubhouse/SegmentsRou
 const ClubhouseIntegrations = lazy(() => import('./pages/admin/clubhouse/ClubhouseIntegrations'))
 const ClubhousePayments = lazy(() => import('./pages/admin/clubhouse/ClubhousePayments'))
 const ClubhousePaymentsReport = lazy(() => import('./pages/admin/clubhouse/ClubhousePaymentsReport'))
+const ClubhouseDeposits = lazy(() => import('./pages/admin/clubhouse/ClubhouseDeposits'))
 const ClubhouseReports = lazy(() => import('./pages/admin/clubhouse/ClubhouseReports'))
 const ClubhouseSettings = lazy(() => import('./pages/admin/clubhouse/ClubhouseSettings'))
 const SetupWizard = lazy(() => import('./pages/admin/setup/SetupWizard'))
@@ -121,6 +122,7 @@ const AdminFamilies = lazy(() => import('./pages/admin/AdminFamilies'))
 const AdminGrades = lazy(() => import('./pages/admin/AdminGrades'))
 const AdminVenues = lazy(() => import('./pages/admin/AdminVenues'))
 const AdminCaptains = lazy(() => import('./pages/admin/AdminCaptains'))
+const AdminFillIns = lazy(() => import('./pages/admin/AdminFillIns'))
 const AdminSync = lazy(() => import('./pages/admin/AdminSync'))
 const AdminPartnershipRecords = lazy(() => import('./pages/admin/AdminPartnershipRecords'))
 const AdminPremierships = lazy(() => import('./pages/admin/AdminPremierships'))
@@ -272,6 +274,7 @@ const CommsCampaigns = lazy(() => import('./pages/admin/bettercomms/CommsCampaig
 const CommsContacts = lazy(() => import('./pages/admin/bettercomms/CommsContacts'))
 const CommsTemplates = lazy(() => import('./pages/admin/bettercomms/CommsTemplates'))
 const CommsSettings = lazy(() => import('./pages/admin/bettercomms/CommsSettings'))
+const CommsSequences = lazy(() => import('./pages/admin/bettercomms/CommsSequences'))
 
 // Public club pages — lazy loaded (not needed for marketing visitors)
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -473,6 +476,7 @@ export default function App() {
           <Route path="/admin/clubhouse/integrations" element={<ProtectedRoute><ClubhouseIntegrations /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/payments" element={<ProtectedRoute><ClubhousePayments /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/payments/report" element={<ProtectedRoute><ClubhousePaymentsReport /></ProtectedRoute>} />
+          <Route path="/admin/clubhouse/payments/deposits" element={<ProtectedRoute><ClubhouseDeposits /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/reports" element={<ProtectedRoute><ClubhouseReports /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/settings" element={<ProtectedRoute><ClubhouseSettings /></ProtectedRoute>} />
           <Route path="/admin/clubhouse/directory" element={<ProtectedRoute><ClubManagerApp initialScreen="directory" /></ProtectedRoute>} />
@@ -530,6 +534,7 @@ export default function App() {
           <Route path="/admin/opposition" element={<ProtectedRoute requireCore><AdminVenues key="opposition" defaultTab="opposition" /></ProtectedRoute>} />
           <Route path="/admin/venues" element={<ProtectedRoute requireCore><AdminVenues key="venues" defaultTab="missing" /></ProtectedRoute>} />
           <Route path="/admin/captains" element={<ProtectedRoute requireCore><AdminCaptains /></ProtectedRoute>} />
+          <Route path="/admin/fill-ins" element={<ProtectedRoute requireCore><AdminFillIns /></ProtectedRoute>} />
           <Route path="/admin/sync" element={<ProtectedRoute requireCore><AdminSync /></ProtectedRoute>} />
           <Route path="/admin/partnerships" element={<ProtectedRoute requireCore><AdminPartnershipRecords /></ProtectedRoute>} />
           <Route path="/admin/premierships" element={<ProtectedRoute requireCore><AdminPremierships /></ProtectedRoute>} />
@@ -706,6 +711,10 @@ export default function App() {
           <Route path="/admin/comms/lists" element={<Navigate to="/admin/comms/segments" replace />} />
           <Route path="/admin/comms/templates" element={<ProtectedRoute requireModule="comms"><CommsTemplates /></ProtectedRoute>} />
           <Route path="/admin/comms/settings" element={<ProtectedRoute requireModule="comms"><CommsSettings /></ProtectedRoute>} />
+          {/* Campaigns (automated sequences): BetterCricket internal for now, so super admin only.
+              These static paths sit above /admin/comms/:id, which is the Emails detail route. */}
+          <Route path="/admin/comms/campaigns" element={<ProtectedRoute requireModule="comms" requireRole="super_admin"><CommsSequences /></ProtectedRoute>} />
+          <Route path="/admin/comms/campaigns/:id" element={<ProtectedRoute requireModule="comms" requireRole="super_admin"><CommsSequences /></ProtectedRoute>} />
           <Route path="/admin/comms/:id" element={<ProtectedRoute requireModule="comms"><CommsCampaigns /></ProtectedRoute>} />
 
           {/* Game-level pages */}

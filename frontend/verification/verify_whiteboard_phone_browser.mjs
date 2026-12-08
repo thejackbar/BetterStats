@@ -12,6 +12,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { stubBoard } from './boardStub.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BASE = process.env.APP_URL || 'http://localhost:5199'
@@ -124,8 +125,8 @@ const run = async () => {
     }
     return json(r, cur ? { draft: cur.draft, version: cur.version, updated_at: new Date().toISOString(), updated_by: cur.by } : { draft: null, version: 0 })
   })
-  await page.route(/\/api\/selection\/([0-9a-f-]{36})$/, async (r) => {
-    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})$/)[1]
+  await page.route(/\/api\/selection\/([0-9a-f-]{36})(\?.*)?$/, async (r) => {
+    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})(\?.*)?$/)[1]
     if (r.request().method() === 'PUT') {
       const b = JSON.parse(r.request().postData())
       wire.confirms.push({ fid, ids: b.players.map((p) => p.player_id) })
@@ -171,6 +172,7 @@ const run = async () => {
     return { left: Math.round(el.scrollLeft), over: el.scrollWidth - el.clientWidth, pages, docW: document.documentElement.scrollWidth, vw: window.innerWidth }
   })
   const goto = async () => {
+    await stubBoard(page)   // the day is asked as one board request
     await page.goto(`${BASE}/admin/betterselect/whiteboard`, { waitUntil: 'domcontentloaded' })
     await page.locator('[data-draft-table]').waitFor({ timeout: 15000 })
     await page.waitForTimeout(600)

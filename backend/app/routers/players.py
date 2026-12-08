@@ -1691,6 +1691,34 @@ class ClaimFillInRequest(BaseModel):
     name: str
     existing_player_id: Optional[str] = None
     reference_note: Optional[str] = None
+    # The match the claim was made from. Given, that game's figures for this person are stored too
+    # (services/fill_in_stats), so the claim does not wait for a sync that never re-reads the game.
+    game_id: Optional[str] = None
+
+
+async def _claim_game_stats(db: AsyncSession, club, game_id: Optional[str], guid: str, user,
+                            kind: str = "new") -> Optional[dict]:
+    """Store the claimed person's figures from the match the claim was made from. Returns the
+    stored counts, or a note saying why nothing was stored; never fails the claim itself."""
+    if not game_id:
+        return None
+    from app.services import fill_in_stats
+    from app.services.grassroots_scores_client import get_match_scorecard
+    try:
+        gid = str(uuid.UUID(game_id))
+        sc = await get_match_scorecard(gid)
+        if not sc:
+            return {"stored": False, "note": "Cricket Australia didn't send the scorecard, so this game's figures "
+                    "weren't stored. Add them on the Fill-in Players screen."}
+        res = await fill_in_stats.add_stats(db, club.id, gid, sc, guid, user=user, record_kind=kind)
+        return {"stored": True, "added": res["added"]}
+    except fill_in_stats.FillInError as e:
+        await db.rollback()
+        return {"stored": False, "note": e.message}
+    except Exception:  # noqa: BLE001 - the player is claimed; the figures can be added later
+        await db.rollback()
+        logging.getLogger(__name__).exception("claim-fill-in: storing game %s figures failed", game_id)
+        return {"stored": False, "note": "This game's figures couldn't be stored. Add them on the Fill-in Players screen."}
 
 
 @router.post("/claim-fill-in")
@@ -1787,6 +1815,9 @@ async def claim_fill_in(
                 db=db,
                 current_user=current_user,
             )
-            return {"status": "merged", "player_id": str(keep_id)}
+            return {"status": "merged", "player_id": str(keep_id),
+                    "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user, "linked")}
 
-    return {"status": "created", "player_id": str(player.id)}
+    player_id = str(player.id)
+    return {"status": "created", "player_id": player_id,
+            "game_stats": await _claim_game_stats(db, club, body.game_id, guid, current_user)}

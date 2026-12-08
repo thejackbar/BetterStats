@@ -66,6 +66,7 @@ from app.models.db import (
 )
 from app.routers.auth import get_current_club, get_current_user
 from app.services.audit_log import log_activity
+from app.services.starter_brand import still_starter
 
 logger = logging.getLogger(__name__)
 
@@ -410,6 +411,11 @@ async def _exists(db: AsyncSession, stmt) -> bool:
     return (await db.execute(stmt.limit(1))).first() is not None
 
 
+def _starter_untouched(club: Organisation) -> bool:
+    st = still_starter(club)
+    return st["applied"] and st["logo"] and (st["colours"] or not (club.starter_brand or {}).get("accent"))
+
+
 async def _detect_steps(db: AsyncSession, club: Organisation, sync_ready: bool) -> dict:
     """Auto-detection: step key → done, from the state each step produces.
 
@@ -419,7 +425,10 @@ async def _detect_steps(db: AsyncSession, club: Organisation, sync_ready: bool) 
     org_id = club.id
     detected = {
         "full_rebuild": sync_ready,
-        "branding": bool(club.logo_url),
+        # A crest the club was given at setup (services/starter_brand) is a
+        # suggestion until somebody replaces or edits it, or changes the colours:
+        # the step stays open so the club looks at what we picked.
+        "branding": bool(club.logo_url) and not _starter_untouched(club),
         "self_serve": bool(club.availability_self_service_enabled),
         "website": bool(club.website_enabled),
         "comms": bool(club.comms_reply_to or club.comms_sender_footer),
@@ -540,7 +549,8 @@ async def get_flow(club: Organisation = Depends(get_current_club), db: AsyncSess
         })
 
     return {
-        "club": {"name": club.name, "logo_url": club.logo_url, "slug": club.slug},
+        "club": {"name": club.name, "logo_url": club.logo_url, "slug": club.slug,
+                 "starter_brand": still_starter(club)},
         "sync_ready": sync_ready,
         "groups": groups,
         "progress": {"done": done_n, "addressed": addressed_n, "total": total_n},

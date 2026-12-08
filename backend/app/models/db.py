@@ -354,6 +354,9 @@ class Organisation(Base):
     # only in the menu bar, and turning this on for everyone would change every
     # existing club's public site without anyone asking for it.
     public_header_logo = Column(Boolean, nullable=False, server_default="false", default=False)
+    # What services/starter_brand put on this club at setup (migration 417): a record, read
+    # against logo_url / theme_config to tell whether the club still shows it. NULL = never.
+    starter_brand = Column(JSONB, nullable=True)
     # Show the Competition filter row on the club's public stats pages. Off by
     # default: a club that has grouped its grades into competitions still keeps
     # the filter to itself until it opts in, and while it is on the "All" pill
@@ -4986,6 +4989,108 @@ class CommsSegmentMember(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     segment_id = Column(UUID(as_uuid=True), ForeignKey("comms_segments.id", ondelete="CASCADE"), nullable=False)
     contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequence(Base):
+    """A BetterComms Campaign: an automated email sequence (migration 418).
+
+    Named ``sequence`` in code because ``comms_campaigns`` is one email send. Super admin and the
+    BetterCricket outreach org only for now. See services/comms_sequences.py.
+    """
+    __tablename__ = "comms_sequences"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "name", name="uq_comms_sequence_org_name"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    goal_kind = Column(Text, nullable=False, server_default="none", default="none")
+    goal_label = Column(Text, nullable=True)
+    # No FKs to segments or templates on purpose: deleting one must not cascade into the history.
+    goal_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    entry_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    recipient_mode = Column(Text, nullable=False, server_default="primary_admin", default="primary_admin")
+    recipient_roles = Column(JSONB, nullable=False, server_default="[]", default=list)
+    schedule_mode = Column(Text, nullable=False, server_default="rolling", default="rolling")
+    recurrence = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    send_time = Column(Text, nullable=False, server_default="09:00", default="09:00")
+    timezone = Column(Text, nullable=False, server_default="Australia/Melbourne", default="Australia/Melbourne")
+    steps = Column(JSONB, nullable=False, server_default="[]", default=list)
+    status = Column(Text, nullable=False, server_default="draft", default="draft")  # draft | active | paused | ended
+    include_existing = Column(Boolean, nullable=False, server_default="true", default=True)
+    activated_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    activated_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    ended_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_cycle = Column(Text, nullable=True)
+    last_scan_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_run_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_run_note = Column(Text, nullable=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequenceBaseline(Base):
+    """A unit that already qualified when "enrol only those who qualify from now on" was chosen."""
+    __tablename__ = "comms_sequence_baseline"
+
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), primary_key=True)
+    unit_key = Column(Text, primary_key=True)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequenceEnrolment(Base):
+    """One club (or one club-less contact) going through one campaign."""
+    __tablename__ = "comms_sequence_enrolments"
+    __table_args__ = (
+        UniqueConstraint("sequence_id", "unit_key", "cycle", name="uq_comms_sequence_enrolment"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), nullable=False)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    unit_key = Column(Text, nullable=False)
+    cycle = Column(Text, nullable=False, server_default="", default="")
+    marketing_club_id = Column(UUID(as_uuid=True), ForeignKey("marketing_clubs.id", ondelete="SET NULL"), nullable=True)
+    anchor_contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="SET NULL"), nullable=True)
+    label = Column(Text, nullable=False, server_default="", default="")
+    status = Column(Text, nullable=False, server_default="active", default="active")  # active | completed | goal_reached | stopped
+    enrolled_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    entry_criteria = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    next_step = Column(Integer, nullable=False, server_default="0", default=0)
+    next_due_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_step_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_sent_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    hold_reason = Column(Text, nullable=True)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    end_reason = Column(Text, nullable=True)
+
+
+class CommsSequenceEvent(Base):
+    """The audit trail of a campaign: who qualified, what was sent, why anything was skipped."""
+    __tablename__ = "comms_sequence_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), nullable=False)
+    enrolment_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequence_enrolments.id", ondelete="CASCADE"), nullable=False)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    step = Column(Integer, nullable=True)
+    step_name = Column(Text, nullable=True)
+    # enrolled | sent | failed | skipped | cancelled | goal_reached | completed | stopped
+    event_type = Column(Text, nullable=False)
+    contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="SET NULL"), nullable=True)
+    email = Column(Text, nullable=True)
+    contact_name = Column(Text, nullable=True)
+    template_id = Column(UUID(as_uuid=True), nullable=True)
+    template_name = Column(Text, nullable=True)
+    reason = Column(Text, nullable=True)
+    criteria = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    recipient_id = Column(UUID(as_uuid=True), nullable=True)   # comms_recipients.id: delivery status
+    campaign_id = Column(UUID(as_uuid=True), nullable=True)    # the ledger comms_campaigns row
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
 

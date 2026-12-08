@@ -144,6 +144,11 @@ const exportHtml = (page) => page.evaluate(() => {
   const holder = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
   return holder ? holder.innerHTML : null
 })
+// Rows carrying the hero mark in the exported node (heroRowMark's inset bar).
+const markedRows = (page) => page.evaluate(() => {
+  const holder = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+  return holder ? [...holder.querySelectorAll('div')].filter((d) => /inset/.test(d.style.boxShadow || '')).length : null
+})
 const markBox = (page) => page.locator('[data-testid="mark-hero"] input')
 const checked = async (page) => { try { return (await markBox(page).count()) ? await markBox(page).first().isChecked() : null } catch { return null } }
 const heroSelect = (page) => page.locator('select').filter({ has: page.locator('option', { hasText: /^Auto(:| —)/ }) }).first()
@@ -187,17 +192,23 @@ for (const template of (process.env.ONLY || 'T1,T3').split(',')) {
     await page.waitForTimeout(500)
     const h5 = await heroIds(page)
     ck(`${template} F watch off: hero is the captain again`, !!h5 && h5.includes(ID(1)) && !h5.includes(ID(3)), JSON.stringify(h5))
-    ck(`${template} F watch off: no auto mark`, (await checked(page)) === false, String(await checked(page)))
+    ck(`${template} F watch off: the mark the club unticked stays off`, (await checked(page)) === false, String(await checked(page)))
     ck(`${template} no page errors (A)`, errors.length === 0, errors.slice(0, 2).join(' | '))
     await ctx.close()
   }
-  // B. nobody has a milestone: captain, mark off (the pair for A)
+  // B. nobody has a milestone: captain leads, and the mark is still on by default (the pair for A)
   {
     const { ctx, page } = await openEditor({ template, answer: EMPTY_ANSWER })
     await loadLineup(page)
     const h = await heroIds(page)
     ck(`${template} B no milestones: hero is the captain`, !!h && h.includes(ID(1)) && !h.includes(ID(3)), JSON.stringify(h))
-    ck(`${template} B no milestones: mark off`, (await checked(page)) === false, String(await checked(page)))
+    ck(`${template} B no milestones: mark on by default`, (await checked(page)) === true, String(await checked(page)))
+    const rowsOn = await markedRows(page)
+    ck(`${template} B the captain's row is marked in the post`, rowsOn === 1, String(rowsOn))
+    if (await seen(markBox(page))) await markBox(page).first().uncheck()
+    await page.waitForTimeout(400)
+    const rowsOff = await markedRows(page)
+    ck(`${template} B unticked: no row is marked`, rowsOff === 0, String(rowsOff))
     ck(`${template} B Auto option keeps its old wording`, /captain/i.test(await autoText(page) || ''), String(await autoText(page)))
     await ctx.close()
   }
@@ -208,7 +219,7 @@ for (const template of (process.env.ONLY || 'T1,T3').split(',')) {
     const h = await heroIds(page)
     ck(`${template} E badged player has no photo: hero is the captain`, !!h && h.includes(ID(1)) && !h.includes(ID(3)), JSON.stringify(h))
     ck(`${template} E the page explains the choice`, await seen(page.getByTestId('milestone-hero-nophoto')))
-    ck(`${template} E mark stays off`, (await checked(page)) === false, String(await checked(page)))
+    ck(`${template} E mark on by default`, (await checked(page)) === true, String(await checked(page)))
     await ctx.close()
   }
   // G. two badged players: the certain one beats the runs one even with a photo each

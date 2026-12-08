@@ -1273,7 +1273,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
               <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: numSize, color: pc(parts, 'numColor', palette.accent), lineHeight: 1, textAlign: 'center' }}>{i + 1}</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                  <AutoFitText max={nameMax} min={14} lines={1} measureDeps={[chip ? 1 : 0]}
+                  <AutoFitText max={nameMax} min={14} lines={1} measureDeps={[chip ? 1 : 0, p.milestone ? 1 : 0]}
                     style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 0.5, color: palette.ink, lineHeight: 1 }}>
                     <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.28em', whiteSpace: 'nowrap' }}>
                       <span style={{ opacity: 0.62, fontWeight: 300, fontSize: '0.73em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
@@ -1282,6 +1282,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
                   </AutoFitText>
                 </div>
                 {chip && <RoleChip kind={chip} accent={pc(parts, 'chipBg', palette.accent)} ink={pc(parts, 'chipColor', palette.primary)} />}
+                {p.milestone && <MilestoneBadge m={p.milestone} compact={P.length >= 12} />}
               </div>
               <div style={{ width: 64, justifySelf: 'end', textAlign: 'center', padding: '5px 0', background: pc(parts, 'badgeBg', 'transparent'), border: `1.5px solid ${pc(parts, 't4BadgeBorder', palette.ink)}${partPicked(parts, 't4BadgeBorder') ? '' : '55'}`, color: pc(parts, 'badgeColor', palette.ink), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, letterSpacing: 1.5, lineHeight: 1, borderRadius: 2 }}>
                 {roleShort(isRole)}
@@ -1400,14 +1401,17 @@ export function T5_Brutalist({ width = 1080, height = 1080, team, opponent, matc
           return (
             <div key={i} style={{ ...(flexRows ? { flex: 1, minHeight: 0 } : null), display: 'grid', gridTemplateColumns: '56px 1fr 70px 60px', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}`, padding: '4px 0' }}>
               <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 1.5, color: pc(parts, 'numColor', palette.accent), opacity: 0.9 }}>{String(i + 1).padStart(2, '0')}</div>
-              <div style={{ minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                <AutoFitText max={nameMax} min={22} lines={1}
-                  style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", color: palette.ink, letterSpacing: -1, lineHeight: 0.95 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.2em', whiteSpace: 'nowrap' }}>
-                    <span style={{ opacity: 0.5, letterSpacing: 0.5, fontSize: '0.47em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
-                    <span style={{ color: pc(parts, 'nameColor', undefined) }}>{p.last}</span>
-                  </span>
-                </AutoFitText>
+              <div style={{ minWidth: 0, display: 'flex', justifyContent: 'flex-start', alignItems: 'center', gap: 10 }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
+                  <AutoFitText max={nameMax} min={22} lines={1} measureDeps={[p.milestone ? 1 : 0]}
+                    style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", color: palette.ink, letterSpacing: -1, lineHeight: 0.95 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.2em', whiteSpace: 'nowrap' }}>
+                      <span style={{ opacity: 0.5, letterSpacing: 0.5, fontSize: '0.47em', color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
+                      <span style={{ color: pc(parts, 'nameColor', undefined) }}>{p.last}</span>
+                    </span>
+                  </AutoFitText>
+                </div>
+                {p.milestone && <MilestoneBadge m={p.milestone} compact={P.length >= 12} />}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 {chip && <RoleChip kind={chip} accent={pc(parts, 'chipBg', palette.accent)} ink={pc(parts, 'chipColor', palette.primary)} />}
@@ -1475,8 +1479,10 @@ export const SLOT_T6 = (width = 1080, height = 1080, count = 3) => {
   return { x: Math.round((width - w) / 2), y: height - 164 - h, w, h, pad: 8, gap: 24, panel: 'light' }
 }
 
-export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match, players, palette, heroImage, featuredId, parts }) {
+export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match, players, palette, heroImage, featuredId, markHero, parts }) {
   const P = players.slice(0, LINEUP_MAX)
+  // The player in the photo, for the row mark (the hero block works this out the same way).
+  const featuredRow = featuredOf(players, featuredId)
   const A = aspectOf(width, height)
   // ── T6 at 4:5 and 9:16 ────────────────────────────────────────────────────
   // Three bands between two rotated slabs: crest, hero and the XI in two
@@ -1552,15 +1558,17 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
       <div style={{
         position: 'absolute', left: 56, right: 56, top: heroTop + heroH + (A === 'square' ? 12 : 20),
         bottom: height - slot.y + 12, gridTemplateRows: `repeat(${Math.ceil(P.length / 2) || 1}, 1fr)`,
-        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: A === 'square' ? 2 : 8,
+        // The column gap keeps a chip or milestone badge at the end of a left row off the number starting the right one.
+        display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: A === 'square' ? 2 : 8, columnGap: 28,
       }}>
         {P.map((p, i) => {
           const chip = p.captain ? 'C' : p.viceCaptain ? 'VC' : p.keeper ? 'WK' : null
+          const rowPadY = A === 'square' ? 2 : 6
           return (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: A === 'square' ? '2px 0' : '6px 0', borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}` }}>
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: `${rowPadY}px 0`, borderBottom: `1px solid ${pc(parts, 'dividerColor', palette.ink)}${partPicked(parts, 'dividerColor') ? '' : '1a'}`, ...heroRowMark(isHeroRow(p, featuredRow, markHero), pc(parts, 'markColor', palette.accent), { bleed: 8, padY: rowPadY }) }}>
               <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'numColor', palette.accent), width: 26 }}>{String(i + 1).padStart(2, '0')}</div>
               <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
-                <AutoFitText max={nameMax} min={13} lines={1}
+                <AutoFitText max={nameMax} min={13} lines={1} measureDeps={[chip ? 1 : 0, p.milestone ? 1 : 0]}
                   style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 0.5, color: pc(parts, 'nameColor', palette.ink), lineHeight: 1.1 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.28em', whiteSpace: 'nowrap' }}>
                     <span style={{ opacity: 0.55, fontWeight: 300, color: pc(parts, 'firstColor', undefined) }}>{p.first.toUpperCase()}</span>
@@ -1569,6 +1577,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
                 </AutoFitText>
               </div>
               {chip && <RoleChip kind={chip} accent={pc(parts, 'badgeBg', palette.accent)} ink={pc(parts, 'badgeColor', palette.primary)} />}
+              {p.milestone && <MilestoneBadge m={p.milestone} compact />}
             </div>
           )
         })}
@@ -1869,6 +1878,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
                 )}
                 <div style={{ position: 'absolute', top: 6, left: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: 1.5, color: pc(parts, 'numColor', ink), opacity: 0.7 }}>#{String(i + 1).padStart(2, '0')}</div>
                 {chip && <div style={{ position: 'absolute', top: 6, right: 6 }}><RoleChip kind={chip} accent={pc(parts, 'badgeBg', palette.accent)} ink={pc(parts, 'badgeColor', palette.primary)} /></div>}
+                {p.milestone && <div style={{ position: 'absolute', left: 6, bottom: 6, zIndex: 2 }}><MilestoneBadge m={p.milestone} compact={!isFeatured} /></div>}
               </div>
               <div style={{ padding: isFeatured ? '10px 12px' : '5px 8px', background: pc(parts, 'bandBg', ink), color: pc(parts, 'nameColor', partPicked(parts, 'bandBg') ? inkOn(pc(parts, 'bandBg', ink)) : bg), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: isFeatured ? 32 : 14, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.last}</div>
             </div>
@@ -2024,33 +2034,33 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
         {/* Fitted rather than set at a fixed size: two long surnames side by
             side already ran off the square, and giving the billing more room on
             a portrait poster would have made that worse rather than better. */}
-        <AutoFitText max={t1} min={40} lines={1} pad={12} slack={0.04} measureDeps={[tier1.length]}
+        <AutoFitText max={t1} min={40} lines={1} pad={12} slack={0.04} measureDeps={[tier1.length, tier1.filter(p => p.milestone).length]}
           style={{ marginBottom: 6, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier1Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier1.map((p, i) => (
             <span key={i}>
-              <span>{p.last}</span>
+              <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
               {i < tier1.length - 1 && <span style={{ color: dot, margin: '0 18px' }}>·</span>}
             </span>
           ))}</span>
         </AutoFitText>
-        <AutoFitText max={t2} min={28} lines={1} pad={12} slack={0.04} measureDeps={[tier2.length]}
+        <AutoFitText max={t2} min={28} lines={1} pad={12} slack={0.04} measureDeps={[tier2.length, tier2.filter(p => p.milestone).length]}
           style={{ marginTop: Math.round(16 * tierGap), opacity: 0.95, lineHeight: 0.88, letterSpacing: -1, color: pc(parts, 't9Tier2Color', undefined) }}>
           <span style={{ whiteSpace: 'nowrap' }}>{tier2.map((p, i) => (
             <span key={i}>
-              <span>{p.last}</span>
+              <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
               {i < tier2.length - 1 && <span style={{ color: dot, margin: '0 16px' }}>·</span>}
             </span>
           ))}</span>
         </AutoFitText>
         {/* One fitted block, so every support line shares one size and none
             breaks a surname at its hyphen on a narrow or story post. */}
-        <AutoFitText max={t3Size} min={18} lines={1} slack={0.04} measureDeps={[t3Lines.length, tier3.length]}
+        <AutoFitText max={t3Size} min={18} lines={1} slack={0.04} measureDeps={[t3Lines.length, tier3.length, tier3.filter(p => p.milestone).length]}
           style={{ marginTop: Math.round(18 * tierGap), opacity: 0.88, letterSpacing: 0, color: pc(parts, 't9Tier3Color', undefined) }}>
           {t3Lines.map((line, li) => (
             <div key={li} style={{ marginTop: li === 0 ? 0 : Math.round(6 * tierGap) }}>
               {line.map((p, i, arr) => (
                 <span key={i}>
-                  <span>{p.last}</span>
+                  <span>{p.last}</span>{p.milestone && <MilestoneBadge m={p.milestone} em compact style={{ marginLeft: '0.18em', letterSpacing: 0.8 }} />}
                   {i < arr.length - 1 && <span style={{ color: dot, margin: '0 14px', opacity: 0.7 }}>·</span>}
                 </span>
               ))}

@@ -11,8 +11,8 @@ lineup or scorecard is corrected). A player is captain of a squad when, inside t
 
   * the captain on the confirmed side (``fixture_lineups.is_captain``) of one of the squad's
     fixtures, or
-  * the captain on that game's scorecard (``game_appearances.is_captain``, where the game id is the
-    fixture id for a synced fixture), or
+  * the captain of that game (``v_game_roles``: the scorecard's, or one the club typed, which wins;
+    the game id is the fixture id for a synced fixture), or
   * the captain of a hand-entered game (``manual_game_roles``) in one of the squad's grades.
 
 A game only counts once it is under way or over, so a captain named on Saturday's side cannot
@@ -60,7 +60,7 @@ async def _just_played(db: AsyncSession, club, player, today: date, now_local: O
             "WHERE f.organisation_id = :org AND COALESCE(f.status, '') NOT IN ('CANCELLED', 'BYE') "
             "AND COALESCE(f.end_on, f.played_on) BETWEEN :since AND :today "
             "AND (EXISTS (SELECT 1 FROM fixture_lineups fl WHERE fl.fixture_id = f.id AND fl.player_id = :p AND fl.is_captain) "
-            "  OR EXISTS (SELECT 1 FROM game_appearances ga WHERE ga.game_id = f.id AND ga.player_id = :p AND ga.is_captain))"
+            "  OR EXISTS (SELECT 1 FROM v_game_roles ga WHERE ga.game_id = f.id AND ga.player_id = :p AND ga.is_captain))"
         ),
         {"org": club.id, "p": player.id, "since": since, "today": today},
     )).mappings().all()

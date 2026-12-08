@@ -10,7 +10,7 @@ import logging
 from difflib import SequenceMatcher
 
 from app.auth.capabilities import (
-    MANAGE_MERGES, MANAGE_SOCIAL, require_cap,
+    MANAGE_MANUAL_ENTRIES, MANAGE_MERGES, MANAGE_PLAYERS, MANAGE_SOCIAL, require_any_cap, require_cap,
 )  # route gates added by the access audit
 from app.services.session_safety import rollback_keeping
 
@@ -2207,6 +2207,33 @@ async def get_social_head_to_head_batch(
         raise HTTPException(500, f"Head to head error: {exc}") from exc
 
 
+@router.get("/social/recent-form/batch", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_recent_form_batch(
+    g: list[str] = Query(default=[]), on: list[str] = Query(default=[]),
+    o: list[str] = Query(default=[]), r: list[str] = Query(default=[]),
+    db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
+):
+    """Each roundup row's team form: the last five results in that grade,
+    against anyone, for the Fixtures and Results roundups. ``g`` is each row's
+    grade; ``on``, ``o`` and ``r`` (same position) are the round day, the
+    opponent and, on a Results post, the row's own W or L, which stands in as
+    the newest result. One answer per ``g``, in order, up to 40. A GET: it
+    only reads, and a capability held at View may read."""
+    from app.services.social_head_to_head import recent_form_many, MAX_BATCH
+    from app.services.social_competition import is_association
+    pick = lambda lst, i: lst[i] if i < len(lst) else ""  # noqa: E731
+    items = [{"grade": grade, "on": pick(on, i), "opponent": pick(o, i), "outcome": pick(r, i)} for i, grade in enumerate(g[:MAX_BATCH])]
+    if is_association(club):
+        return {"results": [{"found": False, "kind": "form", "opponent": None, "grade": it["grade"] or None,
+                             "reason": "an association workspace has no games of its own",
+                             "meetings": 0, "wins": 0, "losses": 0, "draws": 0, "ties": 0, "no_result": 0, "form": [], "recent": []} for it in items]}
+    try:
+        return {"results": await recent_form_many(db, club, items)}
+    except Exception as exc:
+        log.exception("social recent form batch failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Recent form error: {exc}") from exc
+
+
 @router.get("/social/results", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
 async def get_social_results(
     q: str = "", live: bool = False, db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
@@ -3124,6 +3151,9 @@ async def games_missing_venue(
 class FillVenuesRequest(BaseModel):
     game_ids: list[str]
     venue: str
+    # Also set games whose card names a ground (the club is correcting the card). Off for the list's
+    # bulk fill, which only fills blanks; on for the one game found from a pasted link.
+    override: bool = False
 
 
 @router.post("/venues/fill")
@@ -3133,8 +3163,9 @@ async def fill_venues(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Type the ground for one or more games whose card names none. A game the club was not a side
-    in is refused; a game whose card now names a ground is skipped and listed (the card wins)."""
+    """Type the ground for one or more games. A game the club was not a side in is refused. A game
+    whose card names a ground is skipped and listed, unless `override` is set: then the typed ground
+    wins for the club, and the card is kept as it is, so clearing it puts the card's ground back."""
     org = str(club.id)
     venue = re.sub(r"\s+", " ", (req.venue or "").strip())
     if not venue:
@@ -3163,8 +3194,8 @@ async def fill_venues(
     unknown = [i for i in ids if i not in ours]
     if unknown:
         raise HTTPException(status_code=404, detail=f"{len(unknown)} of those games are not your club's")
-    skipped = [i for i in ids if ours[i]]
-    todo = [i for i in ids if not ours[i]]
+    skipped = [] if req.override else [i for i in ids if ours[i]]
+    todo = [i for i in ids if req.override or not ours[i]]
     if todo:
         await db.execute(text(
             "UPDATE game_venue_fills SET cleared_at = NOW() "
@@ -3378,9 +3409,9 @@ async def set_game_captain(
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
     club: Organisation = Depends(get_current_club),
 ):
-    """Name the captain of one game whose card names none for the club. The player must be one of
-    the club's own on that game's card. A game whose card now names a captain is refused (the card
-    wins); a game the club was not a side in is refused."""
+    """Name the captain of one game for the club. The player must be one of the club's own on that
+    game's card. When the card names a different captain, this pick wins for the club (the card is
+    kept as it is). A game the club was not a side in is refused."""
     org = str(club.id)
     try:
         gid = str(uuid.UUID(req.game_id))
@@ -3396,8 +3427,11 @@ async def set_game_captain(
     """), {"g": gid, "org": org})).mappings().first()
     if game is None:
         raise HTTPException(status_code=404, detail="That game is not your club's")
+    # A card that names a captain can be wrong: the club's pick wins for the club (v9.170.12). The card
+    # is never changed, so clearing the pick puts the card's captain back.
+    card_captain = None
     if game["has_card_captain"]:
-        raise HTTPException(status_code=409, detail="The scorecard already names a captain for this game")
+        card_captain = (await _captain_rows(db, org, game_id=gid) or [{}])[0].get("card_captain")
     ours = (await _our_players_in_games(db, org, [gid])).get(gid) or []
     pick = next((p for p in ours if p["id"] == pid), None)
     if pick is None:
@@ -3422,7 +3456,8 @@ async def set_game_captain(
     await log_activity(
         db, org_id=org, user_id=current_user.id,
         action="set_game_captain", target_type="game", target_id=gid,
-        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous},
+        details={"player_id": pid, "name": pick["name"], "source": game["source"], "previous_player_id": previous,
+                 "card_captain": card_captain},
     )
     await db.commit()
     _refresh_after_captain_change(club.id)
@@ -3587,6 +3622,218 @@ async def match_lookup(
     return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
             "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
             "matches": choices}
+
+
+# ── Fill-in players: add one person's figures from one synced game ──────────
+# A fill-in (on the club's team sheet, no player record) shows on the match page from the live
+# card, but sync stores rows only for players the club holds. A pasted match link finds the game,
+# the live card lists the club's side, and Add makes the record (or links it to a player the club
+# holds) and stores that person's rows. See services/fill_in_stats.
+
+async def _fill_in_game(db: AsyncSession, org: str, game_id: str) -> dict:
+    from app.services import fill_in_stats
+    game = await fill_in_stats.game_row(db, org, game_id)
+    if game is None:
+        return {"kind": "unknown", "message": "That match isn't one of your club's games."}
+    if (game["source"] or "api") != "api":
+        return {"kind": "unknown", "message": "That game was typed in, uploaded or imported, so everyone on "
+                "it is already one of your players. Change it in its own editor."}
+    sc = await get_match_scorecard(game_id)
+    if not sc:
+        return {"kind": "unknown", "message": "Cricket Australia didn't send this game's scorecard just now. "
+                "Try again in a minute."}
+    if not fill_in_stats.club_teams(sc, org):
+        return {"kind": "unknown", "message": "Your club isn't named as one of the sides on this game's "
+                "scorecard, so there is no team sheet to read."}
+    game["players"] = await fill_in_stats.sheet(db, org, game_id, sc)
+    return {"kind": "game", "game": game}
+
+
+@router.get("/fill-ins/lookup")
+async def fill_ins_lookup(
+    link: str = Query(..., max_length=1000),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's side of the game a pasted match link points at, read from the live card, with each
+    person's figures and whether they are counted (`stored`), held but missing from the game
+    (`missing`), a fill-in (`fill_in`) or hidden for privacy (`hidden`). A PlayHQ link offers the
+    club's games in that grade and season to pick from, as `/match-lookup` does. One request to
+    Cricket Australia per game (cached by the client)."""
+    from app.services.social_match_lookup import parse_reference
+    org = str(club.id)
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        found = await _fill_in_game(db, org, gid)
+        if found["kind"] == "unknown" and found["message"].startswith("That match isn't"):
+            held = (await db.execute(text("SELECT 1 FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                     {"g": gid})).first()
+            if not held:
+                found["message"] = "We don't hold that match yet. If it was played recently, it comes in with the next sync."
+        return found
+    choices = await _playhq_choices(db, org, ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
+
+
+class FillInAddRequest(BaseModel):
+    game_id: str
+    participant_id: str
+    name: str | None = None
+    existing_player_id: str | None = None
+    confirm_same_day_clash: bool = False
+
+
+@router.post("/fill-ins/add")
+async def fill_ins_add(
+    body: FillInAddRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Store one person's appearance, batting, bowling and fielding on a synced game: a fill-in becomes
+    a player of the club (or, with `existing_player_id`, is merged into one), a held player missing
+    from the game is attached. 409 with `code: same_day_clash` when the picked player already has a
+    different game that day; send again with `confirm_same_day_clash`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.add_stats(
+            db, club.id, str(game_uuid), sc, (body.participant_id or "").strip(),
+            name=body.name, existing_player_id=body.existing_player_id,
+            confirm_same_day_clash=body.confirm_same_day_clash, user=current_user)
+    except fill_in_stats.FillInError as e:
+        detail = {"code": e.code, "message": e.message} if e.code else e.message
+        raise HTTPException(status_code=e.status, detail=detail)
+
+
+class FillInLinkRequest(BaseModel):
+    game_id: str
+    slot: str
+    player_id: str
+    confirm_same_day_clash: bool = False
+    # Hidden bowling / fielding lines the club says were this player's (keys from the lookup's
+    # `extra_choices`); only used when the side had two or more hidden players.
+    extras: list[str] = []
+
+
+@router.post("/fill-ins/link-hidden")
+async def fill_ins_link_hidden(
+    body: FillInLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Link a hidden (********) player, picked by batting spot (`slot` "innings:bat_order"), to one of
+    the club's players and store their rows. Re-applied by sync after a Full Rebuild; undone with
+    `/fill-ins/links/{id}/remove`. 409 `same_day_clash` as `/fill-ins/add`."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(body.game_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    sc = await get_match_scorecard(str(game_uuid))
+    if not sc:
+        raise HTTPException(status_code=503, detail="Cricket Australia didn't send this game's scorecard just now. "
+                            "Try again in a minute.")
+    try:
+        return await fill_in_stats.link_hidden(db, club.id, str(game_uuid), sc, body.slot, body.player_id,
+                                               confirm_same_day_clash=body.confirm_same_day_clash, user=current_user,
+                                               extras=body.extras)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
+
+
+@router.get("/fill-ins/links")
+async def fill_ins_links(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's hidden players linked to a player, newest game first."""
+    from app.services import fill_in_stats
+    return {"links": await fill_in_stats.list_links(db, club.id)}
+
+
+@router.get("/fill-ins/records")
+async def fill_ins_records(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_any_cap(MANAGE_PLAYERS, MANAGE_MANUAL_ENTRIES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Every game where the club added a fill-in's figures (Manual Entries lists them): adds and hidden
+    links, removed links included and marked."""
+    from app.services import fill_in_stats
+    return {"records": await fill_in_stats.records(db, club.id)}
+
+
+@router.post("/fill-ins/links/{link_id}/remove")
+async def fill_ins_link_remove(
+    link_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Take a hidden link off: the rows it stored go, the link is kept marked removed."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.remove_link(db, club.id, link_id, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+
+@router.get("/fill-ins/game-links")
+async def fill_ins_game_links(
+    game_id: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """The club's live hidden links on one game, for the match page's Show name switch."""
+    from app.services import fill_in_stats
+    try:
+        game_uuid = uuid.UUID(str(game_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="game_id is not a valid id")
+    return {"links": await fill_in_stats.game_links(db, club.id, game_uuid)}
+
+
+class FillInShowNameRequest(BaseModel):
+    show: bool
+
+
+@router.post("/fill-ins/links/{link_id}/show-name")
+async def fill_ins_link_show_name(
+    link_id: int,
+    body: FillInShowNameRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_PLAYERS)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Show the linked player's own name on the match page in place of ********, or hide it again.
+    Refused (409 `privacy_hidden`) for a person who asked to be hidden."""
+    from app.services import fill_in_stats
+    try:
+        return await fill_in_stats.set_show_name(db, club.id, link_id, body.show, user=current_user)
+    except fill_in_stats.FillInError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message} if e.code else e.message)
 
 
 # ── Opposition merges (v9.170.8) ─────────────────────────────────────────────

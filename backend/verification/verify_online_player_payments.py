@@ -54,19 +54,20 @@ check = base.check
 
 async def main():
     await base.build_schema()
-    from app.services import fines_ddl, online_pay_ddl, online_pay_report_ddl
+    from app.services import fines_ddl, online_pay_ddl, online_pay_report_ddl, merchant_payouts_ddl
     import importlib
     later = [importlib.import_module(f"app.services.{m}") for m in ("fines_note_ddl", "fines_cap_ddl")
              if importlib.util.find_spec(f"app.services.{m}")]
     async with engine.begin() as conn:
         for _ in range(2):  # the lifespan re-runs every list on every boot
-            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS + online_pay_report_ddl.STATEMENTS:
+            for stmt in fines_ddl.STATEMENTS + [x for m in later for x in m.STATEMENTS] + online_pay_ddl.STATEMENTS + online_pay_report_ddl.STATEMENTS + merchant_payouts_ddl.STATEMENTS:
                 await conn.execute(text(stmt))
         for mod in ("selection_lock_ddl", "team_sides_ddl", "fixture_side_ddl", "fixture_pin_ddl", "audit_ddl",
                     "availability_maybe_ddl", "player_dashboard_custom_ddl", "player_registration_ddl", "player_contact_ddl",
                     "player_action_photo_ddl", "player_cards_ddl", "player_card_swaps_ddl", "player_card_social_ddl",
                     "player_card_community_ddl", "player_card_packs_ddl", "player_card_designs_ddl", "player_card_gifts_ddl",
-                    "player_card_photos_ddl", "player_card_looks_ddl", "player_card_challenges_ddl", "player_card_winner_ddl"):
+                    "player_card_photos_ddl", "player_card_looks_ddl", "player_card_challenges_ddl", "player_card_winner_ddl",
+                    "teamwear_ddl"):  # the payments report also lists teamwear payments
             try:
                 m = __import__(f"app.services.{mod}", fromlist=["STATEMENTS"])
             except ImportError:

@@ -245,6 +245,12 @@ export const api = {
     items.forEach((it) => { qs.append('o', it.opponent || ''); qs.append('g', it.grade || '') })
     return request(`/admin/social/head-to-head/batch?${qs}`)
   },
+  // Each roundup row's team form (last five in its grade, anyone): items [{ grade, on, opponent, outcome }].
+  getSocialRecentFormBatch: (items = []) => {
+    const qs = new URLSearchParams()
+    items.forEach((it) => { qs.append('g', it.grade || ''); qs.append('on', it.on || ''); qs.append('o', it.opponent || ''); qs.append('r', it.outcome || '') })
+    return request(`/admin/social/recent-form/batch?${qs}`)
+  },
   // Our past results against one opponent (matched by club name), optionally one grade.
   getSocialHeadToHead: (opponent, grade = '') => request(`/admin/social/head-to-head?opponent=${encodeURIComponent(opponent || '')}${grade ? `&grade=${encodeURIComponent(grade)}` : ''}`),
   getSocialResults: (q, { live = false } = {}) => {
@@ -677,8 +683,8 @@ export const api = {
   undoVenueMerge: (mergeId) =>
     request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
   gamesMissingVenue: () => request('/admin/venues/games?limit=10000'),
-  fillGameVenues: (gameIds, venue) =>
-    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify({ game_ids: gameIds, venue }) }),
+  fillGameVenues: (gameIds, venue, { override = false } = {}) =>
+    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify(override ? { game_ids: gameIds, venue, override } : { game_ids: gameIds, venue }) }),
   clearGameVenue: (gameId) =>
     request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
   // Opposition merges (v9.170.8): two names of one opposition club read as one.
@@ -697,6 +703,22 @@ export const api = {
   // One game found from a pasted match link (purpose 'captain' or 'venue')
   matchLookup: (link, purpose) =>
     request(`/admin/match-lookup?link=${encodeURIComponent(link)}&purpose=${purpose}`),
+  // Fill-in players: the club's side of one game from a pasted link, and storing one person's figures
+  fillInLookup: (link) => request(`/admin/fill-ins/lookup?link=${encodeURIComponent(link)}`),
+  addFillInStats: (body) =>
+    request('/admin/fill-ins/add', { method: 'POST', body: JSON.stringify(body) }),
+  // A hidden (********) player, picked by batting spot, linked to one of the club's players
+  linkHiddenFillIn: (body) =>
+    request('/admin/fill-ins/link-hidden', { method: 'POST', body: JSON.stringify(body) }),
+  hiddenFillInLinks: () => request('/admin/fill-ins/links'),
+  // Every game where a fill-in's figures were added (Manual Entries' Fill-in Players tab)
+  fillInRecords: () => request('/admin/fill-ins/records'),
+  removeHiddenFillInLink: (linkId) =>
+    request(`/admin/fill-ins/links/${linkId}/remove`, { method: 'POST' }),
+  // The match page's admin switch: show a linked hidden player's own name in place of ********
+  hiddenFillInGameLinks: (gameId) => request(`/admin/fill-ins/game-links?game_id=${encodeURIComponent(gameId)}`),
+  setHiddenFillInShowName: (linkId, show) =>
+    request(`/admin/fill-ins/links/${linkId}/show-name`, { method: 'POST', body: JSON.stringify({ show }) }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
@@ -1127,7 +1149,15 @@ export const api = {
   clubPaymentsSquareSetLocation: (locationId, locationName) =>
     request('/club-admin/payments/square/location', { method: 'POST', body: JSON.stringify({ location_id: locationId, location_name: locationName }) }),
   clubPaymentsSquareDisconnect: () => request('/club-admin/payments/square/disconnect', { method: 'POST' }),
-  // The payments report: every payment a player made, for a period, filterable by player name and team.
+  // Card deposits: what each Stripe or Square deposit to the club's bank was made of.
+  clubPaymentsDeposits: (params) => {
+    const q = new URLSearchParams()
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.set(k, String(v)) })
+    return request(`/club-admin/payments/deposits?${q.toString()}`)
+  },
+  clubPaymentsDeposit: (id) => request(`/club-admin/payments/deposits/${id}`),
+  clubPaymentsDepositsRefresh: () => request('/club-admin/payments/deposits/refresh', { method: 'POST' }),
+  // The payments report: every payment the club received, for a period, filterable by name, team and category.
   clubPaymentsReport: (params) => {
     const q = new URLSearchParams()
     Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '' && v !== false) q.set(k, String(v)) })
@@ -4036,7 +4066,12 @@ export const api = {
   // ─── BetterSelect: Selection (lineups) ──────────────────
   bsSelectionOverview: ({ hideJuniors = false } = {}) =>
     request(`/selection/overview${hideJuniors ? '?hide_juniors=true' : ''}`),
-  bsGetSelection: (fixtureId) => request(`/selection/${fixtureId}`),
+  // `trimOld` is the Selection Whiteboard's: the server leaves out players the club's "Played within"
+  // window hides anyway. Everything else reads the whole pool.
+  bsGetSelection: (fixtureId, { trimOld = false } = {}) => request(`/selection/${fixtureId}${trimOld ? '?trim_old=true' : ''}`),
+  // Every team's selection for a day in one request: the club-wide part is worked out once and each player's
+  // record is sent once. `expandBoard` (pages/admin/betterselect/selectionBoard.js) puts it back per team.
+  bsSelectionBoard: (fixtureIds, { trimOld = false } = {}) => request(`/selection/board?ids=${fixtureIds.join(',')}${trimOld ? '&trim_old=true' : ''}`),
   // `lock` locks the side as it is confirmed (Confirm on the board does).
   bsSetSelection: (fixtureId, players, demotions = [], { lock = false } = {}) =>
     request(`/selection/${fixtureId}`, { method: 'PUT', body: JSON.stringify({ players, demotions, lock }) }),
@@ -4465,6 +4500,38 @@ export const api = {
     request('/club-admin/comms/contacts/first-name-find-replace', { method: 'POST', body: JSON.stringify({ find, replace }) }),
   commsAudiencePreview: (audience) =>
     request('/club-admin/comms/audience/preview', { method: 'POST', body: JSON.stringify(audience) }),
+
+  // Campaigns: automated email sequences (BetterCricket internal). The API path says
+  // "sequences" because /comms/campaigns is the Emails screen's single sends.
+  commsSeqOptions: () => request('/club-admin/comms/sequences/options'),
+  commsSeqList: () => request('/club-admin/comms/sequences'),
+  commsSeqCreate: (data) =>
+    request('/club-admin/comms/sequences', { method: 'POST', body: JSON.stringify(data) }),
+  commsSeqGet: (id) => request(`/club-admin/comms/sequences/${id}`),
+  commsSeqUpdate: (id, data) =>
+    request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
+  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  commsSeqActivate: (id, includeExisting) =>
+    request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
+  commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),
+  commsSeqResume: (id) => request(`/club-admin/comms/sequences/${id}/resume`, { method: 'POST' }),
+  commsSeqEnd: (id) => request(`/club-admin/comms/sequences/${id}/end`, { method: 'POST' }),
+  commsSeqRunNow: (id) => request(`/club-admin/comms/sequences/${id}/run-now`, { method: 'POST' }),
+  commsSeqOverview: (id) => request(`/club-admin/comms/sequences/${id}/overview`),
+  commsSeqRecipients: (id, { q = '', state = '', limit = 50, offset = 0 } = {}) => {
+    const qs = new URLSearchParams()
+    if (q) qs.set('q', q)
+    if (state) qs.set('state', state)
+    qs.set('limit', String(limit))
+    qs.set('offset', String(offset))
+    return request(`/club-admin/comms/sequences/${id}/recipients?${qs.toString()}`)
+  },
+  commsSeqEnrolment: (id, enrolmentId) =>
+    request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}`),
+  commsSeqSteps: (id) => request(`/club-admin/comms/sequences/${id}/steps`),
+  commsSeqContactHistory: (contactId) =>
+    request(`/club-admin/comms/sequences/contacts/${contactId}/history`),
 
   commsListCampaigns: () => request('/club-admin/comms/campaigns'),
   commsCampaignEngagement: () => request('/club-admin/comms/campaigns/engagement'),

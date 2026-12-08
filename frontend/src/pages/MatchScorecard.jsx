@@ -14,6 +14,7 @@ import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
+import HiddenFillInNames from '../components/admin/HiddenFillInNames'
 import { MatchStatsExclusion } from '../components/admin/StatExclusions'
 
 // Cricket overs are base-6: 3.4 + 2.3 = 6.1 (3 ov 4 balls + 2 ov 3 balls = 6 ov 1 ball)
@@ -837,13 +838,15 @@ function PartnershipsSection({ partnerships = [], fmtName = n => n }) {
 // parsed or verified: PlayHQ's player pages are a client-rendered app with no
 // documented public lookup API, so there's no reliable way to resolve it to
 // a real identity automatically.
-function ClaimFillInModal({ row, existingPlayers, onClose, onSaved }) {
+function ClaimFillInModal({ row, gameId, existingPlayers, onClose, onSaved }) {
   const [name, setName] = useState(row.player_name || '')
   const [query, setQuery] = useState('')
   const [matchedId, setMatchedId] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState(null)
+  // The claim went through but this game's figures were not stored: say why before closing.
+  const [statsNote, setStatsNote] = useState(null)
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -860,13 +863,16 @@ function ClaimFillInModal({ row, existingPlayers, onClose, onSaved }) {
     setSaving(true)
     setErr(null)
     try {
-      await api.claimFillIn({
+      const res = await api.claimFillIn({
         grassroots_participant_id: row.grassroots_participant_id,
         name: name.trim(),
         existing_player_id: matchedId || null,
         reference_note: note.trim() || null,
+        // Stores this game's figures for them too, not just the player record.
+        game_id: gameId || null,
       })
-      onSaved()
+      if (res?.game_stats && !res.game_stats.stored) setStatsNote(res.game_stats.note)
+      else onSaved()
     } catch (e) {
       setErr(e.message || 'Failed to claim this fill-in')
     } finally {
@@ -931,7 +937,21 @@ function ClaimFillInModal({ row, existingPlayers, onClose, onSaved }) {
         />
 
         {err && <p className="text-pb-red text-xs mb-3">{err}</p>}
+        {statsNote && (
+          <p className="text-xs text-pb-dim mb-3" data-testid="claim-stats-note">
+            Player saved. {statsNote}
+          </p>
+        )}
 
+        {statsNote ? (
+          <div className="flex justify-end">
+            <button type="button" onClick={onSaved}
+              className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold"
+              style={{ background: 'var(--pb-accent)', color: 'var(--pb-on-accent)' }}>
+              DONE
+            </button>
+          </div>
+        ) : (
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose}
             className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-text">
@@ -943,6 +963,7 @@ function ClaimFillInModal({ row, existingPlayers, onClose, onSaved }) {
             {saving ? 'SAVING…' : matchedId ? 'MERGE INTO PLAYER' : 'CREATE PLAYER'}
           </button>
         </div>
+        )}
       </div>
     </div>
   )
@@ -1085,6 +1106,14 @@ export default function MatchScorecard() {
         <PremiershipBanner gameId={gameId} orgId={effectiveOrgId} refreshKey={premiersKey} />
         <PremiersTick gameId={gameId} onChanged={() => setPremiersKey(k => k + 1)} />
 
+        {/* A hidden (********) player the club linked to one of its players: an admin can show the name here. */}
+        {canManage && !game.is_manual && (
+          <HiddenFillInNames
+            gameId={gameId}
+            onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+          />
+        )}
+
         {orderKnownNote && (
           <p data-testid="innings-order-note" className="-mt-2 mb-4 text-[12px] text-pb-dim">
             The scorebook this match came from records both innings but not which side batted first,
@@ -1150,6 +1179,7 @@ export default function MatchScorecard() {
       {claimTarget && (
         <ClaimFillInModal
           row={claimTarget}
+          gameId={gameId}
           existingPlayers={existingPlayers}
           onClose={() => setClaimTarget(null)}
           onSaved={() => {

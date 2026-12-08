@@ -725,7 +725,9 @@ async def eligible_players(db: AsyncSession, org_id, game_id) -> list[dict]:
             SELECT p.id, COALESCE(p.display_name_override, p.name) AS name,
                    BOOL_OR(src.is_captain) AS is_captain
             FROM (
-                SELECT player_id, is_captain FROM game_appearances WHERE game_id = :gid
+                SELECT player_id, false AS is_captain FROM game_appearances WHERE game_id = :gid
+                -- The captain from v_game_roles, so one the club typed wins over the card's flag.
+                UNION ALL SELECT player_id, is_captain FROM v_game_roles WHERE game_id = :gid
                 UNION ALL SELECT player_id, false FROM batting_innings WHERE game_id = :gid
                 UNION ALL SELECT player_id, false FROM bowling_spells WHERE game_id = :gid
                 UNION ALL SELECT player_id, false FROM fielding_stats WHERE game_id = :gid

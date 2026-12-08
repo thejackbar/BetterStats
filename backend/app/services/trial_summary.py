@@ -43,7 +43,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import modules as mods
 from app.models.db import Organisation
-from app.services import meta_ads
+from app.services import club_trial_window, meta_ads
 from app.services.trial_lifecycle import TRIAL_ENDING_SOON_DAYS as ENDING_SOON_DAYS
 
 # "Ending soon" is the window the trial emails, the All Clubs "Ending soon" tab and the
@@ -88,8 +88,11 @@ def club_status(org, plan: list[dict], now: datetime) -> dict:
     days_left = None
     left = None
     if trial_ends_at:
-        left = (datetime.fromisoformat(trial_ends_at) - now).total_seconds() / 86400
-        days_left = int(left)
+        ends = datetime.fromisoformat(trial_ends_at)
+        left = (ends - now).total_seconds() / 86400
+        # The one count the segments and {{trial_days_left}} use: calendar days in Perth, so a
+        # club that signed up today for 14 days reads 14 here too.
+        days_left = club_trial_window.days_left(ends, now)
     return {
         "status": key,
         "trial_ends_at": trial_ends_at,

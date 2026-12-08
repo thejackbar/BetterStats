@@ -26,7 +26,11 @@ READ_SCOPES = ["MERCHANT_PROFILE_READ", "ITEMS_READ", "INVENTORY_READ", "ORDERS_
 # PAYMENTS_READ (added with the payments report) lets us read a payment's processing fee. A connection made
 # before then still takes payments; its fees simply stay "pending" until the club reconnects.
 PAYMENT_SCOPES = ["ORDERS_WRITE", "PAYMENTS_WRITE", "PAYMENTS_READ"]
-SCOPES = READ_SCOPES + PAYMENT_SCOPES
+# PAYOUTS_READ (card deposits, migration 415) lets the club see what each Square deposit to its bank contained. A
+# connection made before then still works for everything else; its deposits simply cannot be read until the club
+# reconnects (``merchant_payouts.square_can_read``).
+PAYOUT_SCOPES = ["PAYOUTS_READ"]
+SCOPES = READ_SCOPES + PAYMENT_SCOPES + PAYOUT_SCOPES
 
 
 class SquareError(Exception):
@@ -253,3 +257,30 @@ def payment_fee_cents(payment: dict):
     if fees is None:
         return None
     return sum(int(((f.get("amount_money") or {}).get("amount")) or 0) for f in fees)
+
+
+# ── Deposits (payouts) ──────────────────────────────────────────────────────
+
+async def list_payouts(token: str, *, location_id: str, begin_time: str | None = None,
+                       cursor: str | None = None) -> dict:
+    """One page of a location's payouts (deposits to the seller's bank), newest first. Returns the raw response
+    body: ``payouts`` and, when there is another page, ``cursor``."""
+    params = {"location_id": location_id, "sort_order": "DESC", "limit": 100}
+    if begin_time:
+        params["begin_time"] = begin_time
+    if cursor:
+        params["cursor"] = cursor
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payouts", params=params, headers=_headers(token))
+    return _raise_for(resp)
+
+
+async def list_payout_entries(token: str, payout_id: str, cursor: str | None = None) -> dict:
+    """One page of what a payout contained: ``payout_entries`` (charges, refunds, fees, adjustments) and ``cursor``."""
+    params = {"limit": 100}
+    if cursor:
+        params["cursor"] = cursor
+    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        resp = await c.get(f"{settings.square_api_base}/v2/payouts/{payout_id}/payout-entries",
+                           params=params, headers=_headers(token))
+    return _raise_for(resp)

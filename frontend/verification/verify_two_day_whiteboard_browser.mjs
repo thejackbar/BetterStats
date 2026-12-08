@@ -17,6 +17,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { stubBoard } from './boardStub.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BASE = process.env.APP_URL || 'http://localhost:5199'
@@ -82,8 +83,8 @@ const run = async () => {
   await page.route(/\/api\/selection\/[^/]+\/previous-xi/, (r) => json(r, { source_fixture_id: null, player_ids: [], captain_id: null, wicket_keeper_id: null }))
   await page.route(/\/api\/selection\/selected-players/, (r) => json(r, { player_ids: [] }))
   await page.route(/\/api\/selection\/([0-9a-f-]{36})\/draft(\?.*)?$/, (r) => json(r, r.request().method() === 'PUT' ? { status: 'ok', version: 1 } : { draft: null, version: 0 }))
-  await page.route(/\/api\/selection\/([0-9a-f-]{36})$/, async (r) => {
-    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})$/)[1]
+  await page.route(/\/api\/selection\/([0-9a-f-]{36})(\?.*)?$/, async (r) => {
+    const fid = r.request().url().match(/selection\/([0-9a-f-]{36})(\?.*)?$/)[1]
     const f = FX.find((x) => x.id === fid)
     return json(r, {
       fixture: { ...f, home_team: 'Club', away_team: f.opponent_name, team_id: `t-${fid}`, grade_id: `g-${fid}` },
@@ -102,6 +103,7 @@ const run = async () => {
   const text = async (loc) => (await loc.count() ? (await loc.first().innerText({ timeout: 2000 })).replace(/\s+/g, ' ') : '<absent>')
 
   console.log('\n# a day with a two-day game')
+  await stubBoard(page)   // the day is asked as one board request
   await page.goto(`${BASE}/admin/betterselect/whiteboard`, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-draft-table]').waitFor({ timeout: 15000 })
   await page.waitForTimeout(400)

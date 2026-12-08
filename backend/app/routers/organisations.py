@@ -113,6 +113,14 @@ async def _onboard_club_core(
     # Now" on this club while its own first sync is still running gets
     # "already_running" instead of a second sync racing the first.
     _org_sync_running.add(org_id)
+    # The club's crest and colours from Cricket Australia, so a new club looks like
+    # itself from the first visit (services/starter_brand.py). Queued BEFORE the
+    # sync because background tasks run one after another and a first sync can take
+    # an hour; it is one search and one crest fetch, capped by its own timeout, and
+    # it never raises. It only fills what is empty, so the New Club form's colours
+    # (applied by the caller after this returns, and committed before any
+    # background task runs) are left alone.
+    background_tasks.add_task(_starter_brand_safe, org.id, org_id, name)
     background_tasks.add_task(_sync_safe, org_id, run_id, "org_full", auto_yearbooks)
 
     # Link this now-synced org back to its Marketing Directory row immediately —
@@ -756,6 +764,21 @@ async def get_org_lineup_one(
     if not data:
         raise HTTPException(status_code=404, detail="No lineup found for that match")
     return data
+
+
+STARTER_BRAND_TIMEOUT = 45.0
+
+
+async def _starter_brand_safe(org_uuid: uuid.UUID, ca_org_id: str, name: str) -> None:
+    """Give a new club its starter crest and colours, never holding up the first
+    sync queued behind it for longer than ``STARTER_BRAND_TIMEOUT``."""
+    import asyncio
+    import logging
+    from app.services.starter_brand import apply_starter_brand
+    try:
+        await asyncio.wait_for(apply_starter_brand(org_uuid, ca_org_id, name), STARTER_BRAND_TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - includes the timeout; never fails onboarding
+        logging.getLogger(__name__).warning(f"Starter brand skipped for {ca_org_id}: {e!r}")
 
 
 async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", auto_yearbooks: bool = False,
