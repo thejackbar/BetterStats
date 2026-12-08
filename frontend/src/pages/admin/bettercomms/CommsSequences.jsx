@@ -1,11 +1,12 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useParams, useNavigate, Link } from 'react-router-dom'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
 import { api } from '../../../lib/api'
 import BetterCommsLayout from '../../../components/admin/BetterCommsLayout'
 import {
-  Button, Badge, Note, Empty, Toast, Modal, Drawer, Field, TextInput, TextArea, Select, Checkbox,
+  Button, Badge, Note, Empty, Toast, Modal, Drawer, Field, TextInput, TextArea, Select,
   SearchInput, FilterPill, SegButtons, StatCard, TableWrap, TableHead, TableRow, Cell, SectionHeading, Caption,
 } from '../../../components/admin/ui'
+import { CrudPanes, RecordListPane, DetailPane, RecordTitleRow } from '../clubhouse/crudShell'
 
 // Campaigns: automated email sequences, BetterCricket internal for now.
 //
@@ -15,7 +16,13 @@ import {
 // what happened. The URL says "campaigns" and the API says "sequences", because
 // /admin/comms/:id and /club-admin/comms/campaigns are the Emails screen's single sends.
 
-const DEFAULT_TZ = 'Australia/Melbourne'
+const DEFAULT_TZ = 'Australia/Perth'
+// Send times are picked from these. A campaign saved with another zone keeps it and still lists it.
+const ZONES = [
+  ['Australia/Perth', 'Perth'], ['Australia/Adelaide', 'Adelaide'], ['Australia/Darwin', 'Darwin'],
+  ['Australia/Brisbane', 'Brisbane'], ['Australia/Sydney', 'Sydney and Canberra'],
+  ['Australia/Melbourne', 'Melbourne'], ['Australia/Hobart', 'Hobart'],
+]
 
 const STATUS_TONE = { draft: 'calm', active: 'ok', paused: 'warn', ended: 'calm' }
 const STATUS_LABEL = { draft: 'Draft', active: 'Running', paused: 'Paused', ended: 'Ended' }
@@ -27,6 +34,7 @@ const GOAL_OPTIONS = [
 ]
 const RECIPIENT_OPTIONS = [
   { key: 'primary_admin', label: 'The Primary Club Admin' },
+  { key: 'club_admins', label: 'All Club Admins (every admin at the club)' },
   { key: 'all_contacts', label: 'Every contact at the club' },
   { key: 'roles', label: 'Contacts with chosen roles' },
   { key: 'segment_contacts', label: 'Only contacts in the entry segment' },
@@ -194,76 +202,6 @@ function NewCampaignModal({ options, onClose, onCreated }) {
       </Field>
       {err && <div className="text-[12.5px] text-pb-red mt-2">{err}</div>}
     </Modal>
-  )
-}
-
-const LIST_COLS = 'minmax(220px,1.6fr) 100px minmax(160px,1fr) 90px 90px 100px minmax(150px,1fr)'
-const LIST_MIN = 900
-
-function CampaignList() {
-  const navigate = useNavigate()
-  const [rows, setRows] = useState(null)
-  const [options, setOptions] = useState(null)
-  const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
-
-  useEffect(() => {
-    let live = true
-    api.commsSeqList().then(r => { if (live) setRows(r) }).catch(e => { if (live) setError(e.message) })
-    api.commsSeqOptions().then(r => { if (live) setOptions(r) }).catch(() => {})
-    return () => { live = false }
-  }, [])
-
-  const running = (rows || []).filter(r => r.status === 'active').length
-  return (
-    <BetterCommsLayout
-      title="Campaigns"
-      caption={rows ? `${rows.length} campaign${rows.length === 1 ? '' : 's'} · ${running} running` : 'Loading'}
-      actions={<Button variant="primary" icon="plus" onClick={() => setCreating(true)}>New campaign</Button>}
-    >
-      <Note className="mb-4" title="BetterCricket internal">
-        A campaign sends a planned run of emails to the clubs in a segment, using the templates you pick, and stops for a
-        club when it reaches the goal. Only super admins see this screen for now.
-      </Note>
-      {error && <div className="text-pb-red text-sm mb-3">{error}</div>}
-      {!rows && !error && <Empty>Loading…</Empty>}
-      {rows && rows.length === 0 && <Empty>No campaigns yet. Start one with New campaign.</Empty>}
-      {rows && rows.length > 0 && (
-        <TableWrap>
-          <TableHead cols={LIST_COLS} minWidth={LIST_MIN}>
-            <Cell head first>Campaign</Cell>
-            <Cell head>Status</Cell>
-            <Cell head>Next activity</Cell>
-            <Cell head num>Enrolled</Cell>
-            <Cell head num>Reached goal</Cell>
-            <Cell head num>Emails sent</Cell>
-            <Cell head last>Goal</Cell>
-          </TableHead>
-          {rows.map(r => (
-            <TableRow key={r.id} cols={LIST_COLS} minWidth={LIST_MIN} onClick={() => navigate(`/admin/comms/campaigns/${r.id}`)}>
-              <Cell first>
-                <div className="font-semibold text-pb-text truncate">{r.name}</div>
-                <div className="text-[11.5px] text-pb-faint truncate">{r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · {r.steps?.length || 0} step{(r.steps?.length || 0) === 1 ? '' : 's'}</div>
-              </Cell>
-              <Cell><Badge toneKey={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status] || r.status}</Badge></Cell>
-              <Cell className="text-pb-dim">
-                {r.summary?.next_activity_at
-                  ? <><div>{fmtWhen(r.summary.next_activity_at, r.timezone)}</div><div className="text-[11.5px] text-pb-faint">{r.summary.next_activity_label}</div></>
-                  : <span className="text-pb-faint">None scheduled</span>}
-              </Cell>
-              <Cell num>{r.summary?.enrolled ?? 0}</Cell>
-              <Cell num>{r.summary?.goal_reached ?? 0}</Cell>
-              <Cell num>{r.summary?.emails_sent ?? 0}</Cell>
-              <Cell last className="text-pb-dim truncate">{r.goal_label || (r.goal_kind === 'paid_module' ? 'Subscribes to a paid module' : r.goal_kind === 'segment' ? 'Joins a segment' : 'No goal')}</Cell>
-            </TableRow>
-          ))}
-        </TableWrap>
-      )}
-      {creating && (
-        <NewCampaignModal options={options} onClose={() => setCreating(false)}
-          onCreated={seq => navigate(`/admin/comms/campaigns/${seq.id}`)} />
-      )}
-    </BetterCommsLayout>
   )
 }
 
@@ -472,6 +410,7 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
         )}
         <div className="text-[12px] text-pb-faint">
           Recipients are worked out again before each send, so a new Primary Club Admin receives the next email, not the old one.
+          All Club Admins is every admin account at the club, which may be just the Primary Club Admin.
           Anyone who has unsubscribed, bounced or been suppressed is left out.
         </div>
       </section>
@@ -520,8 +459,11 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
           <Field label="Send time" className="w-32">
             <TextInput value={form.send_time} onChange={e => set({ send_time: e.target.value })} placeholder="09:00" disabled={!editable} />
           </Field>
-          <Field label="Time zone" className="min-w-0" >
-            <TextInput value={form.timezone} onChange={e => set({ timezone: e.target.value })} disabled={!editable} style={{ width: 240, maxWidth: '100%' }} />
+          <Field label="Time zone" className="min-w-0">
+            <Select value={form.timezone} onChange={e => set({ timezone: e.target.value })} disabled={!editable} style={{ width: 240, maxWidth: '100%' }}>
+              {!ZONES.some(([k]) => k === form.timezone) && <option value={form.timezone}>{form.timezone}</option>}
+              {ZONES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </Select>
           </Field>
         </div>
       </section>
@@ -955,16 +897,13 @@ function StepResults({ seq }) {
   )
 }
 
-/* ── One campaign ────────────────────────────────────────────────────── */
+/* ── One campaign, in the detail pane ───────────────────────────────── */
 
-function CampaignDetail({ id }) {
-  const navigate = useNavigate()
+function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   const [seq, setSeq] = useState(null)
-  const [options, setOptions] = useState(null)
   const [ov, setOv] = useState(null)
   const [tab, setTab] = useState(null)
   const [error, setError] = useState('')
-  const [toast, setToast] = useState(null)
   const [previewing, setPreviewing] = useState(false)
   const [openEnrolment, setOpenEnrolment] = useState(null)
   const [confirmEnd, setConfirmEnd] = useState(false)
@@ -981,8 +920,8 @@ function CampaignDetail({ id }) {
 
   useEffect(() => {
     let live = true
-    Promise.all([api.commsSeqGet(id), api.commsSeqOptions()])
-      .then(([s, o]) => { if (!live) return; setSeq(s); setOptions(o); setTab(t => t || (s.status === 'draft' ? 'setup' : 'overview')) })
+    api.commsSeqGet(id)
+      .then(s => { if (!live) return; setSeq(s); setTab(t => t || (s.status === 'draft' ? 'setup' : 'overview')) })
       .catch(e => { if (live) setError(e.message) })
     loadOverview()
     return () => { live = false }
@@ -994,6 +933,7 @@ function CampaignDetail({ id }) {
       await fn()
       await loadSeq()
       loadOverview()
+      onChanged()
       if (done) setToast(done)
     } catch (e) {
       setToast({ title: 'That did not work', body: e.message })
@@ -1002,35 +942,26 @@ function CampaignDetail({ id }) {
     }
   }
 
-  const status = seq?.status
+  if (error) return <Note toneKey="block">{error}</Note>
+  if (!seq || !options) return <Empty>Loading…</Empty>
+
+  const status = seq.status
   const editable = status === 'draft' || status === 'paused'
-  const everRan = !!seq?.activated_at
-
-  const actions = useMemo(() => {
-    if (!seq) return null
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        {status === 'active' && <Button disabled={busy} onClick={() => act(() => api.commsSeqRunNow(id), { title: 'Checking now', body: 'The campaign is looking for anything due.' })}>Run now</Button>}
-        {status === 'active' && <Button disabled={busy} icon="pause" onClick={() => act(() => api.commsSeqPause(id), { title: 'Paused', body: 'Nothing will send until you resume.' })}>Pause</Button>}
-        {status === 'paused' && <Button variant="primary" disabled={busy} icon="play" onClick={() => act(() => api.commsSeqResume(id), { title: 'Resumed', body: 'The campaign picks up where it left off.' })}>Resume</Button>}
-        {(status === 'active' || status === 'paused') && <Button variant="danger" disabled={busy} onClick={() => setConfirmEnd(true)}>End campaign</Button>}
-        {status === 'draft' && !everRan && (
-          <Button variant="quiet-danger" disabled={busy} onClick={async () => {
-            if (!window.confirm('Delete this draft campaign?')) return
-            try { await api.commsSeqDelete(id); navigate('/admin/comms/campaigns') } catch (e) { setToast({ title: 'Could not delete', body: e.message }) }
-          }}>Delete draft</Button>
-        )}
-      </div>
-    )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seq, status, busy, everRan, id])
-
-  if (error) {
-    return <BetterCommsLayout title="Campaigns"><div className="text-pb-red text-sm">{error}</div><Link to="/admin/comms/campaigns" className="text-sm underline">Back to campaigns</Link></BetterCommsLayout>
-  }
-  if (!seq || !options) {
-    return <BetterCommsLayout title="Campaigns"><Empty>Loading…</Empty></BetterCommsLayout>
-  }
+  const everRan = !!seq.activated_at
+  const actions = (
+    <>
+      {status === 'active' && <Button size="sm" disabled={busy} onClick={() => act(() => api.commsSeqRunNow(id), { title: 'Checking now', body: 'The campaign is looking for anything due.' })}>Run now</Button>}
+      {status === 'active' && <Button size="sm" disabled={busy} icon="pause" onClick={() => act(() => api.commsSeqPause(id), { title: 'Paused', body: 'Nothing will send until you resume.' })}>Pause</Button>}
+      {status === 'paused' && <Button size="sm" variant="primary" disabled={busy} icon="play" onClick={() => act(() => api.commsSeqResume(id), { title: 'Resumed', body: 'The campaign picks up where it left off.' })}>Resume</Button>}
+      {(status === 'active' || status === 'paused') && <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirmEnd(true)}>End campaign</Button>}
+      {status === 'draft' && !everRan && (
+        <Button size="sm" variant="quiet-danger" disabled={busy} onClick={async () => {
+          if (!window.confirm('Delete this draft campaign?')) return
+          try { await api.commsSeqDelete(id); onDeleted() } catch (e) { setToast({ title: 'Could not delete', body: e.message }) }
+        }}>Delete draft</Button>
+      )}
+    </>
+  )
 
   const tabs = [
     { key: 'overview', label: 'Overview' },
@@ -1039,15 +970,13 @@ function CampaignDetail({ id }) {
     { key: 'setup', label: editable ? 'Setup' : 'Setup (read only)' },
   ]
   return (
-    <BetterCommsLayout
-      title={seq.name}
-      caption={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
-      actions={actions}
-    >
-      <div className="mb-3">
-        <Link to="/admin/comms/campaigns" className="text-[12.5px] text-pb-faint hover:text-pb-text">All campaigns</Link>
-      </div>
-      <div className="mb-5 overflow-x-auto pb-scroll">
+    <>
+      <RecordTitleRow
+        readOnly name={seq.name}
+        blurb={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
+        actions={actions}
+      />
+      <div className="mt-4 mb-5 overflow-x-auto pb-scroll">
         <SegButtons tabs={tabs} value={tab} onChange={setTab} />
       </div>
       {tab === 'overview' && <Overview seq={seq} ov={ov} />}
@@ -1055,7 +984,7 @@ function CampaignDetail({ id }) {
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
         <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}
-          onSaved={s => setSeq(s)} onPreview={() => setPreviewing(true)} onToast={setToast} />
+          onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 
       {previewing && (
@@ -1064,6 +993,7 @@ function CampaignDetail({ id }) {
             setPreviewing(false)
             await loadSeq()
             loadOverview()
+            onChanged()
             setTab('overview')
             setToast({ title: 'Activated', body: 'The first emails go out at their scheduled time.' })
           }} />
@@ -1078,12 +1008,79 @@ function CampaignDetail({ id }) {
           </>}
         />
       )}
-      <Toast toast={toast} onClose={() => setToast(null)} />
-    </BetterCommsLayout>
+    </>
   )
 }
 
+/* ── The screen: campaigns on the left, the one in hand on the right ──── */
+
+// The same shape as Templates and Segments (crudShell): the saved campaigns in the rail, the
+// selected one beside it. The selected campaign is the URL, so /admin/comms/campaigns/<id>
+// stays a deep link.
 export default function CommsSequences() {
   const { id } = useParams()
-  return id ? <CampaignDetail key={id} id={id} /> : <CampaignList />
+  const navigate = useNavigate()
+  const [rows, setRows] = useState(null)
+  const [options, setOptions] = useState(null)
+  const [error, setError] = useState('')
+  const [q, setQ] = useState('')
+  const [toast, setToast] = useState(null)
+  const [creating, setCreating] = useState(false)
+
+  const reload = useCallback(() => {
+    api.commsSeqList().then(r => { setRows(r); setError('') }).catch(e => setError(e.message))
+  }, [])
+  useEffect(() => {
+    reload()
+    api.commsSeqOptions().then(setOptions).catch(() => {})
+  }, [reload])
+
+  // Opening the screen shows a campaign, not an empty pane.
+  useEffect(() => {
+    if (!id && rows && rows.length) navigate(`/admin/comms/campaigns/${rows[0].id}`, { replace: true })
+  }, [id, rows, navigate])
+
+  const items = (rows || []).map(r => ({
+    id: r.id,
+    name: r.name,
+    sub: `${STATUS_LABEL[r.status] || r.status} · ${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
+  }))
+  const running = (rows || []).filter(r => r.status === 'active').length
+
+  return (
+    <BetterCommsLayout
+      title="Campaigns"
+      caption={rows ? `Automated email sequences · ${rows.length} saved · ${running} running` : 'Automated email sequences'}
+      twoRow
+      filters={<SearchInput wide value={q} onChange={setQ} placeholder="Search campaigns…" />}
+      actions={<Button variant="primary" onClick={() => setCreating(true)}>New campaign</Button>}
+      bare
+    >
+      <CrudPanes>
+        <RecordListPane
+          items={items} loading={rows == null && !error} selId={id} query={q}
+          onSelect={cid => navigate(`/admin/comms/campaigns/${cid}`)}
+          emptyText="No campaigns yet. Start one with New campaign."
+        >
+          <Note toneKey="calm">
+            A campaign sends a planned run of emails to the clubs in a segment, using the templates you pick,
+            and stops for a club when it reaches the goal. Only super admins see this screen for now.
+          </Note>
+        </RecordListPane>
+
+        <DetailPane>
+          {error && <Note toneKey="block" className="mb-4">{error}</Note>}
+          {id
+            ? <CampaignDetail key={id} id={id} options={options} setToast={setToast} onChanged={reload}
+                onDeleted={() => { reload(); navigate('/admin/comms/campaigns', { replace: true }) }} />
+            : <Empty>{rows && rows.length === 0 ? 'No campaigns yet. Start one with New campaign.' : 'Pick a campaign, or start a new one.'}</Empty>}
+        </DetailPane>
+      </CrudPanes>
+      {creating && (
+        <NewCampaignModal options={options} onClose={() => setCreating(false)}
+          onCreated={seq => { setCreating(false); reload(); navigate(`/admin/comms/campaigns/${seq.id}`) }} />
+      )}
+      <Toast toast={toast} onClose={() => setToast(null)} />
+    </BetterCommsLayout>
+  )
 }

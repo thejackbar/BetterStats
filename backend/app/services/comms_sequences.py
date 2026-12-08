@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 # ─── vocabulary ──────────────────────────────────────────────────────────────
 
 GOAL_KINDS = ("none", "paid_module", "segment")
-RECIPIENT_MODES = ("primary_admin", "all_contacts", "segment_contacts", "roles")
+RECIPIENT_MODES = ("primary_admin", "club_admins", "all_contacts", "segment_contacts", "roles")
 SCHEDULE_MODES = ("rolling", "recurring")
 FREQUENCIES = ("daily", "weekly", "fortnightly", "monthly")
 ANCHORS = ("enrolment", "previous_step", "trial_end", "trial_end_after")
@@ -74,7 +74,7 @@ SCAN_EVERY = timedelta(minutes=30)
 #: A recipient row still ``queued`` this long after the tick that made it was cut off mid-send.
 INTERRUPTED_AFTER = timedelta(minutes=30)
 MAX_STEPS = 30
-DEFAULT_TZ = "Australia/Melbourne"
+DEFAULT_TZ = "Australia/Perth"
 SEND_CONCURRENCY = 6
 
 
@@ -442,7 +442,12 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
 
     if club_enrols:
         club_ids = [e.marketing_club_id for e in club_enrols]
-        if mode == "primary_admin":
+        if mode in ("primary_admin", "club_admins"):
+            # Both read the club's admin ACCOUNTS now and match each to its BetterCricket contact
+            # by email. "club_admins" is every club_admin (there can be several); "primary_admin"
+            # is the one flagged primary.
+            only_primary = mode == "primary_admin"
+            who = "Primary Club Admin" if only_primary else "Club Admin"
             org_by_club = {cid: oid for cid, oid in (await s.execute(
                 select(MarketingClub.id, MarketingClub.existing_org_id)
                 .where(MarketingClub.id.in_(club_ids)))).all()}
@@ -454,7 +459,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
                         .join(User, User.id == ClubMembership.user_id)
                         .where(ClubMembership.club_id.in_(org_ids),
                                ClubMembership.role == "club_admin",
-                               ClubMembership.is_primary_admin.is_(True))
+                               *([ClubMembership.is_primary_admin.is_(True)] if only_primary else []))
                         .order_by(User.created_at))).all():
                     if email:
                         emails_by_org.setdefault(oid, []).append(email.strip().lower())
@@ -468,16 +473,20 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
             for e in club_enrols:
                 oid = org_by_club.get(e.marketing_club_id)
                 if oid is None:
-                    out[e.unit_key].note = "The club has no BetterCricket account, so it has no Primary Club Admin."
+                    out[e.unit_key].note = f"The club has no BetterCricket account, so it has no {who}."
                     continue
                 emails = emails_by_org.get(oid) or []
                 if not emails:
-                    out[e.unit_key].note = "The club has no Primary Club Admin."
+                    out[e.unit_key].note = f"The club has no {who}."
                     continue
                 found = [contact_by_email[m] for m in emails if m in contact_by_email]
+                missing = [m for m in emails if m not in contact_by_email]
                 if not found:
-                    out[e.unit_key].note = (f"The Primary Club Admin ({emails[0]}) is not on the "
-                                            "BetterCricket contact list.")
+                    out[e.unit_key].note = (f"The {who} ({emails[0]}) is not on the "
+                                            "BetterCricket contact list." if len(emails) == 1 else
+                                            f"None of the club's {len(emails)} admins are on the BetterCricket contact list.")
+                elif missing:
+                    out[e.unit_key].note = f"Not on the BetterCricket contact list: {', '.join(missing)}."
                 cands[e.unit_key].extend(found)
         elif mode == "segment_contacts":
             ents = await segment_units(s, org, seq.entry_segment_id, cache) or {}

@@ -663,6 +663,37 @@ async def main() -> int:
             got = (await eng.resolve_recipients(db, outreach, mseq, [en], {}))[en.unit_key]
             check(f"recipient rule '{mode}' picks exactly the right contacts", {c.email for c in got.contacts} == expect, {c.email for c in got.contacts})
 
+        # Every club admin, not just the primary: a second, non-primary admin at Lima.
+        lima = clubs.get("Lima") or await make_club("Lima", days=5.5)
+        u2 = User(id=uuid.uuid4(), username="admin2-lima", email="second.admin.lima@club.test", display_name="Lima Second Admin")
+        db.add(u2)
+        await db.flush()
+        db.add(ClubMembership(club_id=lima["org"].id, user_id=u2.id, role="club_admin", is_primary_admin=False))
+        db.add(CommsContact(id=uuid.uuid4(), organisation_id=outreach.id, email=u2.email, name=u2.display_name,
+                            marketing_club_id=lima["mc"].id, source="admin", role="Club Admin"))
+        # A third admin who is NOT on the BetterCricket contact list.
+        u3 = User(id=uuid.uuid4(), username="admin3-lima", email="third.admin.lima@club.test", display_name="Lima Third Admin")
+        db.add(u3)
+        await db.flush()
+        db.add(ClubMembership(club_id=lima["org"].id, user_id=u3.id, role="club_admin", is_primary_admin=False))
+        await db.commit()
+        en = SimpleNamespace(unit_key=f"club:{lima['mc'].id}", marketing_club_id=lima["mc"].id, anchor_contact_id=None)
+        for mode, expect in (
+            ("club_admins", {lima["admin"].email, "second.admin.lima@club.test"}),
+            ("primary_admin", {lima["admin"].email}),
+        ):
+            mseq = SimpleNamespace(recipient_mode=mode, recipient_roles=[], entry_segment_id=entry.id)
+            got = (await eng.resolve_recipients(db, outreach, mseq, [en], {}))[en.unit_key]
+            check(f"recipient rule '{mode}' picks exactly the right contacts with three admins at the club",
+                  {c.email for c in got.contacts} == expect, {c.email for c in got.contacts})
+        got_all = (await eng.resolve_recipients(
+            db, outreach, SimpleNamespace(recipient_mode="club_admins", recipient_roles=[], entry_segment_id=entry.id),
+            [en], {}))[en.unit_key]
+        check("an admin who is not on the contact list is reported by address, not silently dropped",
+              "third.admin.lima@club.test" in (got_all.note or ""), got_all.note)
+        check("the committee contact is not an admin recipient", "president.lima@club.test" not in {c.email for c in got_all.contacts})
+        check("the engine's default time zone is Perth", eng.DEFAULT_TZ == "Australia/Perth")
+
         # ── 14. Missing segment fails closed ─────────────────────────────────
         print("\n── Fails closed ──")
         broken = await rt.create_sequence(body(name="Broken", entry_segment_id=str(uuid.uuid4())), ctx=ctx, db=db)

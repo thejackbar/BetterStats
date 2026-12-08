@@ -49,7 +49,7 @@ const OPTIONS = {
   roles: [{ role: 'Treasurer', contacts: 4 }, { role: 'Secretary', contacts: 3 }],
   goal_kinds: ['none', 'paid_module', 'segment'], recipient_modes: ['primary_admin', 'all_contacts', 'segment_contacts', 'roles'],
   schedule_modes: ['rolling', 'recurring'], frequencies: ['daily', 'weekly', 'fortnightly', 'monthly'],
-  anchors: ['enrolment', 'previous_step', 'trial_end', 'trial_end_after'], timezone: 'Australia/Melbourne',
+  anchors: ['enrolment', 'previous_step', 'trial_end', 'trial_end_after'], timezone: 'Australia/Perth',
 }
 let SEQS = []
 let ROLE = 'super_admin'
@@ -60,7 +60,7 @@ const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_
 const baseSeq = (o) => ({
   id: 'seq-1', name: 'Trial onboarding', description: null, status: 'draft', goal_kind: 'none', goal_label: null,
   goal_segment_id: null, entry_segment_id: null, recipient_mode: 'primary_admin', recipient_roles: [],
-  schedule_mode: 'rolling', recurrence: {}, send_time: '09:00', timezone: 'Australia/Melbourne', steps: [],
+  schedule_mode: 'rolling', recurrence: {}, send_time: '09:00', timezone: 'Australia/Perth', steps: [],
   include_existing: true, activated_at: null, ended_at: null, last_run_at: null, last_run_note: null,
   created_at: '2026-12-07T01:00:00+00:00', updated_at: '2026-12-07T01:00:00+00:00', ...o,
 })
@@ -134,7 +134,7 @@ const routes = (page) => page.route('**/api/**', async (route) => {
       return json(s)
     }
     if ((m = path.match(/^\/([^/]+)$/))) {
-      if (method === 'GET') return json(SEQS[0])
+      if (method === 'GET') return json(SEQS.find(x => x.id === m[1]) || SEQS[0])
       if (method === 'PUT') {
         sent.update = JSON.parse(body)
         SEQS[0] = { ...SEQS[0], ...sent.update, updated_at: new Date().toISOString() }
@@ -218,7 +218,7 @@ const run = async () => {
     await page.fill('input[placeholder="Trial onboarding"]', 'Trial onboarding').catch(() => {})
     await clickIf(page, 'button:has-text("Create draft")', 1200)
     check('New campaign POSTs the name and safe defaults',
-      sent.create && sent.create.name === 'Trial onboarding' && sent.create.goal_kind === 'none'
+      sent.create && sent.create.name === 'Trial onboarding' && sent.create.goal_kind === 'none' && sent.create.timezone === 'Australia/Perth'
         && sent.create.recipient_mode === 'primary_admin' && sent.create.schedule_mode === 'rolling' && sent.create.send_time === '09:00',
       JSON.stringify(sent.create))
     check('after creating it lands on the campaign at /admin/comms/campaigns/<id>', /\/admin\/comms\/campaigns\/seq-1$/.test(page.url()), page.url())
@@ -234,7 +234,13 @@ const run = async () => {
     }
     await byLabel('What counts as success', 'paid_module')
     await byLabel('Entry segment', 'seg-trial')
-    await byLabel('Who at the club gets the email', 'primary_admin')
+    const recipientOpts = await page.locator('label', { hasText: 'Who at the club gets the email' }).locator('option').allTextContents()
+    check('the recipient list offers Primary Club Admin, All Club Admins, every contact, roles and segment, in that order',
+      recipientOpts.length === 5 && /^The Primary Club Admin/.test(recipientOpts[0]) && /^All Club Admins/.test(recipientOpts[1]) && /Every contact/.test(recipientOpts[2]), recipientOpts.join(' | '))
+    const zoneSel = page.locator('label', { hasText: 'Time zone' }).locator('select').first()
+    check('the time zone defaults to Perth', (await zoneSel.inputValue().catch(() => '')) === 'Australia/Perth', await zoneSel.inputValue().catch(() => 'absent'))
+    await byLabel('Who at the club gets the email', 'club_admins')
+    await zoneSel.selectOption('Australia/Adelaide').catch(() => {})
     check('the setup form renders its selects', nSel >= 4, String(nSel))
     // step 1
     await page.locator('input[aria-label="Step 1 name"]').fill('Welcome').catch(() => {})
@@ -258,7 +264,8 @@ const run = async () => {
     const u = sent.update
     const st = u && u.steps && u.steps[0]
     check('Save sends the entry segment, goal and recipient mode',
-      u && u.entry_segment_id === 'seg-trial' && u.goal_kind === 'paid_module' && u.recipient_mode === 'primary_admin', JSON.stringify(u && { e: u.entry_segment_id, g: u.goal_kind }))
+      u && u.entry_segment_id === 'seg-trial' && u.goal_kind === 'paid_module' && u.recipient_mode === 'club_admins', JSON.stringify(u && { e: u.entry_segment_id, g: u.goal_kind, r: u.recipient_mode }))
+    check('Save sends the chosen time zone', u && u.timezone === 'Australia/Adelaide', JSON.stringify(u && u.timezone))
     check('Save sends the step days and anchor', st && st.offset_days === 14 && st.anchor === 'trial_end' && st.name === 'Welcome', JSON.stringify(st))
     check('a segment row carries its segment, and the default row carries null',
       st && st.variants.length === 2 && st.variants[0].segment_id === 'seg-onboarded' && st.variants[0].template_id === 'tpl-next'
@@ -318,6 +325,49 @@ const run = async () => {
     // ── 390px ───────────────────────────────────────────────────────────────
     await ctx.close()
     check('no page errors on the desktop run', errors.length === 0, errors.join(' | '))
+  }
+
+  // ── Same shape as Templates and Segments: campaigns in the rail, the one in hand beside it ──
+  {
+    SEQS = [
+      baseSeq({ id: 'seq-1', name: 'Trial onboarding', status: 'active', activated_at: '2026-12-08T20:00:00+00:00',
+        steps: [{ name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] }),
+      baseSeq({ id: 'seq-2', name: 'Monthly newsletter', status: 'paused', schedule_mode: 'recurring', activated_at: '2026-11-01T20:00:00+00:00',
+        steps: [{ name: 'News', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-next', segment_id: null }] }] }),
+      baseSeq({ id: 'seq-3', name: 'Lead nurture', status: 'draft' }),
+    ]
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns')
+    check('opening the screen selects the first campaign (URL carries its id)', /\/admin\/comms\/campaigns\/seq-1$/.test(page.url()), page.url())
+    // The rail is the left list pane; the detail is the pane beside it.
+    const rail = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('every campaign is listed in the left rail with its status, schedule and steps',
+      /Trial onboarding/.test(rail) && /Monthly newsletter/.test(rail) && /Lead nurture/.test(rail)
+        && /Running/i.test(rail) && /Paused/i.test(rail) && /Draft/i.test(rail) && /Recurring/i.test(rail), rail.slice(0, 300))
+    const layout = await page.evaluate(() => {
+      const list = document.querySelector('.ch-listpane'); if (!list) return null
+      const detail = list.nextElementSibling
+      const a = list.getBoundingClientRect(), b = detail && detail.getBoundingClientRect()
+      return b ? { listLeft: a.left, listRight: a.right, detailLeft: b.left, sameRow: Math.abs(a.top - b.top) < 4 } : null
+    })
+    check('the detail pane sits to the right of the rail on the same row', layout && layout.sameRow && layout.detailLeft >= layout.listRight - 1, JSON.stringify(layout))
+    let t = await text(page)
+    check('the selected campaign shows in the detail pane', /Trial onboarding/.test(t) && /Overview/.test(t))
+    await page.locator('.ch-listpane >> text=Monthly newsletter').first().click()
+    await page.waitForTimeout(900)
+    t = await text(page)
+    const rail2 = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('clicking a campaign in the rail shows it in the detail pane without leaving the list',
+      /\/admin\/comms\/campaigns\/seq-2$/.test(page.url()) && /Monthly newsletter/.test(t) && /Resume/.test(t) && /Lead nurture/.test(rail2), page.url())
+    await page.locator('.ch-listpane >> text=Lead nurture').first().click()
+    await page.waitForTimeout(900)
+    t = await text(page)
+    check('a draft opens on its Setup tab in the detail pane', /1\. NAME AND GOAL/i.test(t) && /Preview and activate/.test(t))
+    await page.fill('input[placeholder="Search campaigns…"]', 'newsl').catch(() => {})
+    await page.waitForTimeout(300)
+    const rail3 = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('the header search narrows the rail', /Monthly newsletter/.test(rail3) && !/Lead nurture/.test(rail3) && !/Trial onboarding/.test(rail3), rail3.slice(0, 200))
+    check('no page errors on the master-detail run', errors.length === 0, errors.join(' | '))
+    await ctx.close()
   }
 
   // ── Pause makes Setup read only; End asks first ───────────────────────────

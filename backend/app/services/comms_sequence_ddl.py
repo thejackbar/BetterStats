@@ -37,7 +37,7 @@ STATEMENTS: list[str] = [
         schedule_mode TEXT NOT NULL DEFAULT 'rolling',
         recurrence JSONB NOT NULL DEFAULT '{}',
         send_time TEXT NOT NULL DEFAULT '09:00',
-        timezone TEXT NOT NULL DEFAULT 'Australia/Melbourne',
+        timezone TEXT NOT NULL DEFAULT 'Australia/Perth',
         steps JSONB NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'draft',
         include_existing BOOLEAN NOT NULL DEFAULT TRUE,
@@ -110,6 +110,9 @@ STATEMENTS: list[str] = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    # The default zone is Perth. CREATE TABLE IF NOT EXISTS leaves an existing column's default
+    # alone, so say it again; this changes the default for NEW rows only, never a stored one.
+    "ALTER TABLE comms_sequences ALTER COLUMN timezone SET DEFAULT 'Australia/Perth'",
     "CREATE INDEX IF NOT EXISTS ix_comms_seq_events_enrol ON comms_sequence_events(enrolment_id, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_comms_seq_events_seq ON comms_sequence_events(sequence_id, event_type)",
     "CREATE INDEX IF NOT EXISTS ix_comms_seq_events_contact ON comms_sequence_events(contact_id)",
