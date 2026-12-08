@@ -17,7 +17,7 @@ Copy, colours and timing live in `build.py`; run `python3 build.py` after editin
 ## Definitions used by the SQL
 
 - Registered club: not archived and not a lapsed trial (running trial, paying, Stripe, or hand-arranged).
-- Free trials: clubs with a module trial that started in 2026.
+- Visitors: distinct visitor ids with a page view in 2026 (the trials count is no longer shown: next to the club count it read as a conversion rate).
 - Page views: `usage_events` rows of type `page_view` in 2026 (everyone, public pages included).
 - Matches, runs, wickets: lines of players on registered clubs, synced and hand-typed, in games
   played in 2026. A shared fixture's lines are de-duplicated by CA player id so a match synced
@@ -46,7 +46,7 @@ kickers, the headliners list, the summary card and the CTA.
 |---|---|---|---|
 | 1 | 0.00 | BetterCricket logo, "BetterCricket Wrapped 2026", "Year one, in numbers." (on screen at frame 0 for the thumbnail) | none |
 | 2 | 5.80 | "BetterCricket started in 2026." / "N clubs joined us in year one." / "And this is just the beginning." | star morphs to blob, floods frame |
-| 3 | 12.65 | Free trials started | stumps shoot up (logo bars) |
+| 3 | 12.65 | Visitors: people previewed their club page this year | stumps shoot up (logo bars) |
 | 4 | 17.91 | Page views (the drop) | card grows out of the frame |
 | 5 | 23.70 | Matches tracked | blob morph |
 | 6 | 28.97 | Runs | iris |

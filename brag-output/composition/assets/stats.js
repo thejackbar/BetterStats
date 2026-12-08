@@ -5,7 +5,7 @@ window.WRAPPED = {
   draft: false,
   year: 2026,
   clubs: 52,           // registered clubs
-  trials: 174,         // clubs that started a free trial (2026; same as all time)
+  trials: 174, visitors: 98510,         // clubs that started a free trial (2026; same as all time)
   pageViews: 286390,   // page views in 2026 (same as all time)
   matches: 115141,     // all-time matches on registered clubs (2026 only: 6490)
   runs: 15333473,      // all-time runs (2026 only: 785527)

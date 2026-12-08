@@ -9,10 +9,10 @@
       <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#C6F432" d="M0 0"/><path class="d2" fill="#FF4FA3" d="M0 0"/></svg></div>
       <div class="wr-content">
         <div class="col" style="color:#FFFFFF">
-          <div class="label">In 2026</div>
+          <div class="label">Visitors</div>
           <div class="num" style="color:#C6F432">0</div>
-          <div class="unit">clubs started a free trial</div>
-          <div class="quip">Welcome to the club.</div>
+          <div class="unit">people previewed their club page this year</div>
+          <div class="quip">Plenty of them came back for more.</div>
         </div>
       </div>
     </div>
@@ -25,7 +25,7 @@
 
       WR.psy(tl, R, {base: '#6C4BFF', dark: true, eye: [260, 1580], drift: [60, -40], dur: 5.76, seed: 21});
       WR.entry(tl, R, 'stumps', {colour: '#6C4BFF'});
-      const n = q('.num'), target = WRAPPED.trials;
+      const n = q('.num'), target = WRAPPED.visitors;
       n.style.fontSize = WR.fitSize(WR.fmt(target), 768, 360) + 'px';
       WR.deco(tl, q('.d1'), [WR.flower(880,1700,360,5,0.16), WR.star(880,1700,440,240,7), WR.blob(880,1700,400,4)], [2.59, 4.68], {spin: 22, origin: '880 1700', dur: 6.4});
       WR.deco(tl, q('.d2'), [WR.circle(160,190,70), WR.star(160,190,110,50,5)], [3.635], {spin: -50, origin: '160 190', dur: 6.4});

@@ -157,8 +157,8 @@ def stat_scene(sid, bg, ink, numc, entry, key, label, unit, quip, shapes, origin
     return scene_file(sid, bg, markup, script, entry_svg=(entry == "blob"), stumps=(entry == "stumps"))
 
 
-scenes.append(("s3", stat_scene("s3", C["violet"], C["white"], C["lime"], "stumps", "trials", "In 2026",
-                                "clubs started a free trial", "Welcome to the club.", [C["lime"], C["pink"]])))
+scenes.append(("s3", stat_scene("s3", C["violet"], C["white"], C["lime"], "stumps", "visitors", "Visitors",
+                                "people previewed their club page this year", "Plenty of them came back for more.", [C["lime"], C["pink"]])))
 scenes.append(("s4", stat_scene("s4", C["lime"], C["navy"], C["navy"], "card", "pageViews", "This year",
                                 "page views on BetterCricket", "That's a lot of people checking their average.",
                                 [C["violet"], C["coral"]])))
@@ -323,7 +323,7 @@ scenes.append(("s12", feature_scene("s12", C["orange"], "card", "BetterAdmin", "
                                               ("stockMoves", "merch stock moves", b(11))])))
 
 # ---------------------------------------------------------------- S13 summary card (blob morphs into the card)
-cells = [("Clubs", "clubs"), ("Free trials", "trials"), ("2026 page views", "pageViews"),
+cells = [("Clubs", "clubs"), ("2026 visitors", "visitors"), ("2026 page views", "pageViews"),
          ("All-time matches", "matches"), ("All-time runs", "runs"), ("All-time wickets", "wickets")]
 cell_html = "".join(f'<div class="cell"><div class="clab">{l}</div><div class="cval" data-k="{k}"></div></div>'
                     for l, k in cells)
@@ -424,7 +424,7 @@ index = f"""<!doctype html>
       .col {{ position: absolute; left: 120px; top: 312px; width: 768px; }}
       .label {{ font: 700 40px/1 Outfit; letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 26px; }}
       .num {{ font-family: 'Archivo Black'; line-height: 1; letter-spacing: -0.02em; white-space: nowrap; }}
-      .unit {{ font: 400 76px/1.04 'Archivo Black'; margin-top: 18px; letter-spacing: -0.01em; }}
+      .unit {{ width: 660px; font: 400 76px/1.04 'Archivo Black'; margin-top: 18px; letter-spacing: -0.01em; }}
       .quip {{ width: 660px; margin-top: 64px; font: 700 48px/1.18 Outfit; }}
       .w {{ display: inline-block; }}
       .hook-badge {{ position: absolute; left: 120px; top: 312px; }}
