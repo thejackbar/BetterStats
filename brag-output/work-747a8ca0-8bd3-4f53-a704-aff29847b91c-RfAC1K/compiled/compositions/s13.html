@@ -1,0 +1,42 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s13" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      
+      <div class="wr-bg" style="background:#0B1220"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="card" fill="#16C784" d="M0 0"/><path class="d2" fill="#C6F432" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="sum">
+          <div class="sum-top"><div class="badge sm"><img src="assets/brand/bettercricket-white.png" alt=""></div>
+            <div><div class="sum-brand">BetterCricket</div><div class="sum-title">Wrapped 2026</div></div></div>
+          <div class="grid"><div class="cell"><div class="clab">Clubs</div><div class="cval" data-k="clubs"></div></div><div class="cell"><div class="clab">Free trials</div><div class="cval" data-k="trials"></div></div><div class="cell"><div class="clab">Page views</div><div class="cval" data-k="pageViews"></div></div><div class="cell"><div class="clab">Matches</div><div class="cval" data-k="matches"></div></div><div class="cell"><div class="clab">Runs</div><div class="cval" data-k="runs"></div></div><div class="cell"><div class="clab">Wickets</div><div class="cval" data-k="wickets"></div></div></div>
+          <div class="sum-foot">Headliners: BetterStats, BetterSelect, BetterSocials, BetterAdmin</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s13"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'iris', {x: 504, y: 760});
+      // the sticker blob morphs into the summary card
+      tl.set(q('.card'), {attr: {d: WR.star(504,770,90,40,8)}}, 0);
+      tl.to(q('.card'), {morphSVG: WR.flower(504,770,330,6,0.16), duration: 0.35, ease: 'back.out(1.6)'}, 0.5);
+      tl.to(q('.card'), {morphSVG: WR.roundRect(124,300,760,950,56), duration: 0.5, ease: 'power3.inOut'}, 0.9);
+      WR.deco(tl, q('.d2'), [WR.circle(930,1600,80), WR.star(930,1600,150,70,7)], [2.59], {spin: 40, origin: '930 1600', dur: 5.8});
+      qa('.cval').forEach((v) => {
+        const t = WRAPPED[v.dataset.k]; v.textContent = WR.fmt(t);
+        v.style.fontSize = WR.fitSize(WR.fmt(t), 300, 76) + 'px';
+      });
+      tl.fromTo(q('.sum-top'), {opacity: 0, y: 20}, {opacity: 1, y: 0, duration: 0.4, ease: 'expo.out'}, 1.30);
+      tl.fromTo(qa('.cell'), {opacity: 0, scale: 0.7}, {opacity: 1, scale: 1, duration: 0.4, ease: 'back.out(1.8)', stagger: 0.1}, 1.50);
+      tl.fromTo(q('.sum-foot'), {opacity: 0}, {opacity: 1, duration: 0.3}, 2.20);
+      window.__timelines["s13"] = tl;
+    })();
+  </script>
+</template>

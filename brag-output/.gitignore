@@ -1,0 +1,6 @@
+.hyperframes/
+composition/.hyperframes/
+*.mp4
+*.jpg.poster
+render.log
+composition/node_modules/

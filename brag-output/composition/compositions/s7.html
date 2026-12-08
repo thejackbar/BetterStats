@@ -1,0 +1,39 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s7" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      <div class="wr-stumps"><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div></div>
+      <div class="wr-bg" style="background:#0B1220"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#FF5A5F" d="M0 0"/><path class="d2" fill="#C6F432" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="col" style="color:#FFFFFF">
+          <div class="label">Bowlers took</div>
+          <div class="num" style="color:#16C784">0</div>
+          <div class="unit">wickets</div>
+          <div class="quip">Bowlers, we see you too.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s7"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'stumps', {colour: '#0B1220'});
+      const n = q('.num'), target = WRAPPED.wickets;
+      n.style.fontSize = WR.fitSize(WR.fmt(target), 768, 360) + 'px';
+      WR.deco(tl, q('.d1'), [WR.flower(880,1700,360,5,0.16), WR.star(880,1700,440,240,7), WR.blob(880,1700,400,4)], [2.59, 4.68], {spin: 22, origin: '880 1700', dur: 6.4});
+      WR.deco(tl, q('.d2'), [WR.circle(160,190,70), WR.star(160,190,110,50,5)], [3.635], {spin: -50, origin: '160 190', dur: 6.4});
+      tl.fromTo(q('.label'), {opacity: 0, x: -30}, {opacity: 1, x: 0, duration: 0.4, ease: 'expo.out'}, 0.55);
+      tl.fromTo(n, {opacity: 0, scale: 0.55}, {opacity: 1, scale: 1, duration: 0.6, ease: 'back.out(1.7)', transformOrigin: '0% 60%'}, 0.62);
+      WR.wordsIn(tl, q('.unit'), 1.05, 0.08);
+      WR.wordsIn(tl, q('.quip'), 3.112, 0.08);
+      WR.counters(tl, [{el: n, target, at: 0.62, dur: 1.9}]);
+      window.__timelines["s7"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,45 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s11" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      <div class="wr-stumps"><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div></div>
+      <div class="wr-bg" style="background:#FF4FA3"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#FFD23F" d="M0 0"/><path class="d2" fill="#0B1220" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="col">
+          <div class="kicker"><img src="assets/brand/bettercricket-white.png" alt="">BetterSocials</div>
+          <div class="f-head">Pick a post. Download it. Done.</div>
+          <div class="plabels"><span class="plabel">Starting XI</span><span class="plabel">Results</span><span class="plabel">Milestones</span><span class="plabel">Team of the Week</span><span class="plabel">Player of the Match</span><span class="plabel">Square, portrait or story</span></div>
+        </div>
+        <div class="posts"><div class="post"><img src="assets/shots/post-square.jpg" alt=""></div><div class="post"><img src="assets/shots/post-results.jpg" alt=""></div><div class="post"><img src="assets/shots/post-milestones.jpg" alt=""></div><div class="post"><img src="assets/shots/post-totw.jpg" alt=""></div><div class="post"><img src="assets/shots/post-potm.jpg" alt=""></div><div class="post wide"><img src="assets/shots/socials-sizes.jpg" alt=""></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s11"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'stumps', {colour: '#FF4FA3'});
+      WR.deco(tl, q('.d1'), [WR.blob(950,1730,320,7), WR.flower(950,1730,330,5,0.18), WR.star(950,1730,400,220,9), WR.flower(950,1730,330,8,0.12)], [2.59, 4.68, 6.77], {spin: 24, origin: '950 1730', dur: 10});
+      WR.deco(tl, q('.d2'), [WR.circle(120,1660,70), WR.star(120,1660,110,50,6)], [5.725], {spin: -50, origin: '120 1660', dur: 10});
+      tl.fromTo(q('.kicker'), {opacity: 0, y: 20}, {opacity: 1, y: 0, duration: 0.45, ease: 'expo.out'}, 0.55);
+      WR.wordsIn(tl, q('.f-head'), 0.7, 0.09);
+      // beat-grid: a new post every two beats, the label swaps with it
+      const P = qa('.post'), L = qa('.plabel');
+      const at = [1.545, 2.59, 3.635, 4.68, 6.247, 7.815];  // longer labels get three beats
+      P.forEach((p, i) => {
+        tl.fromTo(p, {x: 1000, rotation: 9, opacity: 1}, {x: 0, rotation: i % 2 ? 2 : -2, duration: 0.55, ease: 'expo.out'}, at[i]);
+        tl.fromTo(L[i], {opacity: 0, y: 24, filter: 'blur(6px)'}, {opacity: 1, y: 0, filter: 'blur(0px)', duration: 0.3, ease: 'power3.out'}, at[i] + 0.05);
+        if (i < P.length - 1) {
+          tl.to(p, {x: -1000, rotation: -10, duration: 0.5, ease: 'power3.in'}, at[i + 1] - 0.12);
+          tl.to(L[i], {opacity: 0, y: -20, filter: 'blur(6px)', duration: 0.18, ease: 'power2.in'}, at[i + 1] - 0.12);
+        }
+      });
+      window.__timelines["s11"] = tl;
+    })();
+  </script>
+</template>

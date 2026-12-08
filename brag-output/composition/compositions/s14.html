@@ -1,0 +1,36 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s14" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      <div class="wr-stumps"><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div><div class="wr-stump"></div></div>
+      <div class="wr-bg" style="background:#16C784"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#C6F432" d="M0 0"/><path class="d2" fill="#0B1220" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="col">
+          <div class="badge"><img src="assets/brand/bettercricket-white.png" alt="BetterCricket"></div>
+          <div class="cta-head">Start your Free Trial of BetterCricket Today</div>
+          <div class="cta-pill">betterat.cricket/trial</div>
+          <div class="cta-small">Free 14-day trial, about a minute, no card.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s14"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'stumps', {colour: '#16C784'});
+      WR.deco(tl, q('.d1'), [WR.star(900,1700,420,230,8), WR.flower(900,1700,400,6,0.14)], [2.067], {spin: 18, origin: '900 1700', dur: 7.5});
+      WR.deco(tl, q('.d2'), [WR.circle(150,1720,80), WR.star(150,1720,120,55,5)], [3.635], {spin: -45, origin: '150 1720', dur: 7.5});
+      tl.fromTo(q('.badge'), {scale: 0.3, opacity: 0, rotation: -12}, {scale: 1, opacity: 1, rotation: 0, duration: 0.6, ease: 'back.out(1.7)'}, 0.55);
+      WR.wordsIn(tl, q('.cta-head'), 0.75, 0.08);
+      tl.fromTo(q('.cta-pill'), {scaleX: 0.2, opacity: 0}, {scaleX: 1, opacity: 1, duration: 0.5, ease: 'expo.out', transformOrigin: '0% 50%'}, 2.59);
+      tl.fromTo(q('.cta-small'), {opacity: 0, y: 16}, {opacity: 1, y: 0, duration: 0.4, ease: 'power3.out'}, 3.635);
+      window.__timelines["s14"] = tl;
+    })();
+  </script>
+</template>

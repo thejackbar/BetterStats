@@ -1,0 +1,38 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s8" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      
+      <div class="wr-bg" style="background:#F4F1E8"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#16C784" d="M0 0"/><path class="d2" fill="#FF4FA3" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="col" style="color:#0B1220">
+          <div class="label">Wrapped 2026</div>
+          <div class="h-title">This year's headliners</div>
+          <div class="hrows"><div class="hrow"><div class="htile" style="background:#16C784"></div><div><div class="hname">BetterStats</div><div class="hdesc">Profiles, StatLab and records</div></div></div><div class="hrow"><div class="htile" style="background:#3D7BFF"></div><div><div class="hname">BetterSelect</div><div class="hdesc">Selection, availability and votes</div></div></div><div class="hrow"><div class="htile" style="background:#FF4FA3"></div><div><div class="hname">BetterSocials</div><div class="hdesc">Club posts in a few clicks</div></div></div><div class="hrow"><div class="htile" style="background:#FF9F1C"></div><div><div class="hname">BetterAdmin</div><div class="hdesc">Emails, fees, payments, merch</div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s8"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'card', {});
+      WR.deco(tl, q('.d1'), [WR.blob(940,1720,300,5), WR.flower(940,1720,320,6,0.15)], [3.635], {spin: 18, origin: '940 1720', dur: 5.3});
+      WR.deco(tl, q('.d2'), [WR.star(140,1760,120,60,6), WR.circle(140,1760,90)], [2.067], {spin: -40, origin: '140 1760', dur: 5.3});
+      tl.fromTo(q('.label'), {opacity: 0}, {opacity: 1, duration: 0.3}, 0.5);
+      WR.wordsIn(tl, q('.h-title'), 0.6, 0.08);
+      // beat-grid: one row per beat, then the whole list holds
+      qa('.hrow').forEach((r, i) => {
+        tl.fromTo(r, {opacity: 0, x: 80}, {opacity: 1, x: 0, duration: 0.45, ease: 'expo.out'}, [1.545, 2.067, 2.59, 3.112][i]);
+        tl.fromTo(r.querySelector('.htile'), {scale: 0, rotation: -90}, {scale: 1, rotation: 0, duration: 0.5, ease: 'back.out(2)'}, [1.545, 2.067, 2.59, 3.112][i]);
+      });
+      window.__timelines["s8"] = tl;
+    })();
+  </script>
+</template>

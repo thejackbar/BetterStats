@@ -1,0 +1,46 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+  </style>
+  <div id="root" data-composition-id="s9" data-width="1080" data-height="1920">
+    <div class="wr-stage">
+      <svg class="wr-entry" viewBox="0 0 1080 1920"><path d="M0 0"/></svg>
+      <div class="wr-bg" style="background:#16C784"></div>
+      <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#C6F432" d="M0 0"/><path class="d2" fill="#0B1220" d="M0 0"/></svg></div>
+      <div class="wr-content">
+        <div class="col">
+          <div class="kicker"><img src="assets/brand/bettercricket-white.png" alt="">BetterStats</div>
+          <div class="f-head">Every career, on the record.</div>
+          <div class="chips"><span class="chip">Player profiles</span><span class="chip">StatLab</span><span class="chip">Records</span><span class="chip">Yearbook</span></div>
+        </div>
+        <div class="cards"><div class="card"><img src="assets/shots/stats-profile.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-leaderboard.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-records.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-yearbook.jpg" alt=""></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const R = document.querySelector('[data-composition-id="s9"]');
+      const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
+      const tl = gsap.timeline({ paused: true });
+
+      WR.entry(tl, R, 'blob', {colour: '#16C784', x: 504, y: 1300});
+      WR.deco(tl, q('.d1'), [WR.flower(960,1720,300,6,0.15), WR.star(960,1720,380,200,8), WR.blob(960,1720,330,6)], [3.112, 6.247], {spin: 20, origin: '960 1720', dur: 10});
+      WR.deco(tl, q('.d2'), [WR.circle(110,1640,80), WR.star(110,1640,120,55,5)], [6.247], {spin: -45, origin: '110 1640', dur: 10});
+      tl.fromTo(q('.kicker'), {opacity: 0, y: 20}, {opacity: 1, y: 0, duration: 0.45, ease: 'expo.out'}, 0.55);
+      WR.wordsIn(tl, q('.f-head'), 0.7, 0.08);
+      const chipsEl = qa('.chip'), cardEls = qa('.card'), rots = [-3.5, 2.5, -2, 3, -1.5];
+      const chipAt = [1.545, 3.112, 4.68, 6.247], cardAt = [1.545, 3.112, 4.68, 6.247];
+      chipsEl.forEach((c, i) => tl.fromTo(c, {opacity: 0, scale: 0.6}, {opacity: 1, scale: 1, duration: 0.4, ease: 'back.out(2)'}, chipAt[i]));
+      // card stack: each new card lands on top, the older ones step back
+      cardEls.forEach((c, k) => {
+        tl.fromTo(c, {y: 1250, rotation: 14 * (k % 2 ? -1 : 1), opacity: 1, scale: 1},
+          {y: 0, rotation: rots[k], duration: 0.65, ease: 'expo.out'}, cardAt[k]);
+        for (let j = 0; j < k; j++) {
+          const d = k - j;
+          tl.to(cardEls[j], {y: -26 * d, scale: 1 - 0.06 * d, opacity: d > 2 ? 0 : 1, duration: 0.5, ease: 'power3.out'}, cardAt[k]);
+        }
+      });
+      window.__timelines["s9"] = tl;
+    })();
+  </script>
+</template>
