@@ -2207,6 +2207,33 @@ async def get_social_head_to_head_batch(
         raise HTTPException(500, f"Head to head error: {exc}") from exc
 
 
+@router.get("/social/recent-form/batch", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
+async def get_social_recent_form_batch(
+    g: list[str] = Query(default=[]), on: list[str] = Query(default=[]),
+    o: list[str] = Query(default=[]), r: list[str] = Query(default=[]),
+    db: AsyncSession = Depends(get_db), club=Depends(get_current_club),
+):
+    """Each roundup row's team form: the last five results in that grade,
+    against anyone, for the Fixtures and Results roundups. ``g`` is each row's
+    grade; ``on``, ``o`` and ``r`` (same position) are the round day, the
+    opponent and, on a Results post, the row's own W or L, which stands in as
+    the newest result. One answer per ``g``, in order, up to 40. A GET: it
+    only reads, and a capability held at View may read."""
+    from app.services.social_head_to_head import recent_form_many, MAX_BATCH
+    from app.services.social_competition import is_association
+    pick = lambda lst, i: lst[i] if i < len(lst) else ""  # noqa: E731
+    items = [{"grade": grade, "on": pick(on, i), "opponent": pick(o, i), "outcome": pick(r, i)} for i, grade in enumerate(g[:MAX_BATCH])]
+    if is_association(club):
+        return {"results": [{"found": False, "kind": "form", "opponent": None, "grade": it["grade"] or None,
+                             "reason": "an association workspace has no games of its own",
+                             "meetings": 0, "wins": 0, "losses": 0, "draws": 0, "ties": 0, "no_result": 0, "form": [], "recent": []} for it in items]}
+    try:
+        return {"results": await recent_form_many(db, club, items)}
+    except Exception as exc:
+        log.exception("social recent form batch failed for %s", getattr(club, "id", "?"))
+        raise HTTPException(500, f"Recent form error: {exc}") from exc
+
+
 @router.get("/social/results", dependencies=[Depends(require_cap(MANAGE_SOCIAL)), Depends(require_module("socials"))])
 async def get_social_results(
     q: str = "", live: bool = False, db: AsyncSession = Depends(get_db), club=Depends(get_current_club),

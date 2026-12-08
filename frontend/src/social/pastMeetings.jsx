@@ -2,13 +2,19 @@
 //
 // `past` is the /admin/social/head-to-head answer: { found, opponent, meetings,
 // wins, losses, draws, ties, form: ['W','L',…] newest first, recent: [{ played_at,
-// grade_name, home_away, outcome }] }. A layout gets it only when the club has
-// it switched on and the opponent was found; with nothing to say it draws
-// nothing (never a made-up record).
+// grade_name, home_away, outcome }] }. A roundup row may instead carry the team's
+// recent form (/admin/social/recent-form/batch, `kind: 'form'`), the same shape.
+// A layout gets it only when the club has it switched on and there is a record;
+// with nothing to say it draws nothing (never a made-up record).
+//
+// Chips read like a form guide: oldest on the left, the latest on the right. The
+// answer lists them newest first, so every strip here turns them round.
 const MONO = "'JetBrains Mono', monospace"
 export const OUTCOME_COLOURS = { W: '#16a34a', L: '#dc2626', D: '#6b7280', T: '#a16207', NR: '#4b5563' }
 
 export const hasPast = (past) => !!(past && past.found && past.meetings > 0)
+// The chips in reading order: oldest left, latest right.
+export const formInOrder = (past, max = 99) => (past?.form || []).slice(0, max).reverse()
 
 export function recordLine(past) {
   if (!hasPast(past)) return ''
@@ -36,7 +42,7 @@ export function PastStrip({ past, x, y, w, f = 1, color = '#fff', align = 'cente
       ...(bg ? { background: bg, padding: `${Math.round(5 * f)}px ${Math.round(10 * f)}px`, width: 'auto', maxWidth: w, boxSizing: 'border-box' } : null),
     }}>
       <span style={{ opacity: 0.8 }}>{label}</span>
-      {past.form.map((o, i) => <Chip key={i} o={o} size={chip} />)}
+      {formInOrder(past).map((o, i) => <Chip key={i} o={o} size={chip} />)}
       <span style={{ opacity: 0.85, marginLeft: Math.round(6 * f) }}>{recordLine(past)}</span>
     </div>
   )
@@ -71,13 +77,18 @@ export function PastBlock({ past, x, y, w, h, f = 1, color = '#fff', usC, rows =
   )
 }
 
-// A roundup row's last results against that row's opponent, as small chips
-// beside the name. Nothing when the row has no past games.
+// A roundup row's chips beside the name: the team's recent form in its grade
+// (`kind: 'form'`) or its last results against that row's opponent in the same
+// grade (head to head). A small word in front says which, on the post itself,
+// so nobody reads one as the other. Nothing when the row has no results.
+export const ROW_FORM_LABEL = { form: 'FORM', h2h: 'H2H' }
 export function RowForm({ past, size = 20, gap = 3, max = 5, style }) {
   if (!hasPast(past) || !(past.form || []).length) return null
+  const kind = past.kind === 'form' ? 'form' : 'h2h'
   return (
-    <span data-row-form="" title={recordLine(past)} style={{ display: 'inline-flex', alignItems: 'center', gap, flexShrink: 0, marginLeft: Math.round(size * 0.4), verticalAlign: 'middle', ...style }}>
-      {past.form.slice(0, max).map((o, i) => <Chip key={i} o={o} size={size} />)}
+    <span data-row-form="" data-row-form-kind={kind} title={kind === 'form' ? 'Recent form, latest on the right' : `${recordLine(past)}, latest on the right`} style={{ display: 'inline-flex', alignItems: 'center', gap, flexShrink: 0, marginLeft: Math.round(size * 0.4), verticalAlign: 'middle', ...style }}>
+      <span data-row-form-label="" style={{ fontFamily: MONO, fontSize: Math.max(9, Math.round(size * 0.5)), letterSpacing: 1, lineHeight: 1, opacity: 0.7, marginRight: Math.round(size * 0.12), whiteSpace: 'nowrap' }}>{ROW_FORM_LABEL[kind]}</span>
+      {formInOrder(past, max).map((o, i) => <Chip key={i} o={o} size={size} />)}
     </span>
   )
 }
@@ -100,7 +111,7 @@ export function PastLine({ past, w, h, f = 1, color = '#fff', accent = '#ffc233'
   return (
     <div data-past-line="" style={{ width: w, height: h, boxSizing: 'border-box', background: bg, borderRadius: Math.round(h / 2), display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: `0 ${Math.round(h * 0.4)}px`, color: ink, fontFamily: MONO, fontSize: Math.round(Math.min(18, h * 0.3)), letterSpacing: 2, whiteSpace: 'nowrap', overflow: 'hidden' }}>
       <span style={{ opacity: 0.85 }}>V {String(past.opponent || opponent || '').toUpperCase()}</span>
-      {past.form.map((o, i) => <Chip key={i} o={o} size={chip} />)}
+      {formInOrder(past).map((o, i) => <Chip key={i} o={o} size={chip} />)}
       <span style={{ color: panel === 'light' ? '#111111' : accent }}>{recordLine(past)}</span>
     </div>
   )
