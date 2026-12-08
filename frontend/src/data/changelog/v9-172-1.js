@@ -1,7 +1,7 @@
 export default {
   version: 'v9.172.1',
   date: '2026-12-08',
-  // Above v9.172.0's sortKey (2026-12-07T15:00:00Z). Check origin/main at merge time.
+  // Above v9.172.0's sortKey (2026-12-08T02:00:00Z). Check origin/main at merge time.
   sortKey: '2026-12-08T03:00:00Z',
   title: 'Segments can pick out club admins and the person running a trial',
   items: [

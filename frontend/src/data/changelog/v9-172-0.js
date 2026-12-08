@@ -1,8 +1,8 @@
 export default {
   version: 'v9.172.0',
   date: '2026-12-07',
-  // Above v9.171.2's sortKey (2026-12-07T14:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-12-07T15:00:00Z',
+  // Above v9.171.4's sortKey (2026-12-08T01:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-12-08T02:00:00Z',
   title: 'Campaigns: planned runs of emails that stop when a club reaches the goal',
   items: [
     'BetterAdmin, Comms now has Campaigns. A campaign joins a segment, your templates and Email: pick the clubs, pick who at the club gets it, set the emails and when each one goes.',
