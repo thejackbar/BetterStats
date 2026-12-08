@@ -1,7 +1,7 @@
 export default {
   version: 'v9.172.5',
   date: '2026-12-08',
-  // Above v9.172.4's sortKey (2026-12-08T09:00:00Z). Check origin/main at merge time.
+  // Above v9.172.4's sortKey (2026-12-08T10:00:00Z). Check origin/main at merge time.
   sortKey: '2026-12-08T11:00:00Z',
   title: 'All Clubs counts trial days and "today" in Perth time',
   items: [
