@@ -271,38 +271,7 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <div style={{ width: 84 }}>
-          <TextInput type="number" min={0} max={365} value={step.offset_days}
-            onChange={e => set({ offset_days: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} days`} />
-        </div>
-        <div className="min-w-0" style={{ width: 300, maxWidth: '100%' }}>
-          <Select value={step.anchor} onChange={e => set({ anchor: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} timing`}>
-            {ANCHOR_OPTIONS.filter(a => !(index === 0 && a.key === 'previous_step')).map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
-          </Select>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <span className="text-[12.5px] text-pb-faint shrink-0">Sent to</span>
-        <div className="min-w-0" style={{ width: 340, maxWidth: '100%' }}>
-          <Select value={step.recipient_mode || ''} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} recipients`}>
-            <option value="">{`Campaign default: ${defaultRecipient}`}</option>
-            {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
-          </Select>
-        </div>
-      </div>
-      {step.recipient_mode === 'roles' && (
-        <div className="flex flex-wrap gap-2 mb-3" data-testid={`step-roles-${index}`}>
-          {options.roles.length === 0 && <span className="text-[12.5px] text-pb-faint">No contact has a role set yet.</span>}
-          {options.roles.map(r => (
-            <FilterPill key={r.role} active={(step.recipient_roles || []).includes(r.role)}
-              onClick={() => editable && toggleStepRole(r.role)} count={r.contacts}>{r.role}</FilterPill>
-          ))}
-        </div>
-      )}
-
-      <div className="space-y-2">
+      <div className="space-y-2 mb-3">
         {segRows.map(({ v, i }) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-pb-faint shrink-0">If the club is in</span>
@@ -325,10 +294,40 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
         </div>
       </div>
       {editable && (
-        <div className="mt-3">
+        <div className="-mt-1 mb-3">
           <Button variant="quiet" size="sm" onClick={addSegmentRow}>Use a different template for a segment</Button>
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <span className="text-[12.5px] text-pb-faint shrink-0">Sent to</span>
+        <div className="min-w-0" style={{ width: 340, maxWidth: '100%' }}>
+          <Select value={step.recipient_mode || ''} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} recipients`}>
+            <option value="">{`Campaign default: ${defaultRecipient}`}</option>
+            {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </Select>
+        </div>
+      </div>
+      {step.recipient_mode === 'roles' && (
+        <div className="flex flex-wrap gap-2 mb-3" data-testid={`step-roles-${index}`}>
+          {options.roles.length === 0 && <span className="text-[12.5px] text-pb-faint">No contact has a role set yet.</span>}
+          {options.roles.map(r => (
+            <FilterPill key={r.role} active={(step.recipient_roles || []).includes(r.role)}
+              onClick={() => editable && toggleStepRole(r.role)} count={r.contacts}>{r.role}</FilterPill>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div style={{ width: 84 }}>
+          <TextInput type="number" min={0} max={365} value={step.offset_days}
+            onChange={e => set({ offset_days: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} days`} />
+        </div>
+        <div className="min-w-0" style={{ width: 300, maxWidth: '100%' }}>
+          <Select value={step.anchor} onChange={e => set({ anchor: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} timing`}>
+            {ANCHOR_OPTIONS.filter(a => !(index === 0 && a.key === 'previous_step')).map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+          </Select>
+        </div>
+      </div>
     </div>
   )
 }
@@ -646,47 +645,63 @@ function PreviewModal({ seq, onClose, onActivated }) {
           )}
           {rolling && data.step_plan && data.step_plan.length > 0 && (
             <div className="mb-4" data-testid="step-plan">
-              <Caption>{enrolNow ? 'Who gets each email, and when' : 'Who gets each email, and when (nobody today: clubs are added as they qualify)'}</Caption>
-              <div className={`space-y-2 ${enrolNow ? '' : 'opacity-50'}`}>
-                {data.step_plan.map(p => (
-                  <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-pb-text text-[13.5px]">{p.step + 1}. {p.name}</div>
-                        {p.templates.length > 0 && <div className="text-[11.5px] text-pb-faint">{p.templates.map(t => t.template).join(', ')}</div>}
-                        <div className="text-[11.5px] text-pb-faint" data-testid={`plan-to-${p.step}`}>
-                          To: {p.recipient_mode === 'roles' && (p.recipient_roles || []).length
-                            ? `contacts with the role ${p.recipient_roles.join(', ')}`
-                            : (RECIPIENT_OPTIONS.find(g => g.key === p.recipient_mode)?.label || p.recipient_mode)}
-                        </div>
-                      </div>
-                      <div className="text-[13px] text-pb-dim shrink-0">
-                        <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{enrolNow ? p.clubs : 0}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
-                        {' · '}
-                        <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{enrolNow ? p.contacts : 0}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
-                      </div>
-                    </div>
-                    <div className="mt-2 space-y-0.5 text-[12.5px]">
-                      {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step.</div>}
-                      {p.dates.slice(0, 4).map(d => (
-                        <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
-                          <span>{p.anchor === 'enrolment' && !p.offset_days ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
-                          <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
-                        </div>
-                      ))}
-                      {p.dates.length > 4 && <div className="text-[11.5px] text-pb-faint">and {p.dates.length - 4} more dates, up to {fmtDay(p.dates[p.dates.length - 1].first_at, seq.timezone)}</div>}
-                      {p.clubs_skipped > 0 && (
-                        <div className="text-[11.5px]" style={{ color: '#f5b542' }}>
-                          {p.clubs_skipped} {p.clubs_skipped === 1 ? 'club skips' : 'clubs skip'} this step: {p.skip_reasons[0].reason}{p.skip_reasons.length > 1 ? ` (and ${p.skip_reasons.length - 1} other ${p.skip_reasons.length === 2 ? 'reason' : 'reasons'})` : ''}
-                        </div>
-                      )}
-                      {p.clubs_no_template > 0 && <div className="text-[11.5px] text-pb-faint">{p.clubs_no_template} {p.clubs_no_template === 1 ? 'club has' : 'clubs have'} no template row that matches.</div>}
-                    </div>
-                  </div>
-                ))}
+              <Caption>Who gets each email, and when</Caption>
+              <div className="text-[12px] text-pb-faint mb-2">
+                Each club is timed from its own start, so these dates are for the clubs that qualify today. A club that joins later gets its own
+                dates, moved by the day it joins. Steps counted from the trial end follow that club's trial end.
               </div>
-              <div className="text-[11.5px] text-pb-faint mt-1.5">
-                For the clubs that qualify today. Clubs that qualify later get their own dates. Trial dates move if a trial is extended.
+              <div className="space-y-2">
+                {data.step_plan.map(p => {
+                  const first = p.anchor === 'enrolment' && !p.offset_days
+                  return (
+                    <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-pb-text text-[13.5px]">{p.step + 1}. {p.name}</div>
+                          {p.templates.length > 0 && <div className="text-[11.5px] text-pb-faint">{p.templates.map(t => t.template).join(', ')}</div>}
+                          <div className="text-[11.5px] text-pb-faint" data-testid={`plan-to-${p.step}`}>
+                            To: {p.recipient_mode === 'roles' && (p.recipient_roles || []).length
+                              ? `contacts with the role ${p.recipient_roles.join(', ')}`
+                              : (RECIPIENT_OPTIONS.find(g => g.key === p.recipient_mode)?.label || p.recipient_mode)}
+                          </div>
+                        </div>
+                        <div className="text-[13px] text-pb-text shrink-0 text-right" data-testid={`plan-when-${p.step}`}>
+                          {describeStepTiming(p, p.step)}
+                        </div>
+                      </div>
+                      <div className={`mt-2 space-y-0.5 text-[12.5px] ${enrolNow ? '' : 'opacity-50'}`}>
+                        {enrolNow ? (
+                          <>
+                            <div className="text-[11.5px] text-pb-faint">
+                              {p.clubs > 0 ? 'For the clubs that qualify today:' : ''}{' '}
+                              <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{p.clubs}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
+                              {' · '}
+                              <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{p.contacts}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
+                            </div>
+                            {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step today.</div>}
+                            {p.dates.slice(0, 4).map(d => (
+                              <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
+                                <span>{first ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
+                                <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
+                              </div>
+                            ))}
+                            {p.dates.length > 4 && <div className="text-[11.5px] text-pb-faint">and {p.dates.length - 4} more dates, up to {fmtDay(p.dates[p.dates.length - 1].first_at, seq.timezone)}</div>}
+                          </>
+                        ) : (
+                          <div className="text-[11.5px] text-pb-faint">
+                            No club is enrolled today. Each club that qualifies later gets this email on its own date.
+                          </div>
+                        )}
+                        {enrolNow && p.clubs_skipped > 0 && (
+                          <div className="text-[11.5px]" style={{ color: '#f5b542' }}>
+                            {p.clubs_skipped} {p.clubs_skipped === 1 ? 'club skips' : 'clubs skip'} this step: {p.skip_reasons[0].reason}{p.skip_reasons.length > 1 ? ` (and ${p.skip_reasons.length - 1} other ${p.skip_reasons.length === 2 ? 'reason' : 'reasons'})` : ''}
+                          </div>
+                        )}
+                        {enrolNow && p.clubs_no_template > 0 && <div className="text-[11.5px] text-pb-faint">{p.clubs_no_template} {p.clubs_no_template === 1 ? 'club has' : 'clubs have'} no template row that matches.</div>}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}

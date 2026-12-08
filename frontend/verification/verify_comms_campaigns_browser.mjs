@@ -265,10 +265,12 @@ const run = async () => {
     await page.locator('select[aria-label="Step 1 timing"]').selectOption('trial_end').catch(() => {})
     // Step 1 has one template row (the default). Choose it.
     const step1 = page.locator('div.border.rounded-\\[10px\\]').first()
+    const order = await step1.locator('input[aria-label="Step 1 name"], select, input[aria-label="Step 1 days"]').evaluateAll(els => els.map(e => e.getAttribute('aria-label') || 'template'))
+    check('a step lists its fields as name, template, sent to, then timing', order.join(',') === 'Step 1 name,template,Step 1 recipients,Step 1 days,Step 1 timing', order.join(','))
     const defaultOpt = await page.locator('select[aria-label="Step 1 recipients"] option').first().textContent()
     check('a step offers the campaign default by name as its first recipient choice', /^Campaign default: All Club Admins/.test(defaultOpt || ''), defaultOpt)
     await page.locator('select[aria-label="Step 1 recipients"]').selectOption('all_contacts').catch(() => {})
-    await step1.locator('select').nth(2).selectOption('tpl-welcome').catch(() => {})
+    await step1.locator('select').nth(0).selectOption('tpl-welcome').catch(() => {})
     // add a segment row and refuse the empty one
     await step1.locator('button:has-text("Use a different template for a segment")').click().catch(() => {})
     await clickIf(page, 'button:has-text("Save draft")', 300)
@@ -278,8 +280,8 @@ const run = async () => {
     check('a segment row with no segment is refused with a readable message and nothing is sent',
       /pick the segment for each segment row/i.test(t) && sent.update === null, `${sent.update} ${t.slice(-200)}`)
     // choose its segment and template
-    await step1.locator('select').nth(2).selectOption('seg-onboarded').catch(() => {})
-    await step1.locator('select').nth(3).selectOption('tpl-next').catch(() => {})
+    await step1.locator('select').nth(0).selectOption('seg-onboarded').catch(() => {})
+    await step1.locator('select').nth(1).selectOption('tpl-next').catch(() => {})
     await clickIf(page, 'button:has-text("Save draft")', 700)
     const u = sent.update
     const st = u && u.steps && u.steps[0]
@@ -311,8 +313,11 @@ const run = async () => {
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await page.waitForTimeout(300)
     t = await text(page)
-    check('choosing "only from now on" zeroes the per-step counts too',
-      (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '0' && (await page.locator('[data-testid="plan-contacts-1"]').innerText()) === '0')
+    check('choosing "only from now on" drops the per-step dates and says each later club gets its own',
+      (await page.locator('[data-testid="plan-clubs-0"]').count()) === 0 && /No club is enrolled today\. Each club that qualifies later gets this email on its own date/.test(t)
+        && !/Wed, 9 Dec 2026/.test(t))
+    check('each step states its timing in words, and the section says dates move per club',
+      /3 days before the trial ends|7 days before the trial ends/.test(t) && /As soon as the club joins/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
     check('choosing "only from now on" shows nothing enrolled now and no first emails (the figures follow the choice)',
       /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /0\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
     check('the club list is marked as left alone and dimmed', /would be left alone/i.test(t)
