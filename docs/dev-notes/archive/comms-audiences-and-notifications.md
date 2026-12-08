@@ -970,4 +970,11 @@ Numeric rules gained "equal to" in the picker (the club-side stat rules already 
 
 Verification: `verify_trial_days_calendar.py` (23 checks; the control run on the previous service code fails 11, including equal to 14, `{{trial_days_left}}` printing 13 and the "14 days left" step being skipped). `verify_club_trial_segments.py` and `verify_comms_sequences.py` had fixtures offset from the current instant, which now land on a different date depending on the hour; they are pinned to Perth dates.
 
-Not changed: the Sales workspace and CRM card still show their own floor count per module (`crm.trial_days_remaining_by_club`), so a club that signed up today reads 13 there and 14 everywhere above. Saved trial segments and Campaign entry rules keep their numbers, but the number now means the calendar figure, which is the old figure or one higher, so a saved "at least 13" or "at most 7" selects a slightly different set of clubs. Worth a look at the saved ones.
+Not changed in v9.172.3: the Sales workspace and CRM card kept their own floor count (see v9.172.4 below). Saved trial segments and Campaign entry rules keep their numbers, but the number now means the calendar figure, which is the old figure or one higher, so a saved "at least 13" or "at most 7" selects a slightly different set of clubs. Worth a look at the saved ones.
+
+## Sales workspace and CRM card use the same day count (v9.172.4)
+
+`crm.trial_days_remaining_by_club` was the last place computing `(ends_at - now).days`. It now calls `club_trial_window.days_left`, so the Sales workspace list and drawer, the CRM deal card, the trial sort, the expired badge and the extend-trial check all read the Perth calendar figure: a club that signed up today for 14 days reads 14 there as well as in Segments, the Trial Summary and `{{trial_days_left}}`. Sign is unchanged (negative once finished, so the EXPIRED badge and `reset_start` still work), and the per-module dictionary shape is unchanged. The CRM "trial expiring between X and Y days" filter and the trial-days sort compare the new number, so a saved range shifts by up to one day.
+
+Verification: `verify_trial_days_calendar.py` grew to 30 checks; the control run on the previous `crm.py` fails 3 (card reads 13 for today's signup, 6 for a trial ending in a week, and the per-module figures).
+

@@ -141,3 +141,4 @@
 | Marketing Club Directory: Twenty sync fixes (L13889-14029) | superseded by Twenty is retired (v9.71.0); lessons kept | Rule 9; Traps 5; FLAG-4, 5 |
 | - Enquiry and trial pushes at forced Hot 100 | superseded (push removed) | FLAG-4, 5 |
 | - The forced Hot 100 did not stick | rules extracted (live) | Rule 9 |
+- A deal's trial countdown (`crm.trial_days_remaining_by_club`, which feeds `min_trial_days_remaining` on the Sales workspace, the CRM card and the extend-trial check) is `club_trial_window.days_left`: calendar days in Perth while the trial runs, negative once finished. Never compute it with `(ends_at - now).days` in a new caller.
