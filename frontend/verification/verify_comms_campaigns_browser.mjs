@@ -106,9 +106,9 @@ const OVERVIEW = {
 const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
   contacts_first_email: 10, trial_ended_clubs: 4,
   step_plan: [
-    { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, clubs: 10, contacts: 10, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 1, skip_reasons: [],
+    { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, recipient_mode: 'primary_admin', recipient_roles: [], clubs: 10, contacts: 10, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 1, skip_reasons: [],
       dates: [{ date: '2026-12-08', first_at: '2026-12-08T22:00:00+00:00', clubs: 10, contacts: 10 }], templates: [{ template: 'Trial welcome', clubs: 10, contacts: 10 }] },
-    { step: 1, name: 'One week left', anchor: 'trial_end', offset_days: 7, clubs: 7, contacts: 9, clubs_skipped: 2, clubs_no_template: 0, clubs_no_recipient: 1,
+    { step: 1, name: 'One week left', anchor: 'trial_end', offset_days: 7, recipient_mode: 'roles', recipient_roles: ['Treasurer'], clubs: 7, contacts: 9, clubs_skipped: 2, clubs_no_template: 0, clubs_no_recipient: 1,
       skip_reasons: [{ reason: 'This step was for 7 days left and the club has 3 days left, so the day has passed.', clubs: 2 }],
       dates: [{ date: '2026-12-09', first_at: '2026-12-09T01:00:00+00:00', clubs: 3, contacts: 4 }, { date: '2026-12-14', first_at: '2026-12-14T01:00:00+00:00', clubs: 4, contacts: 5 }],
       templates: [{ template: 'Next steps', clubs: 7, contacts: 9 }] },
@@ -251,12 +251,12 @@ const run = async () => {
     check('choosing the entry segment asks for its summary and shows clubs, contacts and the finished-trial warning',
       sent.summary.includes('seg-trial') && /qualifies\s*100\s*clubs and\s*482\s*contacts reachable by email/i.test(t.replace(/\n/g, ' '))
         && /80 of these clubs have a trial that has already ended/i.test(t), `${sent.summary} ${t.slice(0, 300)}`)
-    const recipientOpts = await page.locator('label', { hasText: 'Who at the club gets the email' }).locator('option').allTextContents()
+    const recipientOpts = await page.locator('label', { hasText: 'Who gets the email by default' }).locator('option').allTextContents()
     check('the recipient list offers Primary Club Admin, All Club Admins, every contact, roles and segment, in that order',
       recipientOpts.length === 5 && /^The Primary Club Admin/.test(recipientOpts[0]) && /^All Club Admins/.test(recipientOpts[1]) && /Every contact/.test(recipientOpts[2]), recipientOpts.join(' | '))
     const zoneSel = page.locator('label', { hasText: 'Time zone' }).locator('select').first()
     check('the time zone defaults to Perth', (await zoneSel.inputValue().catch(() => '')) === 'Australia/Perth', await zoneSel.inputValue().catch(() => 'absent'))
-    await byLabel('Who at the club gets the email', 'club_admins')
+    await byLabel('Who gets the email by default', 'club_admins')
     await zoneSel.selectOption('Australia/Adelaide').catch(() => {})
     check('the setup form renders its selects', nSel >= 4, String(nSel))
     // step 1
@@ -265,7 +265,10 @@ const run = async () => {
     await page.locator('select[aria-label="Step 1 timing"]').selectOption('trial_end').catch(() => {})
     // Step 1 has one template row (the default). Choose it.
     const step1 = page.locator('div.border.rounded-\\[10px\\]').first()
-    await step1.locator('select').nth(1).selectOption('tpl-welcome').catch(() => {})
+    const defaultOpt = await page.locator('select[aria-label="Step 1 recipients"] option').first().textContent()
+    check('a step offers the campaign default by name as its first recipient choice', /^Campaign default: All Club Admins/.test(defaultOpt || ''), defaultOpt)
+    await page.locator('select[aria-label="Step 1 recipients"]').selectOption('all_contacts').catch(() => {})
+    await step1.locator('select').nth(2).selectOption('tpl-welcome').catch(() => {})
     // add a segment row and refuse the empty one
     await step1.locator('button:has-text("Use a different template for a segment")').click().catch(() => {})
     await clickIf(page, 'button:has-text("Save draft")', 300)
@@ -275,13 +278,15 @@ const run = async () => {
     check('a segment row with no segment is refused with a readable message and nothing is sent',
       /pick the segment for each segment row/i.test(t) && sent.update === null, `${sent.update} ${t.slice(-200)}`)
     // choose its segment and template
-    await step1.locator('select').nth(1).selectOption('seg-onboarded').catch(() => {})
-    await step1.locator('select').nth(2).selectOption('tpl-next').catch(() => {})
+    await step1.locator('select').nth(2).selectOption('seg-onboarded').catch(() => {})
+    await step1.locator('select').nth(3).selectOption('tpl-next').catch(() => {})
     await clickIf(page, 'button:has-text("Save draft")', 700)
     const u = sent.update
     const st = u && u.steps && u.steps[0]
     check('Save sends the entry segment, goal and recipient mode',
       u && u.entry_segment_id === 'seg-trial' && u.goal_kind === 'paid_module' && u.recipient_mode === 'club_admins', JSON.stringify(u && { e: u.entry_segment_id, g: u.goal_kind, r: u.recipient_mode }))
+    check('Save sends the step\'s own recipient rule (and the campaign default stays club_admins)',
+      st && st.recipient_mode === 'all_contacts' && u.recipient_mode === 'club_admins', JSON.stringify(st && { m: st.recipient_mode, r: st.recipient_roles }))
     check('Save sends the chosen time zone', u && u.timezone === 'Australia/Adelaide', JSON.stringify(u && u.timezone))
     check('Save sends the step days and anchor', st && st.offset_days === 14 && st.anchor === 'trial_end' && st.name === 'Welcome', JSON.stringify(st))
     check('a segment row carries its segment, and the default row carries null',
@@ -300,6 +305,8 @@ const run = async () => {
     check('the preview shows, per email step, how many clubs and contacts get it and the dates',
       (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '10' && (await page.locator('[data-testid="plan-contacts-1"]').innerText()) === '9'
         && /Wed, 9 Dec 2026/.test(t) && /Mon, 14 Dec 2026/.test(t) && /3 clubs, 4 contacts/.test(t) && /4 clubs, 5 contacts/.test(t), t.slice(0, 900))
+    check('each step in the preview says who it goes to',
+      /To: The Primary Club Admin/.test(await page.locator('[data-testid="plan-to-0"]').innerText()) && /To: contacts with the role Treasurer/.test(await page.locator('[data-testid="plan-to-1"]').innerText()))
     check('a step says how many clubs skip it and why', /2 clubs skip this step: This step was for 7 days left/.test(t))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await page.waitForTimeout(300)

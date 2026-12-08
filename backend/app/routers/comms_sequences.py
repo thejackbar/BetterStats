@@ -157,7 +157,8 @@ async def _check_references(db: AsyncSession, org: Organisation, q) -> list[str]
                 seg = await db.get(CommsSegment, eng._uuid_or_none(v["segment_id"]))
                 if seg is None or seg.organisation_id != org.id:
                     errs.append(f"{label}: a segment used by the step no longer exists.")
-    if q.recipient_mode == "segment_contacts" and q.entry_segment_id is None:
+    if q.entry_segment_id is None and (q.recipient_mode == "segment_contacts" or any(
+            st.get("recipient_mode") == "segment_contacts" for st in (q.steps or []))):
         errs.append("Choose the entry segment, since its contacts are the recipients.")
     return errs
 

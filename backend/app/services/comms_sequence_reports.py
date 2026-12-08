@@ -243,16 +243,18 @@ async def enrolment_history(s: AsyncSession, org, seq: CommsSequence, enrolment:
         org_id = (await s.scalar(select(MarketingClub.existing_org_id).where(
             MarketingClub.id == enrolment.marketing_club_id))) if enrolment.marketing_club_id else None
         w = windows.get(org_id)
-        recips = (await eng.resolve_recipients(s, org, seq, [enrolment], cache)).get(enrolment.unit_key)
         sim = SimpleNamespace(enrolled_at=enrolment.enrolled_at, last_step_at=enrolment.last_step_at)
         for i in range(enrolment.next_step, len(steps)):
             kind, val = eng.compute_due(seq, steps[i], sim, w, now)
             variant, tpl, seg_name, _p = await eng.choose_variant(s, org, steps[i], enrolment.unit_key, cache)
+            # Each step has its own recipient rule, so who gets it is worked out per step.
+            recips = (await eng.resolve_recipients(s, org, seq, [enrolment], cache, step=steps[i])).get(enrolment.unit_key)
             upcoming.append({
                 "step": i, "step_name": steps[i].get("name"),
                 "due_at": _iso(val) if kind == "at" else None,
                 "skip_reason": val if kind == "skip" else None,
                 "template": tpl.name if tpl else None, "matched_segment": seg_name,
+                "recipient_mode": eng.step_recipient_rule(seq, steps[i])[0],
                 "to": [{"name": c.name, "email": c.email} for c in (recips.contacts if recips else [])],
                 "to_note": recips.note if recips else None,
             })
@@ -353,7 +355,8 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         already = set((await s.execute(select(E.unit_key).where(E.sequence_id == seq.id, E.cycle == ""))).scalars().all())
     sims = [SimpleNamespace(unit_key=k, marketing_club_id=units[k].club_id, anchor_contact_id=units[k].contact_id,
                             enrolled_at=now, last_step_at=None) for k in qualifying]
-    recips = await eng.resolve_recipients(s, org, seq, sims, cache)
+    first_step = (seq.steps or [None])[0]
+    recips = await eng.resolve_recipients(s, org, seq, sims, cache, step=first_step)   # the first email's rule
     windows = await eng._windows_for_units(s, [units[k].club_id for k in qualifying], now)
     club_ids = [units[k].club_id for k in qualifying if units[k].club_id]
     org_of = {}
@@ -409,14 +412,20 @@ async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cac
     tz = eng._tz(seq.timezone)
     sims = list(sims)
     base = {x.unit_key: now for x in sims}          # when the club last had a step go out
+    by_rule: dict = {}                               # one resolution per distinct recipient rule
     plan = []
     for i, st in enumerate(steps):
+        mode, roles = eng.step_recipient_rule(seq, st)
+        rule = (mode, tuple(roles))
+        if rule not in by_rule:
+            by_rule[rule] = recips if i == 0 else await eng.resolve_recipients(s, org, seq, sims, cache, step=st)
+        step_recips = by_rule[rule]
         dates: dict = {}
         tpls: dict = {}
         skips: dict = {}
         clubs = contacts = no_tpl = no_recipient = 0
         for sim in sims:
-            r = recips[sim.unit_key]
+            r = step_recips[sim.unit_key]
             w = windows.get(org_of.get(units[sim.unit_key].club_id))
             probe = SimpleNamespace(unit_key=sim.unit_key, marketing_club_id=sim.marketing_club_id,
                                     anchor_contact_id=sim.anchor_contact_id, enrolled_at=now,
@@ -446,6 +455,7 @@ async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cac
             t["contacts"] += len(r.contacts)
         plan.append({
             "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "recipient_mode": mode, "recipient_roles": list(roles),
             "clubs": clubs, "contacts": contacts, "clubs_skipped": sum(skips.values()),
             "clubs_no_template": no_tpl, "clubs_no_recipient": no_recipient,
             "skip_reasons": [{"reason": k, "clubs": v} for k, v in sorted(skips.items(), key=lambda kv: -kv[1])],

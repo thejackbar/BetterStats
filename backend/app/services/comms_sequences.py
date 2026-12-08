@@ -126,10 +126,16 @@ def clean_steps(raw) -> list[dict]:
             offset = max(0, min(365, int(st.get("offset_days") or 0)))
         except (TypeError, ValueError):
             offset = 0
+        # Who gets THIS email. Absent (None) means "the campaign's default", which is also what every
+        # campaign saved before steps had their own rule keeps doing.
+        mode = st.get("recipient_mode") if st.get("recipient_mode") in RECIPIENT_MODES else None
+        roles = sorted({str(r).strip() for r in (st.get("recipient_roles") or []) if str(r).strip()}) if mode == "roles" else []
         out.append({
             "name": (str(st.get("name") or "").strip() or f"Step {i + 1}")[:120],
             "anchor": st.get("anchor") if st.get("anchor") in ANCHORS else "enrolment",
             "offset_days": offset,
+            "recipient_mode": mode,
+            "recipient_roles": roles,
             "variants": variants,
         })
     return out[:MAX_STEPS]
@@ -179,6 +185,8 @@ def validate_definition(d: dict) -> list[str]:
         for v in st.get("variants") or []:
             if not v.get("template_id"):
                 errs.append(f"{label}: every row needs a template.")
+        if st.get("recipient_mode") == "roles" and not st.get("recipient_roles"):
+            errs.append(f"{label}: pick at least one contact role to email.")
         if st.get("anchor") == "previous_step" and i == 0:
             errs.append(f"{label}: the first step cannot be timed from a previous step.")
         # A segment row with no default row beneath it is allowed (it means "only these clubs");
@@ -417,7 +425,15 @@ def _why_unsendable(c: CommsContact) -> str:
     return "The address is suppressed."
 
 
-async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache: dict) -> dict:
+def step_recipient_rule(seq, step: Optional[dict]) -> tuple[str, list]:
+    """``(mode, roles)`` for one step: its own rule when it has one, else the campaign's default."""
+    if step and step.get("recipient_mode") in RECIPIENT_MODES:
+        return step["recipient_mode"], list(step.get("recipient_roles") or [])
+    return seq.recipient_mode, list(seq.recipient_roles or [])
+
+
+async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache: dict,
+                             step: Optional[dict] = None) -> dict:
     """``unit_key -> Recipients`` for a batch of enrolments (or enrolment-like objects with
     ``unit_key``, ``marketing_club_id`` and ``anchor_contact_id``), in a handful of queries.
 
@@ -428,7 +444,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
     cands: dict = {e.unit_key: [] for e in enrolments}
     club_enrols = [e for e in enrolments if e.marketing_club_id]
     solo = [e for e in enrolments if not e.marketing_club_id and e.anchor_contact_id]
-    mode = seq.recipient_mode
+    mode, rule_roles = step_recipient_rule(seq, step)
 
     if solo:
         rows = (await s.execute(select(CommsContact).where(
@@ -499,7 +515,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
                 else:
                     out[e.unit_key].note = "The club is not in the entry segment right now, so no contact is chosen."
         else:   # all_contacts | roles
-            roles = {str(r).strip().lower() for r in (seq.recipient_roles or []) if str(r).strip()}
+            roles = {str(r).strip().lower() for r in rule_roles if str(r).strip()}
             rows = (await s.execute(select(CommsContact).where(
                 CommsContact.organisation_id == org.id,
                 CommsContact.marketing_club_id.in_(club_ids)).order_by(CommsContact.email))).scalars().all()
@@ -839,14 +855,18 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
         guard = 0
         while due_now and guard < MAX_STEPS + 2:
             guard += 1
-            recips = await resolve_recipients(s, org, seq, [e for e, _ in due_now], cache)
+            # Each step can have its own recipient rule, so clubs due at different steps are resolved apart.
+            recips_by_step: dict = {}
+            for idx in sorted({e.next_step for e, _ in due_now}):
+                recips_by_step[idx] = await resolve_recipients(
+                    s, org, seq, [e for e, _ in due_now if e.next_step == idx], cache, step=steps[idx])
             still: list = []
             to_send: list = []
             for e, w in due_now:
                 idx = e.next_step
                 step = steps[idx]
                 variant, tpl, seg_name, vproblem = await choose_variant(s, org, step, e.unit_key, cache)
-                crit = {"recipient_rule": seq.recipient_mode, "matched_segment": seg_name,
+                crit = {"recipient_rule": step_recipient_rule(seq, step)[0], "matched_segment": seg_name,
                         "trial_days_left": (club_trial_window.days_left(w.ends_at, now)
                                             if (w is not None and w.ends_at) else None),
                         "anchor": step.get("anchor"), "offset_days": step.get("offset_days")}
@@ -861,7 +881,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                         if k2 == "at" and v2 <= now:
                             still.append((e, w))
                     continue
-                r = recips.get(e.unit_key) or Recipients()
+                r = recips_by_step[idx].get(e.unit_key) or Recipients()
                 if not r.contacts:
                     # Nothing can go: every contact that was chosen but cannot be emailed is
                     # recorded by name with the reason, then the step as a whole.

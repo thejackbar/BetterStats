@@ -103,7 +103,7 @@ function fmtDay(iso, tz = DEFAULT_TZ) {
 }
 
 function emptyStep(n) {
-  return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, variants: [{ template_id: '', segment_id: '' }] }
+  return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, recipient_mode: '', recipient_roles: [], variants: [{ template_id: '', segment_id: '' }] }
 }
 
 // What the form edits. Everything the server wants back is in here, so a PUT is this object as it stands.
@@ -125,6 +125,9 @@ function formFrom(seq) {
       name: s.name || '',
       anchor: s.anchor || 'enrolment',
       offset_days: s.offset_days ?? 0,
+      // '' means "use the campaign default", which is what a campaign saved before steps had their own rule does.
+      recipient_mode: s.recipient_mode || '',
+      recipient_roles: s.recipient_roles || [],
       variants: withDefaultRow((s.variants && s.variants.length ? s.variants : [{}]).map(v => ({
         template_id: v.template_id || '', segment_id: v.segment_id || '',
       }))),
@@ -146,6 +149,7 @@ function formProblems(f) {
     s.variants.forEach((v, vi) => {
       if (vi < s.variants.length - 1 && !v.segment_id) out.push(`${s.name || `Step ${i + 1}`}: pick the segment for each segment row.`)
     })
+    if (s.recipient_mode === 'roles' && !(s.recipient_roles || []).length) out.push(`${s.name || `Step ${i + 1}`}: pick at least one contact role.`)
   })
   return out
 }
@@ -159,6 +163,8 @@ function bodyFrom(f) {
     steps: f.steps.map(s => ({
       ...s,
       offset_days: Number.parseInt(s.offset_days, 10) || 0,
+      recipient_mode: s.recipient_mode || null,
+      recipient_roles: s.recipient_mode === 'roles' ? s.recipient_roles : [],
       // An empty default row beside segment rows means "only those clubs", so it is not sent.
       variants: s.variants
         .filter((v, vi) => !(vi === s.variants.length - 1 && s.variants.length > 1 && !v.segment_id && !v.template_id))
@@ -234,7 +240,7 @@ function TemplateSelect({ value, onChange, templates, disabled }) {
   )
 }
 
-function StepEditor({ step, index, count, options, editable, onChange, onMove, onRemove }) {
+function StepEditor({ step, index, count, options, editable, onChange, onMove, onRemove, defaultRecipient }) {
   const set = patch => onChange({ ...step, ...patch })
   const setVariant = (vi, patch) => set({ variants: step.variants.map((v, i) => (i === vi ? { ...v, ...patch } : v)) })
   // Segment rows come first and are tried in order; the default row is always last.
@@ -246,6 +252,9 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
     set({ variants: vs })
   }
   const removeVariant = vi => set({ variants: step.variants.filter((_, i) => i !== vi) })
+  const toggleStepRole = role => set({
+    recipient_roles: (step.recipient_roles || []).includes(role) ? step.recipient_roles.filter(r => r !== role) : [...(step.recipient_roles || []), role],
+  })
   return (
     <div className="border border-pb-hairline rounded-[10px] bg-pb-surface p-4">
       <div className="flex items-center gap-2 mb-3">
@@ -273,6 +282,25 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
           </Select>
         </div>
       </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <span className="text-[12.5px] text-pb-faint shrink-0">Sent to</span>
+        <div className="min-w-0" style={{ width: 340, maxWidth: '100%' }}>
+          <Select value={step.recipient_mode || ''} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} recipients`}>
+            <option value="">{`Campaign default: ${defaultRecipient}`}</option>
+            {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </Select>
+        </div>
+      </div>
+      {step.recipient_mode === 'roles' && (
+        <div className="flex flex-wrap gap-2 mb-3" data-testid={`step-roles-${index}`}>
+          {options.roles.length === 0 && <span className="text-[12.5px] text-pb-faint">No contact has a role set yet.</span>}
+          {options.roles.map(r => (
+            <FilterPill key={r.role} active={(step.recipient_roles || []).includes(r.role)}
+              onClick={() => editable && toggleStepRole(r.role)} count={r.contacts}>{r.role}</FilterPill>
+          ))}
+        </div>
+      )}
 
       <div className="space-y-2">
         {segRows.map(({ v, i }) => (
@@ -425,7 +453,7 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
             )}
           </div>
         )}
-        <Field label="Who at the club gets the email">
+        <Field label="Who gets the email by default" hint="Each email step can pick its own recipients instead, so the welcome can go to one person and a later email to everyone.">
           <Select value={form.recipient_mode} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable}>
             {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
           </Select>
@@ -506,7 +534,8 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
         {form.steps.length === 0 && <Empty>No emails yet. Add the first step.</Empty>}
         {form.steps.map((st, i) => (
           <StepEditor key={i} step={st} index={i} count={form.steps.length} options={options} editable={editable}
-            onChange={s => setStep(i, s)} onMove={d => moveStep(i, d)} onRemove={() => removeStep(i)} />
+            onChange={s => setStep(i, s)} onMove={d => moveStep(i, d)} onRemove={() => removeStep(i)}
+            defaultRecipient={form.recipient_mode === 'roles' && form.recipient_roles.length ? `contacts with the role ${form.recipient_roles.join(', ')}` : (RECIPIENT_OPTIONS.find(g => g.key === form.recipient_mode)?.label || '')} />
         ))}
         {editable && <Button icon="plus" onClick={addStep}>Add an email</Button>}
         <div className="text-[12px] text-pb-faint">
@@ -625,6 +654,11 @@ function PreviewModal({ seq, onClose, onActivated }) {
                       <div className="min-w-0">
                         <div className="font-semibold text-pb-text text-[13.5px]">{p.step + 1}. {p.name}</div>
                         {p.templates.length > 0 && <div className="text-[11.5px] text-pb-faint">{p.templates.map(t => t.template).join(', ')}</div>}
+                        <div className="text-[11.5px] text-pb-faint" data-testid={`plan-to-${p.step}`}>
+                          To: {p.recipient_mode === 'roles' && (p.recipient_roles || []).length
+                            ? `contacts with the role ${p.recipient_roles.join(', ')}`
+                            : (RECIPIENT_OPTIONS.find(g => g.key === p.recipient_mode)?.label || p.recipient_mode)}
+                        </div>
                       </div>
                       <div className="text-[13px] text-pb-dim shrink-0">
                         <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{enrolNow ? p.clubs : 0}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
