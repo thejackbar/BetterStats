@@ -37,6 +37,7 @@ import { BottomSheet, SheetAction } from './SelectionMobile'
 import { nameMatches, roleLine, spark, formMeta, normGender, unavailableWeeksText, gameDatesLabel, fixtureTabs } from './selectionMeta'
 import { xiCompliance, isBlocked } from './selectionRules'
 import { confirmSig, restoreDraft } from './selectionDraft'
+import { expandBoard } from './selectionBoard'
 import { sortTeams, teamNameOf, oppLabelOf, commonPrefixWord, stripPrefix } from './teamOrder'
 import { useFitHeight, useBoxHeight, rowDensity, ROW_MIN } from './useFitHeight'
 import { sideFit, sideLabel } from '../../../lib/sideSize'
@@ -45,6 +46,18 @@ import { naturalCompare } from '../../../lib/naturalSort'
 
 const DRAFT_DELAY_MS = 600
 const DRAFT_RETRY_MS = 5000
+const BOARD_MAX_TEAMS = 40   // the board route's limit per request
+
+// The selection of each team in `fixtures` (their whole pool, or the trimmed one), one request per 40 teams.
+// Returns the same answers `GET /selection/{id}` gives, keyed by fixture id.
+async function loadSelections(fixtures, trimOld) {
+  const chunks = []
+  for (let i = 0; i < fixtures.length; i += BOARD_MAX_TEAMS) chunks.push(fixtures.slice(i, i + BOARD_MAX_TEAMS))
+  const boards = await Promise.all(chunks.map((c) => api.bsSelectionBoard(c.map((f) => f.id), { trimOld })))
+  const byFixture = {}
+  boards.forEach((b) => expandBoard(b).forEach((d) => { byFixture[d.fixture?.id] = d }))
+  return byFixture
+}
 const shortDate = (iso) => { try { return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) } catch { return iso } }
 const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`
 
@@ -556,6 +569,17 @@ export default function AdminSelectionDraftTable() {
     return buildCol(f, d, dr, overview?.default_team_size)
   }, [canEdit, overview])
 
+  // A whole day: one request for every team's selection (the club-wide part is worked out once and each
+  // player is sent once), then each team's draft. A single team reloading after a save still uses loadCol.
+  const loadDay = useCallback(async (fixtures) => {
+    if (!fixtures.length) return []
+    const [byFixture, drafts] = await Promise.all([
+      loadSelections(fixtures, fullFor.current !== gen.current),
+      Promise.all(fixtures.map((f) => (canEdit ? api.bsGetSelectionDraft(f.id).catch(() => ({ draft: null })) : { draft: null }))),
+    ])
+    return fixtures.map((f, i) => buildCol(f, byFixture[f.id], drafts[i], overview?.default_team_size))
+  }, [canEdit, overview])
+
   // ── Draft autosave, one per team ──────────────────────────────────────────
   const flush = useCallback((fid, leaving) => {
     const s = saver(fid)
@@ -614,7 +638,7 @@ export default function AdminSelectionDraftTable() {
     setStatusMap({})
     // A draft write still in flight for the day we are leaving lands first.
     Promise.all(Object.values(savers.current).map((s) => Promise.resolve(s.inflight).catch(() => {})))
-      .then(() => Promise.all(fixtures.map(loadCol)))
+      .then(() => loadDay(fixtures))
       .then((list) => {
         if (gen.current !== mine) return
         savers.current = {}
@@ -626,7 +650,7 @@ export default function AdminSelectionDraftTable() {
       })
       .catch((e) => { if (gen.current === mine) { toastRef.current.error(e.message); setCols({}); setOrder([]) } })
     return undefined
-  }, [overview, day, loadCol])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [overview, day, loadDay])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!canEdit || !cols) return
@@ -699,14 +723,16 @@ export default function AdminSelectionDraftTable() {
     if (!fids.length) return undefined
     askingAll.current += 1
     setSearchingAll(true)
-    Promise.all(fids.map((f) => api.bsGetSelection(f).then((d) => [f, d.pool || []])))
-      .then((list) => {
+    const asked = fids.map((f) => cols[f].fx)
+    loadSelections(asked, false)
+      .then((byFixture) => {
         if (gen.current !== mine) return
         setCols((prev) => {
           if (!prev) return prev
           const next = { ...prev }
-          list.forEach(([f, pool]) => {
-            if (!next[f]) return
+          fids.forEach((f) => {
+            const pool = byFixture[f]?.pool
+            if (!next[f] || !pool) return
             const poolById = {}
             pool.forEach((p) => { poolById[p.id] = p })
             next[f] = { ...next[f], poolById, data: { ...next[f].data, pool, pool_trimmed: null } }

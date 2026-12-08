@@ -16,6 +16,7 @@
 //   npx vite preview --outDir <dist> --port 5199 &   then   node verify_whiteboard_locked_browser.mjs
 //   CONTROL=1 expects the build before this change: the prompt checks must fail
 import { chromium } from 'playwright'
+import { stubBoard } from './boardStub.mjs'
 
 const BASE = process.env.APP_URL || 'http://localhost:5199'
 const CONTROL = !!process.env.CONTROL
@@ -137,6 +138,7 @@ const run = async () => {
   const pool = page.locator('[data-pool-col] [data-pool-list]')
   const settle = () => page.waitForTimeout(1500)   // past the 600ms autosave pause
 
+  await stubBoard(page)   // the day is asked as one board request
   await page.goto(`${BASE}/admin/betterselect/whiteboard`, { waitUntil: 'domcontentloaded' })
   ok('the whiteboard opens', await page.locator('[data-draft-table]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false))
   await page.waitForTimeout(400)

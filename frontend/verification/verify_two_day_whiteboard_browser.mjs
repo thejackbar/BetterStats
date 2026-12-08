@@ -17,6 +17,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { stubBoard } from './boardStub.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BASE = process.env.APP_URL || 'http://localhost:5199'
@@ -102,6 +103,7 @@ const run = async () => {
   const text = async (loc) => (await loc.count() ? (await loc.first().innerText({ timeout: 2000 })).replace(/\s+/g, ' ') : '<absent>')
 
   console.log('\n# a day with a two-day game')
+  await stubBoard(page)   // the day is asked as one board request
   await page.goto(`${BASE}/admin/betterselect/whiteboard`, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-draft-table]').waitFor({ timeout: 15000 })
   await page.waitForTimeout(400)

@@ -38,7 +38,7 @@ from app.routers.availability import resolve_period_statuses
 from app.services import grade_move, selection_audit, selection_clash, selection_notify, selection_rules, selection_seed, squad_sides
 from app.services.fixture_days import combine_status, fixture_days
 from app.services.junior_fixtures import junior_fixture_ids
-from app.services.selection_pool import assemble_selection, rule_context, side_size
+from app.services.selection_pool import assemble_board, assemble_selection, rule_context, side_size
 from app.services.side_size import effective_min, valid_min_size, valid_side_size
 
 router = APIRouter(prefix="/selection", tags=["selection"])
@@ -507,6 +507,39 @@ async def past_lineups(
         "has_more": end < len(games),
         "next_offset": end,
     }
+
+
+@router.get("/board", dependencies=[Depends(require_any_cap(SELECT_SELECTION, MANAGE_SELECTIONS))])
+async def get_board(
+    ids: str,
+    db: AsyncSession = Depends(get_db),
+    club: Organisation = Depends(get_current_club),
+    trim_old: bool = False,
+):
+    """Several fixtures' selections at once, for the Selection Whiteboard (every team of a day).
+
+    ``ids`` is a comma-separated list of the club's fixture ids. Each fixture in the answer is
+    what ``GET /selection/{id}`` returns for it (``trim_old`` as there), except that the pool is
+    sent once and shared: ``players`` holds each player's record once, and each fixture lists its
+    pool in ``pool_order`` with ``pool_diff`` giving only what differs for that fixture. The
+    club-wide reads (who played when, form, squads, who owes) are made once instead of per team.
+    Declared before /{fixture_id} so 'board' isn't read as an id."""
+    wanted = [i.strip() for i in ids.split(",") if i.strip()]
+    if not wanted:
+        raise HTTPException(status_code=400, detail="Provide ?ids=")
+    if len(wanted) > 40:
+        raise HTTPException(status_code=400, detail="Too many fixtures")
+    try:
+        for i in wanted:
+            uuid.UUID(i)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bad fixture id")
+    fixtures = [await _get_owned_fixture(db, i, club.id) for i in dict.fromkeys(wanted)]
+    trim_years = None
+    if trim_old:
+        years = selection_rules.club_config(club)["played_years"].get("selection")
+        trim_years = years if isinstance(years, int) and years > 0 else None
+    return await assemble_board(db, club, fixtures, trim_years=trim_years)
 
 
 @router.get("/{fixture_id}", dependencies=[Depends(require_any_cap(SELECT_SELECTION, MANAGE_SELECTIONS))])

@@ -19,6 +19,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { stubBoard } from './boardStub.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BEFORE = process.env.BEFORE_URL || 'http://localhost:5198'
@@ -140,6 +141,7 @@ async function open(browser, base, viewport) {
       ...poolFor(fid, trim), default_team_size: 11, rules: { active: false, applied: [], team: [] }, flags: {},
     })
   })
+  await stubBoard(page)   // the day is asked as one board request
   await page.goto(`${base}/admin/betterselect/whiteboard`, { waitUntil: 'domcontentloaded' })
   const loaded = await page.locator('[data-draft-table]').waitFor({ timeout: 20000 }).then(() => true).catch(() => false)
   await page.waitForTimeout(700)
