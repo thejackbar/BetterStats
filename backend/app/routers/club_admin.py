@@ -1011,6 +1011,9 @@ _SOCIALS_STYLE_KEYS = {
     # The club's starred layouts (template ids), listed first in each post
     # type's layout list for every admin of the club.
     "favourite_layouts",
+    # What the chips beside each roundup row show: the team's recent form
+    # ('form'), its record against that row's opponent ('h2h'), or nothing.
+    "round_chips",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs

@@ -245,6 +245,12 @@ export const api = {
     items.forEach((it) => { qs.append('o', it.opponent || ''); qs.append('g', it.grade || '') })
     return request(`/admin/social/head-to-head/batch?${qs}`)
   },
+  // Each roundup row's team form (last five in its grade, anyone): items [{ grade, on, opponent, outcome }].
+  getSocialRecentFormBatch: (items = []) => {
+    const qs = new URLSearchParams()
+    items.forEach((it) => { qs.append('g', it.grade || ''); qs.append('on', it.on || ''); qs.append('o', it.opponent || ''); qs.append('r', it.outcome || '') })
+    return request(`/admin/social/recent-form/batch?${qs}`)
+  },
   // Our past results against one opponent (matched by club name), optionally one grade.
   getSocialHeadToHead: (opponent, grade = '') => request(`/admin/social/head-to-head?opponent=${encodeURIComponent(opponent || '')}${grade ? `&grade=${encodeURIComponent(grade)}` : ''}`),
   getSocialResults: (q, { live = false } = {}) => {
@@ -4060,7 +4066,12 @@ export const api = {
   // ─── BetterSelect: Selection (lineups) ──────────────────
   bsSelectionOverview: ({ hideJuniors = false } = {}) =>
     request(`/selection/overview${hideJuniors ? '?hide_juniors=true' : ''}`),
-  bsGetSelection: (fixtureId) => request(`/selection/${fixtureId}`),
+  // `trimOld` is the Selection Whiteboard's: the server leaves out players the club's "Played within"
+  // window hides anyway. Everything else reads the whole pool.
+  bsGetSelection: (fixtureId, { trimOld = false } = {}) => request(`/selection/${fixtureId}${trimOld ? '?trim_old=true' : ''}`),
+  // Every team's selection for a day in one request: the club-wide part is worked out once and each player's
+  // record is sent once. `expandBoard` (pages/admin/betterselect/selectionBoard.js) puts it back per team.
+  bsSelectionBoard: (fixtureIds, { trimOld = false } = {}) => request(`/selection/board?ids=${fixtureIds.join(',')}${trimOld ? '&trim_old=true' : ''}`),
   // `lock` locks the side as it is confirmed (Confirm on the board does).
   bsSetSelection: (fixtureId, players, demotions = [], { lock = false } = {}) =>
     request(`/selection/${fixtureId}`, { method: 'PUT', body: JSON.stringify({ players, demotions, lock }) }),

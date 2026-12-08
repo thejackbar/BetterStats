@@ -37,6 +37,7 @@ import { BottomSheet, SheetAction } from './SelectionMobile'
 import { nameMatches, roleLine, spark, formMeta, normGender, unavailableWeeksText, gameDatesLabel, fixtureTabs } from './selectionMeta'
 import { xiCompliance, isBlocked } from './selectionRules'
 import { confirmSig, restoreDraft } from './selectionDraft'
+import { expandBoard } from './selectionBoard'
 import { sortTeams, teamNameOf, oppLabelOf, commonPrefixWord, stripPrefix } from './teamOrder'
 import { useFitHeight, useBoxHeight, rowDensity, ROW_MIN } from './useFitHeight'
 import { sideFit, sideLabel } from '../../../lib/sideSize'
@@ -45,6 +46,18 @@ import { naturalCompare } from '../../../lib/naturalSort'
 
 const DRAFT_DELAY_MS = 600
 const DRAFT_RETRY_MS = 5000
+const BOARD_MAX_TEAMS = 40   // the board route's limit per request
+
+// The selection of each team in `fixtures` (their whole pool, or the trimmed one), one request per 40 teams.
+// Returns the same answers `GET /selection/{id}` gives, keyed by fixture id.
+async function loadSelections(fixtures, trimOld) {
+  const chunks = []
+  for (let i = 0; i < fixtures.length; i += BOARD_MAX_TEAMS) chunks.push(fixtures.slice(i, i + BOARD_MAX_TEAMS))
+  const boards = await Promise.all(chunks.map((c) => api.bsSelectionBoard(c.map((f) => f.id), { trimOld })))
+  const byFixture = {}
+  boards.forEach((b) => expandBoard(b).forEach((d) => { byFixture[d.fixture?.id] = d }))
+  return byFixture
+}
 const shortDate = (iso) => { try { return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) } catch { return iso } }
 const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`
 
@@ -286,6 +299,7 @@ function PoolColumn({ ctx, drag }) {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a player…" aria-label="Find a player"
             className="bg-transparent border-0 outline-none text-pb-text text-[13px] w-full placeholder:text-pb-faint" />
         </div>
+        {ctx.searchingAll && <p data-searching-all className="text-[11px] text-pb-faint px-0.5">Looking through everyone…</p>}
         <div className="flex flex-wrap items-center gap-1.5">
           {ctx.squadOptions.length > 0 && (
             <select value={squad} onChange={(e) => setSquad(e.target.value)} aria-label="Squad"
@@ -514,6 +528,9 @@ export default function AdminSelectionDraftTable() {
   const colsRef = useRef(cols)
   colsRef.current = cols
   const gen = useRef(0)                             // which load the board belongs to
+  const fullFor = useRef(0)                         // the load whose teams were asked again for everyone (a search)
+  const [searchingAll, setSearchingAll] = useState(false)
+  const askingAll = useRef(0)                       // searches still waiting on everyone (a day change can leave one behind)
   const savers = useRef({})                         // per team: the autosave machinery
   const saver = (fid) => (savers.current[fid] ??= { timer: null, pending: null, inflight: null, version: 0, serverSig: '', onServer: false })
   const setStatus = (fid, v) => setStatusMap((m) => (m[fid] === v ? m : { ...m, [fid]: v }))
@@ -543,11 +560,24 @@ export default function AdminSelectionDraftTable() {
   }
 
   const loadCol = useCallback(async (f) => {
+    // The pool leaves out players the club's "Played within" window hides anyway (on a club with a long
+    // history that is most of it, per team). A search asks for everyone, and after that every reload does.
     const [d, dr] = await Promise.all([
-      api.bsGetSelection(f.id),
+      api.bsGetSelection(f.id, { trimOld: fullFor.current !== gen.current }),
       canEdit ? api.bsGetSelectionDraft(f.id).catch(() => ({ draft: null })) : { draft: null },
     ])
     return buildCol(f, d, dr, overview?.default_team_size)
+  }, [canEdit, overview])
+
+  // A whole day: one request for every team's selection (the club-wide part is worked out once and each
+  // player is sent once), then each team's draft. A single team reloading after a save still uses loadCol.
+  const loadDay = useCallback(async (fixtures) => {
+    if (!fixtures.length) return []
+    const [byFixture, drafts] = await Promise.all([
+      loadSelections(fixtures, fullFor.current !== gen.current),
+      Promise.all(fixtures.map((f) => (canEdit ? api.bsGetSelectionDraft(f.id).catch(() => ({ draft: null })) : { draft: null }))),
+    ])
+    return fixtures.map((f, i) => buildCol(f, byFixture[f.id], drafts[i], overview?.default_team_size))
   }, [canEdit, overview])
 
   // ── Draft autosave, one per team ──────────────────────────────────────────
@@ -608,7 +638,7 @@ export default function AdminSelectionDraftTable() {
     setStatusMap({})
     // A draft write still in flight for the day we are leaving lands first.
     Promise.all(Object.values(savers.current).map((s) => Promise.resolve(s.inflight).catch(() => {})))
-      .then(() => Promise.all(fixtures.map(loadCol)))
+      .then(() => loadDay(fixtures))
       .then((list) => {
         if (gen.current !== mine) return
         savers.current = {}
@@ -620,7 +650,7 @@ export default function AdminSelectionDraftTable() {
       })
       .catch((e) => { if (gen.current === mine) { toastRef.current.error(e.message); setCols({}); setOrder([]) } })
     return undefined
-  }, [overview, day, loadCol])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [overview, day, loadDay])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!canEdit || !cols) return
@@ -665,6 +695,59 @@ export default function AdminSelectionDraftTable() {
     order.forEach((f) => Object.values(cols?.[f]?.poolById || {}).forEach((p) => { if (!m[p.id]) m[p.id] = p }))
     return m
   }, [cols, order])
+
+  // Players the server left out of the pools (outside "Played within", in no side's XI or draft). They are
+  // counted into the pool's "N of M", the juniors count and the gender and squad controls, so those read as
+  // they did with everyone in. A search swaps the whole pool in (below), and this empties.
+  const omitted = useMemo(() => {
+    const out = { ids: new Set(), juniors: new Set(), genders: new Set(), squads: new Set() }
+    order.forEach((f) => {
+      const t = cols?.[f]?.data?.pool_trimmed
+      if (!t) return
+      ;(t.ids || []).forEach((id) => { if (!merged[id]) out.ids.add(id) })
+      ;(t.junior_ids || []).forEach((id) => { if (!merged[id]) out.juniors.add(id) })
+      ;(t.genders || []).forEach((g) => { const n = normGender(g); if (n) out.genders.add(n) })
+      ;(t.squads || []).forEach((s) => out.squads.add(s))
+    })
+    return out
+  }, [cols, order, merged])
+
+  // A name typed into search is someone being looked for, so it finds players the window leaves out. The
+  // first search on a load asks each trimmed team again for everyone and swaps the full pool in; the
+  // browse list keeps its own window. Slots, captain, keeper and drafts are not touched.
+  useEffect(() => {
+    if (!q.trim() || !cols || fullFor.current === gen.current) return undefined
+    const mine = gen.current
+    const fids = order.filter((f) => cols[f]?.data?.pool_trimmed)
+    fullFor.current = mine
+    if (!fids.length) return undefined
+    askingAll.current += 1
+    setSearchingAll(true)
+    const asked = fids.map((f) => cols[f].fx)
+    loadSelections(asked, false)
+      .then((byFixture) => {
+        if (gen.current !== mine) return
+        setCols((prev) => {
+          if (!prev) return prev
+          const next = { ...prev }
+          fids.forEach((f) => {
+            const pool = byFixture[f]?.pool
+            if (!next[f] || !pool) return
+            const poolById = {}
+            pool.forEach((p) => { poolById[p.id] = p })
+            next[f] = { ...next[f], poolById, data: { ...next[f].data, pool, pool_trimmed: null } }
+          })
+          return next
+        })
+      })
+      .catch((e) => {
+        if (gen.current !== mine) return
+        fullFor.current = 0   // try again on the next keystroke
+        toastRef.current.error(e.message)
+      })
+      .finally(() => { askingAll.current -= 1; setSearchingAll(askingAll.current > 0) })
+    return undefined
+  }, [q, cols, order])
 
   const edit = (fn) => setCols((prev) => (prev ? fn(prev) : prev))
   const put = (prev, fid, patch) => ({ ...prev, [fid]: { ...prev[fid], ...patch } })
@@ -826,16 +909,16 @@ export default function AdminSelectionDraftTable() {
     return n ? (stripPrefix(teamPrefix, n) || n) : teamNameOf(f)
   }, [teamPrefix])
   const squadPrefix = useMemo(() => {
-    const names = new Set()
+    const names = new Set(omitted.squads)
     Object.values(merged).forEach((p) => (p.squads || []).forEach((s) => names.add(s)))
     return commonPrefixWord([...names])
-  }, [merged])
+  }, [merged, omitted])
   const squadShort = useCallback((n) => stripPrefix(squadPrefix, n) || n, [squadPrefix])
   const squadOptions = useMemo(() => {
-    const names = new Set()
+    const names = new Set(omitted.squads)
     Object.values(merged).forEach((p) => (p.squads || []).forEach((s) => names.add(s)))
     return [...names].sort((a, b) => naturalCompare(squadShort(a), squadShort(b)))
-  }, [merged, squadShort])
+  }, [merged, omitted, squadShort])
 
   // ── The pool: everyone not named in a team ────────────────────────────────
   const named = useMemo(() => {
@@ -869,10 +952,14 @@ export default function AdminSelectionDraftTable() {
     .filter((p) => !named.has(p.id) && !p.is_inactive)
     .map((p) => (weekByPlayer[p.id] ? { ...p, availability: weekByPlayer[p.id][weekIdx]?.status || p.availability } : p)), [merged, named, weekByPlayer, weekIdx])
   // Offered only when the pool holds both: a control that can only answer "nobody" is worse than none.
-  const showGender = useMemo(() => new Set(unnamed.map((p) => normGender(p.gender)).filter(Boolean)).size > 1, [unnamed])
+  const showGender = useMemo(() => {
+    const g = new Set(unnamed.map((p) => normGender(p.gender)).filter(Boolean))
+    omitted.genders.forEach((x) => g.add(x))
+    return g.size > 1
+  }, [unnamed, omitted])
   // Players whose every squad is a junior side (Year 4, Under 13). Hidden unless the club shows juniors, the
   // same switch that shows junior teams. Offered only when the pool holds any.
-  const juniorCount = useMemo(() => unnamed.filter((p) => p.is_junior).length, [unnamed])
+  const juniorCount = useMemo(() => unnamed.filter((p) => p.is_junior).length + omitted.juniors.size, [unnamed, omitted])
   const pool = useMemo(() => {
     let list = unnamed
     // A name typed into search is someone being looked for (a junior filling in), so it finds juniors too.
@@ -1042,7 +1129,7 @@ export default function AdminSelectionDraftTable() {
   const ctx = {
     weekNames,
     cols, order, merged, status, conflicts, canEdit, busy, activeFid, setActiveFid,
-    shortTeam: ctxShort, squadShort, squadOptions, pool, poolTotal: unnamed.length, showGender, weekByPlayer, day,
+    shortTeam: ctxShort, squadShort, squadOptions, pool, poolTotal: unnamed.length + omitted.ids.size, searchingAll, showGender, weekByPlayer, day,
     filters: { q, setQ, hideOut, setHideOut, squad, setSquad, gender, setGender, showJuniors, setShowJuniors, juniorCount },
     tapPool, removeAt, toggleCap, toggleWk, confirmOne, discard, useTheirs, keepMine,
     phone, touch, openSlot: (col, idx) => setSheet({ col, idx }), moveTo,
