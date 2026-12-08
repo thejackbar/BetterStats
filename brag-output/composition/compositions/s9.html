@@ -14,6 +14,7 @@
           <div class="chips"><span class="chip">Player profiles</span><span class="chip">StatLab</span><span class="chip">Records</span><span class="chip">Yearbook</span></div>
         </div>
         <div class="cards"><div class="card"><img src="assets/shots/stats-profile.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-leaderboard.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-records.jpg" alt=""></div><div class="card"><img src="assets/shots/stats-yearbook.jpg" alt=""></div></div>
+        <div class="stk"><svg viewBox="0 0 250 250"><path class="stk-shape" fill="#FFD23F" d="M0 0"/></svg><div class="stk-txt"><div class="stk-num" data-k="players"></div><div class="stk-lab">player profiles</div></div></div>
       </div>
     </div>
   </div>
@@ -40,6 +41,25 @@
           tl.to(cardEls[j], {y: -26 * d, scale: 1 - 0.06 * d, opacity: d > 2 ? 0 : 1, duration: 0.5, ease: 'power3.out'}, cardAt[k]);
         }
       });
+      // stat sticker: slaps on, then its outline morphs each time the figure changes
+      const stk = q('.stk');
+      if (stk) {
+        const shapes = [WR.star(125,125,125,104,12), WR.flower(125,125,112,8,0.09), WR.star(125,125,125,100,10)];
+        const T = qa('.stk-txt'), at = [2.067];
+        T.forEach((t) => {
+          const n = t.querySelector('.stk-num'), v = WRAPPED[n.dataset.k];
+          n.textContent = n.dataset.k === 'feeDollars' ? '$' + Math.round(v / 1000) + 'K' : WR.fmt(v);
+        });
+        tl.set(q('.stk-shape'), {attr: {d: shapes[0]}}, 0);
+        tl.fromTo(stk, {scale: 0, rotation: -40}, {scale: 1, rotation: -8, duration: 0.55, ease: 'back.out(1.8)'}, at[0]);
+        T.forEach((t, i) => {
+          tl.fromTo(t, {opacity: 0, scale: 0.7}, {opacity: 1, scale: 1, duration: 0.3, ease: 'back.out(2)'}, at[i] + 0.1);
+          if (i > 0) {
+            tl.to(T[i - 1], {opacity: 0, scale: 0.7, duration: 0.15, ease: 'power2.in'}, at[i] - 0.1);
+            tl.to(q('.stk-shape'), {morphSVG: shapes[i % shapes.length], duration: 0.4, ease: 'back.out(1.6)'}, at[i] - 0.05);
+          }
+        });
+      }
       window.__timelines["s9"] = tl;
     })();
   </script>

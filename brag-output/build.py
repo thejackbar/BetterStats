@@ -138,14 +138,14 @@ scenes.append(("s3", stat_scene("s3", C["violet"], C["white"], C["lime"], "stump
 scenes.append(("s4", stat_scene("s4", C["lime"], C["navy"], C["navy"], "card", "pageViews", "This year",
                                 "page views on BetterCricket", "That's a lot of people checking their average.",
                                 [C["violet"], C["coral"]])))
-scenes.append(("s5", stat_scene("s5", C["coral"], C["navy"], C["navy"], "blob", "matches", "We tracked",
-                                "matches for our clubs", "Every scorecard, saved.", [C["yellow"], C["cream"]],
+scenes.append(("s5", stat_scene("s5", C["coral"], C["navy"], C["navy"], "blob", "matches", "All time",
+                                "matches on record for our clubs", "Every scorecard, saved.", [C["yellow"], C["cream"]],
                                 origin=(400, 560))))
-scenes.append(("s6", stat_scene("s6", C["yellow"], C["navy"], C["navy"], "iris", "runs", "Batters scored",
-                                "runs", "Each one on somebody's career page.", [C["green"], C["coral"]],
+scenes.append(("s6", stat_scene("s6", C["yellow"], C["navy"], C["navy"], "iris", "runs", "All time",
+                                "runs on record", "Each one on somebody's career page.", [C["green"], C["coral"]],
                                 origin=(400, 560))))
-scenes.append(("s7", stat_scene("s7", C["navy"], C["white"], C["green"], "stumps", "wickets", "Bowlers took",
-                                "wickets", "Bowlers, we see you too.", [C["coral"], C["lime"]])))
+scenes.append(("s7", stat_scene("s7", C["navy"], C["white"], C["green"], "stumps", "wickets", "All time",
+                                "wickets on record", "Bowlers, we see you too.", [C["coral"], C["lime"]])))
 
 # ---------------------------------------------------------------- S8 headliners
 rows = [("BetterStats", "Profiles, StatLab and records", C["green"]),
@@ -178,9 +178,16 @@ scenes.append(("s8", scene_file("s8", C["cream"], markup, script)))
 
 
 # ---------------------------------------------------------------- feature scenes
-def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_beats, deco_cols, origin=None):
+def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_beats, deco_cols, origin=None,
+                  stickers=(), sticker_fill=C["lime"]):
     chip_html = "".join(f'<span class="chip">{c}</span>' for c in chips)
     card_html = "".join(f'<div class="card"><img src="assets/shots/{c}.jpg" alt=""></div>' for c in cards)
+    stk_html = ""
+    if stickers:
+        txt = "".join(f'<div class="stk-txt"><div class="stk-num" data-k="{k}"></div><div class="stk-lab">{l}</div></div>'
+                      for k, l, _ in stickers)
+        stk_html = (f'<div class="stk"><svg viewBox="0 0 250 250"><path class="stk-shape" fill="{sticker_fill}" d="M0 0"/></svg>'
+                    f'{txt}</div>')
     markup = deco_svg([("d1", deco_cols[0]), ("d2", deco_cols[1])]) + f"""
       <div class="wr-content">
         <div class="col">
@@ -189,6 +196,7 @@ def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_b
           <div class="chips">{chip_html}</div>
         </div>
         <div class="cards">{card_html}</div>
+        {stk_html}
       </div>"""
     eo = f", x: {origin[0]}, y: {origin[1]}" if origin else ""
     rots = [-3.5, 2.5, -2, 3, -1.5]
@@ -209,7 +217,26 @@ def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_b
           const d = k - j;
           tl.to(cardEls[j], {{y: -26 * d, scale: 1 - 0.06 * d, opacity: d > 2 ? 0 : 1, duration: 0.5, ease: 'power3.out'}}, cardAt[k]);
         }}
-      }});"""
+      }});
+      // stat sticker: slaps on, then its outline morphs each time the figure changes
+      const stk = q('.stk');
+      if (stk) {{
+        const shapes = [WR.star(125,125,125,104,12), WR.flower(125,125,112,8,0.09), WR.star(125,125,125,100,10)];
+        const T = qa('.stk-txt'), at = {[t for _, _, t in stickers]};
+        T.forEach((t) => {{
+          const n = t.querySelector('.stk-num'), v = WRAPPED[n.dataset.k];
+          n.textContent = n.dataset.k === 'feeDollars' ? '$' + Math.round(v / 1000) + 'K' : WR.fmt(v);
+        }});
+        tl.set(q('.stk-shape'), {{attr: {{d: shapes[0]}}}}, 0);
+        tl.fromTo(stk, {{scale: 0, rotation: -40}}, {{scale: 1, rotation: -8, duration: 0.55, ease: 'back.out(1.8)'}}, at[0]);
+        T.forEach((t, i) => {{
+          tl.fromTo(t, {{opacity: 0, scale: 0.7}}, {{opacity: 1, scale: 1, duration: 0.3, ease: 'back.out(2)'}}, at[i] + 0.1);
+          if (i > 0) {{
+            tl.to(T[i - 1], {{opacity: 0, scale: 0.7, duration: 0.15, ease: 'power2.in'}}, at[i] - 0.1);
+            tl.to(q('.stk-shape'), {{morphSVG: shapes[i % shapes.length], duration: 0.4, ease: 'back.out(1.6)'}}, at[i] - 0.05);
+          }}
+        }});
+      }}"""
     return scene_file(sid, bg, markup, script, entry_svg=(entry == "blob"), stumps=(entry == "stumps"))
 
 
@@ -217,12 +244,14 @@ scenes.append(("s9", feature_scene("s9", C["green"], "blob", "BetterStats", "Eve
                                    ["Player profiles", "StatLab", "Records", "Yearbook"],
                                    ["stats-profile", "stats-leaderboard", "stats-records", "stats-yearbook"],
                                    [b(2), b(5), b(8), b(11)], [b(2), b(5), b(8), b(11)],
-                                   [C["lime"], C["navy"]], origin=(504, 1300))))
+                                   [C["lime"], C["navy"]], origin=(504, 1300),
+                                   stickers=[("players", "player profiles", b(3))], sticker_fill=C["yellow"])))
 scenes.append(("s10", feature_scene("s10", C["blue"], "iris", "BetterSelect", "Selection night, minus the group chat.",
                                     ["Selection", "Availability", "Player votes"],
                                     ["select-selection", "select-availability", "select-votes"],
                                     [b(2), b(6), b(10)], [b(2), b(6), b(10)],
-                                    [C["lime"], C["yellow"]], origin=(504, 1000))))
+                                    [C["lime"], C["yellow"]], origin=(504, 1000),
+                                    stickers=[("availability", "availability replies", b(7))])))
 
 # ---------------------------------------------------------------- S11 BetterSocials (post carousel)
 posts = [("post-square", "Starting XI"), ("post-results", "Results"),
@@ -261,11 +290,13 @@ scenes.append(("s12", feature_scene("s12", C["orange"], "card", "BetterAdmin", "
                                     ["Bulk emails", "Fee tracking", "Player payments", "Merch stock"],
                                     ["admin-comms", "admin-payments", "admin-reports"],
                                     [b(2), b(6), b(10)], [b(2), b(3), b(4), b(5)],
-                                    [C["yellow"], C["navy"]])))
+                                    [C["yellow"], C["navy"]],
+                                    stickers=[("emails", "emails sent", b(3)), ("feeDollars", "in fees tracked", b(7)),
+                                              ("stockMoves", "merch stock moves", b(11))])))
 
 # ---------------------------------------------------------------- S13 summary card (blob morphs into the card)
-cells = [("Clubs", "clubs"), ("Free trials", "trials"), ("Page views", "pageViews"),
-         ("Matches", "matches"), ("Runs", "runs"), ("Wickets", "wickets")]
+cells = [("Clubs", "clubs"), ("Free trials", "trials"), ("2026 page views", "pageViews"),
+         ("All-time matches", "matches"), ("All-time runs", "runs"), ("All-time wickets", "wickets")]
 cell_html = "".join(f'<div class="cell"><div class="clab">{l}</div><div class="cval" data-k="{k}"></div></div>'
                     for l, k in cells)
 markup = deco_svg([("card", C["green"]), ("d2", C["lime"])]) + f"""
@@ -400,12 +431,17 @@ index = f"""<!doctype html>
       .sum-brand {{ font: 700 36px/1 Outfit; }}
       .sum-title {{ font: 400 70px/1 'Archivo Black'; letter-spacing: -0.02em; margin-top: 8px; }}
       .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 40px 36px; margin-top: 60px; }}
-      .clab {{ font: 700 30px/1 Outfit; letter-spacing: 0.1em; text-transform: uppercase; }}
+      .clab {{ font: 700 26px/1 Outfit; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }}
       .cval {{ font-family: 'Archivo Black'; line-height: 1.05; margin-top: 10px; white-space: nowrap; letter-spacing: -0.02em; }}
       .sum-foot {{ position: absolute; left: 56px; right: 56px; bottom: 54px; font: 700 32px/1.25 Outfit; }}
       .cta-head {{ width: 660px; font: 400 88px/1.0 'Archivo Black'; color: var(--navy); letter-spacing: -0.025em; margin-top: 40px; }}
       .cta-pill {{ display: inline-block; margin-top: 44px; background: var(--navy); color: var(--lime); font: 400 50px/1 'Archivo Black'; padding: 26px 40px; border-radius: 999px; }}
       .cta-small {{ font: 700 40px/1.2 Outfit; color: var(--navy); margin-top: 30px; width: 660px; }}
+      .stk {{ position: absolute; left: 530px; top: 770px; width: 250px; height: 250px; }}
+      .stk svg {{ position: absolute; inset: 0; width: 250px; height: 250px; overflow: visible; }}
+      .stk-txt {{ position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--navy); padding: 0 34px; }}
+      .stk-num {{ font: 400 46px/1 'Archivo Black'; letter-spacing: -0.02em; white-space: nowrap; }}
+      .stk-lab {{ font: 700 28px/1.05 Outfit; margin-top: 6px; }}
       #draft-tag span {{ position: absolute; right: 60px; top: 1300px; background: #fff; color: #B00020; font: 700 30px/1 Outfit; letter-spacing: 0.12em; padding: 12px 20px; border-radius: 12px; border: 4px solid #B00020; }}
     </style>
   </head>
