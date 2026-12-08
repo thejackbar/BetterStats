@@ -13,7 +13,7 @@
           <div class="f-head">The club's back office, sorted.</div>
           <div class="chips"><span class="chip">Bulk emails</span><span class="chip">Fee tracking</span><span class="chip">Player payments</span><span class="chip">Merch stock</span></div>
         </div>
-        <div class="cards"><div class="card"><img src="assets/shots/admin-comms.jpg" alt=""></div><div class="card"><img src="assets/shots/admin-payments.jpg" alt=""></div><div class="card"><img src="assets/shots/admin-reports.jpg" alt=""></div></div>
+        <div class="cards"><div class="card"><img src="assets/shots/z-comms.jpg" alt="" data-o="30% 35%"></div><div class="card"><img src="assets/shots/z-payments.jpg" alt="" data-o="40% 45%"></div><div class="card"><img src="assets/shots/z-diary-lt.jpg" alt="" data-o="15% 25%"></div></div>
         <div class="stk"><svg viewBox="0 0 250 250"><path class="stk-shape" fill="#C6F432" d="M0 0"/></svg><div class="stk-txt"><div class="stk-num" data-k="emails"></div><div class="stk-lab">emails sent</div></div><div class="stk-txt"><div class="stk-num" data-k="feeDollars"></div><div class="stk-lab">in fees tracked</div></div><div class="stk-txt"><div class="stk-num" data-k="stockMoves"></div><div class="stk-lab">merch stock moves</div></div></div>
       </div>
     </div>
@@ -37,6 +37,9 @@
       cardEls.forEach((c, k) => {
         tl.fromTo(c, {y: 1250, rotation: 14 * (k % 2 ? -1 : 1), opacity: 1, scale: 1},
           {y: 0, rotation: rots[k], duration: 0.65, ease: 'expo.out'}, cardAt[k]);
+        // slow push-in on the part of the screen worth reading
+        const img = c.querySelector('img'), hold = (k + 1 < cardEls.length ? cardAt[k + 1] : cardAt[k] + 3.2) - cardAt[k] + 0.5;
+        tl.fromTo(img, {scale: 1.0, transformOrigin: img.dataset.o}, {scale: 1.1, duration: hold, ease: 'sine.inOut'}, cardAt[k] + 0.15);
         for (let j = 0; j < k; j++) {
           const d = k - j;
           tl.to(cardEls[j], {y: -26 * d, scale: 1 - 0.06 * d, opacity: d > 2 ? 0 : 1, duration: 0.5, ease: 'power3.out'}, cardAt[k]);

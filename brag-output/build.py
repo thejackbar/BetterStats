@@ -205,7 +205,7 @@ scenes.append(("s8", scene_file("s8", C["cream"], markup, script)))
 def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_beats, deco_cols, origin=None,
                   stickers=(), sticker_fill=C["lime"]):
     chip_html = "".join(f'<span class="chip">{c}</span>' for c in chips)
-    card_html = "".join(f'<div class="card"><img src="assets/shots/{c}.jpg" alt=""></div>' for c in cards)
+    card_html = "".join(f'<div class="card"><img src="assets/shots/{c}.jpg" alt="" data-o="{o}"></div>' for c, o in cards)
     stk_html = ""
     if stickers:
         txt = "".join(f'<div class="stk-txt"><div class="stk-num" data-k="{k}"></div><div class="stk-lab">{l}</div></div>'
@@ -237,6 +237,9 @@ def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_b
       cardEls.forEach((c, k) => {{
         tl.fromTo(c, {{y: 1250, rotation: 14 * (k % 2 ? -1 : 1), opacity: 1, scale: 1}},
           {{y: 0, rotation: rots[k], duration: 0.65, ease: 'expo.out'}}, cardAt[k]);
+        // slow push-in on the part of the screen worth reading
+        const img = c.querySelector('img'), hold = (k + 1 < cardEls.length ? cardAt[k + 1] : cardAt[k] + 3.2) - cardAt[k] + 0.5;
+        tl.fromTo(img, {{scale: 1.0, transformOrigin: img.dataset.o}}, {{scale: 1.1, duration: hold, ease: 'sine.inOut'}}, cardAt[k] + 0.15);
         for (let j = 0; j < k; j++) {{
           const d = k - j;
           tl.to(cardEls[j], {{y: -26 * d, scale: 1 - 0.06 * d, opacity: d > 2 ? 0 : 1, duration: 0.5, ease: 'power3.out'}}, cardAt[k]);
@@ -265,20 +268,20 @@ def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_b
 
 
 scenes.append(("s9", feature_scene("s9", C["green"], "blob", "BetterStats", "Every career, on the record.",
-                                   ["Player profiles", "StatLab", "Records", "Yearbook"],
-                                   ["stats-profile", "stats-leaderboard", "stats-records", "stats-yearbook"],
+                                   ["Club dashboards", "Player profiles", "StatLab", "Leaderboards"],
+                                   [("z-kalamunda", "50% 0%"), ("z-profile-lt", "8% 30%"), ("z-statlab-lt", "10% 12%"), ("z-leeming", "50% 0%")],
                                    [b(2), b(5), b(8), b(11)], [b(2), b(5), b(8), b(11)],
                                    [C["lime"], C["navy"]], origin=(504, 1300),
                                    stickers=[("players", "player profiles", b(3))], sticker_fill=C["yellow"])))
 scenes.append(("s10", feature_scene("s10", C["blue"], "iris", "BetterSelect", "Selection night, minus the group chat.",
                                     ["Selection", "Availability", "Player votes"],
-                                    ["select-selection", "select-availability", "select-votes"],
+                                    [("z-select", "20% 45%"), ("z-avail", "25% 35%"), ("z-votes", "15% 30%")],
                                     [b(2), b(6), b(10)], [b(2), b(6), b(10)],
                                     [C["lime"], C["yellow"]], origin=(504, 1000),
                                     stickers=[("availability", "availability replies", b(7))])))
 
 # ---------------------------------------------------------------- S11 BetterSocials (post carousel)
-posts = [("post-square", "Starting XI"), ("post-results", "Results"),
+posts = [("p-event", "Events"), ("p-wrap", "Results"),
          ("post-milestones", "Milestones"), ("post-totw", "Team of the Week"), ("post-potm", "Player of the Match")]
 post_html = "".join(f'<div class="post"><img src="assets/shots/{p}.jpg" alt=""></div>' for p, _ in posts)
 lab_html = "".join(f'<span class="plabel">{l}</span>' for _, l in posts)
@@ -287,9 +290,9 @@ markup = deco_svg([("d1", C["yellow"]), ("d2", C["navy"])]) + f"""
         <div class="col">
           <div class="kicker"><img src="assets/brand/modules/bettersocials.svg" alt="">BetterSocials</div>
           <div class="f-head">Pick a post. Download it. Done.</div>
-          <div class="plabels">{lab_html}<span class="plabel">Square, portrait or story</span></div>
+          <div class="plabels">{lab_html}<span class="plabel">Every post type, one click</span></div>
         </div>
-        <div class="posts">{post_html}<div class="post wide"><img src="assets/shots/socials-sizes.jpg" alt=""></div></div>
+        <div class="posts">{post_html}<div class="post wide"><img src="assets/shots/p-picker-lt.jpg" alt=""></div></div>
       </div>"""
 script = f"""
       WR.entry(tl, R, 'stumps', {{colour: '{C['pink']}'}});
@@ -303,6 +306,7 @@ script = f"""
       P.forEach((p, i) => {{
         tl.fromTo(p, {{x: 1000, rotation: 9, opacity: 1}}, {{x: 0, rotation: i % 2 ? 2 : -2, duration: 0.55, ease: 'expo.out'}}, at[i]);
         tl.fromTo(L[i], {{opacity: 0, y: 24, filter: 'blur(6px)'}}, {{opacity: 1, y: 0, filter: 'blur(0px)', duration: 0.3, ease: 'power3.out'}}, at[i] + 0.05);
+        tl.fromTo(p.querySelector('img'), {{scale: 1}}, {{scale: 1.12, transformOrigin: '30% 30%', duration: (i < P.length - 1 ? at[i + 1] - at[i] : 2.4) + 0.3, ease: 'sine.inOut'}}, at[i] + 0.1);
         if (i < P.length - 1) {{
           tl.to(p, {{x: -1000, rotation: -10, duration: 0.5, ease: 'power3.in'}}, at[i + 1] - 0.12);
           tl.to(L[i], {{opacity: 0, y: -20, filter: 'blur(6px)', duration: 0.18, ease: 'power2.in'}}, at[i + 1] - 0.12);
@@ -312,7 +316,7 @@ scenes.append(("s11", scene_file("s11", C["pink"], markup, script, stumps=True))
 
 scenes.append(("s12", feature_scene("s12", C["orange"], "card", "BetterAdmin", "The club's back office, sorted.",
                                     ["Bulk emails", "Fee tracking", "Player payments", "Merch stock"],
-                                    ["admin-comms", "admin-payments", "admin-reports"],
+                                    [("z-comms", "30% 35%"), ("z-payments", "40% 45%"), ("z-diary-lt", "15% 25%")],
                                     [b(2), b(6), b(10)], [b(2), b(3), b(4), b(5)],
                                     [C["yellow"], C["navy"]],
                                     stickers=[("emails", "emails sent", b(3)), ("feeDollars", "in fees tracked", b(7)),
@@ -356,7 +360,7 @@ markup = deco_svg([("d1", C["lime"]), ("d2", C["navy"])]) + """
           <div class="badge"><img src="assets/brand/bettercricket-white.png" alt="BetterCricket"></div>
           <div class="cta-head">Start your Free Trial of BetterCricket Today</div>
           <div class="cta-pill">betterat.cricket/trial</div>
-          <div class="cta-small">Free 14-day trial, about a minute, no card.</div>
+          <div class="cta-small">Free 14-day trial, no card.</div>
           <div class="mods cta-mods"><img src="assets/brand/modules/betterstats.svg" alt=""><img src="assets/brand/modules/betterselect.svg" alt=""><img src="assets/brand/modules/bettersocials.svg" alt=""><img src="assets/brand/modules/betteradmin.svg" alt=""></div>
         </div>
       </div>"""
@@ -444,15 +448,15 @@ index = f"""<!doctype html>
       .f-head {{ font: 400 82px/1.03 'Archivo Black'; color: var(--navy); letter-spacing: -0.02em; margin-top: 30px; }}
       .chips {{ display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }}
       .chip {{ background: #fff; color: var(--navy); font: 700 32px/1 Outfit; padding: 12px 22px; border-radius: 999px; border: 4px solid var(--navy); }}
-      .cards {{ position: absolute; left: 134px; top: 880px; width: 740px; height: 380px; }}
-      .card {{ position: absolute; left: 0; top: 0; width: 740px; height: 380px; border-radius: 28px; overflow: hidden; border: 6px solid var(--navy); background: var(--navy); box-shadow: 0 26px 60px rgba(11,18,32,0.35); }}
-      .card img {{ width: 100%; height: 100%; object-fit: cover; object-position: 50% 0%; display: block; }}
+      .cards {{ position: absolute; left: 170px; top: 860px; width: 740px; height: 540px; }}
+      .card {{ position: absolute; left: 0; top: 0; width: 740px; height: 540px; border-radius: 28px; overflow: hidden; border: 6px solid var(--navy); background: var(--navy); box-shadow: 0 26px 60px rgba(11,18,32,0.35); }}
+      .card img {{ width: 100%; height: 100%; object-fit: cover; object-position: 0% 0%; display: block; }}
       .plabels {{ position: relative; height: 80px; margin-top: 28px; }}
       .plabel {{ position: absolute; left: 0; top: 0; background: var(--navy); color: var(--lime); font: 400 42px/1 'Archivo Black'; padding: 16px 28px; border-radius: 999px; white-space: nowrap; }}
-      .posts {{ position: absolute; left: 254px; top: 810px; width: 460px; height: 460px; }}
+      .posts {{ position: absolute; left: 260px; top: 800px; width: 560px; height: 560px; }}
       .post {{ position: absolute; inset: 0; border-radius: 30px; overflow: hidden; border: 6px solid var(--navy); background: var(--navy); box-shadow: 0 26px 60px rgba(11,18,32,0.35); }}
       .post img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
-      .post.wide {{ left: -130px; right: -130px; top: 90px; bottom: 110px; }}
+      .post.wide {{ left: -110px; right: -110px; top: 50px; bottom: 70px; }}
       .post.wide img {{ object-fit: cover; }}
       .sum {{ position: absolute; left: 124px; top: 300px; width: 760px; height: 950px; padding: 54px 56px; color: var(--navy); }}
       .sum-top {{ display: flex; align-items: center; gap: 26px; }}
@@ -468,7 +472,7 @@ index = f"""<!doctype html>
       .cta-head {{ width: 660px; font: 400 88px/1.0 'Archivo Black'; color: var(--navy); letter-spacing: -0.025em; margin-top: 40px; }}
       .cta-pill {{ display: inline-block; margin-top: 44px; background: var(--navy); color: var(--lime); font: 400 50px/1 'Archivo Black'; padding: 26px 40px; border-radius: 999px; }}
       .cta-small {{ font: 700 40px/1.2 Outfit; color: var(--navy); margin-top: 30px; width: 660px; }}
-      .stk {{ position: absolute; left: 530px; top: 770px; width: 250px; height: 250px; }}
+      .stk {{ position: absolute; left: 540px; top: 1000px; width: 250px; height: 250px; }}
       .stk svg {{ position: absolute; inset: 0; width: 250px; height: 250px; overflow: visible; }}
       .stk-txt {{ position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--navy); padding: 0 34px; }}
       .stk-num {{ font: 400 46px/1 'Archivo Black'; letter-spacing: -0.02em; white-space: nowrap; }}
