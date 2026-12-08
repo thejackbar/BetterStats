@@ -4,3 +4,4 @@ composition/.hyperframes/
 *.jpg.poster
 render.log
 composition/node_modules/
+.*.hf-transaction-*/
