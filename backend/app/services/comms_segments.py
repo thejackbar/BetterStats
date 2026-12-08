@@ -524,6 +524,16 @@ def _visit_stats_subquery():
     ).subquery()
 
 
+def _compare(col, op, n):
+    """One numeric comparison for a "number" rule: ``lte`` is at most, ``eq`` is equal to, and
+    anything else (``gte`` or no op at all) is at least."""
+    if op == "lte":
+        return col <= n
+    if op == "eq":
+        return col == n
+    return col >= n
+
+
 def _trial_condition(rule: dict, trials):
     """A WHERE clause for one club-trial field, off the joined trial window.
 
@@ -531,9 +541,10 @@ def _trial_condition(rule: dict, trials):
     club_trial_window.trial_window_subquery), so a contact whose club has no
     tracked trial reads NULL in every column here.
 
-    The day count is FLOORed exactly as ``club_trial_window.days_left`` floors
-    it in Python, so "at most 7 days left" matches precisely the clubs whose
-    email will print ``{{trial_days_left}}`` as 7 or fewer.
+    The day count is ``club_trial_window.days_left_sql``, the SQL twin of the Python
+    ``days_left``: calendar days in Perth while the trial runs, so a club that signed up
+    today for 14 days reads 14, and "at most 7 days left" matches precisely the clubs
+    whose email will print ``{{trial_days_left}}`` as 7 or fewer.
 
     An OPEN-ENDED trial (a trial row with no end date) is excluded from both
     numeric answers and never reads as expired — it has no countdown, and
@@ -577,14 +588,12 @@ def _trial_condition(rule: dict, trials):
         # "at most N" is the scenario this exists for: the trial finishes within
         # N days. "at least N" is the mirror, for holding fire on a club that has
         # only just started.
-        cmp = days <= n if (rule or {}).get("op") == "lte" else days >= n
-        return and_(live, cmp)
+        return and_(live, _compare(days, (rule or {}).get("op"), n))
     if field == "trial_days_since_expiry":
         # Its own FLOOR, never the negation of days-left — see
         # club_trial_window.days_since for why that is off by one.
         since = club_trial_window.days_since_sql(ends)
-        cmp = since <= n if (rule or {}).get("op") == "lte" else since >= n
-        return and_(gone, cmp)
+        return and_(gone, _compare(since, (rule or {}).get("op"), n))
     return None
 
 
@@ -724,17 +733,13 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_toke
         n = _num(val)
         if n is None:
             return None
-        if (rule or {}).get("op") == "lte":
-            return MarketingClub.engagement_score <= n
-        return MarketingClub.engagement_score >= n  # default / "gte"
+        return _compare(MarketingClub.engagement_score, (rule or {}).get("op"), n)
     if field in _DIR_VISIT_FIELDS and visits is not None:
         n = _num(val)
         if n is None:
             return None
         col = func.coalesce(visits.c.views if field == "page_views" else visits.c.visitors, 0)
-        if (rule or {}).get("op") == "lte":
-            return col <= n
-        return col >= n  # default / "gte"
+        return _compare(col, (rule or {}).get("op"), n)
     return None
 
 
@@ -851,11 +856,7 @@ def _condition(rule: dict, stats, club_id, owing_ids=None):
         n = _num(val)
         if n is None:
             return None
-        if op == "lte":
-            return col <= n
-        if op == "eq":
-            return col == n
-        return col >= n  # default / "gte"
+        return _compare(col, op, n)
     return None
 
 

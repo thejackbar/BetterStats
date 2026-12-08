@@ -17,7 +17,7 @@ import { api } from '../../../lib/api'
 //     listed and disabled. It is imported by the super-admin mount only.
 // Apply the same rule to any future module that gains a platform-side mode.
 
-const STAT_OPS = [['gte', 'at least'], ['lte', 'at most']]
+const STAT_OPS = [['gte', 'at least'], ['lte', 'at most'], ['eq', 'equal to']]
 const IS_OP = [['eq', 'is']]
 const YESNO = [['yes', 'yes'], ['no', 'no']]
 

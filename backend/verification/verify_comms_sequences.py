@@ -120,6 +120,14 @@ async def main() -> int:
 
     Session = async_sessionmaker(engine, expire_on_commit=False)
     now0 = dt.datetime.now(dt.timezone.utc)
+
+    def perth_end(days):
+        """A trial end on the Perth calendar date `int(days)` from today, at 11pm. `days_left` counts calendar
+        days in Perth, so a fixture offset from the current instant (now + 13.5 days) would land on a different
+        date, and read a different figure, depending on the hour the suite runs."""
+        tz = club_trial_window.TRIAL_TZ
+        day = now0.astimezone(tz).date() + dt.timedelta(days=int(days))
+        return dt.datetime.combine(day, dt.time(23, 0), tzinfo=tz).astimezone(dt.timezone.utc)
     rt.asyncio = SimpleNamespace(create_task=_shim_create_task)
 
     async with Session() as db:
@@ -156,7 +164,7 @@ async def main() -> int:
             db.add(mc)
             if days is not None:
                 db.add(OrgModuleSubscription(id=uuid.uuid4(), organisation_id=org.id, module_key="core",
-                                             status="trial", trial_ends_at=now0 + dt.timedelta(days=days)))
+                                             status="trial", trial_ends_at=perth_end(days)))
             await db.flush()
             out = {"org": org, "mc": mc}
             if admin:
@@ -347,7 +355,7 @@ async def main() -> int:
 
         # The figure the email prints equals the step's number at the instant it goes out.
         k, c_due = await due_of("Charlie", 1)
-        left_then = club_trial_window.days_left(clubs["Charlie"]["org"].id and (now0 + dt.timedelta(days=8.5)), c_due)
+        left_then = club_trial_window.days_left(perth_end(8.5), c_due)
         check("the 7-day step goes out when the printed figure is 7", k == "at" and left_then == 7, (k, left_then))
         mark = len(prov.sent)
         await run(sid, provider=prov, now=c_due + dt.timedelta(minutes=1))
@@ -601,7 +609,7 @@ async def main() -> int:
         async def set_trial(label, days):
             sub = (await db.execute(select(OrgModuleSubscription).where(
                 OrgModuleSubscription.organisation_id == clubs[label]["org"].id))).scalar_one()
-            sub.trial_ends_at = now0 + dt.timedelta(days=days)
+            sub.trial_ends_at = perth_end(days)
             await db.commit()
 
         await set_trial("Alpha", 60)

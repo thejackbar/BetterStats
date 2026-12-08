@@ -20,7 +20,7 @@ The rules this file is built on:
   its place whatever the segment says afterwards ("the 14-day condition governs entry").
 * **Trial steps follow the club's current trial end.** A step anchored to the trial is computed
   from the live window at every tick and never stored, so extending a trial moves its pending
-  reminders. The same ``club_trial_window.days_left`` the segment and ``{{trial_days_left}}``
+  reminders. The same ``club_trial_window.days_left`` (calendar days in Perth) the segment and ``{{trial_days_left}}``
   read decides, so "7 days left" means the figure the email prints. A trial step whose day has
   gone by is skipped with the reason, never sent late.
 * **Nothing is sent without re-checking.** Before every send: campaign still active, goal not
@@ -225,12 +225,14 @@ def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, obj
         if left is not None and left < offset:
             return "skip", (f"This step was for {offset} days left and the club has "
                             f"{max(left, 0) if left >= 0 else 'no'} days left, so the day has passed.")
-        # The first send-time strictly after the instant the club's whole-day figure drops to
-        # `offset`, so the day count the email prints equals `offset` when it goes out.
-        t_star = ends - timedelta(days=offset + 1)
-        cand = _local_instant(t_star.astimezone(tz).date(), at, tz)
-        if cand <= t_star:
-            cand = _local_instant(t_star.astimezone(tz).date() + timedelta(days=1), at, tz)
+        # The day the club's figure reads `offset` is the Perth date `offset` days before the end
+        # date, so the step goes out at the send time on that date and the number the email prints
+        # equals `offset` (the same Perth calendar count the segment uses). A send time that would
+        # land after the trial has already finished that day is skipped, never sent late.
+        day = ends.astimezone(club_trial_window.TRIAL_TZ).date() - timedelta(days=offset)
+        cand = _local_instant(day, at, tz)
+        if cand >= ends:
+            return "skip", "The trial ends before this step's send time on its day."
         return "at", cand
     # trial_end_after
     t0 = ends + timedelta(days=offset)
