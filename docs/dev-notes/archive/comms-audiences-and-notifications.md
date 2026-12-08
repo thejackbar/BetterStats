@@ -984,3 +984,11 @@ All Clubs worked out its own trial days in the browser: hours until the soonest 
 
 Verification: `verify_trial_days_calendar.py` (34 checks, control fails 4 on the missing field) and `verify_all_clubs_trial_days_browser.mjs` (6 checks in a browser pinned to Pacific/Auckland with "now" at 22:00 on the 8th in Perth and 03:00 on the 9th in Auckland; the control on the previous page fails 3: the badge, the Perth date and the Today filter).
 
+## Entry segment summary and a Preview that follows the choice (v9.172.6)
+
+Reported on a Trial nurturing campaign: the entry segment "Started a Trial" read 100 clubs where about 20 were expected, and toggling Include them against Only clubs that qualify from now on changed nothing on screen. Both were true to the engine. "Started a trial" is the historical onboarding-method rule, so it holds every club that ever started one, including trials that ended 100 days ago (the Preview rows showed "-104 days left on trial"), and the radio only decides whether a baseline is written at activation, which the Preview never reflected.
+
+Changes: `segment_summary` and `GET /segment-summary` (clubs, reachable contacts, clubs in a running trial, clubs with a finished trial) feed a line under Entry segment on Setup, with a warning when finished trials are in it. `preview()` returns `trial_ended_clubs`, shown as a warning in the Preview. The Preview's "Would be enrolled now" and "Contacts get the first email" show 0 and the table is greyed and labelled "left alone" under Only clubs that qualify from now on. A per-step "who receives this today" projection is not built; the Preview is where it belongs if wanted.
+
+Verification: `verify_comms_segment_summary.py` (12 checks; the control run on the previous service and route code fails 11) and the campaigns browser suite (61 checks; the control run on the previous screen fails the 5 new ones).
+

@@ -361,6 +361,9 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         org_of = {cid: oid for cid, oid in (await s.execute(
             select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
     steps = seq.steps or []
+    to_enrol = [k for k in qualifying if k not in already]
+    trial_ended = sum(1 for k in to_enrol
+                      if (w := windows.get(org_of.get(units[k].club_id))) is not None and w.expired)
     contacts_total = sum(len(recips[k].contacts) for k in qualifying)
     no_recipient = sum(1 for k in qualifying if not recips[k].contacts)
     rows = []
@@ -382,8 +385,38 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         rows.append(row)
     return {
         "clubs_qualify": len(keys), "already_at_goal": len(at_goal),
-        "clubs_to_enrol": len([k for k in qualifying if k not in already]),
+        "clubs_to_enrol": len(to_enrol),
+        # Clubs that would start the sequence although their trial has already finished: the usual
+        # sign of an entry segment that describes history ("started a trial") instead of now.
+        "trial_ended_clubs": trial_ended,
         "clubs_with_recipients": len(qualifying) - no_recipient, "clubs_without_recipients": no_recipient,
         "contacts_first_email": contacts_total,
         "shown": len(rows), "rows": rows, "problem": gproblem,
     }
+
+
+async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None) -> dict:
+    """What choosing this segment as a campaign's entry segment would qualify, right now: clubs, the
+    contacts reachable by email in them (the same gate as every audience), and how many of those
+    clubs are in a running trial, have a finished one, or have none."""
+    now = now or datetime.now(timezone.utc)
+    units = await eng.segment_units(s, org, segment_id, {})
+    if units is None:
+        return {"problem": "That segment no longer exists."}
+    club_ids = [u.club_id for u in units.values() if u.club_id]
+    windows = await eng._windows_for_units(s, club_ids, now)
+    org_of = {}
+    if club_ids:
+        org_of = {cid: oid for cid, oid in (await s.execute(
+            select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    in_trial = ended = 0
+    for u in units.values():
+        if not u.club_id:
+            continue
+        w = windows.get(org_of.get(u.club_id))
+        if w is None:
+            continue
+        in_trial += 1 if w.in_trial else 0
+        ended += 1 if w.expired else 0
+    return {"clubs": len(units), "contacts": sum(len(u.contacts) for u in units.values()),
+            "clubs_in_trial": in_trial, "clubs_trial_ended": ended}

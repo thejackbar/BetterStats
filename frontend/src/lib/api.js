@@ -4511,6 +4511,7 @@ export const api = {
   commsSeqUpdate: (id, data) =>
     request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
+  commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
   commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
   commsSeqActivate: (id, includeExisting) =>
     request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),

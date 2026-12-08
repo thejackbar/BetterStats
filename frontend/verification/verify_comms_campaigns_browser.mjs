@@ -54,7 +54,7 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let INTERNAL = true
-const sent = { create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0 }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0 }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -104,7 +104,7 @@ const OVERVIEW = {
   unique_contacts_emailed: 3, clubs_emailed: 3, emails_sent: 7, emails_failed: 1, emails_skipped: 1, emails_in_flight: 0, delivered: 5, bounced: 1,
 }
 const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
-  contacts_first_email: 10, shown: 1, problem: null, blocking: [],
+  contacts_first_email: 10, trial_ended_clubs: 4, shown: 1, problem: null, blocking: [],
   rows: [{ unit_key: 'club:1', club: 'Alpha CC', already_enrolled: false, recipients: [{ name: 'Ann Admin', email: 'ann@alpha.test' }],
     not_emailable: [], note: null, send_at: '2026-12-08T22:00:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
@@ -126,6 +126,10 @@ const routes = (page) => page.route('**/api/**', async (route) => {
   if (url.includes('/comms/sequences')) {
     const path = url.split('/comms/sequences')[1].split('?')[0]
     if (path === '/options') return json(OPTIONS)
+    if (path === '/segment-summary') {
+      sent.summary.push(new URL(url).searchParams.get('segment_id'))
+      return json({ clubs: 100, contacts: 482, clubs_in_trial: 20, clubs_trial_ended: 80 })
+    }
     if (path === '' && method === 'GET') return json(SEQS.map(s => ({ ...s, summary })))
     if (path === '' && method === 'POST') {
       sent.create = JSON.parse(body)
@@ -234,6 +238,11 @@ const run = async () => {
     }
     await byLabel('What counts as success', 'paid_module')
     await byLabel('Entry segment', 'seg-trial')
+    await page.waitForTimeout(500)
+    t = await text(page)
+    check('choosing the entry segment asks for its summary and shows clubs, contacts and the finished-trial warning',
+      sent.summary.includes('seg-trial') && /qualifies\s*100\s*clubs and\s*482\s*contacts reachable by email/i.test(t.replace(/\n/g, ' '))
+        && /80 of these clubs have a trial that has already ended/i.test(t), `${sent.summary} ${t.slice(0, 300)}`)
     const recipientOpts = await page.locator('label', { hasText: 'Who at the club gets the email' }).locator('option').allTextContents()
     check('the recipient list offers Primary Club Admin, All Club Admins, every contact, roles and segment, in that order',
       recipientOpts.length === 5 && /^The Primary Club Admin/.test(recipientOpts[0]) && /^All Club Admins/.test(recipientOpts[1]) && /Every contact/.test(recipientOpts[2]), recipientOpts.join(' | '))
@@ -278,6 +287,21 @@ const run = async () => {
       sent.preview === 1 && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
     check('the preview names the club, recipient, template and send date', /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Trial welcome/.test(t))
     check('the preview offers both enrolment choices', /Include them/.test(t) && /Only clubs that qualify from now on/.test(t))
+    check('the preview warns that clubs with a finished trial would be emailed',
+      /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
+    await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
+    await page.waitForTimeout(300)
+    t = await text(page)
+    check('choosing "only from now on" shows nothing enrolled now and no first emails (the figures follow the choice)',
+      /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /0\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
+    check('the club list is marked as left alone and dimmed', /would be left alone/i.test(t)
+      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) < 1)
+    await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
+    await page.waitForTimeout(300)
+    t = await text(page)
+    check('choosing "include them" brings the figures back and removes the dimming',
+      /11\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && !/would be left alone/i.test(t)
+      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) === '1', t.slice(0, 400))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await clickIf(page, 'button:has-text("Activate campaign")', 1200)
     check('choosing "only from now on" sends include_existing:false', sent.activate && sent.activate.include_existing === false, JSON.stringify(sent.activate))

@@ -304,6 +304,16 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   const dirty = JSON.stringify(form) !== base.current
   const set = patch => setForm(f => ({ ...f, ...patch }))
 
+  // What the chosen entry segment qualifies right now, so the choice is never made blind.
+  const [entrySummary, setEntrySummary] = useState(null)
+  useEffect(() => {
+    setEntrySummary(null)
+    if (!form.entry_segment_id) return undefined
+    let live = true
+    api.commsSeqSegmentSummary(form.entry_segment_id).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
+    return () => { live = false }
+  }, [form.entry_segment_id])
+
   const setStep = (i, step) => setForm(f => ({ ...f, steps: f.steps.map((s, j) => (j === i ? step : s)) }))
   const moveStep = (i, d) => setForm(f => {
     const steps = f.steps.slice()
@@ -392,6 +402,20 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
         <Field label="Entry segment" hint="Clubs in this segment qualify. Build it in Segments first.">
           <SegmentSelect value={form.entry_segment_id} onChange={v => set({ entry_segment_id: v })} segments={options.segments} disabled={!editable} />
         </Field>
+        {entrySummary && !entrySummary.problem && (
+          <div className="text-[12.5px] text-pb-dim -mt-1" data-testid="entry-summary">
+            Right now this segment qualifies <strong className="text-pb-text">{entrySummary.clubs}</strong> {entrySummary.clubs === 1 ? 'club' : 'clubs'} and{' '}
+            <strong className="text-pb-text">{entrySummary.contacts}</strong> {entrySummary.contacts === 1 ? 'contact' : 'contacts'} reachable by email.
+            {' '}{entrySummary.clubs_in_trial} {entrySummary.clubs_in_trial === 1 ? 'club is' : 'clubs are'} in a running trial.
+            {entrySummary.clubs_trial_ended > 0 && (
+              <Note toneKey="warn" className="mt-2">
+                {entrySummary.clubs_trial_ended} of these {entrySummary.clubs_trial_ended === 1 ? 'club has' : 'clubs have'} a trial that has already ended.
+                Clubs join the campaign once, whenever they match, so those clubs would get the first email too.
+                If this campaign is for clubs that are trialling now, add a rule such as Trial status is in trial to the segment.
+              </Note>
+            )}
+          </div>
+        )}
         <Field label="Who at the club gets the email">
           <Select value={form.recipient_mode} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable}>
             {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
@@ -533,6 +557,8 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
+  // "Only clubs that qualify from now on" leaves today's qualifying clubs alone, so nothing is enrolled now.
+  const enrolNow = !rolling || includeExisting
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
     <Modal
@@ -553,10 +579,18 @@ function PreviewModal({ seq, onClose, onActivated }) {
       )}
       {data && !data.problem && (
         <>
+          {data.trial_ended_clubs > 0 && (
+            <Note toneKey="warn" className="mb-3">
+              {data.trial_ended_clubs} of the clubs that qualify today have a trial that has already ended. {includeExisting || !rolling
+                ? 'If you activate with them included, they get the first email.'
+                : 'They are left alone because you chose only clubs that qualify from now on, but a club whose trial has ended would still join if it newly matched the entry segment.'}
+              {' '}If this campaign is for clubs trialling now, add a rule such as Trial status is in trial to the entry segment.
+            </Note>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <StatCard value={data.clubs_qualify} label="Clubs qualify" />
-            <StatCard value={data.clubs_to_enrol} label="Would be enrolled" detail={data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined} />
-            <StatCard value={data.contacts_first_email} label="Contacts get the first email" />
+            <StatCard value={enrolNow ? data.clubs_to_enrol : 0} label="Would be enrolled now" detail={!enrolNow ? 'Only clubs that qualify later are added' : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
+            <StatCard value={enrolNow ? data.contacts_first_email : 0} label="Contacts get the first email" />
             <StatCard value={data.clubs_without_recipients} label="Clubs with nobody to email" ink={data.clubs_without_recipients ? '#f5b542' : undefined} />
           </div>
           {rolling && (
@@ -577,6 +611,12 @@ function PreviewModal({ seq, onClose, onActivated }) {
           )}
           {data.rows.length === 0 ? <Empty>No club qualifies today.</Empty> : (
             <>
+              {!enrolNow && (
+                <Note className="mb-2" toneKey="calm">
+                  These clubs qualify today and would be left alone. They are listed so you can check the entry segment. Nothing is sent to them.
+                </Note>
+              )}
+              <div className={enrolNow ? '' : 'opacity-50'} data-testid="preview-rows">
               <TableWrap>
                 <TableHead cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
                   <Cell head first>Club</Cell>
@@ -609,6 +649,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                   </TableRow>
                 ))}
               </TableWrap>
+              </div>
               {data.shown < data.clubs_to_enrol && (
                 <div className="text-[12px] text-pb-faint mt-2">Showing the first {data.shown} of {data.clubs_to_enrol}.</div>
               )}

@@ -220,6 +220,13 @@ async def create_sequence(body: SequenceIn, ctx=_require, db: AsyncSession = Dep
     return _out(q)
 
 
+@router.get("/segment-summary")
+async def segment_summary(segment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Clubs and contacts a saved segment would qualify as an entry segment, for the Setup screen."""
+    _, org = ctx
+    return await reports.segment_summary(db, org, segment_id)
+
+
 @router.get("/{sequence_id}")
 async def get_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
     _, org = ctx
