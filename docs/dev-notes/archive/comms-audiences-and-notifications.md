@@ -953,3 +953,8 @@ BetterAdmin, Comms, **Campaigns**: a super admin working as the BetterCricket ou
 **Verification.** `verify_comms_sequences.py`: 88 checks on a real Postgres. Controls: `VERIFY_CONTROL=sendable` (suppression bypassed) and `goal` (goal check bypassed) each fail exactly the checks that cover them. Test artifacts fixed along the way: a contact created before its club flushed (FK), a harness missing `platform_settings` (aborted transaction in the send preflight, a pre-existing swallow-without-rollback in `comms_limits`), and `MissingGreenlet` after a test-side rollback. `verify_comms_campaigns_browser.mjs`: 45 checks on the real screen with the API stubbed. Two first-run failures were the script reading CSS-uppercased badge text; no product change.
 
 **Not done, by decision.** Failed sends are not retried. No "onboarding complete" segment field exists, so the branch at 7 days uses any saved segment. A rolling campaign enrols a club once. Only super admins in the outreach workspace can see or call any of it.
+
+## Segment rules for club admins and the primary admin (v9.172.1)
+
+Asked for so a campaign can reach the person conducting a trial. Two Super Admin segment rules, "Is a club admin" and "Is the club's primary admin" (yes or no). Read as live rules off `users` and `club_memberships` rather than as contact tags, because a tag would keep emailing the old primary admin after a reassignment. Matched to the contact by email, case-folded. Combine with "Club trial is running now" and "Days left in trial" to reach the trial's person. The existing "Club primary admin" rule (assigned, unassigned, not on the platform) is about the club and is unchanged. Verified on a real Postgres, 27 checks, control on the previous engine fails 16.
+
