@@ -24,10 +24,11 @@
       .unit { font: 400 76px/1.04 'Archivo Black'; margin-top: 18px; letter-spacing: -0.01em; }
       .quip { width: 660px; margin-top: 64px; font: 700 48px/1.18 Outfit; }
       .w { display: inline-block; }
-      .hook-year { position: absolute; left: 120px; top: 306px; font: 400 280px/1 'Archivo Black'; color: var(--lime); letter-spacing: -0.03em; }
-      .hook-brand { position: absolute; left: 120px; top: 640px; font: 400 104px/1 'Archivo Black'; color: #fff; letter-spacing: -0.02em; }
-      .hook-wrapped { position: absolute; left: 120px; top: 752px; font: 400 140px/1 'Archivo Black'; color: var(--green); letter-spacing: -0.03em; }
-      .hook-sub { position: absolute; left: 120px; top: 980px; width: 660px; font: 700 52px/1.15 Outfit; color: #fff; }
+      .hook-badge { position: absolute; left: 120px; top: 312px; }
+      .hook-year { position: absolute; left: 120px; top: 800px; font: 400 236px/1 'Archivo Black'; color: var(--lime); letter-spacing: -0.03em; }
+      .hook-brand { position: absolute; left: 120px; top: 540px; font: 400 104px/1 'Archivo Black'; color: #fff; letter-spacing: -0.02em; }
+      .hook-wrapped { position: absolute; left: 120px; top: 652px; font: 400 140px/1 'Archivo Black'; color: var(--green); letter-spacing: -0.03em; }
+      .hook-sub { position: absolute; left: 120px; top: 1070px; width: 660px; font: 700 52px/1.15 Outfit; color: #fff; }
       .badge { width: 176px; height: 176px; border-radius: 40px; background: var(--navy); display: flex; align-items: center; justify-content: center; }
       .badge img { width: 128px; }
       .badge.sm { width: 104px; height: 104px; border-radius: 26px; }
@@ -36,11 +37,11 @@
       .h-title { font: 400 92px/1.02 'Archivo Black'; letter-spacing: -0.02em; margin-bottom: 44px; }
       .hrows { display: flex; flex-direction: column; gap: 34px; }
       .hrow { display: flex; align-items: center; gap: 30px; }
-      .htile { width: 104px; height: 104px; border-radius: 28px; flex: none; border: 6px solid var(--navy); }
+      .htile { width: 112px; height: 112px; flex: none; display: block; }
       .hname { font: 400 62px/1 'Archivo Black'; letter-spacing: -0.02em; }
       .hdesc { font: 700 34px/1.2 Outfit; margin-top: 6px; }
       .kicker { display: inline-flex; align-items: center; gap: 16px; background: var(--navy); color: #fff; font: 400 40px/1 'Archivo Black'; padding: 14px 30px 14px 16px; border-radius: 999px; }
-      .kicker img { height: 52px; }
+      .kicker img { height: 60px; width: 60px; }
       .f-head { font: 400 82px/1.03 'Archivo Black'; color: var(--navy); letter-spacing: -0.02em; margin-top: 30px; }
       .chips { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }
       .chip { background: #fff; color: var(--navy); font: 700 32px/1 Outfit; padding: 12px 22px; border-radius: 999px; border: 4px solid var(--navy); }
@@ -61,7 +62,10 @@
       .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 36px; margin-top: 60px; }
       .clab { font: 700 26px/1 Outfit; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
       .cval { font-family: 'Archivo Black'; line-height: 1.05; margin-top: 10px; white-space: nowrap; letter-spacing: -0.02em; }
-      .sum-foot { position: absolute; left: 56px; right: 56px; bottom: 54px; font: 700 32px/1.25 Outfit; }
+      .sum-foot { position: absolute; left: 56px; right: 56px; bottom: 50px; font: 700 34px/1.2 Outfit; }
+      .mods { display: flex; gap: 18px; margin-top: 16px; }
+      .mods img { width: 84px; height: 84px; display: block; }
+      .cta-mods { margin-top: 36px; }
       .cta-head { width: 660px; font: 400 88px/1.0 'Archivo Black'; color: var(--navy); letter-spacing: -0.025em; margin-top: 40px; }
       .cta-pill { display: inline-block; margin-top: 44px; background: var(--navy); color: var(--lime); font: 400 50px/1 'Archivo Black'; padding: 26px 40px; border-radius: 999px; }
       .cta-small { font: 700 40px/1.2 Outfit; color: var(--navy); margin-top: 30px; width: 660px; }
@@ -70,6 +74,8 @@
       .stk-txt { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--navy); padding: 0 34px; }
       .stk-num { font: 400 46px/1 'Archivo Black'; letter-spacing: -0.02em; white-space: nowrap; }
       .stk-lab { font: 700 28px/1.05 Outfit; margin-top: 6px; }
+      .grain { position: absolute; inset: 0; background: url(assets/grain.png); opacity: 0.09; mix-blend-mode: overlay; pointer-events: none; }
+      .psy { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; }
       #draft-tag span { position: absolute; right: 60px; top: 1300px; background: #fff; color: #B00020; font: 700 30px/1 Outfit; letter-spacing: 0.12em; padding: 12px 20px; border-radius: 12px; border: 4px solid #B00020; }
     </style>
   </head>
@@ -89,6 +95,7 @@
       <div id="s12" data-composition-id="s12" data-composition-src="compositions/s12.html" data-start="68.46" data-duration="7.88" data-track-index="2" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index:12"></div>
       <div id="s13" data-composition-id="s13" data-composition-src="compositions/s13.html" data-start="75.84" data-duration="5.75" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index:13"></div>
       <div id="s14" data-composition-id="s14" data-composition-src="compositions/s14.html" data-start="81.09" data-duration="7.41" data-track-index="2" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index:14"></div>
+      <div id="grain" class="clip grain" data-start="0" data-duration="88.5" data-track-index="4" data-layout-ignore style="z-index:98"></div>
       <div id="draft-tag" class="clip" data-start="0" data-duration="88.5" data-track-index="3" data-layout-ignore style="position:absolute;inset:0;z-index:99"><span>DRAFT FIGURES</span></div>
       <audio id="bgm" data-timeline-role="music" src="assets/music/bed.mp3" data-start="0" data-duration="87.6" data-volume="0.9" data-fade-out="1.8" data-track-index="9"></audio>
       <audio id="sfx-num0" src="assets/sfx/impactSoft_medium_000.ogg" data-start="12.78" data-duration="0.14" data-volume="0.75" data-track-index="8"></audio>
@@ -106,6 +113,7 @@
     <script>
       if (!window.WRAPPED.draft) document.querySelector('#draft-tag span').style.opacity = 0;
       const tl = gsap.timeline({ paused: true });
+      tl.fromTo('#grain', {backgroundPosition: '0px 0px'}, {backgroundPosition: '13310px 9790px', duration: 88.5, ease: 'steps(1327)'}, 0);
       window.__timelines["main"] = tl;
     </script>
   </body>

@@ -8,10 +8,11 @@
       <div class="wr-bg" style="background:#0B1220"></div>
       <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#16C784" d="M0 0"/><path class="d2" fill="#C6F432" d="M0 0"/></svg></div>
       <div class="wr-content" style="opacity:1">
-        <div class="hook-year">2026</div>
+        <div class="badge hook-badge"><img src="assets/brand/bettercricket-white.png" alt="BetterCricket"></div>
         <div class="hook-brand">BetterCricket</div>
         <div class="hook-wrapped">Wrapped</div>
-        <div class="hook-sub">Your club cricket year, in numbers.</div>
+        <div class="hook-year">2026</div>
+        <div class="hook-sub">Year one, in numbers.</div>
       </div>
     </div>
   </div>
@@ -21,9 +22,11 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#0B1220', dark: true, eye: [260, 1790], tint: '#8A3CFF', t1: 0.2, t2: 0.36, drift: [60, -40], dur: 5.8, seed: 7});
       WR.deco(tl, q('.d1'), [WR.flower(900,1640,380,6,0.14), WR.star(880,1640,470,250,8), WR.blob(860,1660,430,2)], [1.60, 3.70], {spin: 25, origin: '880 1650', dur: 6});
-      WR.deco(tl, q('.d2'), [WR.circle(170,170,90), WR.star(170,170,130,60,6), WR.flower(170,170,110,4,0.2)], [2.65, 4.75], {spin: -40, origin: '170 170', dur: 6});
+      WR.deco(tl, q('.d2'), [WR.circle(910,190,90), WR.star(910,190,130,60,6), WR.flower(910,190,110,4,0.2)], [2.65, 4.75], {spin: -40, origin: '910 190', dur: 6});
       // beat-locked: 1.60s, the year punches on the first downbeat
+      tl.fromTo(q('.hook-badge'), {scale: 0.3, opacity: 0, rotation: -14}, {scale: 1, opacity: 1, rotation: 0, duration: 0.6, ease: 'back.out(1.7)'}, 0.15);
       tl.fromTo(q('.hook-year'), {scale: 1}, {scale: 1.07, duration: 0.09, ease: 'power2.out', transformOrigin: '0% 50%'}, 1.55);
       tl.to(q('.hook-year'), {scale: 1, duration: 0.4, ease: 'expo.out'}, 1.64);
       tl.fromTo(q('.hook-wrapped'), {color: '#16C784'}, {color: '#C6F432', duration: 0.3, ease: 'power2.inOut'}, 1.60);

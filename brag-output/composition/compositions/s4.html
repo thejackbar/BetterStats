@@ -23,6 +23,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#C6F432', dark: false, eye: [240, 1560], tint: '#FFFFFF', t1: 0.3, t2: 0.5, drift: [60, -40], dur: 6.29, seed: 28});
       WR.entry(tl, R, 'card', {colour: '#C6F432'});
       const n = q('.num'), target = WRAPPED.pageViews;
       n.style.fontSize = WR.fitSize(WR.fmt(target), 768, 360) + 'px';

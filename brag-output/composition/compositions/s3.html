@@ -23,6 +23,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#6C4BFF', dark: true, eye: [260, 1580], drift: [60, -40], dur: 5.76, seed: 21});
       WR.entry(tl, R, 'stumps', {colour: '#6C4BFF'});
       const n = q('.num'), target = WRAPPED.trials;
       n.style.fontSize = WR.fitSize(WR.fmt(target), 768, 360) + 'px';

@@ -9,7 +9,7 @@
       <div class="wr-deco" data-layout-ignore><svg viewBox="0 0 1080 1920"><path class="d1" fill="#C6F432" d="M0 0"/><path class="d2" fill="#0B1220" d="M0 0"/></svg></div>
       <div class="wr-content">
         <div class="col">
-          <div class="kicker"><img src="assets/brand/bettercricket-white.png" alt="">BetterStats</div>
+          <div class="kicker"><img src="assets/brand/modules/betterstats.svg" alt="">BetterStats</div>
           <div class="f-head">Every career, on the record.</div>
           <div class="chips"><span class="chip">Player profiles</span><span class="chip">StatLab</span><span class="chip">Records</span><span class="chip">Yearbook</span></div>
         </div>
@@ -24,6 +24,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#16C784', dark: false, eye: [250, 1620], drift: [60, -40], dur: 8.39, seed: 63});
       WR.entry(tl, R, 'blob', {colour: '#16C784', x: 504, y: 1300});
       WR.deco(tl, q('.d1'), [WR.flower(960,1720,300,6,0.15), WR.star(960,1720,380,200,8), WR.blob(960,1720,330,6)], [3.112, 6.247], {spin: 20, origin: '960 1720', dur: 10});
       WR.deco(tl, q('.d2'), [WR.circle(110,1640,80), WR.star(110,1640,120,55,5)], [6.247], {spin: -45, origin: '110 1640', dur: 10});

@@ -12,7 +12,7 @@
           <div class="sum-top"><div class="badge sm"><img src="assets/brand/bettercricket-white.png" alt=""></div>
             <div><div class="sum-brand">BetterCricket</div><div class="sum-title">Wrapped 2026</div></div></div>
           <div class="grid"><div class="cell"><div class="clab">Clubs</div><div class="cval" data-k="clubs"></div></div><div class="cell"><div class="clab">Free trials</div><div class="cval" data-k="trials"></div></div><div class="cell"><div class="clab">2026 page views</div><div class="cval" data-k="pageViews"></div></div><div class="cell"><div class="clab">All-time matches</div><div class="cval" data-k="matches"></div></div><div class="cell"><div class="clab">All-time runs</div><div class="cval" data-k="runs"></div></div><div class="cell"><div class="clab">All-time wickets</div><div class="cval" data-k="wickets"></div></div></div>
-          <div class="sum-foot">Headliners: BetterStats, BetterSelect, BetterSocials, BetterAdmin</div>
+          <div class="sum-foot"><div class="foot-lab">Year one. Just the beginning.</div><div class="mods"><img src="assets/brand/modules/betterstats.svg" alt=""><img src="assets/brand/modules/betterselect.svg" alt=""><img src="assets/brand/modules/bettersocials.svg" alt=""><img src="assets/brand/modules/betteradmin.svg" alt=""></div></div>
         </div>
       </div>
     </div>
@@ -23,6 +23,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#0B1220', dark: true, eye: [540, 1620], tint: '#8A3CFF', t1: 0.2, t2: 0.36, drift: [-60, -40], dur: 5.75, seed: 91});
       WR.entry(tl, R, 'iris', {x: 504, y: 760});
       // the sticker blob morphs into the summary card
       tl.set(q('.card'), {attr: {d: WR.star(504,770,90,40,8)}}, 0);
@@ -35,7 +36,8 @@
       });
       tl.fromTo(q('.sum-top'), {opacity: 0, y: 20}, {opacity: 1, y: 0, duration: 0.4, ease: 'expo.out'}, 1.30);
       tl.fromTo(qa('.cell'), {opacity: 0, scale: 0.7}, {opacity: 1, scale: 1, duration: 0.4, ease: 'back.out(1.8)', stagger: 0.1}, 1.50);
-      tl.fromTo(q('.sum-foot'), {opacity: 0}, {opacity: 1, duration: 0.3}, 2.20);
+      tl.fromTo(q('.sum-foot .foot-lab'), {opacity: 0}, {opacity: 1, duration: 0.3}, 2.20);
+      tl.fromTo(qa('.sum-foot .mods img'), {scale: 0, rotation: -30}, {scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(2)', stagger: 0.12}, 2.30);
       window.__timelines["s13"] = tl;
     })();
   </script>

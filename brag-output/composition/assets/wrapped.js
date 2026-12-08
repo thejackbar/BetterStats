@@ -134,5 +134,73 @@
     if (opts.spin) tl.fromTo(path, { rotation: 0, svgOrigin: opts.origin }, { rotation: opts.spin, svgOrigin: opts.origin, duration: opts.dur, ease: "none" }, 0);
   }
 
-  window.WR = { W, H, poly, circle, star, flower, blob, roundRect, fmt, fitSize, counters, entry, words, wordsIn, wordsOut, deco };
+  // ---- psychedelic backdrop -------------------------------------------------
+  // A tunnel of eccentric rings: big tonal bands in the scene colour that close in
+  // on an "eye" of rainbow rings, warped by a turbulence displacement so the bands
+  // ripple like liquid. Everything moves from the timeline: the tunnel turns and
+  // zooms, the warp swells and the rainbow cycles its hue.
+  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const mix = (a, b, t) => "#" + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t).toString(16).padStart(2, "0")).join("");
+  const RAINBOW = ["#FF4F8B", "#FF9F45", "#FFE45C", "#55F2A0", "#38C6FF", "#6F6BFF", "#E25CFF"];
+  const NS = "http://www.w3.org/2000/svg";
+
+  function psy(tl, R, o) {
+    const bg = R.querySelector(".wr-bg");
+    const id = "psy-" + R.dataset.compositionId;
+    const base = o.base, dark = !!o.dark, dur = o.dur || 8, seed = o.seed || 3;
+    const fx = o.eye[0], fy = o.eye[1], cx = o.centre ? o.centre[0] : 540, cy = o.centre ? o.centre[1] : 760;
+    const tint = o.tint || (dark ? "#000000" : "#FFFFFF"), t1 = o.t1 ?? (dark ? 0.28 : 0.16), t2 = o.t2 ?? (dark ? 0.45 : 0.3);
+    const tones = [base, mix(base, tint, t1), mix(base, tint, t2), mix(base, tint, t1)];
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 1080 1920");
+    svg.setAttribute("class", "psy");
+    svg.innerHTML =
+      `<defs><filter id="${id}-w" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">` +
+      `<feTurbulence type="fractalNoise" baseFrequency="0.0030 0.0042" numOctaves="2" seed="${seed}" result="n"/>` +
+      `<feDisplacementMap in="SourceGraphic" in2="n" scale="110" xChannelSelector="R" yChannelSelector="G" result="d"/>` +
+      `<feGaussianBlur in="d" stdDeviation="2.5"/></filter>` +
+      `<filter id="${id}-h" color-interpolation-filters="sRGB"><feColorMatrix type="hueRotate" values="0"/></filter></defs>` +
+      `<rect width="1080" height="1920" fill="${base}"/><g filter="url(#${id}-w)"><g class="tun"></g></g>`;
+    const tun = svg.querySelector(".tun");
+    const rings = 24, eyeFrom = 16, outer = 2300;
+    const circles = [];
+    let eyeG = null;
+    for (let i = 0; i < rings; i++) {
+      const t = i / (rings - 1);
+      const r = outer * Math.pow(1 - t, 1.7) + 14;
+      const k = Math.pow(t, 0.75);
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", (cx + (fx - cx) * k).toFixed(1));
+      c.setAttribute("cy", (cy + (fy - cy) * k).toFixed(1));
+      c.setAttribute("r", r.toFixed(1));
+      if (i >= eyeFrom) {
+        if (!eyeG) {
+          eyeG = document.createElementNS(NS, "g");
+          eyeG.setAttribute("filter", `url(#${id}-h)`);
+          tun.appendChild(eyeG);
+        }
+        c.setAttribute("fill", RAINBOW[(i - eyeFrom) % RAINBOW.length]);
+        eyeG.appendChild(c);
+      } else {
+        c.setAttribute("fill", tones[i % tones.length]);
+        tun.appendChild(c);
+      }
+      circles.push({ c, k });
+    }
+    bg.style.background = base;
+    bg.appendChild(svg);
+    // the tunnel turns and pushes in; the eye drifts; the warp breathes; the rainbow cycles
+    tl.fromTo(tun, { rotation: -10, scale: 1, svgOrigin: `${fx} ${fy}` }, { rotation: 14, scale: 1.16, svgOrigin: `${fx} ${fy}`, duration: dur, ease: "none" }, 0);
+    const dx = o.drift ? o.drift[0] : -60, dy = o.drift ? o.drift[1] : -40;
+    circles.forEach(({ c, k }) => {
+      const x0 = +c.getAttribute("cx"), y0 = +c.getAttribute("cy");
+      tl.fromTo(c, { attr: { cx: x0, cy: y0 } }, { attr: { cx: x0 + dx * k, cy: y0 + dy * k }, duration: dur, ease: "sine.inOut" }, 0);
+    });
+    const disp = svg.querySelector("feDisplacementMap"), turb = svg.querySelector("feTurbulence");
+    tl.fromTo(disp, { attr: { scale: 70 } }, { attr: { scale: 170 }, duration: dur, ease: "sine.inOut" }, 0);
+    tl.fromTo(turb, { attr: { baseFrequency: "0.0030 0.0042" } }, { attr: { baseFrequency: "0.0042 0.0030" }, duration: dur, ease: "sine.inOut" }, 0);
+    tl.fromTo(svg.querySelector("feColorMatrix"), { attr: { values: 0 } }, { attr: { values: 300 }, duration: dur, ease: "none" }, 0);
+  }
+
+  window.WR = { W, H, poly, circle, star, flower, blob, roundRect, fmt, fitSize, counters, entry, words, wordsIn, wordsOut, deco, psy, mix };
 })();

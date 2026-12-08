@@ -31,18 +31,27 @@ Copy, colours and timing live in `build.py`; run `python3 build.py` after editin
 Royalty-free, picked to match the bright, punchy feel of the Wrapped reference. Check its licence
 terms on ende.app before paid promotion. Scene changes land on its strong beats.
 
+## Look
+
+Every scene sits on a psychedelic tunnel built in `WR.psy` (assets/wrapped.js): eccentric rings in tints of the
+scene colour close in on a rainbow "eye" near the bottom left, warped by an SVG turbulence displacement. The tunnel
+turns and zooms, the warp swells and the eye cycles its hue, all from the scene timeline, so every frame is
+seek-safe. A film grain layer runs over the whole video. The eye sits below the text column so text contrast holds.
+Module logos come from `frontend/src/assets/modules/` (copied to assets/brand/modules/) and appear on the feature
+kickers, the headliners list, the summary card and the CTA.
+
 ## Storyboard (scene cue = the moment it fully covers the last)
 
 | # | Cue (s) | Scene | Transition in |
 |---|---|---|---|
-| 1 | 0.00 | 2026 / BetterCricket Wrapped (on screen at frame 0 for the thumbnail) | none |
-| 2 | 5.80 | "N clubs ran their cricket on BetterCricket this year." / "Here's what they got up to." | star morphs to blob, floods frame |
+| 1 | 0.00 | BetterCricket logo, "BetterCricket Wrapped 2026", "Year one, in numbers." (on screen at frame 0 for the thumbnail) | none |
+| 2 | 5.80 | "BetterCricket started in 2026." / "N clubs joined us in year one." / "And this is just the beginning." | star morphs to blob, floods frame |
 | 3 | 12.65 | Free trials started | stumps shoot up (logo bars) |
 | 4 | 17.91 | Page views (the drop) | card grows out of the frame |
 | 5 | 23.70 | Matches tracked | blob morph |
 | 6 | 28.97 | Runs | iris |
 | 7 | 34.76 | Wickets | stumps |
-| 8 | 40.02 | This year's headliners: the four modules | card |
+| 8 | 40.02 | Year one headliners: the four modules, with their logos | card |
 | 9 | 44.76 | BetterStats: profiles, StatLab, records, yearbook (screens) | blob morph |
 | 10 | 52.65 | BetterSelect: selection, availability, votes (screens) | iris |
 | 11 | 59.49 | BetterSocials: post carousel and the three sizes | stumps |

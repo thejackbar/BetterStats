@@ -13,6 +13,7 @@
           <div class="cta-head">Start your Free Trial of BetterCricket Today</div>
           <div class="cta-pill">betterat.cricket/trial</div>
           <div class="cta-small">Free 14-day trial, about a minute, no card.</div>
+          <div class="mods cta-mods"><img src="assets/brand/modules/betterstats.svg" alt=""><img src="assets/brand/modules/betterselect.svg" alt=""><img src="assets/brand/modules/bettersocials.svg" alt=""><img src="assets/brand/modules/betteradmin.svg" alt=""></div>
         </div>
       </div>
     </div>
@@ -23,6 +24,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#16C784', dark: false, eye: [230, 1760], drift: [60, -40], dur: 7.41, seed: 98});
       WR.entry(tl, R, 'stumps', {colour: '#16C784'});
       WR.deco(tl, q('.d1'), [WR.star(900,1700,420,230,8), WR.flower(900,1700,400,6,0.14)], [2.067], {spin: 18, origin: '900 1700', dur: 7.5});
       WR.deco(tl, q('.d2'), [WR.circle(150,1720,80), WR.star(150,1720,120,55,5)], [3.635], {spin: -45, origin: '150 1720', dur: 7.5});
@@ -30,6 +32,7 @@
       WR.wordsIn(tl, q('.cta-head'), 0.75, 0.08);
       tl.fromTo(q('.cta-pill'), {scaleX: 0.2, opacity: 0}, {scaleX: 1, opacity: 1, duration: 0.5, ease: 'expo.out', transformOrigin: '0% 50%'}, 2.59);
       tl.fromTo(q('.cta-small'), {opacity: 0, y: 16}, {opacity: 1, y: 0, duration: 0.4, ease: 'power3.out'}, 3.635);
+      tl.fromTo(qa('.cta-mods img'), {scale: 0, rotation: -30}, {scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(2)', stagger: 0.12}, 4.68);
       window.__timelines["s14"] = tl;
     })();
   </script>

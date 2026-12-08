@@ -23,6 +23,7 @@
       const q = (s) => R.querySelector(s), qa = (s) => R.querySelectorAll(s);
       const tl = gsap.timeline({ paused: true });
 
+      WR.psy(tl, R, {base: '#0B1220', dark: true, eye: [260, 1600], tint: '#8A3CFF', t1: 0.2, t2: 0.36, drift: [60, -40], dur: 5.76, seed: 49});
       WR.entry(tl, R, 'stumps', {colour: '#0B1220'});
       const n = q('.num'), target = WRAPPED.wickets;
       n.style.fontSize = WR.fitSize(WR.fmt(target), 768, 360) + 'px';

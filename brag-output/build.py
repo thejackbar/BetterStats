@@ -24,7 +24,24 @@ def b(k):
     return round(0.5 + BEAT * k, 3)
 
 
+PSY_EYE = {"s1": (260, 1790), "s2": (230, 1620), "s3": (260, 1580), "s4": (240, 1560), "s5": (300, 1640),
+           "s6": (230, 1580), "s7": (260, 1600), "s8": (300, 1560), "s9": (250, 1620), "s10": (280, 1640),
+           "s11": (240, 1620), "s12": (300, 1640), "s13": (540, 1620), "s14": (230, 1760)}
+# band tint per base colour: (towards, first band, second band)
+PSY_TINT = {C["navy"]: ("#8A3CFF", 0.2, 0.36), C["cream"]: ("#FF4FA3", 0.12, 0.22), C["yellow"]: ("#FF9F1C", 0.2, 0.38),
+            C["lime"]: ("#FFFFFF", 0.3, 0.5)}
+
+
 def scene_file(sid, bg, markup, script, entry_svg=False, stumps=False):
+    dark = bg in (C["navy"], C["violet"])
+    ex, ey = PSY_EYE[sid]
+    dur = dur_of(int(sid[1:]) - 1)[1]
+    drift = "[60, -40]" if ex < 540 else "[-60, -40]"
+    tint = ""
+    if bg in PSY_TINT:
+        tint = f"tint: '{PSY_TINT[bg][0]}', t1: {PSY_TINT[bg][1]}, t2: {PSY_TINT[bg][2]}, "
+    script = (f"\n      WR.psy(tl, R, {{base: '{bg}', dark: {str(dark).lower()}, eye: [{ex}, {ey}], {tint}"
+              f"drift: {drift}, dur: {dur}, seed: {int(sid[1:]) * 7}}});") + script
     extra = ""
     if entry_svg:
         extra += '<svg class="wr-entry" viewBox="0 0 1080 1920"><path d="M0 0"/></svg>'
@@ -71,15 +88,17 @@ def dur_of(i):
 # ---------------------------------------------------------------- S1 hook
 markup = deco_svg([("d1", C["green"]), ("d2", C["lime"])]) + """
       <div class="wr-content" style="opacity:1">
-        <div class="hook-year">2026</div>
+        <div class="badge hook-badge"><img src="assets/brand/bettercricket-white.png" alt="BetterCricket"></div>
         <div class="hook-brand">BetterCricket</div>
         <div class="hook-wrapped">Wrapped</div>
-        <div class="hook-sub">Your club cricket year, in numbers.</div>
+        <div class="hook-year">2026</div>
+        <div class="hook-sub">Year one, in numbers.</div>
       </div>"""
 script = """
       WR.deco(tl, q('.d1'), [WR.flower(900,1640,380,6,0.14), WR.star(880,1640,470,250,8), WR.blob(860,1660,430,2)], [1.60, 3.70], {spin: 25, origin: '880 1650', dur: 6});
-      WR.deco(tl, q('.d2'), [WR.circle(170,170,90), WR.star(170,170,130,60,6), WR.flower(170,170,110,4,0.2)], [2.65, 4.75], {spin: -40, origin: '170 170', dur: 6});
+      WR.deco(tl, q('.d2'), [WR.circle(910,190,90), WR.star(910,190,130,60,6), WR.flower(910,190,110,4,0.2)], [2.65, 4.75], {spin: -40, origin: '910 190', dur: 6});
       // beat-locked: 1.60s, the year punches on the first downbeat
+      tl.fromTo(q('.hook-badge'), {scale: 0.3, opacity: 0, rotation: -14}, {scale: 1, opacity: 1, rotation: 0, duration: 0.6, ease: 'back.out(1.7)'}, 0.15);
       tl.fromTo(q('.hook-year'), {scale: 1}, {scale: 1.07, duration: 0.09, ease: 'power2.out', transformOrigin: '0% 50%'}, 1.55);
       tl.to(q('.hook-year'), {scale: 1, duration: 0.4, ease: 'expo.out'}, 1.64);
       tl.fromTo(q('.hook-wrapped'), {color: '#16C784'}, {color: '#C6F432', duration: 0.3, ease: 'power2.inOut'}, 1.60);
@@ -91,19 +110,24 @@ markup = deco_svg([("d1", C["lime"]), ("d2", C["navy"])]) + """
       <div class="wr-content">
         <div class="col">
           <div class="badge"><img src="assets/brand/bettercricket-white.png" alt="BetterCricket"></div>
-          <div class="intro-line l1"></div>
-          <div class="intro-line l2">Here's what they got up to.</div>
+          <div class="intro-line l1">BetterCricket started in 2026.</div>
+          <div class="intro-line l2"></div>
+          <div class="intro-line l3">And this is just the beginning.</div>
         </div>
       </div>"""
 script = """
       WR.entry(tl, R, 'blob', {colour: '#16C784', x: 330, y: 470});
-      q('.l1').textContent = WRAPPED.clubs.toLocaleString('en-AU') + ' clubs ran their cricket on BetterCricket this year.';
+      q('.l2').textContent = WRAPPED.clubs.toLocaleString('en-AU') + ' clubs joined us in year one.';
       WR.deco(tl, q('.d1'), [WR.blob(930,1700,330,1), WR.flower(930,1700,360,7,0.12)], [3.63], {spin: 20, origin: '930 1700', dur: 7.4});
       WR.deco(tl, q('.d2'), [WR.star(950,250,70,30,5), WR.circle(950,250,60)], [5.20], {spin: 60, origin: '950 250', dur: 7.4});
       tl.fromTo(q('.badge'), {scale: 0.4, opacity: 0}, {scale: 1, opacity: 1, duration: 0.6, ease: 'back.out(1.6)'}, 0.55);
       WR.wordsIn(tl, q('.l1'), 0.75, 0.08);
-      WR.wordsOut(tl, q('.l1'), 4.60);
-      WR.wordsIn(tl, q('.l2'), 4.95, 0.09);"""
+      WR.wordsOut(tl, q('.l1'), 2.85);
+      WR.wordsIn(tl, q('.l2'), 3.10, 0.08);
+      WR.wordsOut(tl, q('.l2'), 5.05);
+      WR.wordsIn(tl, q('.l3'), 5.30, 0.09);
+      tl.fromTo(q('.l3'), {scale: 1}, {scale: 1.05, duration: 0.1, ease: 'power2.out', transformOrigin: '0% 50%'}, 5.85);
+      tl.to(q('.l3'), {scale: 1, duration: 0.4, ease: 'expo.out'}, 5.95);"""
 scenes.append(("s2", scene_file("s2", C["green"], markup, script, entry_svg=True)))
 
 
@@ -148,18 +172,18 @@ scenes.append(("s7", stat_scene("s7", C["navy"], C["white"], C["green"], "stumps
                                 "wickets on record", "Bowlers, we see you too.", [C["coral"], C["lime"]])))
 
 # ---------------------------------------------------------------- S8 headliners
-rows = [("BetterStats", "Profiles, StatLab and records", C["green"]),
-        ("BetterSelect", "Selection, availability and votes", C["blue"]),
-        ("BetterSocials", "Club posts in a few clicks", C["pink"]),
-        ("BetterAdmin", "Emails, fees, payments, merch", C["orange"])]
+rows = [("BetterStats", "Profiles, StatLab and records", "betterstats"),
+        ("BetterSelect", "Selection, availability and votes", "betterselect"),
+        ("BetterSocials", "Club posts in a few clicks", "bettersocials"),
+        ("BetterAdmin", "Emails, fees, payments, merch", "betteradmin")]
 row_html = "".join(
-    f'<div class="hrow"><div class="htile" style="background:{c}"></div><div><div class="hname">{n}</div>'
+    f'<div class="hrow"><img class="htile" src="assets/brand/modules/{c}.svg" alt=""><div><div class="hname">{n}</div>'
     f'<div class="hdesc">{d}</div></div></div>' for n, d, c in rows)
 markup = deco_svg([("d1", C["green"]), ("d2", C["pink"])]) + f"""
       <div class="wr-content">
         <div class="col" style="color:{C['navy']}">
-          <div class="label">Wrapped 2026</div>
-          <div class="h-title">This year's headliners</div>
+          <div class="label">Year one</div>
+          <div class="h-title">The headliners</div>
           <div class="hrows">{row_html}</div>
         </div>
       </div>"""
@@ -191,7 +215,7 @@ def feature_scene(sid, bg, entry, module, head, chips, cards, card_beats, chip_b
     markup = deco_svg([("d1", deco_cols[0]), ("d2", deco_cols[1])]) + f"""
       <div class="wr-content">
         <div class="col">
-          <div class="kicker"><img src="assets/brand/bettercricket-white.png" alt="">{module}</div>
+          <div class="kicker"><img src="assets/brand/modules/{module.lower()}.svg" alt="">{module}</div>
           <div class="f-head">{head}</div>
           <div class="chips">{chip_html}</div>
         </div>
@@ -261,7 +285,7 @@ lab_html = "".join(f'<span class="plabel">{l}</span>' for _, l in posts)
 markup = deco_svg([("d1", C["yellow"]), ("d2", C["navy"])]) + f"""
       <div class="wr-content">
         <div class="col">
-          <div class="kicker"><img src="assets/brand/bettercricket-white.png" alt="">BetterSocials</div>
+          <div class="kicker"><img src="assets/brand/modules/bettersocials.svg" alt="">BetterSocials</div>
           <div class="f-head">Pick a post. Download it. Done.</div>
           <div class="plabels">{lab_html}<span class="plabel">Square, portrait or story</span></div>
         </div>
@@ -305,7 +329,7 @@ markup = deco_svg([("card", C["green"]), ("d2", C["lime"])]) + f"""
           <div class="sum-top"><div class="badge sm"><img src="assets/brand/bettercricket-white.png" alt=""></div>
             <div><div class="sum-brand">BetterCricket</div><div class="sum-title">Wrapped 2026</div></div></div>
           <div class="grid">{cell_html}</div>
-          <div class="sum-foot">Headliners: BetterStats, BetterSelect, BetterSocials, BetterAdmin</div>
+          <div class="sum-foot"><div class="foot-lab">Year one. Just the beginning.</div><div class="mods"><img src="assets/brand/modules/betterstats.svg" alt=""><img src="assets/brand/modules/betterselect.svg" alt=""><img src="assets/brand/modules/bettersocials.svg" alt=""><img src="assets/brand/modules/betteradmin.svg" alt=""></div></div>
         </div>
       </div>"""
 script = f"""
@@ -321,7 +345,8 @@ script = f"""
       }});
       tl.fromTo(q('.sum-top'), {{opacity: 0, y: 20}}, {{opacity: 1, y: 0, duration: 0.4, ease: 'expo.out'}}, 1.30);
       tl.fromTo(qa('.cell'), {{opacity: 0, scale: 0.7}}, {{opacity: 1, scale: 1, duration: 0.4, ease: 'back.out(1.8)', stagger: 0.1}}, 1.50);
-      tl.fromTo(q('.sum-foot'), {{opacity: 0}}, {{opacity: 1, duration: 0.3}}, 2.20);"""
+      tl.fromTo(q('.sum-foot .foot-lab'), {{opacity: 0}}, {{opacity: 1, duration: 0.3}}, 2.20);
+      tl.fromTo(qa('.sum-foot .mods img'), {{scale: 0, rotation: -30}}, {{scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(2)', stagger: 0.12}}, 2.30);"""
 scenes.append(("s13", scene_file("s13", C["navy"], markup, script)))
 
 # ---------------------------------------------------------------- S14 CTA
@@ -332,6 +357,7 @@ markup = deco_svg([("d1", C["lime"]), ("d2", C["navy"])]) + """
           <div class="cta-head">Start your Free Trial of BetterCricket Today</div>
           <div class="cta-pill">betterat.cricket/trial</div>
           <div class="cta-small">Free 14-day trial, about a minute, no card.</div>
+          <div class="mods cta-mods"><img src="assets/brand/modules/betterstats.svg" alt=""><img src="assets/brand/modules/betterselect.svg" alt=""><img src="assets/brand/modules/bettersocials.svg" alt=""><img src="assets/brand/modules/betteradmin.svg" alt=""></div>
         </div>
       </div>"""
 script = f"""
@@ -341,7 +367,8 @@ script = f"""
       tl.fromTo(q('.badge'), {{scale: 0.3, opacity: 0, rotation: -12}}, {{scale: 1, opacity: 1, rotation: 0, duration: 0.6, ease: 'back.out(1.7)'}}, 0.55);
       WR.wordsIn(tl, q('.cta-head'), 0.75, 0.08);
       tl.fromTo(q('.cta-pill'), {{scaleX: 0.2, opacity: 0}}, {{scaleX: 1, opacity: 1, duration: 0.5, ease: 'expo.out', transformOrigin: '0% 50%'}}, {b(4)});
-      tl.fromTo(q('.cta-small'), {{opacity: 0, y: 16}}, {{opacity: 1, y: 0, duration: 0.4, ease: 'power3.out'}}, {b(6)});"""
+      tl.fromTo(q('.cta-small'), {{opacity: 0, y: 16}}, {{opacity: 1, y: 0, duration: 0.4, ease: 'power3.out'}}, {b(6)});
+      tl.fromTo(qa('.cta-mods img'), {{scale: 0, rotation: -30}}, {{scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(2)', stagger: 0.12}}, {b(8)});"""
 scenes.append(("s14", scene_file("s14", C["green"], markup, script, stumps=True)))
 
 for sid, text in scenes:
@@ -396,10 +423,11 @@ index = f"""<!doctype html>
       .unit {{ font: 400 76px/1.04 'Archivo Black'; margin-top: 18px; letter-spacing: -0.01em; }}
       .quip {{ width: 660px; margin-top: 64px; font: 700 48px/1.18 Outfit; }}
       .w {{ display: inline-block; }}
-      .hook-year {{ position: absolute; left: 120px; top: 306px; font: 400 280px/1 'Archivo Black'; color: var(--lime); letter-spacing: -0.03em; }}
-      .hook-brand {{ position: absolute; left: 120px; top: 640px; font: 400 104px/1 'Archivo Black'; color: #fff; letter-spacing: -0.02em; }}
-      .hook-wrapped {{ position: absolute; left: 120px; top: 752px; font: 400 140px/1 'Archivo Black'; color: var(--green); letter-spacing: -0.03em; }}
-      .hook-sub {{ position: absolute; left: 120px; top: 980px; width: 660px; font: 700 52px/1.15 Outfit; color: #fff; }}
+      .hook-badge {{ position: absolute; left: 120px; top: 312px; }}
+      .hook-year {{ position: absolute; left: 120px; top: 800px; font: 400 236px/1 'Archivo Black'; color: var(--lime); letter-spacing: -0.03em; }}
+      .hook-brand {{ position: absolute; left: 120px; top: 540px; font: 400 104px/1 'Archivo Black'; color: #fff; letter-spacing: -0.02em; }}
+      .hook-wrapped {{ position: absolute; left: 120px; top: 652px; font: 400 140px/1 'Archivo Black'; color: var(--green); letter-spacing: -0.03em; }}
+      .hook-sub {{ position: absolute; left: 120px; top: 1070px; width: 660px; font: 700 52px/1.15 Outfit; color: #fff; }}
       .badge {{ width: 176px; height: 176px; border-radius: 40px; background: var(--navy); display: flex; align-items: center; justify-content: center; }}
       .badge img {{ width: 128px; }}
       .badge.sm {{ width: 104px; height: 104px; border-radius: 26px; }}
@@ -408,11 +436,11 @@ index = f"""<!doctype html>
       .h-title {{ font: 400 92px/1.02 'Archivo Black'; letter-spacing: -0.02em; margin-bottom: 44px; }}
       .hrows {{ display: flex; flex-direction: column; gap: 34px; }}
       .hrow {{ display: flex; align-items: center; gap: 30px; }}
-      .htile {{ width: 104px; height: 104px; border-radius: 28px; flex: none; border: 6px solid var(--navy); }}
+      .htile {{ width: 112px; height: 112px; flex: none; display: block; }}
       .hname {{ font: 400 62px/1 'Archivo Black'; letter-spacing: -0.02em; }}
       .hdesc {{ font: 700 34px/1.2 Outfit; margin-top: 6px; }}
       .kicker {{ display: inline-flex; align-items: center; gap: 16px; background: var(--navy); color: #fff; font: 400 40px/1 'Archivo Black'; padding: 14px 30px 14px 16px; border-radius: 999px; }}
-      .kicker img {{ height: 52px; }}
+      .kicker img {{ height: 60px; width: 60px; }}
       .f-head {{ font: 400 82px/1.03 'Archivo Black'; color: var(--navy); letter-spacing: -0.02em; margin-top: 30px; }}
       .chips {{ display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }}
       .chip {{ background: #fff; color: var(--navy); font: 700 32px/1 Outfit; padding: 12px 22px; border-radius: 999px; border: 4px solid var(--navy); }}
@@ -433,7 +461,10 @@ index = f"""<!doctype html>
       .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 40px 36px; margin-top: 60px; }}
       .clab {{ font: 700 26px/1 Outfit; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }}
       .cval {{ font-family: 'Archivo Black'; line-height: 1.05; margin-top: 10px; white-space: nowrap; letter-spacing: -0.02em; }}
-      .sum-foot {{ position: absolute; left: 56px; right: 56px; bottom: 54px; font: 700 32px/1.25 Outfit; }}
+      .sum-foot {{ position: absolute; left: 56px; right: 56px; bottom: 50px; font: 700 34px/1.2 Outfit; }}
+      .mods {{ display: flex; gap: 18px; margin-top: 16px; }}
+      .mods img {{ width: 84px; height: 84px; display: block; }}
+      .cta-mods {{ margin-top: 36px; }}
       .cta-head {{ width: 660px; font: 400 88px/1.0 'Archivo Black'; color: var(--navy); letter-spacing: -0.025em; margin-top: 40px; }}
       .cta-pill {{ display: inline-block; margin-top: 44px; background: var(--navy); color: var(--lime); font: 400 50px/1 'Archivo Black'; padding: 26px 40px; border-radius: 999px; }}
       .cta-small {{ font: 700 40px/1.2 Outfit; color: var(--navy); margin-top: 30px; width: 660px; }}
@@ -442,12 +473,15 @@ index = f"""<!doctype html>
       .stk-txt {{ position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--navy); padding: 0 34px; }}
       .stk-num {{ font: 400 46px/1 'Archivo Black'; letter-spacing: -0.02em; white-space: nowrap; }}
       .stk-lab {{ font: 700 28px/1.05 Outfit; margin-top: 6px; }}
+      .grain {{ position: absolute; inset: 0; background: url(assets/grain.png); opacity: 0.09; mix-blend-mode: overlay; pointer-events: none; }}
+      .psy {{ position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; }}
       #draft-tag span {{ position: absolute; right: 60px; top: 1300px; background: #fff; color: #B00020; font: 700 30px/1 Outfit; letter-spacing: 0.12em; padding: 12px 20px; border-radius: 12px; border: 4px solid #B00020; }}
     </style>
   </head>
   <body>
     <div id="main" data-composition-id="main" data-start="0" data-duration="{END}" data-width="1080" data-height="1920">
 {chr(10).join(hosts)}
+      <div id="grain" class="clip grain" data-start="0" data-duration="{END}" data-track-index="4" data-layout-ignore style="z-index:98"></div>
       <div id="draft-tag" class="clip" data-start="0" data-duration="{END}" data-track-index="3" data-layout-ignore style="position:absolute;inset:0;z-index:99"><span>DRAFT FIGURES</span></div>
       <audio id="bgm" data-timeline-role="music" src="assets/music/bed.mp3" data-start="0" data-duration="87.6" data-volume="0.9" data-fade-out="1.8" data-track-index="9"></audio>
 {sfx_html}
@@ -455,6 +489,7 @@ index = f"""<!doctype html>
     <script>
       if (!window.WRAPPED.draft) document.querySelector('#draft-tag span').style.opacity = 0;
       const tl = gsap.timeline({{ paused: true }});
+      tl.fromTo('#grain', {{backgroundPosition: '0px 0px'}}, {{backgroundPosition: '13310px 9790px', duration: {END}, ease: 'steps({int(END * 15)})'}}, 0);
       window.__timelines["main"] = tl;
     </script>
   </body>
