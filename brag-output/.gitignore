@@ -5,3 +5,4 @@ composition/.hyperframes/
 render.log
 composition/node_modules/
 .*.hf-transaction-*/
+work-*/
