@@ -366,6 +366,10 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
                       if (w := windows.get(org_of.get(units[k].club_id))) is not None and w.expired)
     contacts_total = sum(len(recips[k].contacts) for k in qualifying)
     no_recipient = sum(1 for k in qualifying if not recips[k].contacts)
+    # A recurring campaign picks its clubs afresh at each run, so its dates are relative to a run that
+    # has not happened yet; only a rolling one has dates to show.
+    step_plan = (await _step_plan(s, org, seq, [x for x in sims if x.unit_key not in already], recips, units,
+                                  windows, org_of, now, cache)) if seq.schedule_mode == "rolling" else []
     rows = []
     for sim in sims[:limit]:
         u = units[sim.unit_key]
@@ -390,9 +394,65 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         # sign of an entry segment that describes history ("started a trial") instead of now.
         "trial_ended_clubs": trial_ended,
         "clubs_with_recipients": len(qualifying) - no_recipient, "clubs_without_recipients": no_recipient,
-        "contacts_first_email": contacts_total,
+        "contacts_first_email": contacts_total, "step_plan": step_plan,
         "shown": len(rows), "rows": rows, "problem": gproblem,
     }
+
+
+async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cache) -> list:
+    """For each step: how many clubs and contacts would get an email, on which dates, which templates,
+    and how many clubs would skip it (and why), if the clubs that would be enrolled today were enrolled
+    right now. Built from the engine's own ``compute_due`` and ``choose_variant``, so it matches what
+    would be sent. A step already due goes out on the first pass, so its date is today. A step that
+    follows the previous step counts from when that one goes out (a skipped step does not move it)."""
+    steps = seq.steps or []
+    tz = eng._tz(seq.timezone)
+    sims = list(sims)
+    base = {x.unit_key: now for x in sims}          # when the club last had a step go out
+    plan = []
+    for i, st in enumerate(steps):
+        dates: dict = {}
+        tpls: dict = {}
+        skips: dict = {}
+        clubs = contacts = no_tpl = no_recipient = 0
+        for sim in sims:
+            r = recips[sim.unit_key]
+            w = windows.get(org_of.get(units[sim.unit_key].club_id))
+            probe = SimpleNamespace(unit_key=sim.unit_key, marketing_club_id=sim.marketing_club_id,
+                                    anchor_contact_id=sim.anchor_contact_id, enrolled_at=now,
+                                    last_step_at=base[sim.unit_key] if i else None)
+            kind, val = eng.compute_due(seq, st, probe, w, now)
+            if kind != "at":
+                skips[val] = skips.get(val, 0) + 1
+                continue
+            _v, tpl, _seg, _p = await eng.choose_variant(s, org, st, sim.unit_key, cache)
+            if tpl is None:
+                no_tpl += 1
+                continue
+            when = max(val, now)
+            base[sim.unit_key] = when
+            if not r.contacts:
+                no_recipient += 1
+                continue
+            clubs += 1
+            contacts += len(r.contacts)
+            day = when.astimezone(tz).date().isoformat()
+            d = dates.setdefault(day, {"date": day, "first_at": when, "clubs": 0, "contacts": 0})
+            d["first_at"] = min(d["first_at"], when)
+            d["clubs"] += 1
+            d["contacts"] += len(r.contacts)
+            t = tpls.setdefault(tpl.name, {"template": tpl.name, "clubs": 0, "contacts": 0})
+            t["clubs"] += 1
+            t["contacts"] += len(r.contacts)
+        plan.append({
+            "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "clubs": clubs, "contacts": contacts, "clubs_skipped": sum(skips.values()),
+            "clubs_no_template": no_tpl, "clubs_no_recipient": no_recipient,
+            "skip_reasons": [{"reason": k, "clubs": v} for k, v in sorted(skips.items(), key=lambda kv: -kv[1])],
+            "dates": [{**d, "first_at": _iso(d["first_at"])} for d in sorted(dates.values(), key=lambda d: d["date"])],
+            "templates": sorted(tpls.values(), key=lambda t: -t["clubs"]),
+        })
+    return plan
 
 
 async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None) -> dict:

@@ -93,6 +93,15 @@ function fmtWhen(iso, tz = DEFAULT_TZ) {
   }
 }
 
+function fmtDay(iso, tz = DEFAULT_TZ) {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleString('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  } catch {
+    return new Date(iso).toLocaleString('en-AU')
+  }
+}
+
 function emptyStep(n) {
   return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, variants: [{ template_id: '', segment_id: '' }] }
 }
@@ -604,6 +613,47 @@ function PreviewModal({ seq, onClose, onActivated }) {
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
                 <span><strong className="text-pb-text font-semibold">Only clubs that qualify from now on.</strong> The clubs that qualify today are left alone.</span>
               </label>
+            </div>
+          )}
+          {rolling && data.step_plan && data.step_plan.length > 0 && (
+            <div className="mb-4" data-testid="step-plan">
+              <Caption>{enrolNow ? 'Who gets each email, and when' : 'Who gets each email, and when (nobody today: clubs are added as they qualify)'}</Caption>
+              <div className={`space-y-2 ${enrolNow ? '' : 'opacity-50'}`}>
+                {data.step_plan.map(p => (
+                  <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-pb-text text-[13.5px]">{p.step + 1}. {p.name}</div>
+                        {p.templates.length > 0 && <div className="text-[11.5px] text-pb-faint">{p.templates.map(t => t.template).join(', ')}</div>}
+                      </div>
+                      <div className="text-[13px] text-pb-dim shrink-0">
+                        <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{enrolNow ? p.clubs : 0}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
+                        {' · '}
+                        <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{enrolNow ? p.contacts : 0}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
+                      </div>
+                    </div>
+                    <div className="mt-2 space-y-0.5 text-[12.5px]">
+                      {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step.</div>}
+                      {p.dates.slice(0, 4).map(d => (
+                        <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
+                          <span>{p.anchor === 'enrolment' && !p.offset_days ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
+                          <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
+                        </div>
+                      ))}
+                      {p.dates.length > 4 && <div className="text-[11.5px] text-pb-faint">and {p.dates.length - 4} more dates, up to {fmtDay(p.dates[p.dates.length - 1].first_at, seq.timezone)}</div>}
+                      {p.clubs_skipped > 0 && (
+                        <div className="text-[11.5px]" style={{ color: '#f5b542' }}>
+                          {p.clubs_skipped} {p.clubs_skipped === 1 ? 'club skips' : 'clubs skip'} this step: {p.skip_reasons[0].reason}{p.skip_reasons.length > 1 ? ` (and ${p.skip_reasons.length - 1} other ${p.skip_reasons.length === 2 ? 'reason' : 'reasons'})` : ''}
+                        </div>
+                      )}
+                      {p.clubs_no_template > 0 && <div className="text-[11.5px] text-pb-faint">{p.clubs_no_template} {p.clubs_no_template === 1 ? 'club has' : 'clubs have'} no template row that matches.</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11.5px] text-pb-faint mt-1.5">
+                For the clubs that qualify today. Clubs that qualify later get their own dates. Trial dates move if a trial is extended.
+              </div>
             </div>
           )}
           {!rolling && (

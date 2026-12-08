@@ -104,7 +104,15 @@ const OVERVIEW = {
   unique_contacts_emailed: 3, clubs_emailed: 3, emails_sent: 7, emails_failed: 1, emails_skipped: 1, emails_in_flight: 0, delivered: 5, bounced: 1,
 }
 const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
-  contacts_first_email: 10, trial_ended_clubs: 4, shown: 1, problem: null, blocking: [],
+  contacts_first_email: 10, trial_ended_clubs: 4,
+  step_plan: [
+    { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, clubs: 10, contacts: 10, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 1, skip_reasons: [],
+      dates: [{ date: '2026-12-08', first_at: '2026-12-08T22:00:00+00:00', clubs: 10, contacts: 10 }], templates: [{ template: 'Trial welcome', clubs: 10, contacts: 10 }] },
+    { step: 1, name: 'One week left', anchor: 'trial_end', offset_days: 7, clubs: 7, contacts: 9, clubs_skipped: 2, clubs_no_template: 0, clubs_no_recipient: 1,
+      skip_reasons: [{ reason: 'This step was for 7 days left and the club has 3 days left, so the day has passed.', clubs: 2 }],
+      dates: [{ date: '2026-12-09', first_at: '2026-12-09T01:00:00+00:00', clubs: 3, contacts: 4 }, { date: '2026-12-14', first_at: '2026-12-14T01:00:00+00:00', clubs: 4, contacts: 5 }],
+      templates: [{ template: 'Next steps', clubs: 7, contacts: 9 }] },
+  ], shown: 1, problem: null, blocking: [],
   rows: [{ unit_key: 'club:1', club: 'Alpha CC', already_enrolled: false, recipients: [{ name: 'Ann Admin', email: 'ann@alpha.test' }],
     not_emailable: [], note: null, send_at: '2026-12-08T22:00:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
@@ -289,9 +297,15 @@ const run = async () => {
     check('the preview offers both enrolment choices', /Include them/.test(t) && /Only clubs that qualify from now on/.test(t))
     check('the preview warns that clubs with a finished trial would be emailed',
       /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
+    check('the preview shows, per email step, how many clubs and contacts get it and the dates',
+      (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '10' && (await page.locator('[data-testid="plan-contacts-1"]').innerText()) === '9'
+        && /Wed, 9 Dec 2026/.test(t) && /Mon, 14 Dec 2026/.test(t) && /3 clubs, 4 contacts/.test(t) && /4 clubs, 5 contacts/.test(t), t.slice(0, 900))
+    check('a step says how many clubs skip it and why', /2 clubs skip this step: This step was for 7 days left/.test(t))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await page.waitForTimeout(300)
     t = await text(page)
+    check('choosing "only from now on" zeroes the per-step counts too',
+      (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '0' && (await page.locator('[data-testid="plan-contacts-1"]').innerText()) === '0')
     check('choosing "only from now on" shows nothing enrolled now and no first emails (the figures follow the choice)',
       /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /0\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
     check('the club list is marked as left alone and dimmed', /would be left alone/i.test(t)
@@ -436,6 +450,22 @@ const run = async () => {
     check('the history drawer has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-390.png` })
     check('no page errors at 390px', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+
+  // ── 390px: the Preview and activate modal with the per-step schedule ──────
+  {
+    SEQS = [baseSeq({ status: 'draft', entry_segment_id: 'seg-trial',
+      steps: [{ name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] },
+              { name: 'One week left', anchor: 'trial_end', offset_days: 7, variants: [{ template_id: 'tpl-next', segment_id: null }] }] })]
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1', 390)
+    await clickIf(page, 'button:has-text("Preview and activate")', 1200)
+    const planOk = await page.locator('[data-testid="step-plan"]').count()
+    check('the per-step schedule shows in the Preview at 390px', planOk === 1)
+    check('the Preview with the per-step schedule has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
+    await page.locator('[data-testid="step-plan"]').scrollIntoViewIfNeeded().catch(() => {})
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-preview-390.png` })
+    check('no page errors in the 390px Preview', errors.length === 0, errors.join(' | '))
     await ctx.close()
   }
 

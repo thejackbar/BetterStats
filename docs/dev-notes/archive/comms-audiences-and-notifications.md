@@ -992,3 +992,9 @@ Changes: `segment_summary` and `GET /segment-summary` (clubs, reachable contacts
 
 Verification: `verify_comms_segment_summary.py` (12 checks; the control run on the previous service and route code fails 11) and the campaigns browser suite (61 checks; the control run on the previous screen fails the 5 new ones).
 
+
+## Per-step schedule in Preview and activate (v9.172.7)
+
+The Preview now answers "who gets each email, and when": one card per step with the clubs and contacts that would get it, each send date with its club and contact count, the template rows in use, and clubs that would skip the step with the reason. It is the engine's own `compute_due` and `choose_variant` run for the clubs that would be enrolled today, so it cannot drift from what is sent. Under "Only clubs that qualify from now on" the counts show 0 and the cards are greyed. Recurring campaigns show no schedule, because each run picks its clubs afresh. Stacked cards rather than a table so the dates stay visible at 390px.
+
+Verification: `verify_comms_sequences.py` grew to 100 checks (the control run on the previous reports module fails the 7 new ones) and the campaigns browser suite to 67, including the Preview at 390px.
