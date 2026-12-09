@@ -82,6 +82,35 @@
                   </td>
                 </tr>
 
+                <!--if:club_page_image_url-->
+                <!-- The club's live home page, drawn by BetterCricket. Left out whole when no picture exists yet. -->
+                <tr>
+                  <td class="bc-pad" style="padding:20px 36px 0 36px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tbody>
+                        <tr>
+                          <td style="padding-bottom:12px; font-family:'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:15px; line-height:24px; color:#e6e8ef;">
+                            Here it is. <strong>{{club}}</strong> is live on BetterCricket, and this is what your club's home page looks like right now. Tap the picture to open it.
+                          </td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <a href="{{club_page_url}}?utm_source={{utm_code}}&amp;utm_medium=trial_nurture_email&amp;utm_campaign=trial_nurture_1_welcome&amp;utm_content=club_page_image" style="text-decoration:none;">
+                              <img src="{{club_page_image_url}}" width="528" alt="{{club}} on BetterCricket. Tap to open your club's home page." style="display:block; width:100%; max-width:528px; height:auto; border:1px solid #1d2331; border-radius:10px;">
+                            </a>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding-top:8px; font-family:'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:13px; line-height:20px; color:#9aa3b8;">
+                            <a href="{{club_page_url}}?utm_source={{utm_code}}&amp;utm_medium=trial_nurture_email&amp;utm_campaign=trial_nurture_1_welcome&amp;utm_content=club_page_link" style="color:#16C784; text-decoration:underline;">Open your club's home page</a>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+                <!--/if-->
+
                 <!-- Card -->
                 <tr>
                   <td class="bc-pad" style="padding:18px 36px 4px 36px;">

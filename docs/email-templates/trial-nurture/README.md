@@ -17,7 +17,11 @@ The step title is the one to use for the campaign step and the template name, fo
 
 ## Merge variables used
 
-`{{first_name}}`, `{{club}}`, `{{utm_code}}` in every template, plus `{{trial_end_date}}` in 5 and 6. All of them exist already. `{{trial_days_left}}` is deliberately not used, so nothing reads "1 days left" or goes blank for a club with no dated trial. `{{rep_name}}` from the examples is not a defined variable, so the emails are signed "Jack and Elton".
+`{{first_name}}`, `{{club}}`, `{{utm_code}}` in every template, plus `{{trial_end_date}}` in 5 and 6, and `{{club_page_url}}` and `{{club_page_image_url}}` in 1. All of them exist already. `{{trial_days_left}}` is deliberately not used, so nothing reads "1 days left" or goes blank for a club with no dated trial. `{{rep_name}}` from the examples is not a defined variable, so the emails are signed "Jack and Elton".
+
+## The home page picture in email 01
+
+Email 01 shows a picture of the club's live BetterCricket home page, linked to that page, with a line saying it is live. It sits inside `<!--if:club_page_image_url-->...<!--/if-->`: the send drops that whole section when no picture exists, so nothing broken or empty goes out. The picture is drawn by the platform once the club's page has games or players in it (usually within the first sync). In a Campaign, a step whose template contains `{{club_page_image_url}}` is held until the picture exists, for up to 24 hours from when it was due, then goes out without the section. A one-off send or a test does not hold: it simply omits the section if there is no picture yet. If you copy the section into another template, keep the `if` markers around it.
 
 ## What the send path adds
 

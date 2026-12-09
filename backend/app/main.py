@@ -6941,6 +6941,8 @@ app.include_router(public_club_room.router)                                     
 app.include_router(public_comms.router)                                                   # BetterComms (public unsubscribe)
 app.include_router(public_ses.router)                                                     # BetterComms (SES event webhook, SNS-signed)
 app.include_router(public_teaser.router)  # A prospect club's teaser page (unauthenticated: the token is the credential)
+from app.routers import public_club_page  # noqa: E402
+app.include_router(public_club_page.router)  # The welcome email's picture of a club's live home page (public, like the page itself)
 app.include_router(public_contact.router)                                                 # Marketing Contact form (public intake)
 app.include_router(public_trusted_clubs.router)                                           # "Trusted by clubs at" strip (paying clubs, public)
 app.include_router(public_webinar.router)                                                 # Webinar registration (public intake)

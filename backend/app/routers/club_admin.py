@@ -40,6 +40,7 @@ from app.auth.modules import (
     BILLABLE_MODULES, BILLABLE_MODULE_NAMES, billing_key_for, STATUS_PRIORITY,
 )
 from app.services import junior_hiding
+from app.services import club_page_images
 from app.services import public_cache
 from app.services.side_size import valid_side_size
 from app.services.milestone_rules import (
@@ -5774,6 +5775,48 @@ async def bulk_public_cache_status():
 async def cancel_bulk_public_cache_rebuild():
     """Stop after the club being built now. The clubs already done stay done."""
     return {"cancelled": public_cache.cancel_bulk(), "bulk": public_cache.bulk_status()}
+
+
+class ClubPagePictureRequest(BaseModel):
+    club_ids: list[str]
+
+
+@router.post("/super/club-page-pictures", status_code=202)
+async def build_club_page_pictures(
+    body: ClubPagePictureRequest,
+    _: User = Depends(require_super_admin),
+):
+    """Draw, or redraw, the picture of each chosen club's live home page (Super Admin, All Clubs).
+
+    That picture is what trial email 01 embeds as `{{club_page_image_url}}`. The page sends the ids of
+    the clubs its filters show. They are drawn one after another in the background; a club with no public
+    page (archived, inactive, behind a Draft PIN) or no games yet is named in the result and skipped, never
+    drawn empty. One list at a time: while one is running a second request is answered `started: false`
+    with the reason and changes nothing."""
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > club_page_images.MAX_MANUAL:
+        raise HTTPException(status_code=422, detail=f"At most {club_page_images.MAX_MANUAL} clubs at a time.")
+    try:
+        ids = [str(uuid.UUID(i)) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    from app.models.db import async_session_maker
+    res = await club_page_images.start_bulk(async_session_maker, ids)
+    return {**res, "bulk": club_page_images.bulk_status()}
+
+
+@router.get("/super/club-page-pictures/status", dependencies=[Depends(require_super_admin)])
+async def club_page_pictures_status():
+    """How far the current list has got: done / total, the club being drawn, and how the last sixty ended."""
+    return club_page_images.bulk_status()
+
+
+@router.post("/super/club-page-pictures/cancel", status_code=202, dependencies=[Depends(require_super_admin)])
+async def cancel_club_page_pictures():
+    """Stop after the club being drawn now. The pictures already drawn stay."""
+    return {"cancelled": club_page_images.cancel_bulk(), "bulk": club_page_images.bulk_status()}
 
 
 @router.get("/public-caches/status", dependencies=[Depends(require_cap(RUN_SYNC))])

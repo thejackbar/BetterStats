@@ -55,7 +55,7 @@ from app.routers.auth import get_current_user, get_current_club, require_super_a
 from app.services.marketing_org import get_outreach_org, org_is_outreach
 from app.services import email_suppression as suppress
 from app.services import comms_segments
-from app.services import club_teaser_images, club_trial_window
+from app.services import club_page_images, club_teaser_images, club_trial_window
 from app.services import comms_contacts
 from app.services import comms_lists
 from app.services import directory
@@ -294,6 +294,9 @@ def _unsub_url(token: str) -> str:
     return f"{settings.public_base_url.rstrip('/')}/api/public/comms/unsubscribe/{token}"
 
 
+_OPTIONAL_BLOCK_RE = re.compile(r"<!--\s*if:([a-zA-Z0-9_]+)\s*-->(.*?)<!--\s*/if\s*-->", re.S)
+
+
 def _merge(text: str, ctx: dict) -> str:
     """Replace every ``{{key}}`` token with its value from ``ctx``. Any amount
     of whitespace either side of the key is tolerated (``{{ key }}``,
@@ -301,6 +304,13 @@ def _merge(text: str, ctx: dict) -> str:
     stray-padded token untouched, silently passing it through to the sent
     email."""
     out = text or ""
+    # Optional blocks: ``<!--if:key-->...<!--/if-->`` stays only when ``key`` has a
+    # value, and is dropped whole (markup, copy and picture) when it is blank. This
+    # is how a welcome email shows the club's home-page picture when one has been
+    # drawn and goes out without that section when it has not. A key the context
+    # does not know is treated as blank, so the section can never leak.
+    out = _OPTIONAL_BLOCK_RE.sub(
+        lambda m: m.group(2) if str(ctx.get(m.group(1)) or "").strip() else "", out)
     for k, v in ctx.items():
         out = re.sub(r"\{\{\s*" + re.escape(k) + r"\s*\}\}", str(v), out)
     return out
@@ -523,6 +533,8 @@ MERGE_VARIABLES = [
     {"name": "trial_end_date", "desc": "The date the recipient club's trial ends or ended, e.g. 14 September 2026", "marketing_only": True},
     {"name": "teaser_url", "desc": "Link to the recipient club's own season page (blank if the club has no snapshot yet). Opens a page where tapping anything invites them to claim the club", "marketing_only": True},
     {"name": "teaser_image_url", "desc": "Address of the recipient club's season picture, for an image in the email (blank until the picture has been drawn). Put it inside a link to {{teaser_url}}", "marketing_only": True},
+    {"name": "club_page_url", "desc": "Link to the recipient club's live BetterCricket home page (blank if the club has no public page). Typed as text in the body it becomes a live link showing the address", "marketing_only": True},
+    {"name": "club_page_image_url", "desc": "Address of a picture of the recipient club's live home page, for an image in the email (blank until it has been drawn). Put it on a line of its own and the email shows the picture, linked to the club's home page, or nothing if there is no picture yet. For your own layout, use it inside <img src=\"...\">, and wrap the section in <!--if:club_page_image_url--> ... <!--/if--> to leave it out when there is no picture", "marketing_only": True},
     {"name": "utm_source", "desc": "Source from this email's UTM section (place inside a link)", "marketing_only": True},
     {"name": "utm_medium", "desc": "Medium from this email's UTM section (place inside a link)", "marketing_only": True},
     {"name": "utm_campaign", "desc": "Campaign from this email's UTM section (place inside a link)", "marketing_only": True},
@@ -557,7 +569,8 @@ async def _trial_vars(db: AsyncSession, mc: "Optional[MarketingClub]") -> dict:
     # computed facts about the recipient's club, resolved in one place for the
     # preview, the test send and the real send, and neither is overridable.
     return {**await club_trial_window.vars_for_marketing_club(db, mc),
-            **await club_teaser_images.vars_for_marketing_club(db, mc)}
+            **await club_teaser_images.vars_for_marketing_club(db, mc),
+            **await club_page_images.vars_for_marketing_club(db, mc)}
 
 
 def _contact_vars(mc: "Optional[MarketingClub]", overrides: "Optional[dict]",
@@ -602,7 +615,8 @@ async def _sample_dir_vars(db: AsyncSession, org: Organisation) -> Optional[dict
     # trial, so the preview shows the honest worst case rather than a number.
     return {"club": "Sample Cricket Club", "association": "Sample Association",
             "utm_code": "sample-cricket-club", "state": "WA", "website": "https://example.com",
-            **club_trial_window.BLANK_TRIAL_VARS, **club_teaser_images.BLANK_TEASER_VARS}
+            **club_trial_window.BLANK_TRIAL_VARS, **club_teaser_images.BLANK_TEASER_VARS,
+            **club_page_images.BLANK_VARS}
 
 
 def _context_var_keys(org: Organisation) -> list:
@@ -613,7 +627,7 @@ def _context_var_keys(org: Organisation) -> list:
     if org_is_outreach(org):
         keys += ["association", "utm_code", "state", "website",
                  "trial_days_left", "trial_days_since_expiry", "trial_end_date",
-                 "teaser_url", "teaser_image_url"]
+                 "teaser_url", "teaser_image_url", "club_page_url", "club_page_image_url"]
     keys.append("unsubscribe_url")
     return keys
 
@@ -696,13 +710,13 @@ def _render_parts(org: Organisation, *, subject: str, body_html: str, utm: dict,
     text_tail = f"\n\n—\n{footer}\n{unsub_text}" if footer else f"\n\n—\n{unsub_text}"
     link_code = str(ctx.get("utm_code") or "").strip() if apply_utm else ""
     if _is_full_doc(body_html):
-        merged = _merge(body_html or "", ctx)
+        merged = _merge(club_page_images.embed_club_page(body_html or ""), ctx)
         if apply_utm:
             merged = _apply_utm(merged, utm, link_code)
         html = _inject_footer(merged, footer, unsub_url, club_name, apply_utm)
         text = _html_to_text(merged) + text_tail
     else:
-        inner = _merge(_body_to_html(body_html or ""), ctx)
+        inner = _merge(club_page_images.embed_club_page(_body_to_html(body_html or "")), ctx)
         if apply_utm:
             inner = _apply_utm(inner, utm, link_code)
         html = _wrap_html(org, inner, footer, unsub_url, club_name)
@@ -1800,11 +1814,14 @@ async def _run_send(campaign_id: str, org_id: str) -> None:
                 # And their teaser link / picture, in one read as well.
                 teaser_by_club = await club_teaser_images.vars_by_marketing_club(
                     s, [mc for _, _, mc in rows_v if mc is not None])
+                page_by_club = await club_page_images.vars_by_club_ids(
+                    s, [mc.id for _, _, mc in rows_v if mc is not None])
                 for cid, ov, mc in rows_v:
                     merged = _contact_vars(
                         mc, ov,
                         {**trial_by_club.get(mc.id, club_trial_window.BLANK_TRIAL_VARS),
-                         **teaser_by_club.get(mc.id, club_teaser_images.BLANK_TEASER_VARS)}
+                         **teaser_by_club.get(mc.id, club_teaser_images.BLANK_TEASER_VARS),
+                         **page_by_club.get(mc.id, club_page_images.BLANK_VARS)}
                         if mc is not None else None)
                     if merged:
                         mc_vars[cid] = merged

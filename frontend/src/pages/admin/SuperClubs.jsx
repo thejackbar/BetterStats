@@ -4,6 +4,7 @@ import { MODULE_TOGGLES, SUBSCRIPTION_STATUSES, BILLING_CYCLES, statusLabel, sta
 import { moduleBrand } from '../../lib/moduleBrand'
 import AdminLayout from '../../components/admin/AdminLayout'
 import PublicCacheRebuild from './PublicCacheRebuild'
+import ClubPagePictures from './ClubPagePictures'
 import Dropdown from '../../components/Dropdown'
 import ClubPaymentMethodsModal from '../../components/admin/ClubPaymentMethodsModal'
 import ClubInvoiceBillingModal from '../../components/admin/ClubInvoiceBillingModal'
@@ -1377,6 +1378,8 @@ export default function SuperClubs() {
             {exportingTrials ? 'Exporting…' : `⬇ Export ending-soon (CSV)`}
           </button>
         </div>
+
+        <ClubPagePictures clubs={sortedClubs} />
 
         {showRebuild && (
           <PublicCacheRebuild
