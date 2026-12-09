@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 
 const PASSWORD_MIN_LEN = 10
 
-function Brand() {
+function Brand({ clubName }) {
   return (
     <div className="text-center mb-8">
       <div className="inline-flex items-center gap-2.5 mb-3">
@@ -20,6 +20,9 @@ function Brand() {
         </span>
       </div>
       <p className="font-mono text-[11px] tracking-wide3 text-pb-faint">CLUB ADMIN LOGIN</p>
+      {clubName && (
+        <p className="mt-2 text-sm font-semibold text-pb-text">{clubName}</p>
+      )}
     </div>
   )
 }
@@ -259,20 +262,40 @@ function ForgotPassword({ onBack }) {
   )
 }
 
+// A link in an email for ONE club (the notification digest) arrives as
+// /login?club=<slug>&next=/admin/...: the slug names the club on this page, and
+// ``next`` is where to land afterwards. Both come from the address bar, so both
+// are validated: a slug is lowercase letters, digits and hyphens, and ``next`` must
+// be a path inside /admin (never another site, never a protocol-relative //).
+const CLUB_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/
+function cleanClubParam(v) {
+  const s = (v || '').trim().toLowerCase()
+  return CLUB_SLUG_RE.test(s) ? s : null
+}
+function cleanNextParam(v) {
+  const s = (v || '').trim()
+  if (!s.startsWith('/admin') || s.startsWith('//') || s.includes('\\')) return null
+  if (s.length > 200 || /[\r\n]/.test(s) || s.includes('..')) return null
+  return s === '/admin' || /^\/admin[/?#]/.test(s) ? s : null
+}
+
 export default function Login() {
-  const { login } = useAuth()
+  const { login, user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const inviteToken = searchParams.get('invite')
   const resetToken = searchParams.get('reset')
+  const clubParam = cleanClubParam(searchParams.get('club'))
+  const nextParam = cleanNextParam(searchParams.get('next'))
 
   // Where the user was headed before ProtectedRoute bounced them here (set as
-  // navigation state). Fall back to the dashboard for a direct visit to /login.
+  // navigation state), else the ``next`` an email link carried. Fall back to the
+  // dashboard for a direct visit to /login.
   const from = location.state?.from
   const redirectTo = from
     ? `${from.pathname || '/admin'}${from.search || ''}${from.hash || ''}`
-    : '/admin'
+    : (nextParam || '/admin')
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -280,6 +303,27 @@ export default function Login() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [showForgot, setShowForgot] = useState(false)
+  const [clubName, setClubName] = useState(null)
+
+  const signedInHere = !!(user && clubParam && user.club_slug === clubParam)
+  const signedInElsewhere = !!(user && clubParam && user.club_slug !== clubParam)
+
+  // Name the club the link was for. Best effort: a club that is paused or locked
+  // answers with an error, and the page then simply carries no club line.
+  useEffect(() => {
+    if (!clubParam || inviteToken || resetToken) { setClubName(null); return undefined }
+    let cancelled = false
+    api.getClubBySlug(clubParam)
+      .then((d) => { if (!cancelled) setClubName(d?.name || null) })
+      .catch(() => { if (!cancelled) setClubName(null) })
+    return () => { cancelled = true }
+  }, [clubParam, inviteToken, resetToken])
+
+  // Already signed in at the club the link is for: nothing to type, carry straight on.
+  useEffect(() => {
+    if (signedInHere && !inviteToken && !resetToken) navigate(redirectTo, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedInHere, inviteToken, resetToken])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -301,7 +345,13 @@ export default function Login() {
   return (
     <div className="min-h-screen bg-pb-bg flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
-        <Brand />
+        <Brand clubName={inviteToken || resetToken ? null : (clubName || (signedInHere ? user.club_name : null))} />
+
+        {signedInElsewhere && !inviteToken && !resetToken && (
+          <p className="mb-4 text-center font-mono text-[11px] text-pb-faint">
+            You are signed in at {user.club_name || 'another club'}. Sign in below to open {clubName || 'this club'}.
+          </p>
+        )}
 
         {inviteToken || resetToken ? (
           <AcceptInvite token={inviteToken || resetToken} mode={resetToken ? 'reset' : 'invite'} />

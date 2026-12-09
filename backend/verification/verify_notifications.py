@@ -635,6 +635,19 @@ async def check_digest():
               "/admin/notifications" in body)
         check("a plain-text alternative is sent too",
               bool(STUB.sent and STUB.sent[0].text.strip()))
+        # The button must name the club. A bare /admin dropped the reader on the generic
+        # BetterCricket sign-in (or, for staff, the home org called BetterCricket).
+        import re as _re
+        hrefs = _re.findall(r'href="([^"]+)"', body)
+        check("the Open button goes through the club's own login",
+              any(h.endswith("/login?club=applecross") for h in hrefs), str(hrefs))
+        check("no link in the digest is the bare, club-less /admin",
+              not any(h.rstrip("/").endswith("/admin") for h in hrefs), str(hrefs))
+        check("the settings link names the club and lands on the notification settings",
+              any("/login?club=applecross" in h and "next=/admin/notifications" in h for h in hrefs),
+              str(hrefs))
+        check("the plain-text alternative carries the club link too",
+              "/login?club=applecross" in STUB.sent[0].text)
 
         pending = (await s.execute(text("""
             SELECT COUNT(*) FROM notification_deliveries
@@ -1194,6 +1207,9 @@ async def check_test_email():
               STUB.sent[0].subject if STUB.sent else "")
         check("it carries the club's real recent notifications",
               r["items"] > 0 and STUB.sent and "reached" in STUB.sent[0].html, str(r))
+        check("the test email's button names the club as well",
+              bool(STUB.sent) and "/login?club=" in STUB.sent[0].html,
+              STUB.sent[0].html[-400:] if STUB.sent else "")
         check("it reports the provider's message id", bool(r["message_id"]), str(r))
         after = await deliveries(s, user_id=PRIMARY, channel="email")
         check("it leaves the real digest's deliveries exactly as they were",

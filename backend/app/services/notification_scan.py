@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlencode
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -649,6 +650,26 @@ def _should_email_today(club_settings: dict, today: date) -> bool:
     return True
 
 
+def digest_links(org: Organisation) -> tuple[str, str]:
+    """The two links in a digest: the button and the "choose what you are told about" footer.
+
+    Both go through ``/login?club=<slug>`` and not straight to ``/admin``. A bare
+    ``/admin`` knows nothing about the club the email is for: signed out, it dropped the
+    reader on the generic BetterCricket sign-in, and signed in as staff, on the home
+    organisation that is itself called "BetterCricket". The login page reads ``club`` to
+    name the club, to carry straight on when the reader is already signed in at that club,
+    and ``next`` (``/admin`` paths only) to land them on the right screen afterwards.
+    A club with no slug keeps the old plain ``/admin`` links.
+    """
+    base = app_settings.public_base_url.rstrip("/")
+    slug = (getattr(org, "slug", None) or "").strip()
+    if not slug:
+        return f"{base}/admin", f"{base}/admin/notifications"
+    club = urlencode({"club": slug})
+    return (f"{base}/login?{club}",
+            f"{base}/login?{urlencode({'club': slug, 'next': '/admin/notifications'}, safe='/')}")
+
+
 def _digest_html(club_name: str, greeting: str, groups: list[dict], link: str,
                  settings_link: str, *, test: bool = False) -> tuple[str, str]:
     """Plain inline-styled HTML — a system transactional send, not a BetterComms
@@ -685,12 +706,12 @@ def _digest_html(club_name: str, greeting: str, groups: list[dict], link: str,
       <p style="font-size:14px;line-height:1.5;margin:0">{_esc(intro)}</p>
       {''.join(blocks)}
       <p style="margin:24px 0">
-        <a href="{link}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
+        <a href="{_esc(link)}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
            padding:10px 20px;border-radius:6px;font-size:14px;font-weight:bold">Open BetterCricket</a>
       </p>
       <p style="font-size:12px;color:#888;margin-top:24px">
         You are getting this because you administer {_esc(club_name)} on BetterCricket.
-        <a href="{settings_link}" style="color:#888">Choose what you are told about</a>.
+        <a href="{_esc(settings_link)}" style="color:#888">Choose what you are told about</a>.
       </p>
     </div>
     """
@@ -755,7 +776,7 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
     for r in rows:
         by_user.setdefault(str(r["user_id"]), []).append(r)
 
-    base = app_settings.public_base_url.rstrip("/")
+    link, settings_link = digest_links(org)
     for _uid, items in by_user.items():
         address = (items[0]["email"] or "").strip()
         if not address:
@@ -779,8 +800,7 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
         subject = (f"{org.name}: {groups[0]['items'][0]['title']}" if total == 1
                    else f"{org.name}: {total} things to know")
         html, text_body = _digest_html(
-            org.name or "Your club", greeting, groups,
-            f"{base}/admin", f"{base}/admin/notifications")
+            org.name or "Your club", greeting, groups, link, settings_link)
 
         result = await provider.send(email_service.EmailMessage(
             to_email=address,
@@ -868,9 +888,9 @@ async def send_test_email(session: AsyncSession, org: Organisation, user) -> dic
 
     greeting = ((getattr(user, "first_name", None) or getattr(user, "display_name", None)
                  or "there").strip().split(" ")[0] or "there")
-    base = app_settings.public_base_url.rstrip("/")
+    link, settings_link = digest_links(org)
     html, text_body = _digest_html(org.name or "Your club", greeting, groups,
-                                   f"{base}/admin", f"{base}/admin/notifications", test=True)
+                                   link, settings_link, test=True)
     sent = await provider.send(email_service.EmailMessage(
         to_email=address,
         to_name=getattr(user, "display_name", None) or None,
