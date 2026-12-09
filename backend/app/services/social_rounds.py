@@ -293,7 +293,7 @@ async def _org_logo_by_ca_id(db: AsyncSession, ca_ids: list[str]) -> dict[str, s
         return {}
     rows = await db.execute(text("""
         SELECT id, logo_url, (logo_data IS NOT NULL) AS has_data
-        FROM organisations WHERE LOWER(id::text) = ANY(:ids)
+        FROM organisations WHERE LOWER(id::text) = ANY(:ids) AND archived_at IS NULL
     """), {"ids": ids})
     out: dict[str, str] = {}
     for r in rows.mappings().all():
@@ -340,8 +340,21 @@ def _match_logos(m: dict) -> tuple[str | None, str | None, str | None, str | Non
     return home_org.get("id"), home_org.get("logoUrl"), away_org.get("id"), away_org.get("logoUrl")
 
 
+def _match_org_names(m: dict) -> tuple[str, str]:
+    """(home club name, away club name) from a raw match: the OWNING organisation's
+    name ("Maddington Cricket Club"), not the grade-level team's ("Maddington Seventh
+    Grade"). Same dual-shape read as ``_match_logos``."""
+    ms_teams = (m.get("matchSummary") or {}).get("teams") or []
+    teams = ms_teams or (m.get("teams") or [])
+    home_t = next((t for t in teams if t.get("isHome")), None)
+    away_t = next((t for t in teams if not t.get("isHome")), None)
+    return (((home_t or {}).get("owningOrganisation") or {}).get("name") or "",
+            ((away_t or {}).get("owningOrganisation") or {}).get("name") or "")
+
+
 def _result_row(
     sc: dict, org, keys: list[str], grade_name: str, grade_order: int | None = None, live: bool = False,
+    team_id: str | None = None,
 ) -> dict | None:
     """One results-roundup row from a raw Grassroots scorecard, from the club's
     perspective (us / them / W·L·T / margin).
@@ -349,13 +362,18 @@ def _result_row(
     ``live`` is a match still in play: a side that has not batted yet reads ``-``
     instead of dropping the row, the outcome is ``LIVE`` (neither a win nor a
     loss) and the margin says so. A live match with no innings at all has
-    nothing to show and is skipped. A completed row carries none of this."""
+    nothing to show and is skipped. A completed row carries none of this.
+
+    ``team_id`` reads the row from that side's point of view instead of the
+    club's (an association workspace reads every match from the home side)."""
     ms = sc.get("matchSummary") or {}
     summary_teams = ms.get("teams") or []
     teams_raw = sc.get("teams") or []
     innings = sc.get("innings") or []
 
     def is_ours(t: dict) -> bool:
+        if team_id:
+            return (t.get("id") or "").lower() == str(team_id).lower()
         return team_is_club(org, t)
 
     our_team = next((t for t in teams_raw if is_ours(t)), None)
@@ -412,11 +430,12 @@ def _result_row(
         "grade": (grade_name or "").upper(),
         "gradeOrder": grade_order,
         "opp": strip_team_suffix(opp_name).upper(),
+        "oppClub": (opp_org.get("name") or "").upper(),
         "oppMono": _mono(opp_name),
         "us": us,
         "them": them,
         "outcome": outcome,
-        "margin": "IN PROGRESS" if live else _margin_from_text(ms.get("result") or ms.get("statusText")),
+        "margin": "IN PROGRESS" if live else _margin_from_text(ms.get("result") or ms.get("resultText") or ms.get("statusText")),
         "topBat": top_bat,
         "topBowl": top_bowl,
         # The same two lists for the other side, for a post that shows them.
@@ -429,7 +448,51 @@ def _result_row(
     }
     if live:
         row["live"] = True
+    # For a layout that tells the match as it stands (Match Cards, RR8): who
+    # batted first, each side's overs and our team's own label ("1ST XI" from
+    # "Willetton 1st XI"). Each is left out when the card cannot answer it, so a
+    # layout falls back rather than guessing, and the older layouts never read them.
+    first = _first_batting_side(innings, our_id, opp_id)
+    if first:
+        row["battedFirst"] = first
+    for key, inn in (("usOvers", our_inn), ("themOvers", opp_inn)):
+        if inn and inn.get("oversBowled") is not None:
+            # Whole overs read as the scorecard prints them: "40", not "40.0".
+            row[key] = _overs_str(inn.get("oversBowled")).removesuffix(".0")
+    label = _team_label((our_team.get("displayName") or "") if our_team else "")
+    if label:
+        row["teamLabel"] = label
     return row
+
+
+def _first_batting_side(innings: list, our_id: str, opp_id: str | None) -> str | None:
+    """'us' or 'them': whose innings comes first on the card (``inningsOrder``,
+    then ``inningsNumber``, then the order the card lists them in). ``None`` when
+    the first innings names neither side."""
+    if not innings:
+        return None
+    ranked = sorted(
+        enumerate(innings),
+        key=lambda p: (p[1].get("inningsOrder") or p[1].get("inningsNumber") or 0, p[0]),
+    )
+    tid = _team_id_from_inn(ranked[0][1])
+    if tid and tid == our_id:
+        return "us"
+    if tid and opp_id and tid == opp_id:
+        return "them"
+    return None
+
+
+def _team_label(display_name: str) -> str:
+    """The grade part of a team name: 'Willetton 1st XI' -> '1ST XI'. Empty when
+    the name carries no such suffix (the club name alone)."""
+    name = (display_name or "").strip()
+    if not name:
+        return ""
+    club = strip_team_suffix(name)
+    if not club or club == name:
+        return ""
+    return name[len(club):].strip().upper()
 
 
 async def social_fixtures(db: AsyncSession, org) -> dict:
@@ -453,11 +516,13 @@ async def social_fixtures(db: AsyncSession, org) -> dict:
             bucket["round"] = _round_label(fx.get("round"))
         opp_org_id, opp_logo_raw = (fx.get("away_org_id"), fx.get("away_logo")) if ha == "H" \
             else (fx.get("home_org_id"), fx.get("home_logo"))
+        opp_club = (fx.get("away_org_name") if ha == "H" else fx.get("home_org_name")) or ""
         bucket["fixtures"].append({
             "grade": (fx.get("grade_name") or "").upper(),
             "gradeOrder": grade_orders.get(fx.get("grade_id")),
             "categories": cats_of(fx.get("grade_name")),
             "opp": strip_team_suffix(opp).upper(),
+            "oppClub": opp_club.upper(),
             "oppMono": _mono(opp),
             "ha": ha,
             "time": _to_12h(fx.get("time")),
@@ -557,6 +622,8 @@ async def social_results(db: AsyncSession, org, include_live: bool = False) -> d
         if not row:
             continue
         row["categories"] = cats_of(grade_name_by_guid.get(gid))
+        if _round_label(m.get("round")):
+            row["round"] = _round_label(m.get("round")).upper()
         day = m.get("played_at") or ""
         bucket = by_date.setdefault(day, {"date": day, "label": _label(day), "round": "", "results": []})
         if not bucket["round"]:
@@ -805,12 +872,14 @@ async def social_fixtures_for_reference(db: AsyncSession, org, raw: str) -> dict
         else:
             ha, opp = "H", away
         opp_org_id, opp_logo_raw = (away_org_id, away_logo) if ha == "H" else (home_org_id, home_logo)
+        opp_club = _match_org_names(m)[1 if ha == "H" else 0]
         day, tm = _match_day_time(m)
         rows.append((day, tm, {
             "grade": (ctx["grade_name_by_guid"].get(guid) or "").upper(),
             "gradeOrder": ctx["grade_orders"].get(guid),
             "categories": cats_of(ctx["grade_name_by_guid"].get(guid)),
             "opp": strip_team_suffix(opp).upper(),
+            "oppClub": opp_club.upper(),
             "oppMono": _mono(opp),
             "ha": ha,
             "time": _to_12h(tm),
@@ -863,6 +932,8 @@ async def social_results_for_reference(db: AsyncSession, org, raw: str, include_
         )
         if row:
             row["categories"] = cats_of(ctx["grade_name_by_guid"].get(guid))
+            if _round_label(_match_round_name(m)):
+                row["round"] = _round_label(_match_round_name(m)).upper()
             results.append(row)
     if not results:
         return {"kind": "no_results", "message": no_round}
@@ -914,14 +985,17 @@ async def social_potm(db: AsyncSession, org, match_id: str) -> dict:
     return await _rank_our_side(db, org, raw)
 
 
-async def _rank_our_side(db: AsyncSession, org, raw: dict) -> dict:
+async def _rank_our_side(db: AsyncSession, org, raw: dict, team_id: str | None = None) -> dict:
     """The player-of-the-match ranking for ONE raw Grassroots scorecard. Shared
     by the single-match shortlist and the team-of-the-week pool, so both score a
     performance by exactly the same points.
 
     Our batting rows live in our innings' batting; our bowling and fielding
     rows live in the OPPOSITION's batting innings (we bowl and field while
-    they bat) — the same semantics sync.py's per-game inserts follow."""
+    they bat) — the same semantics sync.py's per-game inserts follow.
+
+    ``team_id`` names the side to rank instead of finding the club's own (an
+    association workspace ranks both sides of every match, and owns neither)."""
     ms = raw.get("matchSummary") or {}
     teams_raw = raw.get("teams") or []
     innings = raw.get("innings") or []
@@ -931,7 +1005,10 @@ async def _rank_our_side(db: AsyncSession, org, raw: dict) -> dict:
     def is_ours(t: dict) -> bool:
         return team_is_club(org, t)
 
-    our_team = next((t for t in teams_raw if is_ours(t)), None)
+    if team_id:
+        our_team = next((t for t in teams_raw if (t.get("id") or "").lower() == str(team_id).lower()), None)
+    else:
+        our_team = next((t for t in teams_raw if is_ours(t)), None)
     if not our_team:
         raise HTTPException(404, "That match doesn't look like one of your club's — no team matched your club name")
     our_id = (our_team.get("id") or "").lower()
@@ -1148,7 +1225,7 @@ async def _rank_our_side(db: AsyncSession, org, raw: dict) -> dict:
         "us": _score_str(inn_by_team.get(our_id)),
         "them": _score_str(inn_by_team.get(opp_id)),
         "outcome": outcome,
-        "margin": _margin_from_text(ms.get("result") or ms.get("statusText")),
+        "margin": _margin_from_text(ms.get("result") or ms.get("resultText") or ms.get("statusText")),
     }
     return {"match": match, "players": players}
 
@@ -1238,9 +1315,14 @@ def _scope_matches(scope: str, categories) -> bool:
     return True
 
 
-def _our_keeper_guids(org, raw: dict) -> set[str]:
-    """Scorecard participants our side lists as the wicketkeeper."""
-    our_team = next((t for t in (raw.get("teams") or []) if team_is_club(org, t)), None)
+def _our_keeper_guids(org, raw: dict, team_id: str | None = None) -> set[str]:
+    """Scorecard participants our side (or the side ``team_id`` names) lists as
+    the wicketkeeper."""
+    if team_id:
+        our_team = next((t for t in (raw.get("teams") or [])
+                         if (t.get("id") or "").lower() == str(team_id).lower()), None)
+    else:
+        our_team = next((t for t in (raw.get("teams") or []) if team_is_club(org, t)), None)
     out: set[str] = set()
     for rp in (our_team or {}).get("players") or []:
         roles = [str(r).lower() for r in (rp.get("roles") or [])]

@@ -12,6 +12,7 @@ import NotificationModal from '../NotificationModal'
 import ClubSwitcher from './ClubSwitcher'
 import LinkedClubSwitcher from './LinkedClubSwitcher'
 import TrialBanner from './TrialBanner'
+import SupportChat from './SupportChat'
 import BrandLogo from '../BrandLogo'
 import { SUPER_OVERVIEW, SUPER_SECTIONS, SALES_MANAGEMENT_ITEMS, visibleSectionItems, sectionBadgeCount } from '../../lib/superNav'
 
@@ -426,6 +427,17 @@ export default function AdminLayout({ children }) {
         </div>
       )}
 
+      {/* Association socials workspace: no club behind it, so only BetterPosts and
+          the branding (crest, colours, fonts, sponsors) mean anything here. */}
+      {user?.workspace_kind === 'association' && (
+        <div className="text-center font-mono text-[10px] tracking-wide2 py-1.5 px-4 bg-pb-surface2 text-pb-dim" data-testid="association-workspace-banner">
+          ASSOCIATION SOCIALS WORKSPACE · posts cover a whole grade from a match link ·{' '}
+          <Link to="/admin/social-post" className="underline hover:no-underline">BetterPosts</Link>{' · '}
+          <Link to="/admin/performance" className="underline hover:no-underline">Performance Tracker</Link>{' · '}
+          <Link to="/admin/settings" className="underline hover:no-underline">Branding</Link>
+        </div>
+      )}
+
       {/* Linked-club banner — a Club Admin working in a club other than their
           own is told so on every page, with a way back, so a change never lands
           on the wrong club unnoticed. */}
@@ -695,6 +707,8 @@ export default function AdminLayout({ children }) {
           separately is how a lifted gate half-works: the bell renders, it opens
           nothing, and the click reads as broken. */}
       <NotificationModal isOpen={bellOpen} summary={bellSummary} error={bellError} onClose={closeBell} onClear={clearBell} />
+      {/* The help window (Chatwoot). Draws nothing unless the server says it is set up. */}
+      <SupportChat />
     </div>
   )
 }

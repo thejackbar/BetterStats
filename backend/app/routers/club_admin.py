@@ -13,6 +13,7 @@ import csv
 import re
 from pathlib import Path
 
+from app.services.natural_order import natural_key
 from app.auth.capabilities import (
     MANAGE_AWARDS, MANAGE_MERGES, MANAGE_PLAYERS, RUN_SYNC, require_any_cap, require_cap, require_full_admin,
 )  # route gates added by the access audit
@@ -39,6 +40,7 @@ from app.auth.modules import (
     BILLABLE_MODULES, BILLABLE_MODULE_NAMES, billing_key_for, STATUS_PRIORITY,
 )
 from app.services import junior_hiding
+from app.services import public_cache
 from app.services.side_size import valid_side_size
 from app.services.milestone_rules import (
     DEFAULT_STEPS as MILESTONE_DEFAULT_STEPS, PRESET_STEPS as MILESTONE_PRESETS,
@@ -46,6 +48,7 @@ from app.services.milestone_rules import (
 )
 from app.services import sponsor_tiers
 from app.services import section_names
+from app.services import club_trial_window
 from app.services import honour_layout
 from app.services import honours as honours_service
 from app.services import post_sponsors
@@ -64,6 +67,7 @@ from app.services.game_status import NOT_PLAYED_SQL_LIST
 from app.services.name_format import name_sort_key
 from app.services import fonts as font_service
 from app.services import theme_config as theme_config_service
+from app.services import starter_brand as starter_brand_service
 from app.services import grade_scope
 from app.services import player_age
 
@@ -333,6 +337,7 @@ async def patch_player(
         player.is_player = data.is_player
     if data.player_role is not None:
         player.player_role = data.player_role.strip() or None
+        _forget_cards(player)   # the cards filter by role, and read it from the snapshot
     if data.is_overseas is not None:
         player.is_overseas = data.is_overseas
     if data.overseas_country is not None:
@@ -602,7 +607,7 @@ class SeasonMergeRequest(BaseModel):
     alias_season_id: str
 
 
-@router.post("/season-merges")
+@router.post("/season-merges", dependencies=[Depends(public_cache.rebuild_after("merge"))])
 async def create_season_merge(
     req: SeasonMergeRequest,
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
@@ -686,7 +691,7 @@ async def create_season_merge(
     return {"status": "merged", "canonical_id": resolved_canonical, "alias_id": str(alias_uuid)}
 
 
-@router.post("/season-merges/{merge_id}/undo")
+@router.post("/season-merges/{merge_id}/undo", dependencies=[Depends(public_cache.rebuild_after("merge"))])
 async def undo_season_merge(
     merge_id: int,
     current_user: User = Depends(require_cap(MANAGE_MERGES)),
@@ -799,7 +804,7 @@ class GradeRenamePatch(BaseModel):
     display_name_override: Optional[str] = None
 
 
-@router.patch("/grades/rename", dependencies=[Depends(require_cap(MANAGE_MERGES))])
+@router.patch("/grades/rename", dependencies=[Depends(require_cap(MANAGE_MERGES)), Depends(public_cache.rebuild_after("merge"))])
 async def rename_grade(
     data: GradeRenamePatch,
     current_user: User = Depends(get_current_user),
@@ -837,13 +842,18 @@ async def list_games(
     db: AsyncSession = Depends(get_db),
 ):
     from sqlalchemy import text
+    from app.services.club_grades import club_game_sql
+    from app.services.season_aliases import resolve_season_filter
     # Reads `v_effective_games` (synced `games` ∪ imported/hand-uploaded
     # `manual_games`), so a club whose season came in from CricketStatz or an
     # uploaded scorecard sees its matches here too — not only its CA-synced
     # ones. Scope and season come off the VIEW'S OWN season_id/organisation_id
     # columns (migration 169), never by joining through grade_id: a manual game
     # can legitimately have no grade, and reading `organisation_id` off the view
-    # avoids the blanket `source = 'manual'` cross-club leak (see v8.76.1). The
+    # avoids the blanket `source = 'manual'` cross-club leak (see v8.76.1). A game
+    # belongs to no club, so "ours" is the standard predicate (`club_game_sql`: the
+    # view's owner OR we are the home/away side), never the owner column alone: a
+    # fixture another synced club created first would otherwise be missing here. The
     # grade/season joins are therefore LEFT (a grade-less manual game keeps its
     # row) and only supply display names.
     #
@@ -858,18 +868,22 @@ async def list_games(
         SELECT g.id, g.played_at, g.home_team, g.away_team, g.result, g.winning_team,
                g.status, g.source,
                CASE WHEN g.status IN (""" + NOT_PLAYED_SQL_LIST + """) THEN (
-                   SELECT COUNT(*) FROM game_appearances ga WHERE ga.game_id = g.id
+                   SELECT COUNT(*) FROM game_appearances ga
+                   JOIN players gp ON gp.id = ga.player_id AND gp.organisation_id = CAST(:org_id AS UUID)
+                   WHERE ga.game_id = g.id
                ) ELSE NULL END AS players_named,
                COALESCE(gr.display_name_override, gr.name) AS grade_name, s.name AS season_name
         FROM v_effective_games g
         LEFT JOIN grades gr ON gr.id = g.grade_id
         LEFT JOIN seasons s ON s.id = g.season_id
-        WHERE g.organisation_id = :org_id
+        WHERE """ + club_game_sql("g", "org_id") + """
     """
     params: dict = {"org_id": str(club.id)}
     if season_id:
-        query += " AND g.season_id = :season_id"
-        params["season_id"] = season_id
+        # A game belongs to no club: a fixture another synced club created first sits under
+        # THAT club's season row, so the same real-world season is matched across clubs.
+        query += " AND g.season_id = ANY(CAST(:season_ids AS uuid[]))"
+        params["season_ids"] = await resolve_season_filter(db, club.id, season_id, include_shared=True) or [season_id]
     query += " ORDER BY g.played_at DESC NULLS LAST LIMIT 200"
 
     rows = await db.execute(text(query), params)
@@ -984,10 +998,23 @@ _SOCIALS_STYLE_KEYS = {
     "palette", "dark", "font", "bg", "bg_colors", "palettes", "designs",
     # The Match Day Card's own look: background photo, wash, corner, list and logo.
     "lineup_card",
+    # The background's own settings, so a background set once is every post's:
+    # the club's photo, the veil and texture over it, the crest watermark and
+    # the background word, with their strengths.
+    "bg_url", "bg_tint", "bg_texture", "bg_logo", "bg_logo_op", "bg_text", "bg_text_op",
+    # Each texture's own strength over the background (dots, stripes, grain and
+    # the background's diagonal lines).
+    "bg_finish",
     # Saved Templates ride the same blob as palettes and designs. Left off this
     # allowlist they were stripped on the way in, so a saved template only ever
     # lived in the one browser that made it and never reached another admin.
     "templates",
+    # The club's starred layouts (template ids), listed first in each post
+    # type's layout list for every admin of the club.
+    "favourite_layouts",
+    # What the chips beside each roundup row show: the team's recent form
+    # ('form'), its record against that row's opponent ('h2h'), or nothing.
+    "round_chips",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
@@ -1071,6 +1098,8 @@ async def get_settings(
         "slug": club.slug,
         "name": club.name,
         "short_name": club.short_name,
+        # 'association' for a BetterSocials-only workspace (migration 392).
+        "workspace_kind": getattr(club, "workspace_kind", None),
         "contact_email": club.contact_email,
         "primary_color": club.primary_color,
         "accent_color": club.accent_color,
@@ -1078,6 +1107,9 @@ async def get_settings(
         "theme_config": club.theme_config or {},
         **font_service.public_font_fields(club),
         "logo_url": club.logo_url,
+        # What of the crest and colours given at setup the club still shows
+        # (services/starter_brand.still_starter), so Branding can say so.
+        "starter_brand": starter_brand_service.still_starter(club),
         "hero_image_url": club.hero_image_url,
         "is_active": club.is_active,
         "playhq_id": club.playhq_id,
@@ -1565,6 +1597,35 @@ class ManualPartnershipCreate(BaseModel):
     runs: int
     is_not_out: bool = False
     notes: Optional[str] = None
+    # The match the stand was made in: a play.cricket.com.au link or match ID, or a game id. Optional.
+    match: Optional[str] = None
+
+
+async def _partnership_match(db: AsyncSession, club: Organisation, ref: Optional[str]) -> Optional[uuid.UUID]:
+    """The game id a typed partnership record links to, from what the admin pasted (None for blank).
+
+    Only one of this club's matches (synced, either side, or one it typed in), so a record can never
+    open another club's scorecard. Raises 422 with a reason a club can act on."""
+    if not (ref or "").strip():
+        return None
+    from app.services.social_match_lookup import parse_reference
+    from app.services.club_grades import club_game_sql
+    parsed = parse_reference(ref)
+    if not parsed or not parsed.get("match_id"):
+        if parsed and parsed.get("playhq_code"):
+            raise HTTPException(status_code=422, detail=(
+                "That's a playhq.com link, which uses a different match ID. Find the same match on "
+                "play.cricket.com.au and paste that link instead."))
+        raise HTTPException(status_code=422, detail="Paste a match link from play.cricket.com.au, or its match ID.")
+    found = (await db.execute(_text(f"""
+        SELECT g.id FROM v_effective_games g
+         WHERE g.id = CAST(:g AS UUID) AND {club_game_sql('g', 'org')}"""),
+        {"g": parsed["match_id"], "org": str(club.id)})).scalar()
+    if found is None:
+        raise HTTPException(status_code=422, detail=(
+            "That match is not one of this club's, or it has not synced yet. Check the link is for a game "
+            "your club played."))
+    return found
 
 
 @router.get("/partnership-records")
@@ -1592,6 +1653,7 @@ async def list_partnership_records(
             "runs": r.runs,
             "is_not_out": r.is_not_out,
             "notes": r.notes,
+            "linked_game_id": str(r.linked_game_id) if r.linked_game_id else None,
         }
         for r in records
     ]
@@ -1616,6 +1678,7 @@ async def create_partnership_record(
         runs=data.runs,
         is_not_out=data.is_not_out,
         notes=data.notes,
+        linked_game_id=await _partnership_match(db, club, data.match),
     )
     db.add(record)
     await db.commit()
@@ -1654,6 +1717,8 @@ class ManualPartnershipPatch(BaseModel):
     runs: Optional[int] = None
     is_not_out: Optional[bool] = None
     notes: Optional[str] = None
+    # Sent: link to that match (a link or ID); sent blank or null: take the link off; absent: leave it.
+    match: Optional[str] = None
 
 
 @router.patch("/partnership-records/{record_id}", dependencies=[Depends(require_cap(MANAGE_AWARDS))])
@@ -1694,6 +1759,8 @@ async def patch_partnership_record(
         record.is_not_out = data.is_not_out
     if 'notes' in fields:
         record.notes = data.notes
+    if 'match' in fields:
+        record.linked_game_id = await _partnership_match(db, club, data.match)
     await db.commit()
     return {"status": "updated"}
 
@@ -2044,7 +2111,9 @@ async def super_overview(
         # subqueries that tripped a statement timeout at fleet scale.
         org_rows = (await db.execute(_text(
             "SELECT id::text AS id, name, slug, subscription_status, is_active, "
-            "module_overrides, created_at FROM organisations ORDER BY name"
+            "module_overrides, created_at FROM organisations "
+            # An association socials workspace is not a club (migration 392).
+            "WHERE workspace_kind IS NULL ORDER BY name"
         ))).mappings().all()
 
         players_by = {r["org"]: r["n"] for r in (await db.execute(_text(
@@ -2152,6 +2221,10 @@ def _module_subs_payload(org) -> list[dict]:
             "is_trial_expired": mod_subs.sub_is_trial_expired(rep, now),
             "trial_started_at": rep.trial_started_at.isoformat() if rep.trial_started_at else None,
             "trial_ends_at": rep.trial_ends_at.isoformat() if rep.trial_ends_at else None,
+            # The one trial day count (club_trial_window.days_left): calendar days in Perth while
+            # the trial runs, negative once finished. All Clubs shows this, never its own sum.
+            "trial_days_left": (club_trial_window.days_left(rep.trial_ends_at, now)
+                                if rep.status == "trial" and rep.trial_ends_at else None),
             "renewal_date": rep.renewal_date.isoformat() if rep.renewal_date else None,
         })
     return sorted(out, key=lambda d: d["module"])
@@ -2176,6 +2249,7 @@ def _club_payload(
     engagement_tier: str | None = None,
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
+    public_pages_built_at=None,
 ) -> dict:
     return {
         "id": str(org.id),
@@ -2252,6 +2326,10 @@ def _club_payload(
         # trial activity) — cheap bulk approximations of _engagement()'s own
         # attribution, for the All Clubs action sub-filter.
         "engagement_actions": engagement_actions or {},
+        # When the club's newest kept public-page answer (home boards, Leaderboard, Records, StatLab,
+        # player pages) was built, epoch seconds as an ISO time. NULL = nothing kept yet. Drives the
+        # All Clubs "not built yet / older than a day" filter for the bulk rebuild.
+        "public_pages_built_at": public_pages_built_at,
     }
 
 
@@ -2268,6 +2346,8 @@ async def list_all_clubs(
     db: AsyncSession = Depends(get_db),
 ):
     q = select(Organisation).options(selectinload(Organisation.module_subscriptions))
+    # Association socials workspaces have their own list (/super/association-workspaces).
+    q = q.where(Organisation.workspace_kind.is_(None))
     if not include_archived:
         q = q.where(Organisation.archived_at.is_(None))
     result = await db.execute(q.order_by(Organisation.name))
@@ -2287,6 +2367,7 @@ async def list_all_clubs(
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
 
+    built_at_by_org: dict = {}         # org_id -> ISO time of the newest kept public-page answer
     engagement_by_org: dict = {}       # org_id -> (score, tier, scored_at)
     mc_trial_signal_by_org: dict = {}  # org_id -> True when the marketing row carries trial interest
     web_count_by_org: dict = {}
@@ -2343,6 +2424,10 @@ async def list_all_clubs(
             .group_by(Season.organisation_id)
         )
         grades_by_org = {row[0]: row[1] for row in grades_rows.all()}
+
+        for _oid, _epoch in (await public_cache.built_at_by_club(db)).items():
+            if _epoch:
+                built_at_by_org[_oid] = _datetime.fromtimestamp(float(_epoch), _timezone.utc).isoformat()
 
         wizard_state_rows = await db.execute(
             select(OnboardingWizardState).where(OnboardingWizardState.organisation_id.in_(org_ids))
@@ -2492,6 +2577,7 @@ async def list_all_clubs(
             engagement_score=eng[0] if eng else None,
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
+            public_pages_built_at=built_at_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
                 "email_engagement": email_count_by_org.get(o.id, 0),
@@ -2699,7 +2785,8 @@ async def _teaser_crawl_settings(db) -> dict:
     from app.services import platform_settings as ps
     start, end = await ps.get_club_teaser_window(db)
     return {"club_teaser_calls_per_second": await ps.get_club_teaser_rate(db),
-            "club_teaser_window_start": start, "club_teaser_window_end": end}
+            "club_teaser_window_start": start, "club_teaser_window_end": end,
+            "club_teaser_auto_draw_enabled": await ps.get_club_teaser_auto_draw(db)}
 
 
 class GeneralSettingsUpdate(BaseModel):
@@ -2712,6 +2799,8 @@ class GeneralSettingsUpdate(BaseModel):
     club_teaser_calls_per_second: Optional[float] = None
     club_teaser_window_start: Optional[int] = None
     club_teaser_window_end: Optional[int] = None
+    # Draw the teaser pictures by themselves as snapshots settle (off until set).
+    club_teaser_auto_draw_enabled: Optional[bool] = None
     self_serve_registration_enabled: Optional[bool] = None
     onboarding_wizard_enabled: Optional[bool] = None
     trial_nudges_enabled: Optional[bool] = None
@@ -2788,6 +2877,102 @@ async def patch_general_settings(
         "backup_schedule": await ps.get_backup_schedule(db),
         "webinar_recording_url": await ps.get_webinar_recording_url(db),
     }
+
+
+class AssociationWorkspaceCreate(BaseModel):
+    name: str
+    short_name: Optional[str] = None
+    primary_color: str = "#16c784"
+    accent_color: str = "#243352"
+
+
+def _workspace_out(o: Organisation) -> dict:
+    return {
+        "id": str(o.id),
+        "name": o.name,
+        "short_name": o.short_name,
+        "logo_url": o.logo_url or (f"/api/images/organisations/{o.id}/logo" if o.logo_data else None),
+        "primary_color": o.primary_color,
+        "accent_color": o.accent_color,
+        "archived_at": o.archived_at.isoformat() if o.archived_at else None,
+    }
+
+
+@router.get("/super/association-workspaces")
+async def list_association_workspaces(
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super Admin → Association Socials: every association workspace, the
+    BetterSocials-only organisations that build posts for a whole grade from a
+    pasted link (services/social_competition.py). They are kept off All Clubs."""
+    rows = (await db.execute(
+        select(Organisation)
+        .where(Organisation.workspace_kind == "association")
+        .order_by(Organisation.archived_at.is_not(None), Organisation.name)
+    )).scalars().all()
+    return {"workspaces": [_workspace_out(o) for o in rows]}
+
+
+@router.post("/super/association-workspaces", status_code=201)
+async def create_association_workspace(
+    data: AssociationWorkspaceCreate,
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create an association workspace: an organisation with no Cricket
+    Australia club behind it, holding only the BetterSocials module.
+
+    It is never ``is_active`` and has no slug, so the sync scheduler, the
+    notification jobs, the public site, the sitemap and the trusted-clubs list
+    all pass it by, and it never syncs. No marketing club link is made (the
+    name-match fallback could tie it to the association's own directory row).
+    A super admin opens it with the club switcher (POST /auth/switch-club)."""
+    import re as _re
+
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(422, "Give the workspace a name")
+    for c in (data.primary_color, data.accent_color):
+        if not _re.fullmatch(r"#[0-9a-fA-F]{6}", c or ""):
+            raise HTTPException(422, "Colours must be hex, like #16c784")
+    clash = await db.scalar(
+        select(Organisation.id).where(
+            Organisation.workspace_kind == "association",
+            Organisation.archived_at.is_(None),
+            func.lower(Organisation.name) == name.lower(),
+        )
+    )
+    if clash:
+        raise HTTPException(409, "An association workspace with that name already exists")
+    org = Organisation(
+        id=uuid.uuid4(),
+        name=name,
+        short_name=(data.short_name or "").strip() or None,
+        slug=None,
+        is_active=False,
+        primary_color=data.primary_color,
+        accent_color=data.accent_color,
+        module_overrides=["socials"],
+        subscription_status="active",
+        onboarding_method="association_workspace",
+        workspace_kind="association",
+    )
+    db.add(org)
+    await db.flush()
+    # The same permanent 'active' rows main.py's boot backfill writes for every
+    # org (Core, and each module in module_overrides), written now so the
+    # workspace's entitlement does not wait for the next restart.
+    await db.execute(_text("""
+        INSERT INTO org_module_subscriptions
+            (id, organisation_id, module_key, status, started_at, created_at, updated_at)
+        VALUES (gen_random_uuid(), :o, 'core', 'active', NOW(), NOW(), NOW()),
+               (gen_random_uuid(), :o, 'socials', 'active', NOW(), NOW(), NOW())
+        ON CONFLICT (organisation_id, module_key) DO NOTHING
+    """), {"o": org.id})
+    await db.commit()
+    await db.refresh(org)
+    return _workspace_out(org)
 
 
 @router.post("/super/clubs", status_code=201)
@@ -3461,6 +3646,20 @@ async def patch_module_subscription(
     if "status" in fields and fields["status"] not in ALL_STATUSES:
         raise HTTPException(status_code=422, detail=f"Status must be one of: {', '.join(ALL_STATUSES)}")
     now = _datetime.now(_timezone.utc)
+    # Setting an add-on Active by hand (the club paid by bank transfer): unless
+    # the Super Admin sent a renewal date, it renews on the club's BetterStats
+    # renewal date, so the whole club renews together, and the response says
+    # what that part-year is worth so the right amount is collected. A date that
+    # WAS sent (even null) is the Super Admin's own choice and is never replaced;
+    # a module that is already paid keeps its date.
+    from app.auth.modules import MODULE_CORE as _CORE_KEY, PAID_STATUSES as _PAID, STATUS_ACTIVE as _ACTIVE
+    proration = None
+    if (fields.get("status") == _ACTIVE and "renewal_date" not in fields and module_key != _CORE_KEY
+            and not any(s.status in _PAID for s in (org.module_subscriptions or [])
+                        if billing_key_for(s.module_key) == module_key)):
+        proration = mod_subs.align_to_core_renewal(org, module_key)
+        if proration["aligned"]:
+            fields["renewal_date"] = _date.fromisoformat(proration["renewal_date"])
     # Apply to every member of the billable module (BetterAdmin moves as one).
     if "status" in fields:
         mod_subs.set_status_billing(
@@ -3484,7 +3683,10 @@ async def patch_module_subscription(
         mod_subs.set_trial_end_billing(org, module_key, fields["trial_ends_at"], now=now)
     await db.commit()
     await db.refresh(org, attribute_names=["module_subscriptions"])
-    return _club_payload(org)
+    payload = _club_payload(org)
+    if proration is not None:
+        payload["proration"] = proration
+    return payload
 
 
 @router.delete("/super/clubs/{club_id}/modules/{module_key}")
@@ -3720,6 +3922,78 @@ async def patch_ui_prefs(
     current_user.ui_preferences = current
     await db.commit()
     return {"prefs": current}
+
+
+# ─── Own profile (v9.144.2) ──────────────────────────────────────────────────
+# The public trial asks for first name and email only. Last name, display name
+# and mobile are offered afterwards on the dashboard as a prompt the new admin
+# can fill in or close (``ui_preferences.profile_nudge == "pending"``, set at
+# self-serve registration), never as a gate. Any logged-in user may read and
+# change their OWN details here; username (the login) is not editable.
+PROFILE_NUDGE_KEY = "profile_nudge"
+
+
+def _own_profile(user: User) -> dict:
+    return {
+        "username": user.username,
+        "email": user.email,
+        "first_name": user.first_name or "",
+        "last_name": user.last_name or "",
+        "display_name": user.display_name or "",
+        "mobile_number": user.mobile_number or "",
+        "nudge": (user.ui_preferences or {}).get(PROFILE_NUDGE_KEY) == "pending",
+    }
+
+
+class OwnProfilePatch(BaseModel):
+    first_name: str | None = None
+    last_name: str | None = None
+    display_name: str | None = None
+    mobile_number: str | None = None
+    # Close the dashboard prompt without changing anything.
+    dismiss_nudge: bool = False
+
+
+@router.get("/account/profile")
+async def get_own_profile(current_user: User = Depends(get_current_user)):
+    return _own_profile(current_user)
+
+
+@router.patch("/account/profile")
+async def patch_own_profile(
+    data: OwnProfilePatch,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services import admin_identity
+    sent = data.model_fields_set
+    errors: dict[str, str] = {}
+    if "first_name" in sent and not (data.first_name or "").strip():
+        errors["first_name"] = "First name can't be blank"
+    if "display_name" in sent and not (data.display_name or "").strip():
+        errors["display_name"] = "Display name can't be blank"
+    mobile = (data.mobile_number or "").strip()
+    if "mobile_number" in sent and mobile and not admin_identity.mobile_valid(mobile):
+        errors["mobile_number"] = (
+            "Enter a valid Australian mobile number, or an international number starting with +"
+        )
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    if "first_name" in sent:
+        current_user.first_name = data.first_name.strip()
+    if "last_name" in sent:
+        current_user.last_name = (data.last_name or "").strip() or None
+    if "display_name" in sent:
+        current_user.display_name = data.display_name.strip()
+    if "mobile_number" in sent:
+        current_user.mobile_number = mobile or None
+    # Saving or closing both retire the prompt; it never comes back by itself.
+    prefs = dict(current_user.ui_preferences or {})
+    if prefs.pop(PROFILE_NUDGE_KEY, None) is not None:
+        current_user.ui_preferences = prefs
+    await db.commit()
+    await db.refresh(current_user)
+    return _own_profile(current_user)
 
 
 @router.post("/modules/{module_key}/start-trial")
@@ -5155,6 +5429,10 @@ async def hard_refresh_org(
 
     async def _run():
         _logger.info(f"HardRefresh: starting for org {org_id_str} (run_id={run_id})")
+        # The sync asks for the club's public answers to be rebuilt as it finishes; hold the club so that run
+        # starts once, after the ANALYZE below (services/public_cache.py).
+        from app.services import public_cache as _public_cache
+        _public_cache.hold(org_id_str)
         try:
             from app.models.db import async_session_maker
             from sqlalchemy import text as _t
@@ -5335,6 +5613,7 @@ async def hard_refresh_org(
         finally:
             _hard_refresh_running.discard(org_id_str)
             _background_tasks.discard(asyncio.current_task())
+            _public_cache.release(org_id_str)
 
     task = asyncio.create_task(_run())
     _background_tasks.add(task)
@@ -5356,6 +5635,154 @@ async def backfill_aggregates(
     from app.services.sync import _backfill_missing_season_stats
     inserted = await _backfill_missing_season_stats(str(club.id))
     return {"inserted": inserted, "org_id": str(club.id)}
+
+
+@router.post("/public-caches/rebuild", status_code=202)
+async def rebuild_public_caches(
+    current_user: User = Depends(require_cap(RUN_SYNC)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Rebuild everything the club's public pages keep, now.
+
+    The home page's boards and milestones, the Leaderboard, the Records page, the club's shared StatLab
+    reports and the pages of the players the home page links to (services/public_cache.py). It runs in the
+    background and visitors keep getting the old answers until each new one lands, so it is safe at any time.
+    A sync, a typed game and an import already do this by themselves; this is for the club that wants it now."""
+    queued = public_cache.schedule(club.id, "manual", delay=0.0)
+    return {"queued": bool(queued), "status": public_cache.status(club.id)}
+
+
+@router.post("/public-caches/reset", status_code=202)
+async def reset_public_caches(
+    current_user: User = Depends(require_super_admin),
+    club: Organisation = Depends(get_current_club),
+):
+    """Forget the club's kept public-page answers, then build them all again (Super Admin).
+
+    Unlike the rebuild, visitors wait for a page's first build while this runs. For a club whose kept
+    answers are wrong in a way a rebuild does not fix."""
+    queued = public_cache.schedule(club.id, "manual", delay=0.0, reset=True)
+    return {"queued": bool(queued), "status": public_cache.status(club.id)}
+
+
+class BulkPublicCacheRebuild(BaseModel):
+    club_ids: list[str]
+
+
+@router.post("/super/public-caches/rebuild", status_code=202)
+async def rebuild_public_caches_for_clubs(
+    body: BulkPublicCacheRebuild,
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rebuild the public-page caches of the chosen clubs, one club at a time (Super Admin, All Clubs).
+
+    The page picks the clubs (its filters and search); this takes the ids. Only ids that are real clubs
+    count; archived clubs are allowed because rebuilding one is a deliberate choice. One run at a time:
+    a second request while one is going is answered `started: false` and changes nothing."""
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > public_cache.MAX_BULK_CLUBS:
+        raise HTTPException(status_code=422, detail=f"At most {public_cache.MAX_BULK_CLUBS} clubs at a time.")
+    try:
+        uuids = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    found = {str(r[0]) for r in (await db.execute(
+        select(Organisation.id).where(Organisation.id.in_(uuids), Organisation.workspace_kind.is_(None)))).all()}
+    keep = [i for i in ids if i in found]
+    if not keep:
+        raise HTTPException(status_code=404, detail="None of those clubs exist.")
+    started = public_cache.start_bulk(keep, "manual")
+    return {"started": started, "queued": len(keep) if started else 0, "skipped": len(ids) - len(keep),
+            "bulk": public_cache.bulk_status()}
+
+
+class BulkPublicCacheSchedule(BaseModel):
+    club_ids: list[str]
+    run_at: _datetime
+    label: str = ""
+
+
+@router.post("/super/public-caches/schedules", status_code=201)
+async def schedule_public_caches_for_clubs(
+    body: BulkPublicCacheSchedule,
+    current_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Schedule a rebuild of the chosen clubs' public-page caches for a later time (Super Admin, All Clubs).
+
+    `run_at` must carry a timezone (the page sends the browser's local time as UTC), be at least a minute ahead
+    and no more than 60 days. The clubs are fixed now, by id. The schedule is stored, so a restart before it is due
+    loses nothing; see services/public_cache_schedule.py for how it runs."""
+    from app.services import public_cache_schedule as sched
+    if body.run_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="run_at needs a timezone.")
+    now = _datetime.now(_timezone.utc)
+    if body.run_at < now + _timedelta(seconds=sched.MIN_LEAD_SECONDS):
+        raise HTTPException(status_code=422, detail="Pick a time at least a minute from now.")
+    if body.run_at > now + _timedelta(days=sched.MAX_LEAD_DAYS):
+        raise HTTPException(status_code=422, detail=f"Pick a time within {sched.MAX_LEAD_DAYS} days.")
+    ids = list(dict.fromkeys(str(i) for i in (body.club_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Choose at least one club.")
+    if len(ids) > public_cache.MAX_BULK_CLUBS:
+        raise HTTPException(status_code=422, detail=f"At most {public_cache.MAX_BULK_CLUBS} clubs at a time.")
+    try:
+        uuids = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="club_ids must be club ids.")
+    found = {str(r[0]) for r in (await db.execute(
+        select(Organisation.id).where(Organisation.id.in_(uuids), Organisation.workspace_kind.is_(None)))).all()}
+    keep = [i for i in ids if i in found]
+    if not keep:
+        raise HTTPException(status_code=404, detail="None of those clubs exist.")
+    row = await sched.create(run_at=body.run_at, club_ids=keep, label=body.label, user_id=current_user.id)
+    return {**row, "skipped": len(ids) - len(keep)}
+
+
+@router.get("/super/public-caches/schedules", dependencies=[Depends(require_super_admin)])
+async def list_public_cache_schedules():
+    """Waiting and running schedules (soonest first), then the most recent finished ones."""
+    from app.services import public_cache_schedule as sched
+    return {"items": await sched.list_schedules()}
+
+
+@router.post("/super/public-caches/schedules/{schedule_id}/cancel")
+async def cancel_public_cache_schedule(
+    schedule_id: str,
+    current_user: User = Depends(require_super_admin),
+):
+    """Cancel a schedule that has not started. The row stays in the list, marked cancelled."""
+    from app.services import public_cache_schedule as sched
+    got = await sched.cancel(schedule_id, current_user.id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="No such schedule.")
+    if got == "not_pending":
+        raise HTTPException(status_code=409, detail="That schedule has already started or finished.")
+    return got
+
+
+@router.get("/super/public-caches/bulk-status", dependencies=[Depends(require_super_admin)])
+async def bulk_public_cache_status():
+    """How far the club-by-club rebuild has got: done / total, the club being built, the last twenty results."""
+    return public_cache.bulk_status()
+
+
+@router.post("/super/public-caches/bulk-cancel", status_code=202, dependencies=[Depends(require_super_admin)])
+async def cancel_bulk_public_cache_rebuild():
+    """Stop after the club being built now. The clubs already done stay done."""
+    return {"cancelled": public_cache.cancel_bulk(), "bulk": public_cache.bulk_status()}
+
+
+@router.get("/public-caches/status", dependencies=[Depends(require_cap(RUN_SYNC))])
+async def public_caches_status(
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """Whether a rebuild is waiting or running, how the last one ended, and what the club has kept."""
+    return {**public_cache.status(club.id), "inventory": await public_cache.inventory(db, club.id)}
 
 
 @router.get("/sync-drift", dependencies=[Depends(require_any_cap(RUN_SYNC, MANAGE_MERGES))])
@@ -5661,10 +6088,10 @@ async def _post_default_options(db: AsyncSession, club: Organisation) -> dict:
     """The teams and grades a sponsor can be pinned to: the club's BetterSelect
     teams if it has any, and every grade name its stats land in."""
     from app.services.club_grades import club_grade_rows
-    teams = (await db.execute(
-        select(Team.name).where(Team.organisation_id == club.id, Team.is_active.is_(True))
-        .order_by(Team.sequence, Team.name)
-    )).scalars().all()
+    team_rows = (await db.execute(
+        select(Team.name, Team.sequence).where(Team.organisation_id == club.id, Team.is_active.is_(True))
+    )).all()
+    teams = [n for n, _ in sorted(team_rows, key=lambda r: (r[1] is None, r[1] or 0, natural_key(r[0])))]
     grade_rows = await club_grade_rows(db, club.id)
     grades: list[str] = []
     seen: set[str] = set()

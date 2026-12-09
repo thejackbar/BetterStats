@@ -3,6 +3,7 @@ import { api } from '../../lib/api'
 import { MODULE_TOGGLES, SUBSCRIPTION_STATUSES, BILLING_CYCLES, statusLabel, statusIsLive } from '../../lib/modules'
 import { moduleBrand } from '../../lib/moduleBrand'
 import AdminLayout from '../../components/admin/AdminLayout'
+import PublicCacheRebuild from './PublicCacheRebuild'
 import Dropdown from '../../components/Dropdown'
 import ClubPaymentMethodsModal from '../../components/admin/ClubPaymentMethodsModal'
 import ClubInvoiceBillingModal from '../../components/admin/ClubInvoiceBillingModal'
@@ -41,10 +42,13 @@ const norm = (s) => (s || '').toString().toLowerCase()
 const clubHasLiveModule = (club, key) =>
   (club.module_subscriptions || []).some((s) => s.module === key && (s.status === 'trial' || s.status === 'active'))
 
-// Local (browser) calendar-day comparisons for the "newly registered" / "full
-// sync activity" date filters — coarse day granularity, so a local slice is fine.
-const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA') : null)
-const todayStr = () => new Date().toLocaleDateString('en-CA')
+// Calendar-day comparisons for the "newly registered" / "full sync activity" date
+// filters are made on the PERTH date, the same day BetterCricket counts trial days
+// in, so "today" does not move with the browser's own time zone.
+const PERTH = 'Australia/Perth'
+const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: PERTH }) : null)
+const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: PERTH })
+const perthDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-AU', { timeZone: PERTH }) : null)
 const isToday = (iso) => dateOnly(iso) === todayStr()
 const inDateRange = (iso, from, to) => {
   const d = dateOnly(iso)
@@ -148,6 +152,7 @@ export default function SuperClubs() {
   // Club id currently mid-request for Pause/Cancel/Continue Sync (migration 160).
   const [syncControlBusy, setSyncControlBusy] = useState(null)
   const [showArchived, setShowArchived] = useState(false)
+  const [showRebuild, setShowRebuild] = useState(false)
   // Phase 21 — trial view filter: all / trialing / ending soon (<=7d) / expired.
   const [trialFilter, setTrialFilter] = useState('all')
   const [exportingTrials, setExportingTrials] = useState(false)
@@ -536,7 +541,22 @@ export default function SuperClubs() {
       'Add-on subscriptions are kept and return when you reactivate BetterStats. Continue?'
     )) return
     clearTrialEdit(key)
-    runModuleAction(key, () => api.superPatchModule(clubId, key, { status }))
+    runModuleAction(key, async () => {
+      const res = await api.superPatchModule(clubId, key, { status })
+      // Setting an add-on Active by hand lines its renewal up with the club's
+      // BetterStats renewal date (the server does it). Say what that was worth,
+      // or why it could not be worked out, so the right amount is collected.
+      const p = res?.proration
+      if (!p) return
+      if (!p.aligned) {
+        setMsg(`Set Active, but not lined up with BetterStats. ${p.reason}`)
+        return
+      }
+      const fee = p.amount != null
+        ? ` Prorated fee to collect: $${p.amount.toFixed(2)} before GST (${p.days} of ${p.of_days} days of $${p.full_price}/yr, list price, no bundle discount or code).`
+        : ''
+      setMsg(`Set Active, renewing ${fmtDate(p.renewal_date)} with BetterStats.${fee}`)
+    })
   }
 
   const syncClub = async (club) => {
@@ -656,8 +676,12 @@ export default function SuperClubs() {
     const expired = subs.filter((s) => s.status === 'trial' && s.is_trial_expired)
     if (live.length) {
       const soonest = live.reduce((a, b) => (new Date(a.trial_ends_at) < new Date(b.trial_ends_at) ? a : b))
-      const days = Math.ceil((new Date(soonest.trial_ends_at).getTime() - Date.now()) / 86400000)
-      return { kind: days <= TRIAL_ENDING_SOON_DAYS ? 'ending_soon' : 'trialing', days, count: live.length }
+      // The figure shown is the server's Perth calendar count (trial_days_left), the same number
+      // Segments, the Trial Summary and the CRM card use. "Ending soon" stays a test on the actual
+      // hours left (the trial-lifecycle nudge and the CSV export use the same window).
+      const daysCeil = Math.ceil((new Date(soonest.trial_ends_at).getTime() - Date.now()) / 86400000)
+      const days = soonest.trial_days_left ?? daysCeil
+      return { kind: daysCeil <= TRIAL_ENDING_SOON_DAYS ? 'ending_soon' : 'trialing', days, count: live.length }
     }
     if (expired.length) return { kind: 'expired', count: expired.length }
     return null
@@ -738,14 +762,22 @@ export default function SuperClubs() {
   return (
     <AdminLayout>
       <div className="max-w-5xl">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <h1 className="font-display font-bold text-2xl text-pb-text">All Clubs</h1>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {msg && <span className="font-mono text-[11px]" style={{ color: 'var(--pb-accent)' }}>{msg}</span>}
             <label className="flex items-center gap-1.5 font-mono text-[10px] text-pb-faint">
               <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
               Show archived
             </label>
+            <button
+              onClick={() => setShowRebuild((s) => !s)}
+              aria-expanded={showRebuild}
+              title="Rebuild the kept public-page answers for a chosen set of clubs"
+              className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold transition border pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-faint bg-pb-surface2"
+            >
+              {showRebuild ? 'HIDE REBUILD' : 'REBUILD PUBLIC PAGES'}
+            </button>
             <button
               onClick={openSettings}
               className="px-4 py-2 rounded font-mono text-[10px] tracking-wide2 font-semibold transition border pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-faint bg-pb-surface2"
@@ -1346,6 +1378,16 @@ export default function SuperClubs() {
           </button>
         </div>
 
+        {showRebuild && (
+          <PublicCacheRebuild
+            clubs={clubs}
+            trialInfo={clubTrialInfo}
+            showArchived={showArchived}
+            setShowArchived={setShowArchived}
+            onFinished={() => load(showArchived)}
+          />
+        )}
+
         <div className="pb-card overflow-hidden">
           <div className="grid grid-cols-[1fr_auto_auto_auto] font-mono text-[10px] tracking-wide3 text-pb-faint px-5 py-2.5 bg-pb-surface2/40">
             <span>CLUB</span>
@@ -1447,7 +1489,7 @@ export default function SuperClubs() {
                       `${club.players_count ?? 0} player${(club.players_count ?? 0) === 1 ? '' : 's'}`,
                       club.onboarding_total > 0 && `setup ${club.onboarding_done}/${club.onboarding_total}`,
                       !club.full_sync_running && !club.full_sync_paused && club.last_full_sync_at
-                        && `last synced ${new Date(club.last_full_sync_at).toLocaleDateString('en-AU')}`,
+                        && `last synced ${perthDate(club.last_full_sync_at)}`,
                       club.last_active_at
                         ? `active ${new Date(club.last_active_at).toLocaleDateString('en-AU')}`
                         : 'no recent activity',
@@ -1466,7 +1508,7 @@ export default function SuperClubs() {
                   {club.is_active ? 'Active' : 'Inactive'}
                 </button>
                 <span className="font-mono text-[10px] text-pb-faintest mr-8">
-                  {club.created_at ? new Date(club.created_at).toLocaleDateString('en-AU') : '—'}
+                  {perthDate(club.created_at) || '—'}
                 </span>
                 <div className="flex items-center gap-3">
                   {club.archived_at ? (

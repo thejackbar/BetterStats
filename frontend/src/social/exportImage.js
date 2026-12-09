@@ -1,3 +1,4 @@
+import { waitForFx } from './designFx'
 // Shared BetterSocials image export — the font-embedding + DOM-to-PNG pipeline
 // the Post Designer (AdminSocialPost) and the super-admin Club Announcement tool
 // both render with. Kept in one place so the export stays pixel-identical across
@@ -94,6 +95,33 @@ async function buildEmbeddedFontCss() {
   return css
 }
 
+// modern-screenshot copies every element's measured width and height onto its
+// clone as fixed pixels. A box is then exactly as wide as its text was ON
+// SCREEN, and the device rendering the export (a phone above all) can draw that
+// text a fraction wider: "38 (40)" no longer fits, breaks onto a second line,
+// and the fixed height lets that line fall onto the next row. The same goes for
+// a column that was only as wide as its widest line.
+// Every post layout sizes its boxes with inline styles, so a box with no inline
+// width (or height) was `auto` on screen: its clone gets `auto` back and sizes to
+// its content the way the layout meant. On the same device that is the same
+// layout; on another it follows that device's own text. Boxes the layout sized
+// itself keep their pixels, and so do pictures, canvases and the root.
+// Walks the source and the clone together; stops at the first node that does
+// not line up, so an unexpected clone shape only loses the fix, never the PNG.
+const SIZED_BY_CONTENT = new Set(['IMG', 'CANVAS', 'VIDEO', 'IFRAME', 'INPUT', 'TEXTAREA', 'SELECT'])
+const XHTML = 'http://www.w3.org/1999/xhtml'
+export function releaseTextBoxes(source, clone, isRoot = true) {
+  if (!source || !clone || source.nodeType !== 1 || clone.nodeType !== 1) return
+  if (source.nodeName !== clone.nodeName || SIZED_BY_CONTENT.has(source.nodeName) || source.namespaceURI !== XHTML) return
+  if (!isRoot && clone.style) {
+    if (!source.style.width) clone.style.removeProperty('width')
+    if (!source.style.height) clone.style.removeProperty('height')
+  }
+  const a = source.children, b = clone.children
+  if (a.length !== b.length) return
+  for (let i = 0; i < a.length; i++) releaseTextBoxes(a[i], b[i], false)
+}
+
 // Render an off-screen template node to a high-res PNG and trigger a download
 // (unless `download` is false — e.g. the "Save to Club Room" action wants the
 // blob itself to upload, not a file on the visitor's machine).
@@ -108,6 +136,9 @@ export async function exportNodeToPng(node, {
 } = {}) {
   if (!node) throw new Error('Nothing to export')
   await document.fonts.ready
+  // A photo look (colour splash, duotone, …) is made on a canvas after the
+  // block draws; wait for any still being made so the PNG is not half done.
+  await waitForFx()
   const { domToBlob } = await import('modern-screenshot')
   let font
   try { font = { cssText: await getEmbeddedFontCss() } } catch { /* fall back to system fonts */ }
@@ -118,6 +149,7 @@ export async function exportNodeToPng(node, {
     height,
     backgroundColor,
     font,
+    onCloneNode: (clone) => releaseTextBoxes(node, clone),
   })
   if (!blob) throw new Error('Could not generate image')
   if (download) {

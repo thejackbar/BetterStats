@@ -211,9 +211,16 @@ export function TopUpNote({ batting, bowling, fielding, className = '' }) {
   if (b && (b.innings || b.runs)) {
     parts.push(`${b.innings} batting innings (${b.runs} ${b.runs === 1 ? 'run' : 'runs'})`)
   }
+  // `spells` is 0 when Cricket Australia's season total carried no spell count,
+  // so only the wickets and runs conceded were raised (held_topup._bowl_delta).
   const w = bowling?.topped_up
-  if (w && (w.spells || w.wickets)) {
-    parts.push(`${w.spells} bowling ${w.spells === 1 ? 'spell' : 'spells'} (${w.wickets} ${w.wickets === 1 ? 'wicket' : 'wickets'})`)
+  const wk = w ? `${w.wickets} ${w.wickets === 1 ? 'wicket' : 'wickets'}` : ''
+  if (w?.spells) {
+    parts.push(`${w.spells} bowling ${w.spells === 1 ? 'spell' : 'spells'} (${wk})`)
+  } else if (w?.wickets) {
+    parts.push(wk)
+  } else if (w?.runs) {
+    parts.push(`${w.runs} bowling ${w.runs === 1 ? 'run' : 'runs'} conceded`)
   }
   const f = fielding?.topped_up
   const dismissals = f ? (f.catches || 0) + (f.run_outs || 0) + (f.stumpings || 0) : 0

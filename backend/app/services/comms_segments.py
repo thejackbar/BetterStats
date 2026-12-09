@@ -28,7 +28,7 @@ from app.models.db import (
     CommsContact, CommsSegment, CommsSegmentMember, EmailSuppression, FeeMember, Player,
     PlayerSeasonStats, PlayerAvailability, Season,
     MarketingClub, Organisation, CommsRecipient, EmailEvent, ClubOnboardingRequest,
-    ClubMembership, CrmDeal, CrmPipeline, CrmStage,
+    ClubMembership, CrmDeal, CrmPipeline, CrmStage, User,
 )
 from app.services.club_directory import _RESOLVED_VISITS
 from app.services import club_trial_window
@@ -80,7 +80,15 @@ _CLUB_ROLE_SEG = {
 # track who has DONE something (was emailed, opened, clicked, enquired) or where
 # the club sits (its state, association, our outreach pipeline status, and whether
 # the club is already a customer). All read data we already hold — no new tracking.
-DIR_YESNO_FIELDS = {"exported", "emailed", "opened", "clicked", "enquired"}
+DIR_YESNO_FIELDS = {"exported", "emailed", "opened", "clicked", "enquired",
+                    "is_club_admin", "is_primary_club_admin"}
+# ``is_club_admin`` / ``is_primary_club_admin`` are facts about the PERSON, where
+# ``primary_admin`` below is a fact about the CLUB (does anybody run it). They pick
+# out the people who hold the role, so a campaign can reach "the person conducting
+# the trial" (the club's Primary Club Admin) or every admin at a club (there can be
+# several). Both are read live off the account (users + club_memberships), matched to
+# the contact by email, never stored as a tag: who the primary admin is can be
+# reassigned at any time and a stored tag would then email the old one.
 # Where the club sits on BetterCricket's OWN sales pipeline. Won / not won is a
 # clean partition of every directory club, so one single-select answers both
 # directions: pick Won to reach the clubs that bought, pick the other to reach
@@ -90,7 +98,13 @@ DIR_DEAL_FIELDS = {"deal_won"}
 # is in (services/club_teaser.py). A contact-level rule like club_is: it reads the
 # contact's own marketing_club_id, so it needs no MarketingClub join and a contact
 # with no directory club simply has no snapshot.
-DIR_TEASER_FIELDS = {"teaser_snapshot"}
+DIR_TEASER_FIELDS = {"teaser_snapshot", "teaser_pictures"}
+# ``teaser_pictures`` (yes / no) is the stricter question: does the contact's club
+# have EVERY teaser picture on the media volume right now (the email dashboard,
+# the share card and both ad sizes), so {{teaser_image_url}} renders in the
+# email. ``image_ready`` above is only the database's claim that the club was
+# drawn, which a restore, an unmounted volume or a format added later makes
+# false; this rule reads the files (club_teaser_images.complete_tokens).
 # ``image_ready`` is not a status: it is a good snapshot whose picture has been
 # drawn, i.e. a club that can be sent {{teaser_image_url}} without a broken box.
 TEASER_STATES = ("ok", "empty", "junior_only", "error", "none", "image_ready")
@@ -191,6 +205,22 @@ def _has_primary_admin_clause():
         ClubMembership.role == "club_admin",
         ClubMembership.is_primary_admin.is_(True),
     )
+
+
+def _admin_person_clause(*, primary: bool):
+    """Correlated EXISTS: this contact IS a club admin (``primary``: the club's Primary
+    Club Admin). Matched on the address, case-folded. A contact with no address, or whose
+    address is not any account's, is not one. The same two facts as
+    ``_has_primary_admin_clause`` (``role = 'club_admin'``, ``is_primary_admin``), read per
+    person instead of per club."""
+    conds = [
+        func.lower(User.email) == func.lower(CommsContact.email),
+        ClubMembership.user_id == User.id,
+        ClubMembership.role == "club_admin",
+    ]
+    if primary:
+        conds.append(ClubMembership.is_primary_admin.is_(True))
+    return exists().where(*conds)
 
 
 def _uuid_list(val) -> list:
@@ -297,6 +327,37 @@ def _teaser_clause(val):
     if "none" in states:
         parts.append(~exists().where(t.c.marketing_club_id == CommsContact.marketing_club_id))
     return or_(*parts) if len(parts) > 1 else parts[0]
+
+
+def _teaser_pictures_clause(val, tokens):
+    """yes: the contact's club has a good snapshot AND every picture file is on
+    disk (``tokens`` is that set, read from the volume). no: everyone else,
+    including a contact with no directory club and a club that was never drawn.
+
+    A value that is not yes or no fails CLOSED to nobody: this decides who an
+    email with a picture in it goes to, and widening on a typo would send it to
+    clubs whose picture is a broken box. An unfilled rule returns None like the
+    other selects (the editor strips those before saving).
+    """
+    v = _vocab(val)
+    if not v:
+        return None
+    if v not in ("yes", "no"):
+        return false()
+    from sqlalchemy import table as _table, column as _column, any_, literal
+    from sqlalchemy import Text
+    from sqlalchemy.dialects.postgresql import ARRAY
+    t = _table("club_teaser_snapshots", _column("marketing_club_id"), _column("status"),
+               _column("image_version"), _column("snapshot"), _column("token"))
+    # One bound text[] (not a thousand IN literals): the same shape as the
+    # `= ANY(CAST(:ids AS uuid[]))` rule for reads over a big set of ids.
+    on_disk = t.c.token == any_(literal(sorted(tokens or ()), type_=ARRAY(Text)))
+    drawn_and_served = exists().where(
+        t.c.marketing_club_id == CommsContact.marketing_club_id,
+        # The same three facts the picture route checks before it serves a file
+        # (public_teaser.get_teaser_image), plus the files themselves.
+        t.c.status == "ok", t.c.snapshot.isnot(None), t.c.image_version.isnot(None), on_disk)
+    return drawn_and_served if v == "yes" else ~drawn_and_served
 
 
 def _vocab(val) -> str:
@@ -463,6 +524,16 @@ def _visit_stats_subquery():
     ).subquery()
 
 
+def _compare(col, op, n):
+    """One numeric comparison for a "number" rule: ``lte`` is at most, ``eq`` is equal to, and
+    anything else (``gte`` or no op at all) is at least."""
+    if op == "lte":
+        return col <= n
+    if op == "eq":
+        return col == n
+    return col >= n
+
+
 def _trial_condition(rule: dict, trials):
     """A WHERE clause for one club-trial field, off the joined trial window.
 
@@ -470,9 +541,10 @@ def _trial_condition(rule: dict, trials):
     club_trial_window.trial_window_subquery), so a contact whose club has no
     tracked trial reads NULL in every column here.
 
-    The day count is FLOORed exactly as ``club_trial_window.days_left`` floors
-    it in Python, so "at most 7 days left" matches precisely the clubs whose
-    email will print ``{{trial_days_left}}`` as 7 or fewer.
+    The day count is ``club_trial_window.days_left_sql``, the SQL twin of the Python
+    ``days_left``: calendar days in Perth while the trial runs, so a club that signed up
+    today for 14 days reads 14, and "at most 7 days left" matches precisely the clubs
+    whose email will print ``{{trial_days_left}}`` as 7 or fewer.
 
     An OPEN-ENDED trial (a trial row with no end date) is excluded from both
     numeric answers and never reads as expired — it has no countdown, and
@@ -516,24 +588,24 @@ def _trial_condition(rule: dict, trials):
         # "at most N" is the scenario this exists for: the trial finishes within
         # N days. "at least N" is the mirror, for holding fire on a club that has
         # only just started.
-        cmp = days <= n if (rule or {}).get("op") == "lte" else days >= n
-        return and_(live, cmp)
+        return and_(live, _compare(days, (rule or {}).get("op"), n))
     if field == "trial_days_since_expiry":
         # Its own FLOOR, never the negation of days-left — see
         # club_trial_window.days_since for why that is off by one.
         since = club_trial_window.days_since_sql(ends)
-        cmp = since <= n if (rule or {}).get("op") == "lte" else since >= n
-        return and_(gone, cmp)
+        return and_(gone, _compare(since, (rule or {}).get("op"), n))
     return None
 
 
-def _directory_condition(rule: dict, cust, visits=None, trials=None):
+def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_tokens=None):
     """A WHERE clause for one directory (outreach) field. ``cust`` is the aliased
     customer Organisation (joined via the marketing club's existing_org_id), only
     set when a customer_status rule is present. ``visits`` is the joined
     per-club page-view/visitor subquery, only set when a page_views /
     distinct_visitors rule is present. ``trials`` is the joined per-org trial
-    window, only set when a trial_* rule is present."""
+    window, only set when a trial_* rule is present. ``teaser_tokens`` is the set
+    of clubs with every picture on disk, only read when a teaser_pictures rule is
+    present."""
     field = (rule or {}).get("field")
     val = (rule or {}).get("value")
     op = (rule or {}).get("op")
@@ -556,6 +628,9 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None):
         return ex if _yes(val) else ~ex
     if field == "enquired":
         ex = exists().where(func.lower(ClubOnboardingRequest.email) == func.lower(CommsContact.email))
+        return ex if _yes(val) else ~ex
+    if field in ("is_club_admin", "is_primary_club_admin"):
+        ex = _admin_person_clause(primary=(field == "is_primary_club_admin"))
         return ex if _yes(val) else ~ex
 
     if field == "club_state":
@@ -592,6 +667,8 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None):
         return _primary_admin_clause(val)
     if field == "teaser_snapshot":
         return _teaser_clause(val)
+    if field == "teaser_pictures":
+        return _teaser_pictures_clause(val, teaser_tokens)
     if field == "had_demo":
         states = [s for s in _as_list(val) if s in _DEMO_STATUSES]
         return MarketingClub.demo_status.in_(states) if states else None
@@ -656,17 +733,13 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None):
         n = _num(val)
         if n is None:
             return None
-        if (rule or {}).get("op") == "lte":
-            return MarketingClub.engagement_score <= n
-        return MarketingClub.engagement_score >= n  # default / "gte"
+        return _compare(MarketingClub.engagement_score, (rule or {}).get("op"), n)
     if field in _DIR_VISIT_FIELDS and visits is not None:
         n = _num(val)
         if n is None:
             return None
         col = func.coalesce(visits.c.views if field == "page_views" else visits.c.visitors, 0)
-        if (rule or {}).get("op") == "lte":
-            return col <= n
-        return col >= n  # default / "gte"
+        return _compare(col, (rule or {}).get("op"), n)
     return None
 
 
@@ -783,11 +856,7 @@ def _condition(rule: dict, stats, club_id, owing_ids=None):
         n = _num(val)
         if n is None:
             return None
-        if op == "lte":
-            return col <= n
-        if op == "eq":
-            return col == n
-        return col >= n  # default / "gte"
+        return _compare(col, op, n)
     return None
 
 
@@ -901,6 +970,12 @@ async def build_query(session: AsyncSession, club, definition: dict):
         trials = club_trial_window.trial_window_subquery()
         q = q.outerjoin(trials, trials.c.org_id == MarketingClub.existing_org_id)
 
+    # Which clubs have every teaser picture on disk, read once from the volume.
+    teaser_tokens = None
+    if any(r["field"] == "teaser_pictures" for r in rules):
+        from app.services import club_teaser_images
+        teaser_tokens = await club_teaser_images.complete_tokens()
+
     # Who owes, resolved once against the club's newest season.
     owing_ids = None
     if any(r["field"] == "owes_money" for r in rules):
@@ -938,7 +1013,7 @@ async def build_query(session: AsyncSession, club, definition: dict):
     pairs = []
     for rule in rules:
         if rule["field"] in DIRECTORY_FIELDS:
-            cond = _directory_condition(rule, cust, visits, trials)
+            cond = _directory_condition(rule, cust, visits, trials, teaser_tokens)
             # A _DIR_MC_FIELDS condition is a fact about a PROSPECT CLUB. The
             # MarketingClub join is LEFT OUTER (so an OR branch on a contact-level
             # field — emailed, contact_is — still sees a contact with no linked

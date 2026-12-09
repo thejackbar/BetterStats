@@ -50,6 +50,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import club_teaser_theme
+from app.services.club_teaser_link import ARCHIVED_ORG_SQL, FINISHED_WITH_TRIAL_SQL, NOT_A_CUSTOMER_SQL
+
 logger = logging.getLogger(__name__)
 
 # 2: draws removed (played - won - lost is abandoned/tied/no-result, not draws),
@@ -122,6 +125,12 @@ class LiveAPI:
         for o in await self._run(self._ph.search_organisations, club.get("name") or ""):
             ca = o.get("organisationGuid") or o.get("id")
             if ca and want in {str(o.get("playHQId") or "").lower(), str(ca).lower()}:
+                # The same search result carries the club's crest. Keep it on the
+                # club being pulled: it costs no further call, and it is what the
+                # season page shows and reads its colours from.
+                logo = club_teaser_theme.logo_from_result(o)
+                if logo and club is not None:
+                    club["logo_url"] = logo
                 return str(ca)
         return None
 
@@ -521,7 +530,6 @@ async def pull_club(api, org_guid: str, club: Optional[dict] = None, *,
             totals["matches_vs_prev_pct"] = round(100 * (totals["matches"] - prev["matches"]) / prev["matches"])
         totals["prev"] = prev
 
-        starts = [d for d in (season_start(s) for s in seasons) if d]
         snapshot = {
             "schema": SCHEMA_VERSION,
             "club": {**{k: club.get(k) for k in ("name", "short_name", "suburb", "state",
@@ -533,8 +541,7 @@ async def pull_club(api, org_guid: str, club: Optional[dict] = None, *,
             "season": {"id": chosen["id"], "name": chosen.get("name"),
                        "year": season_year(chosen),
                        "start": season_start(chosen).isoformat() if season_start(chosen) else None},
-            "history": {"seasons_listed": len(seasons),
-                        "first_year": min(starts).year if starts else None},
+            "history": {"seasons_listed": len(seasons)},
             "totals": totals,
             "ladders": ladders,
             "batting": top_batting(bat),
@@ -562,9 +569,16 @@ _CLUB_COLS = """mc.id, mc.grassroots_guid AS guid, mc.name, mc.short_name, mc.su
 # Not a customer, not excluded, not asked to be left alone, real CA guid. A
 # club already trialling through the sales pipeline has done a trial, so it is
 # left out unless asked for.
-_TARGET_WHERE = """mc.kind = 'club' AND NOT mc.excluded AND NOT mc.not_interested
-                   AND mc.existing_org_id IS NULL
-                   AND mc.grassroots_guid ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"""
+#
+# "Customer" means a club whose BetterCricket club is LIVE (see
+# club_teaser_link.NOT_A_CUSTOMER_SQL). A club whose BetterCricket club is
+# archived (a test club, an abandoned trial, a club that left), or whose trial
+# has expired with no subscription, is a prospect again, and its admin may come
+# back, so it is pulled like any other. Such a club is also not held back as a
+# "trialist": its trial is over.
+_TARGET_WHERE = ("mc.kind = 'club' AND NOT mc.excluded AND NOT mc.not_interested AND " + NOT_A_CUSTOMER_SQL + """
+                   AND mc.grassroots_guid ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'""")
+_NOT_TRIALLING = ("(jsonb_array_length(COALESCE(mc.trial_modules, '[]'::jsonb)) = 0 OR " + FINISHED_WITH_TRIAL_SQL + ")")
 
 
 # The Club Directory's own type filters, applied as the default for who gets a
@@ -612,28 +626,42 @@ async def type_filtered_ids(session: AsyncSession, modes: Optional[dict]) -> Opt
 
 async def due_clubs(session: AsyncSession, limit: int, *, now: Optional[datetime] = None,
                     include_trialists: bool = False, club_id: Optional[str] = None,
-                    type_modes: Optional[dict] = None) -> list[dict]:
+                    type_modes: Optional[dict] = None, returning_only: bool = False,
+                    force: bool = False) -> list[dict]:
     """Clubs whose snapshot is missing or due, never-pulled first, then clubs
     with an emailable contact (the ones a campaign will actually reach), then
-    the longest overdue. ``type_modes`` is the Directory type filter."""
+    the longest overdue. ``type_modes`` is the Directory type filter.
+
+    ``returning_only`` narrows to clubs that were once BetterCricket's and may
+    come back: the BetterCricket club behind the directory row is archived, or
+    its trial expired with no subscription (``FINISHED_WITH_TRIAL_SQL``); each
+    row then carries ``why`` ('archived' or 'lapsed'). ``force`` ignores whether
+    a club is due, so a club with a current snapshot is chosen as well (never
+    pulled first, then the longest since pulled)."""
     now = now or datetime.now(timezone.utc)
-    trial = "" if include_trialists else "AND jsonb_array_length(COALESCE(mc.trial_modules, '[]'::jsonb)) = 0"
+    trial = "" if include_trialists else "AND " + _NOT_TRIALLING
     only = "AND mc.id = CAST(:club AS uuid)" if club_id else ""
     allowed = await type_filtered_ids(session, type_modes)
     if allowed is not None:
         only += " AND mc.id = ANY(CAST(:allowed AS uuid[]))"
+    if returning_only:
+        only += " AND " + FINISHED_WITH_TRIAL_SQL
+    why = (", CASE WHEN " + ARCHIVED_ORG_SQL + " THEN 'archived' ELSE 'lapsed' END AS why") if returning_only else ""
+    order_tail = ("t.pulled_at ASC NULLS FIRST, t.next_pull_at ASC NULLS FIRST" if force
+                  else "t.next_pull_at ASC NULLS FIRST")
+    is_due = "TRUE" if force else """(t.id IS NULL OR t.next_pull_at IS NULL OR t.next_pull_at <= :now
+               OR (t.status = 'ok' AND COALESCE((t.snapshot->>'schema')::int, 0) < :schema))"""
     rows = (await session.execute(text(f"""
-        SELECT {_CLUB_COLS}
+        SELECT {_CLUB_COLS}{why}
         FROM marketing_clubs mc
         LEFT JOIN club_teaser_snapshots t ON t.marketing_club_id = mc.id
         WHERE {_TARGET_WHERE} {trial} {only}
-          AND (t.id IS NULL OR t.next_pull_at IS NULL OR t.next_pull_at <= :now
-               OR (t.status = 'ok' AND COALESCE((t.snapshot->>'schema')::int, 0) < :schema))
+          AND {is_due}
         ORDER BY (t.id IS NULL) DESC,
                  EXISTS (SELECT 1 FROM marketing_club_contacts c
                           WHERE c.marketing_club_id = mc.id AND c.subscribed
                             AND COALESCE(c.email, '') <> '') DESC,
-                 t.next_pull_at ASC NULLS FIRST
+                 {order_tail}
         LIMIT :limit
     """), {"now": now, "limit": limit, "schema": SCHEMA_VERSION, **({"club": club_id} if club_id else {}),
            **({"allowed": allowed} if allowed is not None else {})})).mappings().all()
@@ -661,7 +689,7 @@ async def refresh_now(session: AsyncSession, *, limit: Optional[int] = None,
         SELECT t.id, t.pulled_at
         FROM marketing_clubs mc
         JOIN club_teaser_snapshots t ON t.marketing_club_id = mc.id
-        WHERE {_TARGET_WHERE} AND jsonb_array_length(COALESCE(mc.trial_modules, '[]'::jsonb)) = 0
+        WHERE {_TARGET_WHERE} AND {_NOT_TRIALLING}
               {only}
           AND t.next_pull_at > :now
           AND NOT (t.status = 'ok' AND COALESCE((t.snapshot->>'schema')::int, 0) < :schema)"""
@@ -729,7 +757,7 @@ async def teaser_progress(session: AsyncSession, *, now: Optional[datetime] = No
                COALESCE(SUM(t.api_calls) FILTER (WHERE t.pulled_at > :hour_ago), 0) AS calls_last_hour
         FROM marketing_clubs mc
         LEFT JOIN club_teaser_snapshots t ON t.marketing_club_id = mc.id
-        WHERE {_TARGET_WHERE} AND jsonb_array_length(COALESCE(mc.trial_modules, '[]'::jsonb)) = 0
+        WHERE {_TARGET_WHERE} AND {_NOT_TRIALLING}
               {only}
     """), params)).mappings().one()
     out = {k: int(row[k] or 0) for k in ("targets", "with_snapshot", "never_pulled", "due", "ok",
@@ -837,7 +865,6 @@ def presentation(snap: dict) -> dict:
                    if matches >= MIN_SEASON_MATCHES and (totals.get("win_rate") or 0) >= FLATTERING_WIN_RATE
                    else None),
         "ladders_shown": shown[:MAX_LADDERS_SHOWN],
-        "history": snap.get("history") or {},
     }
 
 
@@ -895,6 +922,12 @@ async def save_result(session: AsyncSession, club: dict, result: dict, *,
              "ss": result.get("season_start"), "calls": result.get("calls", 0),
              "now": now, "nxt": now + delay, "id": prior["id"]})
     await session.commit()
+    if status == "ok" and club.get("logo_url"):
+        await club_teaser_theme.remember_logo(session, cid, club["logo_url"])
+    if status == "ok":
+        # The club's look (accent colour, light or dark) is read from its logo
+        # when it has none yet or the logo changed. One GET; never fails the pull.
+        await club_teaser_theme.store_theme(session, cid, club.get("logo_url"))
     return {"status": status, "changed": changed, "version": version,
             "next_pull_at": now + delay, "calls": result.get("calls", 0)}
 
@@ -903,8 +936,10 @@ async def run_batch(limit: int, *, session_maker=None, api_factory: Callable[[],
                     should_stop: Optional[Callable[[AsyncSession], Awaitable[bool]]] = None,
                     club_concurrency: int = 2, pause_seconds: float = 0.0,
                     include_trialists: bool = False, club_id: Optional[str] = None,
-                    dry_run: bool = False, type_modes: Optional[dict] = None) -> dict:
-    """Pull every due club up to ``limit``. Each club runs on its own session
+                    dry_run: bool = False, type_modes: Optional[dict] = None,
+                    returning_only: bool = False, force: bool = False) -> dict:
+    """Pull every due club up to ``limit`` (``returning_only`` / ``force`` as in
+    ``due_clubs``). Each club runs on its own session
     with its own call counter, so one failure or stall touches nobody else, and
     ``should_stop`` is asked between clubs so the operator's Stop switch halts
     the traffic within one club's worth of calls."""
@@ -912,11 +947,11 @@ async def run_batch(limit: int, *, session_maker=None, api_factory: Callable[[],
     session_maker = session_maker or async_session_maker
     async with session_maker() as s:
         todo = await due_clubs(s, limit, include_trialists=include_trialists, club_id=club_id,
-                               type_modes=type_modes)
+                               type_modes=type_modes, returning_only=returning_only, force=force)
     summary = {"due": len(todo), "ok": 0, "empty": 0, "junior_only": 0, "error": 0,
                "changed": 0, "calls": 0, "stopped": False, "dry_run": dry_run,
                "detail": [{"name": c["name"], "state": c["state"], "status": None, "calls": 0,
-                           "secs": 0.0}
+                           "secs": 0.0, "why": c.get("why")}
                           for c in todo]}
     by_id = {str(c["id"]): d for c, d in zip(todo, summary["detail"])}
     if dry_run or not todo:

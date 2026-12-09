@@ -45,6 +45,7 @@ MAX_CHALLENGES = 40
 MAX_KEYS = 200
 MAX_MY_SETS = 20
 MAX_REWARD_QTY = 5
+MAX_GROUP_LABEL = 40
 
 
 class ChallengeError(Exception):
@@ -72,7 +73,7 @@ def clean_rules(raw: Any) -> dict:
     typo cannot make a challenge easier than the admin meant."""
     if not isinstance(raw, dict):
         raise ChallengeError("The rules could not be read.")
-    allowed = {"count", "kinds", "tiers_only", "min_tier", "min_rating", "max_per_player", "special_kinds", "players", "players_label"}
+    allowed = {"count", "kinds", "tiers_only", "min_tier", "min_rating", "max_per_player", "special_kinds", "players", "players_label", "roles", "min_role"}
     extra = set(raw) - allowed
     if extra:
         raise ChallengeError(f"Not a rule we know: {', '.join(sorted(extra))}.")
@@ -104,6 +105,22 @@ def clean_rules(raw: Any) -> dict:
         if not isinstance(sk, list) or any(k not in cards.SPECIAL_KINDS for k in sk):
             raise ChallengeError("That is not a kind of special card.")
         out["special_kinds"] = sorted(set(sk))
+    if raw.get("roles"):
+        rl = raw["roles"]
+        if not isinstance(rl, list) or any(r not in cards.ROLES for r in rl):
+            raise ChallengeError("Pick roles from Batter, Bowler, All Rounder and Wicketkeeper.")
+        out["roles"] = [r for r in cards.ROLES if r in rl]
+    if raw.get("min_role"):
+        mr = raw["min_role"]
+        if not isinstance(mr, dict) or any(r not in cards.ROLES for r in mr):
+            raise ChallengeError("The minimum per role could not be read.")
+        clean = {r: _int(n, 1, out["count"], f"The number of {cards.ROLES[r].lower()} cards") for r, n in mr.items() if n}
+        if sum(clean.values()) > out["count"]:
+            raise ChallengeError("The role minimums add up to more cards than the challenge takes.")
+        if "roles" in out and any(r not in out["roles"] for r in clean):
+            raise ChallengeError("A role is asked for but the roles allowed leave it out.")
+        if clean:
+            out["min_role"] = clean
     if raw.get("players"):
         ids = raw["players"]
         if not isinstance(ids, list) or len(ids) > MAX_KEYS:
@@ -140,9 +157,26 @@ def describe_rules(rules: dict) -> list[str]:
         out.append("All different players" if rules["max_per_player"] == 1 else f"No more than {rules['max_per_player']} cards of one player")
     if rules.get("special_kinds"):
         out.append("Special cards: " + ", ".join(cards.SPECIAL_KINDS[k] for k in rules["special_kinds"]))
+    if rules.get("roles"):
+        out.append("Only " + _role_list(rules["roles"]))
+    for r, n in (rules.get("min_role") or {}).items():
+        out.append(f"At least {n} {cards.ROLES[r].lower()}{'' if n == 1 else 's'}")
     if rules.get("players"):
-        out.append(rules.get("players_label") or f"Only cards of {len(rules['players'])} named players")
+        out.append(_players_line(rules))
     return out
+
+
+def _players_line(rules: dict) -> str:
+    """"Only Presidents" for a named group, otherwise how many players are allowed."""
+    label = rules.get("players_label")
+    if label:
+        return label if label.lower().startswith("only ") else f"Only {label}"
+    return f"Only cards of {len(rules['players'])} named players"
+
+
+def _role_list(codes: list[str]) -> str:
+    names = [cards.ROLES[c].lower() + "s" for c in codes]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def clean_reward(raw: Any) -> dict:
@@ -197,10 +231,17 @@ def evaluate(rules: dict, chosen: list[dict]) -> dict:
     if rules.get("special_kinds"):
         wrong = sum(1 for c in chosen if c["kind"] == "special" and c.get("special_kind") not in rules["special_kinds"])
         add("special_kinds", "Special cards: " + ", ".join(cards.SPECIAL_KINDS[k] for k in rules["special_kinds"]), wrong == 0, n - wrong, n)
+    if rules.get("roles"):
+        # A card with no recorded role cannot show it is one of these, so it does not count.
+        wrong = sum(1 for c in chosen if c.get("role") not in rules["roles"])
+        add("roles", "Only " + _role_list(rules["roles"]), wrong == 0, n - wrong, n)
+    for r, need in (rules.get("min_role") or {}).items():
+        have = sum(1 for c in chosen if c.get("role") == r)
+        add(f"min_role:{r}", f"At least {need} {cards.ROLES[r].lower()}{'' if need == 1 else 's'}", have >= need, have, need)
     if rules.get("players"):
         allowed = set(rules["players"])
         wrong = sum(1 for c in chosen if c["player_id"] not in allowed)
-        add("players", rules.get("players_label") or "Only the named players", wrong == 0, n - wrong, n)
+        add("players", _players_line(rules), wrong == 0, n - wrong, n)
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "rating": rating}
 
 
@@ -240,7 +281,10 @@ async def resolve_selector(db: AsyncSession, club: Organisation, snap: dict, raw
             raise ChallengeError("Pick at least one player.")
         keep = {str(i) for i in ids}
         keys = [f"p:{pid}" for pid in drawable if pid in keep]
-        return {"type": t, "player_ids": sorted(keep)}, keys, "My players"
+        # An optional name for the group ("Presidents"), so a screen can say "any 10 of these 23 Presidents".
+        label = " ".join(str(raw.get("label") or "").split())[:MAX_GROUP_LABEL]
+        sel = {"type": t, "player_ids": sorted(keep), **({"label": label} if label else {})}
+        return sel, keys, label or "My players"
     if t == "premiership":
         season, grade = str(raw.get("season") or ""), str(raw.get("grade") or "")
         pids = {r[0] for r in (await db.execute(text("""
@@ -347,6 +391,20 @@ async def _clean_body(db, club, snap, body: dict) -> dict:
             "sort_order": _int(body.get("sort_order", 0), 0, 1000, "The order")}
 
 
+def collection_label(rules: dict) -> Optional[str]:
+    """The name an admin gave a hand-picked group of players ("Presidents"), if any."""
+    sel = rules.get("selector") or {}
+    return sel.get("label") if sel.get("type") == "players" else None
+
+
+def describe_collection(rules: dict) -> str:
+    """"Collect any 10 of 23 Presidents" or "Collect all 23 cards": what a collection asks, in one line."""
+    total = len(rules.get("card_keys") or [])
+    need = rules.get("need") or total
+    group = collection_label(rules) or ("card" if total == 1 else "cards")
+    return f"Collect all {total} {group}" if need >= total else f"Collect any {need} of {total} {group}"
+
+
 async def admin_list(db: AsyncSession, club: Organisation) -> list[dict]:
     rows = (await db.execute(text(f"SELECT {_COLS} FROM club_card_challenges WHERE organisation_id = CAST(:o AS UUID) ORDER BY sort_order, created_at"),
                              {"o": str(club.id)})).mappings().all()
@@ -358,7 +416,7 @@ async def admin_list(db: AsyncSession, club: Organisation) -> list[dict]:
         d = _row(r)
         runs, players = done.get(d["id"], (0, 0))
         d["completions"], d["players_done"] = int(runs), int(players)
-        d["requirements"] = describe_rules(d["rules"]) if d["kind"] == "exchange" else [f"Hold {d['rules'].get('need')} of {len(d['rules'].get('card_keys', []))} cards"]
+        d["requirements"] = describe_rules(d["rules"]) if d["kind"] == "exchange" else [describe_collection(d["rules"])]
         out.append(d)
     return out
 
@@ -521,7 +579,7 @@ async def overview(db: AsyncSession, club: Organisation, snap: dict, me: str) ->
             keys = set(ch["rules"].get("card_keys") or [])
             need = ch["rules"].get("need") or len(keys)
             owned = len(keys & held)
-            row.update({"total": len(keys), "need": need, "owned": min(owned, len(keys)), "percent": round(100 * min(owned, need) / need) if need else 0,
+            row.update({"total": len(keys), "need": need, "owned": min(owned, len(keys)), "group": collection_label(ch["rules"]), "requirement": describe_collection(ch["rules"]), "percent": round(100 * min(owned, need) / need) if need else 0,
                         "complete": owned >= need, "members": await members_view(db, club, snap, sorted(keys), held)})
         out.append(row)
     return {"challenges": out, "my_sets": await _my_sets(db, club, snap, me, held), "max_my_sets": MAX_MY_SETS}

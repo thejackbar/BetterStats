@@ -17,7 +17,7 @@ import { api } from '../../../lib/api'
 //     listed and disabled. It is imported by the super-admin mount only.
 // Apply the same rule to any future module that gains a platform-side mode.
 
-const STAT_OPS = [['gte', 'at least'], ['lte', 'at most']]
+const STAT_OPS = [['gte', 'at least'], ['lte', 'at most'], ['eq', 'equal to']]
 const IS_OP = [['eq', 'is']]
 const YESNO = [['yes', 'yes'], ['no', 'no']]
 
@@ -138,6 +138,13 @@ export const DIRECTORY_FIELD_DEFS = {
       ['not_onboarded', 'Club is not on the platform'],
     ],
   },
+  // The PERSON, where "Club primary admin" above is about the club. These pick out the
+  // people who hold the role, read live off their account and matched by email, so
+  // "is the club's primary admin" follows a reassignment. A club can have several
+  // admins; only one is primary. Together with "Club trial" this reaches the person
+  // running a trial.
+  is_club_admin: { label: 'Is a club admin', input: 'select', ops: IS_OP, options: YESNO },
+  is_primary_club_admin: { label: 'Is the club\'s primary admin', input: 'select', ops: IS_OP, options: YESNO },
   // Whether the contact's club has a teaser snapshot (the pre-built dashboard
   // used in campaign emails and the landing page), and what state it is in.
   teaser_snapshot: {
@@ -146,6 +153,16 @@ export const DIRECTORY_FIELD_DEFS = {
       ['image_ready', 'Snapshot and picture ready'], ['ok', 'Snapshot ready'], ['empty', 'Pulled, no stats found'],
       ['junior_only', 'Junior-only club (no snapshot)'], ['error', 'Last pull failed'],
       ['none', 'No snapshot yet'],
+    ],
+  },
+  // The stricter question: is every one of the club's teaser pictures on the media
+  // volume right now, so the email's picture renders. "Snapshot and picture ready"
+  // above is the database's record of a draw; this reads the files themselves.
+  teaser_pictures: {
+    label: 'Club has a full set of teaser pictures', input: 'select', ops: IS_OP,
+    options: [
+      ['yes', 'yes, every picture is on file (email ready)'],
+      ['no', 'no, missing or never drawn'],
     ],
   },
   // Naming a club or a person outright, rather than describing them. Both are

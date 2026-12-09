@@ -22,6 +22,23 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const fmtDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })
 const fmtSpan = ([a, b]) => (!b || a === b ? fmtDay(a) : `${fmtDay(a)} to ${fmtDay(b)}`)
 
+// What the round's stored status is called on screen. The words "scored" and "unsettled" are the
+// engine's; a club admin reads "confirmed" (final points are locked in) and "reopened".
+const STATUS_WORD = { scored: 'confirmed', unsettled: 'reopened' }
+
+// The three things an admin can do to a round's scores, in plain words. Shown above the table so the
+// buttons are not guesswork.
+const SCORE_ACTIONS = [
+  ['Sync scores', 'Re-reads the scorecards from Play-Cricket now. Use it when a game has finished and a score looks missing. Points stay running scores, nothing is locked in.'],
+  ['Confirm final scores', 'Locks in the round\'s points once its games are done. The ladder and prices move, and managers get their free transfer.'],
+  ['Reopen round', 'Takes a confirmed round back to running scores, for one confirmed too early or by mistake. Chips and transfers managers made are kept.'],
+]
+
+function RowBtn({ onClick, busy, kind = 'ghost', children }) {
+  const cls = kind === 'accent' ? 'bg-pb-accent text-white hover:opacity-90' : 'border pb-hairline text-pb-text hover:bg-pb-surface2'
+  return <button onClick={onClick} disabled={busy} className={`px-2.5 py-1 rounded text-xs font-medium disabled:opacity-50 ${cls}`}>{busy ? '…' : children}</button>
+}
+
 function LockCell({ r, onChanged, flash, fail }) {
   const [editing, setEditing] = useState(false)
   const [val, setVal] = useState('')
@@ -54,6 +71,98 @@ function LockCell({ r, onChanged, flash, fail }) {
         {r.lock_manual && <button disabled={busy} onClick={() => save(null)} className="underline text-pb-faint hover:text-pb-text">Use the default</button>}
         <button disabled={busy} onClick={() => setEditing(false)} className="underline text-pb-faint hover:text-pb-text">Cancel</button>
       </div>
+    </div>
+  )
+}
+
+// When the competition starts. A club can run fantasy for the back half of the season only (after
+// Christmas, say): round 1 becomes the first weekend on or after the chosen day, and games before it
+// score for nobody. Picked from the draw's weekends or as a date. The server refuses a move once
+// anything a manager did is tied to a round, and says why; the card shows that instead of the controls.
+function StartCard({ season, onChanged, flash, fail }) {
+  const [opts, setOpts] = useState(null)
+  const [pick, setPick] = useState('')
+  const [busy, setBusy] = useState(false)
+  const reload = useCallback(async () => {
+    try {
+      const o = await api.fantasyGetStart(season.id)
+      setOpts(o); setPick(o.start_date || '')
+    } catch (e) { fail(e) }
+  }, [season.id])
+  useEffect(() => { reload() }, [reload])
+  if (!opts) return null
+
+  const current = opts.start_date
+  const locked = opts.blockers?.length > 0
+  const firstFrom = (d) => opts.draw.find(w => w.start >= d)
+  const preview = pick ? firstFrom(pick) : opts.draw[0]
+  const later = pick ? opts.draw.filter(w => w.start >= pick).length : opts.draw.length
+  const save = async (value) => {
+    const r1 = value ? firstFrom(value) : opts.draw[0]
+    const words = value
+      ? `Start the competition from ${fmtDay(value)}? Round 1 becomes ${r1 ? fmtSpan([r1.start, r1.end]) : 'the first weekend after it'} and every game before it scores for nobody.`
+      : 'Run the competition over the whole season again? Round 1 becomes the first weekend of the draw.'
+    const cleared = opts.reopens > 0
+      ? `\n\nThe ${plural(opts.reopens, 'round')} confirmed so far had no teams in ${opts.reopens === 1 ? 'it' : 'them'}, so ${opts.reopens === 1 ? 'its points are' : 'their points are'} cleared and the competition is open for teams again.`
+      : ''
+    if (!window.confirm(`${words}${cleared}\n\nThe rounds are rebuilt from the draw. Any lock time set by hand goes back to the default.`)) return
+    setBusy(true)
+    try {
+      const r = await api.fantasySetStart(season.id, value || null)
+      flash(r.detail || 'Start date saved.')
+      await onChanged()   // reloads the page, which remounts this card with the new start
+    } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="pb-card p-5" data-testid="start-card">
+      <h3 className="font-display font-bold mb-1">Competition start</h3>
+      <p className="text-sm text-pb-faint mb-3">
+        {current
+          ? <>Starts {fmtDay(current)}. Games before then score for nobody.</>
+          : <>Runs over the whole season, from the first weekend of the draw.</>}
+        {' '}To run it for the back half of the season only, pick the weekend round 1 should be.
+      </p>
+      {!locked && opts.reopens > 0 && (
+        <p className="text-xs text-pb-faint mb-3" data-testid="start-reopens">
+          {plural(opts.reopens, 'round has', 'rounds have')} been confirmed automatically, but no team has played yet. Saving a start clears {opts.reopens === 1 ? 'it' : 'them'} and rebuilds the rounds.
+        </p>
+      )}
+      {locked ? (
+        <p className="text-xs text-amber-400">
+          The start can't be moved now: {opts.blockers.join('; ')}. Moving it renumbers every round.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm min-w-0">
+              <span className="block text-pb-faint text-xs mb-1">Start from a weekend of the draw</span>
+              <select value={opts.draw.some(w => w.start === pick) ? pick : ''} onChange={e => setPick(e.target.value)}
+                className="max-w-full rounded border pb-hairline bg-pb-surface px-2 py-1.5 text-sm" data-testid="start-weekend">
+                <option value="">{pick && !opts.draw.some(w => w.start === pick) ? 'A date, set beside' : 'The whole season'}</option>
+                {opts.draw.map(w => (
+                  <option key={w.start} value={w.start}>Weekend {w.weekend}: {fmtSpan([w.start, w.end])}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="block text-pb-faint text-xs mb-1">or a date</span>
+              <input type="date" value={pick} onChange={e => setPick(e.target.value)}
+                className="rounded border pb-hairline bg-pb-surface px-2 py-1.5 text-sm" data-testid="start-date" />
+            </label>
+            <Btn onClick={() => save(pick)} busy={busy} disabled={(pick || null) === (current || null) || (pick && !preview)}>Save start</Btn>
+            {current && <Btn kind="ghost" onClick={() => save('')} busy={busy}>Whole season</Btn>}
+          </div>
+          {pick && pick !== current && (
+            <p className="text-xs text-pb-faint" data-testid="start-preview">
+              {preview
+                ? <>Round 1 would be {fmtSpan([preview.start, preview.end])}, with {later} round{later === 1 ? '' : 's'} in the draw from there.</>
+                : <span className="text-amber-400">The draw has no matches on or after {fmtDay(pick)}.</span>}
+            </p>
+          )}
+          {opts.draw.length === 0 && <p className="text-xs text-pb-faint">The draw isn't published yet, so there are no weekends to pick from. Come back once it is.</p>}
+        </div>
+      )}
     </div>
   )
 }
@@ -103,7 +212,7 @@ export default function FantasyHome() {
   })
   const fixDates = async () => {
     const lines = realign.changes.map(c => `Round ${c.round_number}: ${fmtSpan(c.stored)} becomes ${fmtSpan(c.draw)}`).join('\n')
-    if (!window.confirm(`Move these rounds to the draw's dates?\n\n${lines}\n\nA round that only gets longer is scored again with its extra games. A round that moves to different games is taken back out of settlement first and shows running points. Nothing a manager did is changed.`)) return
+    if (!window.confirm(`Move these rounds to the draw's dates?\n\n${lines}\n\nA round that only gets longer is confirmed again with its extra games. A round that moves to different games is reopened first and shows running points. Nothing a manager did is changed.`)) return
     setBusy('realign'); setErr(null)
     try { const r = await api.fantasyRealignApply(season.id); flash(`Moved ${plural(r.realigned.length, 'round')} to the draw's dates.`); await load() }
     catch (e) { fail(e) } finally { setBusy('') }
@@ -132,14 +241,14 @@ export default function FantasyHome() {
     catch (e) { fail(e) } finally { setBusy('') }
   }
   const unsettleOne = async (r) => {
-    if (!window.confirm(`Unsettle ${r.name || `Round ${r.round_number}`}? Its points come off the ladder and player totals. Chips and transfers managers made are kept. An ended round stays unsettled, and locked to managers, until you settle it again.`)) return
+    if (!window.confirm(`Reopen ${r.name || `Round ${r.round_number}`}? Its points come off the ladder and player totals and it goes back to running scores. Chips and transfers managers made are kept. An ended round stays reopened, and locked to managers, until you press Confirm final scores again.`)) return
     setBusy(`r:${r.id}`); setErr(null)
-    try { await api.fantasyUnsettleRound(r.id); flash('Round unsettled.'); await load() }
+    try { await api.fantasyUnsettleRound(r.id); flash('Round reopened. Press Confirm final scores when its points are right.'); await load() }
     catch (e) { fail(e) } finally { setBusy('') }
   }
   const settleOne = async (r) => {
     const rid = r.id
-    if (r.playing && r.status !== 'scored' && !window.confirm('Games are still being played in this round. Confirm the final scores now? You can unsettle it again, and running scores carry on until then.')) return
+    if (r.playing && r.status !== 'scored' && !window.confirm('Games are still being played in this round. Confirm the final scores now? You can reopen it again, and running scores carry on until then.')) return
     setBusy(`r:${rid}`); try { const r = await api.fantasySettleRound(rid); flash(`Confirmed scores for ${plural(r.players_scored, 'player')}.`); await load() }
     catch (e) { fail(e) } finally { setBusy('') }
   }
@@ -225,6 +334,8 @@ export default function FantasyHome() {
             )}
           </div>
 
+          <StartCard key={season.id} season={season} onChanged={load} flash={flash} fail={fail} />
+
           {/* Rounds */}
           <div className="pb-card p-5">
             <h3 className="font-display font-bold mb-3">Rounds {rounds ? `(${rounds.length})` : ''}</h3>
@@ -244,6 +355,16 @@ export default function FantasyHome() {
                   ? <div><Btn onClick={fixDates} busy={busy === 'realign'}>Fix round dates</Btn></div>
                   : <p className="text-xs text-pb-faint">These can't be moved automatically while managers' choices hang off them.</p>}
               </div>
+            )}
+            {rounds?.length > 0 && (
+              <dl className="mb-4 grid gap-2 sm:grid-cols-3 text-xs" data-testid="score-actions">
+                {SCORE_ACTIONS.map(([name, text]) => (
+                  <div key={name} className="rounded border pb-hairline px-3 py-2">
+                    <dt className="font-medium text-pb-text">{name}</dt>
+                    <dd className="text-pb-faint mt-0.5">{text}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
             {!rounds?.length ? (
               <p className="text-sm text-pb-faint">No rounds yet. Click “Generate rounds”.</p>
@@ -269,7 +390,7 @@ export default function FantasyHome() {
                         </td>
                         <td className="py-1.5 pr-3">
                           <span className={r.status === 'scored' ? 'text-pb-accent' : r.status === 'unsettled' ? 'text-amber-400' : r.playing ? 'text-green-400' : 'text-pb-faint'}>
-                            {r.playing && r.status !== 'scored' && r.status !== 'unsettled' ? 'live' : r.syncable && r.status === 'upcoming' ? 'ended, not confirmed' : r.status}
+                            {r.playing && r.status !== 'scored' && r.status !== 'unsettled' ? 'live' : r.syncable && r.status === 'upcoming' ? 'ended, not confirmed' : (STATUS_WORD[r.status] || r.status)}
                           </span>
                           {r.syncable && r.status !== 'unsettled' && (
                             <div className="text-[11px] text-pb-faint mt-0.5 max-w-xs">
@@ -278,30 +399,33 @@ export default function FantasyHome() {
                               {r.status === 'scored' ? ' Confirmed already, and still follows late scorecards.' : ' Running scores until you confirm the round.'}
                             </div>
                           )}
+                          {r.syncable && r.status === 'upcoming' && !r.playing && (
+                            <div className="text-[11px] text-amber-400 mt-0.5 max-w-xs">
+                              This round is over. Press Confirm final scores to lock its points in.
+                            </div>
+                          )}
+                          {r.status === 'unsettled' && (
+                            <div className="text-[11px] text-amber-400 mt-0.5 max-w-xs">
+                              This round was reopened and has no points. Press Confirm final scores to put them back.
+                            </div>
+                          )}
                           {r.drift && (
                             <div className="text-[11px] text-amber-400 mt-0.5 max-w-xs">
-                              Scorecards have changed since this was settled: {r.drift.count} player{r.drift.count === 1 ? '' : 's'} score differently now
+                              Scorecards have changed since this round was confirmed: {r.drift.count} player{r.drift.count === 1 ? '' : 's'} score differently now
                               ({r.drift.players.join(', ')}{r.drift.count > r.drift.players.length ? ', …' : ''}). Press Confirm final scores to bring it up to date; it also happens overnight.
                             </div>
                           )}
                         </td>
                         <td className="py-1.5 pr-3 text-right whitespace-nowrap">
-                          {r.status === 'scored' && (
-                            <button onClick={() => unsettleOne(r)} disabled={busy === `r:${r.id}`}
-                              className="text-xs underline text-pb-faint hover:text-pb-text disabled:opacity-50 mr-3">
-                              Unsettle
-                            </button>
-                          )}
-                          {r.syncable && r.status !== 'unsettled' && (
-                            <button onClick={syncScores} disabled={busy === 'sync'}
-                              className="text-xs underline text-pb-accent hover:text-pb-text disabled:opacity-50 mr-3">
-                              {busy === 'sync' ? '…' : 'Sync scores'}
-                            </button>
-                          )}
-                          <button onClick={() => settleOne(r)} disabled={busy === `r:${r.id}`}
-                            className="text-xs underline text-pb-faint hover:text-pb-text disabled:opacity-50">
-                            {busy === `r:${r.id}` ? '…' : 'Confirm final scores'}
-                          </button>
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {r.syncable && r.status !== 'unsettled' && (
+                              <RowBtn onClick={syncScores} busy={busy === 'sync'}>Sync scores</RowBtn>
+                            )}
+                            <RowBtn kind={r.status === 'scored' ? 'ghost' : 'accent'} onClick={() => settleOne(r)} busy={busy === `r:${r.id}`}>Confirm final scores</RowBtn>
+                            {r.status === 'scored' && (
+                              <RowBtn onClick={() => unsettleOne(r)} busy={busy === `r:${r.id}`}>Reopen round</RowBtn>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

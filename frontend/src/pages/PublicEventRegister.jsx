@@ -14,12 +14,20 @@ function money(cents) {
   return `$${(cents / 100).toFixed(2)}`
 }
 
+const URL_RE = /(https?:\/\/[^\s]+)/g
+
+function linkify(text) {
+  return text.split(URL_RE).map((part, i) => (i % 2 === 1
+    ? <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: 'var(--pb-accent)' }}>{part}</a>
+    : part))
+}
+
 export default function PublicEventRegister() {
   const { eventId } = useParams()
   const [searchParams] = useSearchParams()
   const [event, setEvent] = useState(null)
   const [error, setError] = useState('')
-  const [form, setForm] = useState({ full_name: '', email: '', phone: '', quantity: 1 })
+  const [form, setForm] = useState({ full_name: '', email: '', phone: '', adults: 1, kids: 0 })
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(null)
   const paidParam = searchParams.get('paid')
@@ -29,11 +37,14 @@ export default function PublicEventRegister() {
   }, [eventId])
   useEffect(() => { load() }, [load])
 
+  const people = form.adults + form.kids
+
   async function submit() {
     if (!form.full_name.trim()) { setError('Name is required'); return }
+    if (people < 1) { setError('Add at least one adult or kid'); return }
     setBusy(true); setError('')
     try {
-      const r = await api.publicEventRegister(eventId, form)
+      const r = await api.publicEventRegister(eventId, { ...form, quantity: people })
       if (r.checkout_url) { window.location.assign(r.checkout_url); return }
       setDone(r)
     } catch (e) { setError(e.message) } finally { setBusy(false) }
@@ -69,7 +80,14 @@ export default function PublicEventRegister() {
             <div className="font-mono text-[10px] text-pb-faintest mt-1">{event.sold_out ? 'Fully booked' : `${event.spots_left} spot${event.spots_left === 1 ? '' : 's'} left`}</div>
           )}
         </div>
-        {event.description && <p className="text-pb-dim text-sm text-center mb-6">{event.description}</p>}
+        {event.description && (
+          // The club types these details like an email: line breaks, blank
+          // lines between sections, emoji bullets. Keep them as typed, left
+          // aligned so a list reads as a list, and make bare links clickable.
+          <div className="pb-card p-5 mb-6 text-pb-dim text-sm leading-relaxed text-left whitespace-pre-line break-words">
+            {linkify(event.description)}
+          </div>
+        )}
 
         {paidParam === '1' && (
           <div className="rounded-lg px-3.5 py-2.5 mb-4 text-sm text-center" style={{ background: 'color-mix(in srgb, var(--pb-positive) 12%, transparent)', color: 'var(--pb-positive)', border: '1px solid color-mix(in srgb, var(--pb-positive) 35%, transparent)' }}>
@@ -105,12 +123,24 @@ export default function PublicEventRegister() {
                 placeholder="Email (optional)" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
               <input className="w-full bg-pb-surface2 border pb-hairline rounded px-3 py-2 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
                 placeholder="Phone (optional)" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
-              <div className="flex items-center gap-2">
-                <label className="font-mono text-[11px] text-pb-faint">Number of people</label>
-                <input type="number" min="1" className="w-20 bg-pb-surface2 border pb-hairline rounded px-2 py-1.5 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
-                  value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: Math.max(1, Number(e.target.value) || 1) }))} />
+              {/* Adults and kids separately, so the club knows who is coming
+                  (a Santa visit needs the kids count). Price is per person either way. */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {[['adults', 'Adults'], ['kids', 'Kids']].map(([key, text]) => (
+                  <label key={key} className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-pb-faint">{text}</span>
+                    <input type="number" min="0" inputMode="numeric"
+                      className="w-20 bg-pb-surface2 border pb-hairline rounded px-2 py-1.5 text-pb-text text-sm focus:outline-none focus:border-pb-accent"
+                      value={form[key]} onChange={e => setForm(f => ({ ...f, [key]: Math.max(0, Math.floor(Number(e.target.value)) || 0) }))} />
+                  </label>
+                ))}
               </div>
-              <button onClick={submit} disabled={busy || !form.full_name.trim()}
+              {event.is_ticketed && event.ticket_price_cents > 0 && people > 0 && (
+                <div className="font-mono text-[11px] text-pb-faint">
+                  {people} {people === 1 ? 'person' : 'people'} · {money(event.ticket_price_cents * people)}
+                </div>
+              )}
+              <button onClick={submit} disabled={busy || !form.full_name.trim() || people < 1}
                 className="w-full py-2.5 rounded font-mono text-[11px] tracking-wide2 font-semibold text-pb-bg disabled:opacity-50"
                 style={{ background: 'var(--pb-accent)' }}>
                 {busy ? 'REGISTERING…' : 'REGISTER'}

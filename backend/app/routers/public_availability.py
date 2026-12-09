@@ -45,18 +45,22 @@ from app.models.db import (
 from app.routers.ladders import _compute_team_ladders
 from app.routers import public_fantasy as pf
 from app.routers import public_votes as pv
+from app.routers import net_manager as nets_svc
 from app.routers.availability import (
     MAYBE_OFF,
     active_self_service_players,
     allow_maybe,
+    answer_window,
     audit_availability,
     local_now,
     phone_last4,
     upcoming_fixtures_by_date,
+    window_refusal,
 )
-from app.services import fines as fines_svc, player_cards as cards_svc, player_dashboard, rate_limit, section_names, selection_rules as rules_svc, squad_sides
+from app.services import fines as fines_svc, player_cards as cards_svc, player_dashboard, player_dashboard_custom as custom_svc, player_registration, rate_limit, section_names, selection_rules as rules_svc, squad_sides
 from app.services import votes as vote_svc
 from app.services.fonts import public_font_fields
+from app.services.name_format import name_sort_key
 from app.services.grade_labels import categories_for_name, org_grade_category_sets
 from app.services.squad_next_game import fixtures_for_player
 from app.services.session_safety import rollback_keeping
@@ -93,6 +97,9 @@ class SetBody(BaseModel):
     date: date
     status: str
     note: Optional[str] = None
+    # The browser's IANA timezone, so the club's answer windows count from the
+    # player's own day. Absent keeps the server's day.
+    tz: Optional[str] = None
 
 
 def _client_ip(request: Request) -> str:
@@ -200,6 +207,9 @@ async def _player_for_session(db: AsyncSession, request: Request, club: Organisa
     player = await db.get(Player, pid)
     if not player or player.organisation_id != club.id:
         raise HTTPException(status_code=401, detail="Not verified")
+    # A self-added record the club has since archived is out, cookie or not.
+    if not await player_registration.may_sign_in(db, club, player):
+        raise HTTPException(status_code=401, detail="Not verified")
     return player
 
 
@@ -222,12 +232,20 @@ async def get_landing(token: str, db: AsyncSession = Depends(get_db)):
     the type-to-search step. 404 if the link is disabled / unknown."""
     club = await _club_for_token(db, token, need_select=False)
     players = await active_self_service_players(db, club)
+    # People who added themselves and the club approved (supporters, past players new to the
+    # books...) are not players, so the roster misses them: they join the list here.
+    have = {p.id for p in players}
+    newcomers = [p for p in await player_registration.approved_newcomers(db, club) if p.id not in have]
+    if newcomers:
+        players = sorted(players + newcomers, key=lambda p: name_sort_key(p.display_name))
     return {
         "club": _club_branding(club),
         "require_pin": bool(club.availability_require_pin),
         "has_availability": player_dashboard.availability_live(club),
         "allow_maybe": allow_maybe(club),
         "week_names": rules_svc.club_config(club)["week_names"],
+        # "Can't find your name?" opens the register / past-player step.
+        "registration_open": player_registration.registration_open(club),
         "players": [
             {"id": str(p.id), "display_name": p.display_name, "has_phone": phone_last4(p.phone) is not None}
             for p in players
@@ -258,7 +276,9 @@ async def verify(token: str, body: VerifyBody, request: Request, response: Respo
     )
 
     player = await db.get(Player, pid)
-    if not player or player.organisation_id != club.id or not player.is_player:
+    # A real player, or someone who added themselves (a live registration); never a record
+    # the club archived. `may_sign_in` holds both rules.
+    if not player or player.organisation_id != club.id or not await player_registration.may_sign_in(db, club, player):
         # Don't distinguish "no such player" from "wrong PIN" — both count as a
         # failure so a leaked link can't be used to enumerate the roster.
         rate_limit.record_failure(lock_key, PIN_LOCKOUT_SECONDS)
@@ -402,6 +422,9 @@ async def get_me(token: str, request: Request, tz: Optional[str] = None, db: Asy
         "club": _club_branding(club),
         "player": _player_card(player),
         "allow_maybe": allow_maybe(club),
+        # How far ahead each answer can be given, so the page greys out what the
+        # server would refuse and says when it opens.
+        "answer_window": answer_window(club, _local_today(tz)),
         "week_names": rules_svc.club_config(club)["week_names"],
         "dates": _grouped_dates(by_date),
         "availability": answers,
@@ -696,6 +719,14 @@ async def get_my_profile(token: str, request: Request, tz: Optional[str] = None,
     season = fees = fines = fantasy = cards = None
     votes: list[dict] = []
     votes_cast: list[dict] = []
+    nets: list[dict] = []
+    if "training" in modules:
+        try:
+            nets = await _nets_for_player(db, club, player)
+        except Exception:
+            logger.exception("player page: nets failed for %s", player.id)
+            await rollback_keeping(db, club, player)
+        lap("nets")
     if "cards" in modules:
         try:
             cards = await cards_svc.dashboard_summary(db, club, player)
@@ -759,6 +790,41 @@ async def get_my_profile(token: str, request: Request, tz: Optional[str] = None,
             modules = [m for m in modules if m != "fines"]
         lap("fines")
 
+    # Pay online: what the player owes and which of the club's merchants can take it. It fails on its
+    # own like the other newer pieces: the Club admin section then simply has no pay button.
+    pay_online = None
+    if fees is not None or fines:
+        try:
+            from app.services import online_pay
+            pay_online = await online_pay.dashboard_offer(db, club, fees, fines)
+        except Exception:
+            logger.exception("player page: pay online failed for %s", player.id)
+            await rollback_keeping(db, club, player)
+        lap("pay_online")
+
+    teamwear = None
+    if "teamwear" in modules:
+        try:
+            from app.services import teamwear as teamwear_svc
+            teamwear = await teamwear_svc.dashboard_summary(db, club, player)
+        except Exception:
+            logger.exception("player page: teamwear failed for %s", player.id)
+            await rollback_keeping(db, club, player)
+        if teamwear is None:
+            modules = [m for m in modules if m != "teamwear"]
+        lap("teamwear")
+
+    # The club's own cards (links, announcements, events, image banners) and the order of the grid.
+    # Each fails on its own like the newer modules: the page still loads in the standard order.
+    custom_modules: list[dict] = []
+    layout: Optional[list[str]] = None
+    try:
+        custom_modules, layout = await custom_svc.for_player(db, club, today)
+    except Exception:
+        logger.exception("player page: custom modules failed for %s", player.id)
+        await rollback_keeping(db, club, player)
+    lap("custom")
+
     total = round((time.perf_counter() - t0) * 1000)
     # One line per page load, so "the dashboard is slow" can be answered from the log:
     # which module took the time. Warning level once the page takes over 1.5 seconds.
@@ -775,15 +841,34 @@ async def get_my_profile(token: str, request: Request, tz: Optional[str] = None,
         "squads_visible": squads_visible,
         "selected": selected,
         "training": training,
+        # Tonight's nets: check yourself in, and where and when you bat once you are in.
+        "nets": nets,
         "season": season,
         "fees": fees,
         "fines": fines,
+        "pay_online": pay_online,
         "fantasy": fantasy,
         "votes": votes,
         "votes_cast": votes_cast,
         "cards": cards,
+        "teamwear": teamwear,
         "has_availability": player_dashboard.availability_live(club),
+        "custom_modules": custom_modules,
+        "layout": layout,
     }
+
+
+@router.post("/{token}/me/custom/{module_id}/click")
+async def count_custom_module_click(token: str, module_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """One tap on a club's own card that opens a link: adds one to its count, which the club
+    sees beside the card in its settings. Nothing about who tapped is kept. Behind the same
+    PIN cookie as the page, and rate limited, so a count is players and not a script."""
+    club = await _club_for_token(db, token, need_select=False, need_dashboard=True)
+    player = await _player_for_session(db, request, club)
+    rate_limit.enforce(f"custom-click:{player.id}:{module_id}", 5, 60)
+    counted = await custom_svc.record_click(db, club.id, module_id)
+    await db.commit()
+    return {"counted": counted}
 
 
 @router.get("/{token}/me/ranks")
@@ -873,6 +958,43 @@ async def _selected_sides(db: AsyncSession, club: Organisation, player: Player, 
     ]
 
 
+async def _nets_for_player(db: AsyncSession, club: Organisation, player: Player) -> list[dict]:
+    """The net sessions on right now that this player can see, and where they
+    sit in each.
+
+    "On right now" is the same window the QR code uses (`live_sessions`: active,
+    dated within a day of today). A session limited to squads is offered to
+    members of those squads, and to anyone already checked into it (the coach
+    may have added them from the admin screen). `can_check_in` also needs the
+    club to have self check-in switched on: a club that never wanted players
+    checking themselves in must not get a button, though a player still sees
+    their own place once the coach has put them in.
+    """
+    my_team_ids = {r[0] for r in (await db.execute(
+        text("SELECT team_id FROM team_members WHERE player_id = :p AND organisation_id = :org"),
+        {"p": player.id, "org": club.id},
+    )).fetchall()}
+    out: list[dict] = []
+    for s in await nets_svc.live_sessions(db, club.id):
+        place = await nets_svc.player_net_view(db, s, player.id)
+        for_me = not s.squad_team_ids or bool(my_team_ids.intersection(s.squad_team_ids))
+        if place is None and not for_me:
+            continue
+        started = nets_svc.session_started(s)
+        out.append({
+            "id": str(s.id),
+            "label": s.label,
+            "date": s.session_date.isoformat() if s.session_date else None,
+            "mode": s.mode or "manual",
+            "checked_in": place is not None,
+            "can_check_in": place is None and for_me and bool(club.net_checkin_enabled) and not started,
+            # The nets have begun: check-in from here has closed, say so.
+            "started": started,
+            "place": place,
+        })
+    return out[:3]
+
+
 async def _training(db: AsyncSession, club: Organisation, player: Player, today: date) -> dict:
     """The sessions still to come that are for everyone or for a squad this player
     is in, and how often they have turned up lately."""
@@ -909,6 +1031,61 @@ async def _training(db: AsyncSession, club: Organisation, player: Player, today:
     }
 
 
+@router.get("/{token}/me/nets")
+async def get_my_nets(token: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Tonight's nets for the verified player: the poll behind the nets card, so
+    the page learns of a move the coach makes without reloading everything."""
+    club = await _club_for_token(db, token, need_select=False)
+    player = await _player_for_session(db, request, club)
+    modules = player_dashboard.served_modules(club)
+    return {"sessions": await _nets_for_player(db, club, player) if "training" in modules else []}
+
+
+@router.post("/{token}/me/nets/{session_id}/checkin")
+async def check_in_to_nets(token: str, session_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """The verified player checks THEMSELVES in to a session that is on now.
+
+    Same single writer as the QR code and the admin screen (`check_in_person`), so
+    a queue session puts them at the back of the batting order and a time-slot
+    session gives them their squad's net and the first slot that has not started.
+    Only ever the cookie's own player; the session has to be one `_nets_for_player`
+    would offer them, and the club's self check-in switch has to be on. It closes
+    when the nets start (a time-slot session's first slot): this is for filling the
+    grid beforehand. The QR code and the coach still take late arrivals.
+    """
+    club = await _club_for_token(db, token)
+    club_id = club.id                 # read before any rollback expires the club
+    player = await _player_for_session(db, request, club)
+    pid = player.id
+    if not club.net_checkin_enabled:
+        raise HTTPException(status_code=403, detail="Your club has not turned on self check-in.")
+    rate_limit.enforce(f"nets-checkin:{pid}", 20, 60)
+    offered = {o["id"]: o for o in await _nets_for_player(db, club, player)}
+    offer = offered.get(str(session_id))
+    if offer is None:
+        raise HTTPException(status_code=409, detail="That session is not on right now.")
+    if offer["checked_in"]:
+        return {"status": "ok", "added": 0, "sessions": list(offered.values())}
+    if offer["started"]:
+        raise HTTPException(status_code=409, detail="The nets have started. Check in with whoever is running them.")
+    s = next((x for x in await nets_svc.live_sessions(db, club_id) if str(x.id) == str(session_id)), None)
+    if s is None:
+        raise HTTPException(status_code=409, detail="That session is not on right now.")
+    row = await nets_svc.check_in_person(db, s, club_id, player_id=pid, source="self")
+    if row is not None:
+        nets_svc.touch_session(s)         # so the coach's screen announces the arrival
+    await db.commit()
+    club = await db.get(Organisation, club_id)
+    player = await db.get(Player, pid)
+    return {"status": "ok", "added": 1 if row is not None else 0, "sessions": await _nets_for_player(db, club, player)}
+
+
+def _local_today(tz: Optional[str]) -> date:
+    """The player's own day (their browser's timezone), else the server's."""
+    now = local_now(tz)
+    return now.date() if now else date.today()
+
+
 @router.post("/{token}/me")
 async def set_me(token: str, body: SetBody, request: Request, db: AsyncSession = Depends(get_db)):
     """Upsert this player's own answer for a date. Validates the date is a real
@@ -926,6 +1103,12 @@ async def set_me(token: str, body: SetBody, request: Request, db: AsyncSession =
     by_date = await upcoming_fixtures_by_date(db, club.id)
     if body.date.isoformat() not in by_date:
         raise HTTPException(status_code=400, detail="No upcoming fixture on that date")
+    # The club's answer windows. Judged on the later of the player's day and the
+    # server's, so a page that offered a button a moment ago is never refused for
+    # the server's clock being behind theirs.
+    refusal = window_refusal(club, status, body.date, max(_local_today(body.tz), date.today()))
+    if refusal:
+        raise HTTPException(status_code=400, detail=refusal)
 
     note = (body.note or "").strip() or None
     res = await db.execute(

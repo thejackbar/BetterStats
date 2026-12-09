@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import bcrypt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,7 @@ from app.services import password_policy
 from app.services import platform_settings as ps
 from app.services import playhq_client
 from app.services import rate_limit
+from app.services import returning_club_followup
 from app.services import self_serve_verification as verification
 from app.services.login_audit import client_ip
 from app.services.memberships import ensure_primary_admin
@@ -90,16 +91,31 @@ def _duplicate_club_message(name: str, admin_label: str | None, slug: str | None
     )
 
 
-async def _reclaimable_existing(db: AsyncSession, existing):
+async def _reclaimable_existing(db: AsyncSession, existing, *, lapsed_is_new: bool = True):
     """``existing`` when a registered club must still be treated as taken, else
     None. A club a Super Admin has Reset (BetterStats never trialled, nothing
     paid) with nobody administering it and no Stripe subscription is open to
     be registered again, so its public page is not the answer. Anything with an
     admin, a paid module or a subscription stays protected: registering onto
-    that row would hand a stranger somebody else's club."""
+    that row would hand a stranger somebody else's club.
+
+    The one exception is a club whose free trial ran out and that never
+    subscribed (``auth.modules.trial_lapsed``): with ``lapsed_is_new`` (the
+    default) it counts as a club with no history with us, the same as its public
+    page shows. The trial-extension request alone passes ``lapsed_is_new=False``,
+    because it is about exactly that registered club."""
     if existing is None:
         return None
-    from app.auth.modules import MODULE_CORE, PAID_STATUSES, expand_billing_module
+    from app.auth.modules import MODULE_CORE, PAID_STATUSES, expand_billing_module, trial_lapsed
+    rows = (await db.execute(
+        select(OrgModuleSubscription).where(OrgModuleSubscription.organisation_id == existing.id)
+    )).scalars().all()
+    # A club whose free trial ran out and never subscribed is registered like a
+    # club we have never seen: its public page says "not on BetterCricket yet",
+    # so this must not answer "already registered" either. Its row (players,
+    # games, anything typed in) is reused, and the old admins keep their access.
+    if lapsed_is_new and trial_lapsed(existing, rows):
+        return None
     if existing.stripe_subscription_id:
         return existing
     has_admin = (await db.execute(
@@ -109,9 +125,6 @@ async def _reclaimable_existing(db: AsyncSession, existing):
     )).first()
     if has_admin:
         return existing
-    rows = (await db.execute(
-        select(OrgModuleSubscription).where(OrgModuleSubscription.organisation_id == existing.id)
-    )).scalars().all()
     core_keys = set(expand_billing_module(MODULE_CORE))
     if any(r.status in PAID_STATUSES for r in rows):
         return existing
@@ -354,6 +367,10 @@ class ValidateAdminRequest(BaseModel):
     username: str = ""
     email: str = ""
     mobile_number: str = ""
+    # The club the wizard prepared. Only used to tell a returning admin of that club (see
+    # ``_returning_admin_user``) from a stranger whose email is already on another account.
+    org_id: str = ""
+    club_name: str = ""
 
 
 async def _validate_admin_fields(db: AsyncSession, data: ValidateAdminRequest) -> dict:
@@ -361,24 +378,73 @@ async def _validate_admin_fields(db: AsyncSession, data: ValidateAdminRequest) -
     below and the final /submit revalidation (Phase 8) — one set of rules,
     not two copies that could drift. The rules live in
     services/admin_identity.py so Super Admin → New Club (which creates the
-    same kind of account) applies exactly the same ones; a mobile number is
-    mandatory on this flow, since the registrant is the club's own admin and
-    is being asked for their own number."""
+    same kind of account) applies exactly the same ones.
+
+    The form asks for first name and email only (v9.144.2: six fields lost 9 in
+    10 visitors at this step). Last name and mobile are optional and checked
+    only when sent; display name and username are filled by
+    ``_with_identity_defaults`` before this runs, then judged by the usual rules."""
     return await admin_identity.validate_admin_fields(
         db,
         first_name=data.first_name, last_name=data.last_name,
         display_name=data.display_name, username=data.username,
         email=data.email, mobile_number=data.mobile_number,
-        require_mobile=True,
+        require_mobile=False, require_full_profile=False,
     )
+
+
+async def _with_identity_defaults(db: AsyncSession, data):
+    """``data`` with a blank display name and username filled in. Display name is the name as
+    typed; username is the email (login is by username, so they sign in with their email), see
+    ``admin_identity.default_username``. A value the caller did send is kept as sent."""
+    updates = {}
+    if not (data.display_name or "").strip():
+        updates["display_name"] = admin_identity.default_display_name(data.first_name, data.last_name)
+    if not (data.username or "").strip():
+        updates["username"] = await admin_identity.default_username(db, data.email, data.first_name)
+    return data.model_copy(update=updates) if updates else data
+
+
+async def _returning_admin_user(db: AsyncSession, matched, email: str):
+    """The existing User when ``email`` is an admin of THIS club and the club's free trial ran
+    out (``auth.modules.trial_lapsed``), else None. That person may register again with their own
+    email: the club already has them, so no second account is made, their password and username
+    are left alone, and they are not signed in (see ``submit``). An email on any other account,
+    or an admin of a club that is not a lapsed trial, stays refused."""
+    from app.auth.modules import trial_lapsed
+    mail = (email or "").strip().lower()
+    if matched is None or not mail:
+        return None
+    rows = (await db.execute(
+        select(OrgModuleSubscription).where(OrgModuleSubscription.organisation_id == matched.id)
+    )).scalars().all()
+    if not trial_lapsed(matched, rows):
+        return None
+    return (await db.execute(
+        select(User).join(ClubMembership, ClubMembership.user_id == User.id)
+        .where(ClubMembership.club_id == matched.id, ClubMembership.role == "club_admin",
+               func.lower(User.email) == mail)
+        .limit(1)
+    )).scalars().first()
 
 
 @router.post("/validate-admin")
 async def validate_admin(data: ValidateAdminRequest, db: AsyncSession = Depends(get_db)):
     """Validate-as-you-type for the admin-details step."""
+    data = await _with_identity_defaults(db, data)
     errors = await _validate_admin_fields(db, data)
+    returning = False
+    if errors.get("email") == admin_identity.EMAIL_TAKEN_MESSAGE:
+        club_id = _parse_uuid(data.org_id)
+        matched = (await find_matching_organisation(db, club_id, data.club_name, include_archived=False)
+                   if club_id else None)
+        if await _returning_admin_user(db, matched, data.email) is not None:
+            # Their own account is not a fault. Their username is not used either (they keep theirs).
+            returning = True
+            errors = {k: v for k, v in errors.items() if k not in ("email", "username")}
     return {
         "valid": not errors,
+        "returning_admin": returning,
         "errors": errors,
         "normalised": {
             "username": (data.username or "").strip().lower(),
@@ -615,6 +681,8 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
             "status": existing_key.status,
             "org_id": str(existing_key.org_id) if existing_key.org_id else None,
             "user_id": str(existing_key.user_id) if existing_key.user_id else None,
+            # a returning admin's key stores no user id (they are never signed in by it)
+            "returning_admin": bool(existing_key.org_id and not existing_key.user_id),
             "replayed": True,
         }
 
@@ -623,8 +691,8 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
     org_id = _parse_uuid(data.org_id)
     if not org_id:
         raise HTTPException(status_code=422, detail="Invalid club id — pick a club from the search results")
-    dup = await _reclaimable_existing(
-        db, await find_matching_organisation(db, org_id, data.name, include_archived=False))
+    matched = await find_matching_organisation(db, org_id, data.name, include_archived=False)
+    dup = await _reclaimable_existing(db, matched)
     if dup:
         admin_label = await _primary_admin_label(db, dup.id)
         raise HTTPException(status_code=409, detail={
@@ -636,10 +704,17 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
     if not await playhq_client.get_organisation(str(org_id)):
         raise HTTPException(status_code=404, detail="Club not found in the Cricket Australia data source")
 
+    data = await _with_identity_defaults(db, data)
     admin_errors = await _validate_admin_fields(db, ValidateAdminRequest(
         first_name=data.first_name, last_name=data.last_name, display_name=data.display_name,
         username=data.username, email=data.email, mobile_number=data.mobile_number,
     ))
+    # An earlier admin of this lapsed club registering again with their own email: their account
+    # already exists, so "email taken" and their username are not faults and no password is asked.
+    returning_user = await _returning_admin_user(db, matched, email) if admin_errors.get("email") == \
+        admin_identity.EMAIL_TAKEN_MESSAGE else None
+    if returning_user is not None:
+        admin_errors = {k: v for k, v in admin_errors.items() if k not in ("email", "username")}
     if admin_errors:
         raise HTTPException(status_code=422, detail={"errors": list(admin_errors.values())})
 
@@ -653,31 +728,56 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
     if ack.scalar_one_or_none() is None:
         raise HTTPException(status_code=422, detail="Acknowledgements have not been accepted")
 
-    password_errors = password_policy.password_errors(data.password, data.confirm_password)
-    if password_errors:
-        raise HTTPException(status_code=422, detail={"errors": password_errors})
+    if returning_user is None:
+        password_errors = password_policy.password_errors(data.password, data.confirm_password)
+        if password_errors:
+            raise HTTPException(status_code=422, detail={"errors": password_errors})
+
+    # A club whose trial ended is being registered again. Read what it looked like (earlier
+    # admins, dates, modules) NOW: once the registration runs, the new admin is on the club and
+    # its trial rows are overwritten. None for an ordinary registration. Never blocks one.
+    try:
+        returning = await returning_club_followup.capture_before(db, matched)
+    except Exception:
+        logger.exception("self-serve registration: could not read the returning club's history")
+        await db.rollback()
+        returning = None
 
     # Every check passed. Create the account first (flush only, not committed
     # yet — see the atomicity caveat above): if this races against a
     # concurrent signup for the same username/email despite the pre-check,
     # the unique-constraint violation surfaces here, cleanly, before anything
     # else exists.
-    username = (data.username or "").strip().lower()
-    user = User(
-        username=username,
-        email=email,
-        password_hash=bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode(),
-        display_name=(data.display_name or "").strip(),
-        first_name=(data.first_name or "").strip(),
-        last_name=(data.last_name or "").strip(),
-        mobile_number=(data.mobile_number or "").strip(),
-    )
-    db.add(user)
-    try:
-        await db.flush()
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(status_code=409, detail="That username or email was just taken — try again.")
+    if returning_user is not None:
+        # No new account, and the existing one is not touched: not its password, username or
+        # profile. A 4-digit email code proves the address for registering, but it is too weak to
+        # sign someone in to an existing account, so no session is issued either (see the public
+        # route). They sign in with the login they already have.
+        user = returning_user
+    else:
+        username = (data.username or "").strip().lower()
+        user = User(
+            username=username,
+            email=email,
+            password_hash=bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode(),
+            display_name=(data.display_name or "").strip(),
+            first_name=(data.first_name or "").strip(),
+            last_name=(data.last_name or "").strip() or None,
+            mobile_number=(data.mobile_number or "").strip() or None,
+            # The dashboard offers the details this form no longer asks for (club_admin
+            # /account/profile). Cleared when they save or close it.
+            ui_preferences={"profile_nudge": "pending"},
+        )
+        db.add(user)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="That username or email was just taken — try again.")
+    # Who to ring: what they typed on the form, which for a returning admin is newer than the account.
+    contact_name = ((data.display_name or "").strip() or f"{data.first_name} {data.last_name}".strip()
+                    or user.display_name or "")
+    contact_phone = (data.mobile_number or "").strip() or user.mobile_number or None
 
     # Club creation + sync kickoff + marketing-directory link: the same
     # underlying logic the existing authenticated-user "onboard" flow uses
@@ -778,7 +878,8 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
         for stale in stale_redemptions:
             stale.status = "revoked"
 
-        db.add(ClubMembership(club_id=org.id, user_id=user.id, role="club_admin"))
+        if returning_user is None:
+            db.add(ClubMembership(club_id=org.id, user_id=user.id, role="club_admin"))
         await db.flush()
         await ensure_primary_admin(db, org.id)
 
@@ -796,7 +897,7 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
 
         db.add(SelfServeIdempotencyKey(
             idempotency_key=key, email=email, status="completed",
-            org_id=org.id, user_id=user.id,
+            org_id=org.id, user_id=None if returning_user is not None else user.id,
         ))
         await db.commit()
 
@@ -817,9 +918,20 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
         from app.services import crm as crm_service
         background_tasks.add_task(
             crm_service.sync_self_serve_trial_registration,
-            org_id=org.id, org_name=name, contact_name=user.display_name,
-            email=email, phone=user.mobile_number or None, attribution=data.attribution,
+            org_id=org.id, org_name=name, contact_name=contact_name,
+            email=email, phone=contact_phone, attribution=data.attribution,
         )
+        # Queued after the CRM sync above, which background tasks run in order, so the deal is
+        # there when this runs. Every returning club is flagged for a personal follow-up.
+        if returning is not None:
+            background_tasks.add_task(
+                returning_club_followup.run,
+                snapshot=returning,
+                registrant={"name": contact_name, "email": email, "phone": contact_phone},
+                visitor_id=getattr(data, "visitorId", None),
+                attribution=data.attribution,
+                registered_at=datetime.now(timezone.utc),
+            )
     except Exception:
         logger.error(
             "self-serve registration: club %s / user %s were created but "
@@ -839,9 +951,13 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
     return {
         "status": "completed",
         "org_id": str(org.id),
-        "user_id": str(user.id),
+        # None for a returning admin: they are not signed in, so nothing may sign them in by id
+        "user_id": None if returning_user is not None else str(user.id),
+        "returning_admin": returning_user is not None,
         "run_id": str(run_id),
         "name": name,
+        # What they sign in with next time (their email unless that was already someone's login).
+        "username": user.username,
         "modules": [MODULE_CORE, *requested_modules],
         "replayed": False,
     }

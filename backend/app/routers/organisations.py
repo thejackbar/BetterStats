@@ -1,5 +1,5 @@
 import logging
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,9 @@ class OrganisationOut(BaseModel):
     primary_color: str | None = None
     accent_color: str | None = None
     logo_url: str | None = None
+    # Set when the club has been archived. A post does not use an archived club's stored
+    # crest (it is a stale upload; Cricket Australia's own is the better source).
+    archived_at: datetime | None = None
     hero_image_url: str | None = None
     theme_mode: str | None = None
     theme_config: dict | None = None
@@ -110,6 +113,14 @@ async def _onboard_club_core(
     # Now" on this club while its own first sync is still running gets
     # "already_running" instead of a second sync racing the first.
     _org_sync_running.add(org_id)
+    # The club's crest and colours from Cricket Australia, so a new club looks like
+    # itself from the first visit (services/starter_brand.py). Queued BEFORE the
+    # sync because background tasks run one after another and a first sync can take
+    # an hour; it is one search and one crest fetch, capped by its own timeout, and
+    # it never raises. It only fills what is empty, so the New Club form's colours
+    # (applied by the caller after this returns, and committed before any
+    # background task runs) are left alone.
+    background_tasks.add_task(_starter_brand_safe, org.id, org_id, name)
     background_tasks.add_task(_sync_safe, org_id, run_id, "org_full", auto_yearbooks)
 
     # Link this now-synced org back to its Marketing Directory row immediately —
@@ -193,7 +204,10 @@ async def onboard_organisation(
 
 @router.get("", response_model=list[OrganisationOut])
 async def list_organisations(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Organisation).order_by(Organisation.name))
+    # Clubs only: an association socials workspace is not a club (migration 392).
+    result = await db.execute(
+        select(Organisation).where(Organisation.workspace_kind.is_(None)).order_by(Organisation.name)
+    )
     return result.scalars().all()
 
 
@@ -632,16 +646,23 @@ async def get_org_lineups(
     async def _played(off: int, lim: int) -> list[str]:
         """Synced games, newest first. Only 'api' games have a Grassroots match
         behind them — a manually-uploaded scorecard has no upstream team list."""
-        where = ["g.organisation_id = :org", "g.source = 'api'", "g.played_at IS NOT NULL"]
+        # A game belongs to no club: a fixture another synced club created first sits under
+        # THAT club's season and grade rows, so "ours" is owner OR home/away side (the same
+        # predicate the Games list below uses), and season and grade match across clubs.
+        where = ["(g.organisation_id = :org OR g.home_org_id = :org OR g.away_org_id = :org)",
+                 "g.source = 'api'", "g.played_at IS NOT NULL"]
         params: dict = {"org": org.id, "lim": lim, "off": off}
         if season_id:
             # Expand to the season's aliases so a merged-away season id still
-            # matches its canonical games.
-            season_ids = await resolve_season_filter(db, org.id, season_id)
+            # matches its canonical games, and to the other clubs' rows of the same season.
+            season_ids = await resolve_season_filter(db, org.id, season_id, include_shared=True)
             where.append("g.season_id = ANY(:season_ids)")
             params["season_ids"] = [uuid.UUID(s) for s in (season_ids or [season_id])]
         if grade_id:
-            where.append("g.grade_id = :grade_id")
+            where.append(
+                "g.grade_id IN (SELECT gx.id FROM grades gx WHERE gx.id = :grade_id"
+                " OR (gx.grassroots_id IS NOT NULL AND gx.grassroots_id ="
+                " (SELECT gy.grassroots_id FROM grades gy WHERE gy.id = :grade_id)))")
             params["grade_id"] = uuid.UUID(grade_id)
         if category_grade_ids is not None:
             where.append("g.grade_id = ANY(:category_grade_ids)")
@@ -745,9 +766,25 @@ async def get_org_lineup_one(
     return data
 
 
+STARTER_BRAND_TIMEOUT = 45.0
+
+
+async def _starter_brand_safe(org_uuid: uuid.UUID, ca_org_id: str, name: str) -> None:
+    """Give a new club its starter crest and colours, never holding up the first
+    sync queued behind it for longer than ``STARTER_BRAND_TIMEOUT``."""
+    import asyncio
+    import logging
+    from app.services.starter_brand import apply_starter_brand
+    try:
+        await asyncio.wait_for(apply_starter_brand(org_uuid, ca_org_id, name), STARTER_BRAND_TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - includes the timeout; never fails onboarding
+        logging.getLogger(__name__).warning(f"Starter brand skipped for {ca_org_id}: {e!r}")
+
+
 async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", auto_yearbooks: bool = False,
                      since: date | None = None):
     from app.services.sync import finish_sync_run, pause_sync_run, cancel_sync_run, SyncControlSignal
+    from app.services import public_cache
     import logging
     try:
         stats = await sync_organisation(org_id, run_id=run_id, kind=kind, since=since)
@@ -787,6 +824,10 @@ async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", aut
             if grouped.get("ran"):
                 logging.getLogger(__name__).info(
                     f"Competition grouping after full sync for {org_id}: {grouped}")
+                # The sync has already asked for the club's public answers to be built, and a club's first
+                # sync should not wait on the yearbooks above; grouping changes what a competition filter
+                # counts, so build them again.
+                public_cache.schedule(org_id, "post_sync")
         except Exception as ge:
             logging.getLogger(__name__).warning(
                 f"Competition grouping after full sync failed for {org_id}: {ge}")
@@ -805,6 +846,9 @@ async def _sync_safe(org_id: str, run_id: uuid.UUID, kind: str = "org_full", aut
             if pairs.get("changed"):
                 logging.getLogger(__name__).info(
                     f"Match pairing after full sync for {org_id}: {pairs}")
+                # Pairing changes which matches count, so the public answers built at the end of the sync
+                # are out of date.
+                public_cache.schedule(org_id, "post_sync")
         except Exception as pe:
             logging.getLogger(__name__).warning(
                 f"Match pairing after full sync failed for {org_id}: {pe}")

@@ -237,6 +237,13 @@ export default function Dashboard() {
     <Link key="lb" to={`/${clubSlug}/leaderboard`} className="font-mono text-[11px] tracking-wide2 px-3.5 py-2 rounded hover:opacity-90 transition" style={{ background: "var(--pb-accent)", color: "var(--pb-on-accent)" }}>
       Leaderboard →
     </Link>,
+    // Phone only: the navbar shows the full PLAYER DASHBOARD button from `sm` up, but a
+    // portrait phone gets just an icon there, so the home page carries the word itself.
+    club?.player_page_path && (
+      <Link key="pd" to={club.player_page_path} data-home-player-dashboard className="sm:hidden font-mono font-semibold text-[11px] tracking-wide2 px-3.5 py-2 rounded hover:opacity-90 transition" style={{ background: "var(--pb-accent)", color: "var(--pb-on-accent)" }}>
+        PLAYER DASHBOARD
+      </Link>
+    ),
   ].filter(Boolean)
 
   return (

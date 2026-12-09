@@ -53,9 +53,11 @@ def _directory_assoc_key(name: str) -> str:
 # The sponsor-suffix strip, as SQL. Mirrors `grade_labels.strip_sponsor_suffix`
 # and `iq_filters.grade_base`: CA decorates a grade's name with the season's
 # sponsor, so "B Grade (DXC Technology)" and "B Grade" are one grade.
+from app.services.grade_labels import SPONSOR_SUFFIX_SQL  # noqa: E402
+
 _GRADE_KEY = (
-    r"LOWER(BTRIM(regexp_replace(COALESCE(gml.canonical_name, gr.name),"
-    r" '\s*\([^)0-9]*\)\s*$', '')))"
+    "LOWER(BTRIM(regexp_replace(COALESCE(gml.canonical_name, gr.name),"
+    f" '{SPONSOR_SUFFIX_SQL}', '', 'i')))"
 )
 
 

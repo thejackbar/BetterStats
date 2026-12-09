@@ -44,7 +44,13 @@ from app.services.iq_filters import (
     grade_match_clause,
     grade_scope_fragment,
     season_member_clause,
+    season_member_clause_cross_club,
 )
+from app.services.opposition_names import opp_key_sql as _opp_key_sql, opp_name_sql as _opp_name_sql
+
+# Merged opponents read as one (v9.170.8).
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")
+_OPP_NAME_ORG = _opp_name_sql(org="CAST(:org AS UUID)")
 
 # A "mover" needs enough of a recent sample to be real, and enough prior history
 # to have a baseline — otherwise a hot week looks like a breakout.
@@ -93,7 +99,10 @@ def _pull_filters(season_id: str | None, grade_id: str | None) -> str:
     bound (``grade_canonical_label`` reads it)."""
     parts = []
     if season_id:
-        parts.append(season_member_clause("g.season_id", season_id))
+        # Cross-club: a game belongs to no club, and a shared fixture the opponent synced
+        # first carries THEIR season row. Every caller pairs this with `_ours_clause`
+        # (owner OR home/away side), so widening the season cannot reach other clubs' games.
+        parts.append(season_member_clause_cross_club("g.season_id", season_id))
     if grade_id:
         parts.append(f"AND {grade_match_clause(grade_canonical_label('gr', 'org'))}")
     # The club-wide Grade Type / Match Type filter. These are the per-GAME
@@ -858,7 +867,7 @@ async def player_deep_dive(
             f"""
             SELECT bi.runs, bi.balls, bi.fours, bi.sixes, bi.not_out, bi.dismissal_type,
                    bi.caught_behind, bi.batting_position, bi.innings_number, g.result,
-                   COALESCE(g.opp_org_id, g.opp_club_name) AS opp_key, g.opp_club_name AS opp_name
+                   {_OPP_KEY_ORG} AS opp_key, {_OPP_NAME_ORG} AS opp_name
             FROM v_effective_batting_innings bi
             JOIN v_effective_games g ON g.id = bi.game_id
             LEFT JOIN grades gr ON gr.id = g.grade_id

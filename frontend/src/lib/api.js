@@ -207,11 +207,12 @@ async function videoUpload(path, method, fields = {}, video = null, poster = nul
 // holds no per-club timezone, and fixtures carry a local start time, so the
 // availability reads send the browser's own to know which games have started.
 // Empty when the browser will not say, which leaves the server on date only.
+function browserTz() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined } catch { return undefined }
+}
 function tzQuery() {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-    return tz ? `?tz=${encodeURIComponent(tz)}` : ''
-  } catch { return '' }
+  const tz = browserTz()
+  return tz ? `?tz=${encodeURIComponent(tz)}` : ''
 }
 
 export const api = {
@@ -238,6 +239,20 @@ export const api = {
   getSocialScorecard: (matchId) => request(`/admin/social/scorecard/${matchId}`),
   socialMatchLookup: (q) => request(`/admin/social/match-lookup?q=${encodeURIComponent(q)}`),
   getSocialFixtures: (q) => request(`/admin/social/fixtures${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  // Past results against several opponents at once (a roundup's rows): items [{ opponent, grade }].
+  getSocialHeadToHeadBatch: (items = []) => {
+    const qs = new URLSearchParams()
+    items.forEach((it) => { qs.append('o', it.opponent || ''); qs.append('g', it.grade || '') })
+    return request(`/admin/social/head-to-head/batch?${qs}`)
+  },
+  // Each roundup row's team form (last five in its grade, anyone): items [{ grade, on, opponent, outcome }].
+  getSocialRecentFormBatch: (items = []) => {
+    const qs = new URLSearchParams()
+    items.forEach((it) => { qs.append('g', it.grade || ''); qs.append('on', it.on || ''); qs.append('o', it.opponent || ''); qs.append('r', it.outcome || '') })
+    return request(`/admin/social/recent-form/batch?${qs}`)
+  },
+  // Our past results against one opponent (matched by club name), optionally one grade.
+  getSocialHeadToHead: (opponent, grade = '') => request(`/admin/social/head-to-head?opponent=${encodeURIComponent(opponent || '')}${grade ? `&grade=${encodeURIComponent(grade)}` : ''}`),
   getSocialResults: (q, { live = false } = {}) => {
     const p = new URLSearchParams()
     if (q) p.set('q', q)
@@ -246,9 +261,30 @@ export const api = {
     return request(`/admin/social/results${qs ? `?${qs}` : ''}`)
   },
   getSocialPotm: (matchId) => request(`/admin/social/potm/${matchId}`),
-  getSocialTotw: (q, { dateFrom = '', dateTo = '', scope = 'all', basis = 'week' } = {}) => {
+  // Association workspace: both sides of every match in a linked grade round, and
+  // the round's matches as a pick list (services/social_competition.py).
+  getSocialCompetitionLineups: (q) => request(`/admin/social/competition/lineups?q=${encodeURIComponent(q || '')}`),
+  // An association workspace's crest library (services/association_crests.py).
+  getSocialCrests: () => request('/admin/social/crests'),
+  // Only the keys given change: use_cleaned, colour (null hands it back to the crest), drop_upload.
+  patchSocialCrest: (caOrgId, fields) => request(`/admin/social/crests/${encodeURIComponent(caOrgId)}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  uploadSocialCrest: (caOrgId, file) => uploadFile(`/admin/social/crests/${encodeURIComponent(caOrgId)}/upload`, file),
+  getSocialCompetitionMatches: (q) => request(`/admin/social/competition/matches?q=${encodeURIComponent(q || '')}`),
+  // Performance Tracker (routers/performance.py): one competition's round from a
+  // match link, and the tracked rounds. A PATCH changes only the keys sent.
+  performancePull: (q) => request(`/admin/performance/pull?q=${encodeURIComponent(q || '')}`),
+  performanceRounds: () => request('/admin/performance/rounds'),
+  performanceCreateRound: () => request('/admin/performance/rounds', { method: 'POST' }),
+  performanceRound: (id) => request(`/admin/performance/rounds/${id}`),
+  performanceSaveRound: (id, fields) => request(`/admin/performance/rounds/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  performanceArchiveRound: (id) => request(`/admin/performance/rounds/${id}/archive`, { method: 'POST' }),
+  // Leaderboards and season and career milestones for a tracked round (services/performance_season.py).
+  performanceSeason: (id) => request(`/admin/performance/rounds/${id}/season`),
+  getSocialTotw: (q, { dateFrom = '', dateTo = '', scope = 'all', basis = 'week', cap = 0 } = {}) => {
     const p = new URLSearchParams()
     if (q) p.set('q', q)
+    // Association workspace only: the most players one club may have in the team.
+    if (cap > 0) p.set('cap', String(cap))
     if (dateFrom) p.set('date_from', dateFrom)
     if (dateTo) p.set('date_to', dateTo)
     if (scope && scope !== 'all') p.set('scope', scope)
@@ -510,10 +546,32 @@ export const api = {
   // page needs to be told whose side to read it from.
   getScorecard: (gameId, org) =>
     request(`/games/${gameId}/scorecard${org ? `?org=${encodeURIComponent(org)}` : ''}`),
+  // A player named for a synced match who did not play it (12th man, 13th man, late withdrawal).
+  getNotPlayed: (gameId) => request(`/games/${gameId}/not-played`),
+  getTeamList: (gameId) => request(`/games/${gameId}/team-list`),
+  getNotPlayedAdjustments: (gameId, playerId) => request(`/games/${gameId}/not-played/${playerId}/adjustments`),
+  markNotPlayed: (gameId, data) =>
+    request(`/games/${gameId}/not-played`, { method: 'POST', body: JSON.stringify(data) }),
+  unmarkNotPlayed: (gameId, playerId) =>
+    request(`/games/${gameId}/not-played/${playerId}`, { method: 'DELETE' }),
+  getPlayerGamesForExclusion: (playerId) => request(`/club-admin/game-exclusions/players/${playerId}/games`),
+  // A whole match the club leaves out of its players' stats (a friendly, a pre-season cup).
+  getStatExclusions: () => request('/club-admin/stat-exclusions'),
+  lookupStatExclusion: (link) => request(`/club-admin/stat-exclusions/lookup?link=${encodeURIComponent(link)}`),
+  excludeMatchFromStats: (data) =>
+    request('/club-admin/stat-exclusions', { method: 'POST', body: JSON.stringify(data) }),
+  restoreMatchToStats: (id) => request(`/club-admin/stat-exclusions/${id}`, { method: 'DELETE' }),
+  getGamesToCheck: () => request('/club-admin/game-exclusions/suggestions'),
+  getBigSheets: () => request('/club-admin/game-exclusions/sheets'),
+  checkSheet: (data) =>
+    request('/club-admin/game-exclusions/sheets/check', { method: 'POST', body: JSON.stringify(data) }),
+  dismissGameToCheck: (data) =>
+    request('/club-admin/game-exclusions/suggestions/dismiss', { method: 'POST', body: JSON.stringify(data) }),
   // A club types the fall of wickets Cricket Australia is missing for its own innings of a synced match.
   getFowEditor: (gameId) => request(`/games/${gameId}/fall-of-wickets/editor`),
-  saveFow: (gameId, innings, rows) =>
-    request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'PUT', body: JSON.stringify({ rows }) }),
+  // extras: { retirements: [{ participant_id, score, after_wicket }], unbroken, unbroken_score }
+  saveFow: (gameId, innings, rows, extras = {}) =>
+    request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'PUT', body: JSON.stringify({ rows, ...extras }) }),
   resetFow: (gameId, innings) =>
     request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'DELETE' }),
 
@@ -616,6 +674,51 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ merge_log_id: mergeLogId, org_id: orgId }),
     }),
+
+  // Venue merges (one ground spelt two ways on the cards)
+  listVenues: () => request('/admin/venues'),
+  mergeVenues: (spellings, name) =>
+    request('/admin/merge-venues', { method: 'POST', body: JSON.stringify({ spellings, name }) }),
+  venueMergeHistory: () => request('/admin/venue-merges'),
+  undoVenueMerge: (mergeId) =>
+    request('/admin/undo-venue-merge', { method: 'POST', body: JSON.stringify({ merge_id: mergeId }) }),
+  gamesMissingVenue: () => request('/admin/venues/games?limit=10000'),
+  fillGameVenues: (gameIds, venue, { override = false } = {}) =>
+    request('/admin/venues/fill', { method: 'POST', body: JSON.stringify(override ? { game_ids: gameIds, venue, override } : { game_ids: gameIds, venue }) }),
+  clearGameVenue: (gameId) =>
+    request('/admin/venues/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // Opposition merges (v9.170.8): two names of one opposition club read as one.
+  listOpposition: () => request('/admin/opposition'),
+  mergeOpposition: (keys, name) =>
+    request('/admin/merge-opposition', { method: 'POST', body: JSON.stringify({ keys, name }) }),
+  oppositionMergeHistory: () => request('/admin/opposition-merges'),
+  undoOppositionMerge: (key) =>
+    request('/admin/undo-opposition-merge', { method: 'POST', body: JSON.stringify({ key }) }),
+  // Captains for games whose scorecard names none
+  gamesMissingCaptain: () => request('/admin/captains/games'),
+  setGameCaptain: (gameId, playerId) =>
+    request('/admin/captains/set', { method: 'POST', body: JSON.stringify({ game_id: gameId, player_id: playerId }) }),
+  clearGameCaptain: (gameId) =>
+    request('/admin/captains/clear', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }),
+  // One game found from a pasted match link (purpose 'captain' or 'venue')
+  matchLookup: (link, purpose) =>
+    request(`/admin/match-lookup?link=${encodeURIComponent(link)}&purpose=${purpose}`),
+  // Fill-in players: the club's side of one game from a pasted link, and storing one person's figures
+  fillInLookup: (link) => request(`/admin/fill-ins/lookup?link=${encodeURIComponent(link)}`),
+  addFillInStats: (body) =>
+    request('/admin/fill-ins/add', { method: 'POST', body: JSON.stringify(body) }),
+  // A hidden (********) player, picked by batting spot, linked to one of the club's players
+  linkHiddenFillIn: (body) =>
+    request('/admin/fill-ins/link-hidden', { method: 'POST', body: JSON.stringify(body) }),
+  hiddenFillInLinks: () => request('/admin/fill-ins/links'),
+  // Every game where a fill-in's figures were added (Manual Entries' Fill-in Players tab)
+  fillInRecords: () => request('/admin/fill-ins/records'),
+  removeHiddenFillInLink: (linkId) =>
+    request(`/admin/fill-ins/links/${linkId}/remove`, { method: 'POST' }),
+  // The match page's admin switch: show a linked hidden player's own name in place of ********
+  hiddenFillInGameLinks: (gameId) => request(`/admin/fill-ins/game-links?game_id=${encodeURIComponent(gameId)}`),
+  setHiddenFillInShowName: (linkId, show) =>
+    request(`/admin/fill-ins/links/${linkId}/show-name`, { method: 'POST', body: JSON.stringify({ show }) }),
 
   // Grade category label + public visibility
   classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
@@ -1035,6 +1138,31 @@ export const api = {
   stripeConnectRefresh: () => request('/club-admin/stripe-connect/refresh', { method: 'POST' }),
   stripeConnectDashboardLink: () => request('/club-admin/stripe-connect/dashboard-link', { method: 'POST' }),
   stripeConnectDisconnect: () => request('/club-admin/stripe-connect/disconnect', { method: 'POST' }),
+  // BetterAdmin > Payments: the club's merchant account (Stripe Connect and/or Square) for taking card payments.
+  clubPaymentsStatus: () => request('/club-admin/payments/status'),
+  clubPaymentsStripeConnect: () => request('/club-admin/payments/stripe/connect', { method: 'POST' }),
+  clubPaymentsStripeRefresh: () => request('/club-admin/payments/stripe/refresh', { method: 'POST' }),
+  clubPaymentsStripeDashboard: () => request('/club-admin/payments/stripe/dashboard-link', { method: 'POST' }),
+  clubPaymentsStripeDisconnect: () => request('/club-admin/payments/stripe/disconnect', { method: 'POST' }),
+  clubPaymentsSquareConnectUrl: () => request('/club-admin/payments/square/connect-url'),
+  clubPaymentsSquareLocations: () => request('/club-admin/payments/square/locations'),
+  clubPaymentsSquareSetLocation: (locationId, locationName) =>
+    request('/club-admin/payments/square/location', { method: 'POST', body: JSON.stringify({ location_id: locationId, location_name: locationName }) }),
+  clubPaymentsSquareDisconnect: () => request('/club-admin/payments/square/disconnect', { method: 'POST' }),
+  // Card deposits: what each Stripe or Square deposit to the club's bank was made of.
+  clubPaymentsDeposits: (params) => {
+    const q = new URLSearchParams()
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.set(k, String(v)) })
+    return request(`/club-admin/payments/deposits?${q.toString()}`)
+  },
+  clubPaymentsDeposit: (id) => request(`/club-admin/payments/deposits/${id}`),
+  clubPaymentsDepositsRefresh: () => request('/club-admin/payments/deposits/refresh', { method: 'POST' }),
+  // The payments report: every payment the club received, for a period, filterable by name, team and category.
+  clubPaymentsReport: (params) => {
+    const q = new URLSearchParams()
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '' && v !== false) q.set(k, String(v)) })
+    return request(`/club-admin/payments/report?${q.toString()}`)
+  },
 
   // Public member self-service portal (unauthenticated — magic-link email
   // sign-in, no shared link/PIN). See services/member_portal_auth.py.
@@ -1056,6 +1184,97 @@ export const api = {
   merchListOrders: (status) => request(`/club-admin/merch/orders${status ? `?status=${status}` : ''}`),
   merchUpdateOrder: (id, status) =>
     request(`/club-admin/merch/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+
+  // Teamwear ordering (BetterAdmin > Stock > Teamwear). See routers/teamwear.py.
+  twSettings: () => request('/club-admin/teamwear/settings'),
+  twSaveSettings: (patch) => request('/club-admin/teamwear/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+  twRange: () => request('/club-admin/teamwear/range'),
+  twCreateProduct: (data) => request('/club-admin/teamwear/range', { method: 'POST', body: JSON.stringify(data) }),
+  twUpdateProduct: (id, patch) => request(`/club-admin/teamwear/range/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  twLinkProduct: (id) => request(`/club-admin/teamwear/range/${id}/link`, { method: 'POST' }),
+  twUnlinkProduct: (id) => request(`/club-admin/teamwear/range/${id}`, { method: 'DELETE' }),
+  twUploadImage: (id, file) => uploadFile(`/club-admin/teamwear/range/${id}/images`, file),
+  twDeleteImage: (imageId) => request(`/club-admin/teamwear/images/${imageId}`, { method: 'DELETE' }),
+  twCampaigns: () => request('/club-admin/teamwear/campaigns'),
+  twCreateCampaign: (data) => request('/club-admin/teamwear/campaigns', { method: 'POST', body: JSON.stringify(data) }),
+  twCampaign: (id) => request(`/club-admin/teamwear/campaigns/${id}`),
+  twUpdateCampaign: (id, patch) => request(`/club-admin/teamwear/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  twSetItemPrice: (id, productId, price) =>
+    request(`/club-admin/teamwear/campaigns/${id}/items/${productId}/price`, { method: 'PUT', body: JSON.stringify({ price }) }),
+  twLaunchPreview: (id) => request(`/club-admin/teamwear/campaigns/${id}/launch-preview`),
+  twLaunch: (id, sendEmail) =>
+    request(`/club-admin/teamwear/campaigns/${id}/launch`, { method: 'POST', body: JSON.stringify({ send_email: !!sendEmail }) }),
+  // `to` '' sends a test to yourself; null emails the club's players.
+  twLaunchEmail: (id, to) =>
+    request(`/club-admin/teamwear/campaigns/${id}/launch-email`, { method: 'POST', body: JSON.stringify({ to }) }),
+  twClose: (id) => request(`/club-admin/teamwear/campaigns/${id}/close`, { method: 'POST' }),
+  twReopen: (id, closesAt) =>
+    request(`/club-admin/teamwear/campaigns/${id}/reopen`, { method: 'POST', body: JSON.stringify({ closes_at: closesAt }) }),
+  twCancel: (id) => request(`/club-admin/teamwear/campaigns/${id}/cancel`, { method: 'POST' }),
+  twComplete: (id) => request(`/club-admin/teamwear/campaigns/${id}/complete`, { method: 'POST' }),
+  twEmails: (id) => request(`/club-admin/teamwear/campaigns/${id}/emails`),
+  twAddOrder: (id, body) => request(`/club-admin/teamwear/campaigns/${id}/orders`, { method: 'POST', body: JSON.stringify(body) }),
+  twStockOrders: () => request('/club-admin/teamwear/stock-orders'),
+  twAddStockOrder: (body) => request('/club-admin/teamwear/stock-orders', { method: 'POST', body: JSON.stringify(body) }),
+  twOrder: (id) => request(`/club-admin/teamwear/orders/${id}`),
+  twUpdateOrder: (id, patch) => request(`/club-admin/teamwear/orders/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  twAddLines: (id, lines) => request(`/club-admin/teamwear/orders/${id}/lines`, { method: 'POST', body: JSON.stringify({ lines }) }),
+  twUpdateLine: (id, patch) => request(`/club-admin/teamwear/lines/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  twRemind: (id) => request(`/club-admin/teamwear/orders/${id}/remind`, { method: 'POST' }),
+  twResendPaymentRequest: (id) => request(`/club-admin/teamwear/orders/${id}/payment-request`, { method: 'POST' }),
+  twFindPlayers: (q) => request(`/club-admin/teamwear/players?q=${encodeURIComponent(q)}`),
+  twAnswerChange: (id, status, response) =>
+    request(`/club-admin/teamwear/changes/${id}`, { method: 'POST', body: JSON.stringify({ status, response }) }),
+  twTriage: (id) => request(`/club-admin/teamwear/campaigns/${id}/triage`),
+  twDecision: (id, productId, decision, note) =>
+    request(`/club-admin/teamwear/campaigns/${id}/triage/${productId}`, { method: 'PUT', body: JSON.stringify({ decision, note }) }),
+  twTopups: (id, productId, byVariant) =>
+    request(`/club-admin/teamwear/campaigns/${id}/triage/${productId}/topups`, { method: 'PUT', body: JSON.stringify({ by_variant: byVariant }) }),
+  twSuggestTopups: (id, productId) => request(`/club-admin/teamwear/campaigns/${id}/triage/${productId}/suggest`, { method: 'POST' }),
+  twApprove: (id, approvedOn, note) =>
+    request(`/club-admin/teamwear/campaigns/${id}/approval`, { method: 'POST', body: JSON.stringify({ approved_on: approvedOn, note }) }),
+  twUnapprove: (id) => request(`/club-admin/teamwear/campaigns/${id}/approval`, { method: 'DELETE' }),
+  twPaymentRequests: (id) => request(`/club-admin/teamwear/campaigns/${id}/payment-requests`, { method: 'POST' }),
+  twPayments: (id) => request(`/club-admin/teamwear/campaigns/${id}/payments`),
+  twAddPayment: (orderId, body) => request(`/club-admin/teamwear/orders/${orderId}/payments`, { method: 'POST', body: JSON.stringify(body) }),
+  twVoidPayment: (id, reason) => request(`/club-admin/teamwear/payments/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  twBankPreview: (file, campaignId) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (campaignId) form.append('campaign_id', campaignId)
+    return postForm('/club-admin/teamwear/payments/bank/preview', form)
+  },
+  twBankCommit: (rows) => request('/club-admin/teamwear/payments/bank/commit', { method: 'POST', body: JSON.stringify({ rows }) }),
+  twExportStatus: (id) => request(`/club-admin/teamwear/campaigns/${id}/export`),
+  twExportLock: (id) => request(`/club-admin/teamwear/campaigns/${id}/export`, { method: 'POST' }),
+  twExportDownload: async (id) => {
+    const res = await fetch(`${BASE}/club-admin/teamwear/campaigns/${id}/export.xlsx`, { credentials: 'include' })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Download failed (${res.status})`)
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'teamwear-order.xlsx'
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a'); a.href = url; a.download = name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+  },
+  twReceived: (id) => request(`/club-admin/teamwear/campaigns/${id}/received`, { method: 'POST' }),
+  twArrivalEmail: (id, orderIds) =>
+    request(`/club-admin/teamwear/campaigns/${id}/arrival-email`, { method: 'POST', body: JSON.stringify({ order_ids: orderIds || null }) }),
+
+  // Teamwear on the Player Dashboard (the Kit page). See routers/public_teamwear.py.
+  kitGet: (token, query = '') => request(`/public/availability/${token}/kit${query}`),
+  kitPlace: (token, body) => request(`/public/availability/${token}/kit/orders`, { method: 'POST', body: JSON.stringify(body) }),
+  kitEdit: (token, orderId, body) =>
+    request(`/public/availability/${token}/kit/orders/${orderId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  kitCancel: (token, orderId) => request(`/public/availability/${token}/kit/orders/${orderId}/cancel`, { method: 'POST' }),
+  kitChange: (token, orderId, message) =>
+    request(`/public/availability/${token}/kit/orders/${orderId}/change`, { method: 'POST', body: JSON.stringify({ message }) }),
+  kitPay: (token, orderId, provider) => request(`/public/availability/${token}/kit/orders/${orderId}/pay/${provider}`, { method: 'POST' }),
+  kitNumberCheck: (token, number, wearerId, campaignId) => {
+    const q = new URLSearchParams({ number })
+    if (wearerId) q.set('wearer_player_id', wearerId)
+    if (campaignId) q.set('campaign_id', campaignId)
+    return request(`/public/availability/${token}/kit/number-check?${q}`)
+  },
 
   // Merch storefront — public (unauthenticated). See routers/public_merch_store.py.
   shopStatus: (slug) => request(`/public/merch-store/${slug}/status`),
@@ -1386,6 +1605,9 @@ export const api = {
   merchPlayer: (playerId) => request(`/club-admin/merch/players/${playerId}/merch`),
   merchReportSummary: () => request('/club-admin/merch/reports/summary'),
   merchExportUrl: () => `${BASE}/club-admin/merch/reports/export`,
+  merchDashboard: (days = 90) => request(`/club-admin/merch/dashboard?days=${days}`),
+  merchExportWorkbookUrl: (days = 90) => `${BASE}/club-admin/merch/reports/export-workbook?days=${days}`,
+  merchExportMovementsUrl: (days = 0) => `${BASE}/club-admin/merch/reports/export-movements?days=${days}`,
   // BetterMerch — Square POS integration
   merchSquareStatus: () => request('/club-admin/merch/square/status'),
   merchSquareConnectUrl: () => request('/club-admin/merch/square/connect-url'),
@@ -2030,6 +2252,25 @@ export const api = {
     request('/club-admin/hard-refresh', { method: 'POST' }),
   adminBackfillAggregates: () =>
     request('/club-admin/backfill-aggregates', { method: 'POST' }),
+  // The pages visitors read (home, Leaderboard, Records, StatLab reports, player pages) keep their answers;
+  // these rebuild them now, say how the last rebuild went, and (Super Admin) forget them first.
+  adminPublicCachesStatus: () => request('/club-admin/public-caches/status'),
+  adminRebuildPublicCaches: () =>
+    request('/club-admin/public-caches/rebuild', { method: 'POST' }),
+  adminResetPublicCaches: () =>
+    request('/club-admin/public-caches/reset', { method: 'POST' }),
+  // Super Admin, All Clubs: rebuild the chosen clubs' public-page caches one club at a time.
+  superRebuildPublicCaches: (clubIds) =>
+    request('/club-admin/super/public-caches/rebuild', { method: 'POST', body: JSON.stringify({ club_ids: clubIds }) }),
+  superPublicCachesBulkStatus: () => request('/club-admin/super/public-caches/bulk-status'),
+  // The same rebuild at a chosen time (an ISO instant), stored on the server so a restart does not lose it.
+  superSchedulePublicCaches: (clubIds, runAtIso, label = '') =>
+    request('/club-admin/super/public-caches/schedules', { method: 'POST', body: JSON.stringify({ club_ids: clubIds, run_at: runAtIso, label }) }),
+  superListPublicCacheSchedules: () => request('/club-admin/super/public-caches/schedules'),
+  superCancelPublicCacheSchedule: (id) =>
+    request(`/club-admin/super/public-caches/schedules/${id}/cancel`, { method: 'POST' }),
+  superCancelPublicCachesBulk: () =>
+    request('/club-admin/super/public-caches/bulk-cancel', { method: 'POST' }),
   adminListSyncRuns: (limit = 30) =>
     request(`/club-admin/sync-runs?limit=${limit}`),
   adminGetSyncRun: (runId) => request(`/club-admin/sync-runs/${runId}`),
@@ -2113,6 +2354,10 @@ export const api = {
   },
   cardReviewFindOptions: () => request('/club-admin/card-review/find/options'),
   cardReviewExportUrl: () => `${BASE}/club-admin/card-review/export.csv`,
+  playerGames: (playerId, season) =>
+    request(`/club-admin/player-games/${playerId}${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  playerGamesExportUrl: (playerId, season) =>
+    `${BASE}/club-admin/player-games/${playerId}/export.csv${season ? `?season=${encodeURIComponent(season)}` : ''}`,
   adminListSeasonAdjustments: () => request('/club-admin/manual-entries/season-adjustments'),
   adminCreateSeasonAdjustment: (data) =>
     request('/club-admin/manual-entries/season-adjustments', { method: 'POST', body: JSON.stringify(data) }),
@@ -2277,6 +2522,8 @@ export const api = {
   superOverview: () => request('/club-admin/super/overview'),
   superListOnboarding: () => request('/club-admin/super/onboarding-requests'),
   // Login-attempt audit log (super admin). opts: { limit, onlyFailures, q }
+  // Better HQ > Reporting > Trial Summary: every club that signed up or went on a trial.
+  superTrialSummary: () => request('/club-admin/super/trial-summary'),
   superListLoginAttempts: (opts = {}) => {
     const p = new URLSearchParams()
     if (opts.limit) p.set('limit', opts.limit)
@@ -2302,18 +2549,29 @@ export const api = {
     request('/club-admin/meta-ads/leads/adjust', { method: 'POST', body: JSON.stringify({ delta, note }) }),
   metaAdsLeadAdjustments: () => request('/club-admin/meta-ads/leads/adjustments'),
   metaAdsAdSignups: () => request('/club-admin/meta-ads/ad-signups'),
-  metaAdsRegistrationFunnel: (days = 30) => request(`/club-admin/meta-ads/registration-funnel?days=${days}`),
+  // `scope`: 'campaign' (default, the selected campaign's visitors from its restart date)
+  // or 'all' (every source). The period is `days`.
+  metaAdsRegistrationFunnel: (days = 30, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/registration-funnel?days=${days}&scope=${scope}`),
+  // The on-site traffic card for the SELECTED campaign (the Usage page's own is all traffic).
+  metaAdsOnsite: (days = 30, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/onsite?days=${days}&scope=${scope}`),
   // "Clubs selected"/"Clubs searched" are a follow-up/lead-management list,
   // not a funnel-stat window — default to a full year so a super admin sees
   // every past lead, not just the last 30 days (server caps at 730).
-  metaAdsSelectedClubs: (days = 365) => request(`/club-admin/meta-ads/selected-clubs?days=${days}`),
+  metaAdsSelectedClubs: (days = 365, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/selected-clubs?days=${days}&scope=${scope}`),
   // Clubs typed into the search box (results loaded) but not necessarily
   // clicked — the interest before a selection. See searched-clubs endpoint.
-  metaAdsSearchedClubs: (days = 365) => request(`/club-admin/meta-ads/searched-clubs?days=${days}`),
-  metaAdsHideSelection: (name, days = 365) =>
-    request(`/club-admin/meta-ads/selected-clubs/hide?days=${days}`, { method: 'POST', body: JSON.stringify({ name }) }),
-  metaAdsUnhideSelection: (name, days = 365) =>
-    request(`/club-admin/meta-ads/selected-clubs/unhide?days=${days}`, { method: 'POST', body: JSON.stringify({ name }) }),
+  metaAdsSearchedClubs: (days = 365, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/searched-clubs?days=${days}&scope=${scope}`),
+  // Clubs whose season page (/preview/<token>) a visitor opened, with or without a search.
+  metaAdsSeasonPageClubs: (days = 365, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/season-page-clubs?days=${days}&scope=${scope}`),
+  metaAdsHideSelection: (name, days = 365, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/selected-clubs/hide?days=${days}&scope=${scope}`, { method: 'POST', body: JSON.stringify({ name }) }),
+  metaAdsUnhideSelection: (name, days = 365, scope = 'campaign') =>
+    request(`/club-admin/meta-ads/selected-clubs/unhide?days=${days}&scope=${scope}`, { method: 'POST', body: JSON.stringify({ name }) }),
   // Campaign picker — list the ad account's campaigns + which one the dashboard
   // is scoped to, and switch it (stored in the DB, no .env edit / redeploy).
   metaAdsCampaigns: () => request('/club-admin/meta-ads/campaigns'),
@@ -2408,6 +2666,7 @@ export const api = {
   // — unauthenticated mirrors of the selfServeTrial* endpoints above, same
   // wizard, no super-admin session. 404s while the platform flag is off.
   publicSelfServeStatus: () => request('/public/self-serve/status'),
+  publicTrustedClubs: () => request('/public/trusted-clubs'),
   publicSelfServeSearch: (q) => request(`/public/self-serve/search?q=${encodeURIComponent(q)}`),
   // /trial: a registered club whose trial has ended asks for more time. Emailed to staff.
   publicRequestTrialExtension: (data) =>
@@ -2429,6 +2688,12 @@ export const api = {
   // this (see trackFunnelStep in SelfServeTrialModal.jsx).
   // A prospect club's teaser page (/preview/:token). Unauthenticated; the token is the credential.
   publicTeaser: (token) => request(`/public/teaser/${encodeURIComponent(token)}`),
+  // The teaser page for the club a visitor just picked on /trial. `ids` are
+  // every identifier the picker gave for it (CA's `id` / `organisationGuid`,
+  // PlayHQ's `playHQId`); the server matches on any of them and answers
+  // { found: false } for a club it holds no teaser for.
+  publicTeaserByClub: (ids) =>
+    request(`/public/teaser/by-club?${mktQS({ id: [...new Set((ids || []).filter(Boolean).map(String))] })}`),
   publicTeaserEvent: (token, kind, section = null, visitorId = null) =>
     request(`/public/teaser/${encodeURIComponent(token)}/event`, {
       method: 'POST', body: JSON.stringify({ kind, section, visitor_id: visitorId }),
@@ -2451,6 +2716,10 @@ export const api = {
         result_count: club?.result_count,
       }),
     }),
+  // Association socials workspaces (BetterSocials only, no club behind them).
+  superListAssociationWorkspaces: () => request('/club-admin/super/association-workspaces'),
+  superCreateAssociationWorkspace: (data) =>
+    request('/club-admin/super/association-workspaces', { method: 'POST', body: JSON.stringify(data) }),
   superCreateClub: (data) =>
     request('/club-admin/super/clubs', { method: 'POST', body: JSON.stringify(data) }),
   superPatchClub: (clubId, data) =>
@@ -2496,6 +2765,8 @@ export const api = {
   // to clear). Persists across sessions/devices, unlike localStorage.
   getUiPrefs: () => request('/club-admin/account/ui-prefs'),
   setUiPrefs: (prefs) => request('/club-admin/account/ui-prefs', { method: 'PATCH', body: JSON.stringify({ prefs }) }),
+  getOwnProfile: () => request('/club-admin/account/profile'),
+  patchOwnProfile: (body) => request('/club-admin/account/profile', { method: 'PATCH', body: JSON.stringify(body) }),
   // Self-service instant trial start / cancel (Dashboard "START TRIAL" and the
   // Account page's per-row actions) — bypass the module-requests queue entirely.
   startModuleTrial: (moduleKey) =>
@@ -2638,6 +2909,8 @@ export const api = {
     request('/club-admin/broadcasts/seen', { method: 'POST', body: JSON.stringify({ ids }) }),
   dismissAdminBroadcast: (id) =>
     request(`/club-admin/broadcasts/${id}/dismiss`, { method: 'POST' }),
+  // The admin help window (routers/support_chat.py): who to open Chatwoot as, or { enabled: false }.
+  getSupportChatIdentity: () => request('/club-admin/support-chat/identity'),
   // The posted daily updates, for the What's New page (any club admin).
   getProductUpdates: () => request('/club-admin/product-updates'),
   // Daily product update (routers/product_updates.py): the Stop switch, a preview
@@ -3261,6 +3534,12 @@ export const api = {
   getPremierships: (orgId) => request(`/honours/${orgId}/premierships`),
   // The clubs that recorded a premiership off this scorecard (the scorecard banner).
   getGamePremierships: (gameId) => request(`/honours/games/${gameId}/premierships`),
+  // What a club says a match was, for its premierships (services/premierships.set_tag). `match` is a
+  // play.cricket.com.au link or match ID; kind 'normal' | 'final' | 'grand_final', or null to remove.
+  listMatchTags: (orgId) => request(`/honours/${orgId}/premierships/tags`),
+  getMatchTag: (orgId, gameId) => request(`/honours/${orgId}/premierships/tags/${gameId}`),
+  setMatchTag: (orgId, match, kind, won = false) =>
+    request(`/honours/${orgId}/premierships/tags`, { method: 'PUT', body: JSON.stringify({ match, kind, won }) }),
   // What the automatic premierships would write for the signed-in club, and writing them.
   // Mark Player of the Match / 12th Man / 13th Man on a premiership card, add or remove a player.
   editPremiershipSquad: (orgId, body) =>
@@ -3375,6 +3654,13 @@ export const api = {
     return request(`/leaderboard/sirs/${type}?${params}`)
   },
   getPlayerCaptainStats: (playerId, scope) => request(`/players/${playerId}/captain-stats${scopeQuery(scope)}`),
+  // Every catch and stumping the player took, oldest first, with the bowler it came off.
+  // Same filters as the fielding headline, and the season when one is picked.
+  getPlayerFieldingDismissals: (playerId, scope, seasonId) => {
+    const qs = scopeQuery(scope)
+    const season = seasonId ? `${qs ? '&' : '?'}season_id=${encodeURIComponent(seasonId)}` : ''
+    return request(`/players/${playerId}/fielding-dismissals${qs}${season}`)
+  },
 
   // ─── BetterSelect: Fixtures ─────────────────────────────
   bsListFixtures: (upcomingOnly = false, { hideJuniors = false } = {}) => {
@@ -3440,10 +3726,29 @@ export const api = {
     request(`/availability/periods/${id}`, { method: 'DELETE' }),
 
   // ─── Player Dashboard (BetterStats): the page's switches, behind MANAGE_SETTINGS ───
-  getPlayerDashboardSettings: () => request('/player-dashboard/settings'),
+  getPlayerDashboardSettings: () => request(`/player-dashboard/settings${tzQuery()}`),
   setPlayerDashboardSettings: (data) =>
-    request('/player-dashboard/settings', { method: 'POST', body: JSON.stringify(data) }),
+    request(`/player-dashboard/settings${tzQuery()}`, { method: 'POST', body: JSON.stringify(data) }),
+  // The club's own cards on the Player Dashboard (links, announcements, events, image banners).
+  // Each answers with the whole settings payload.
+  createPlayerDashboardCustomModule: (data) =>
+    request(`/player-dashboard/custom-modules${tzQuery()}`, { method: 'POST', body: JSON.stringify(data) }),
+  updatePlayerDashboardCustomModule: (id, data) =>
+    request(`/player-dashboard/custom-modules/${id}${tzQuery()}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deletePlayerDashboardCustomModule: (id) =>
+    request(`/player-dashboard/custom-modules/${id}${tzQuery()}`, { method: 'DELETE' }),
+  uploadPlayerDashboardCustomModuleImage: (id, file) => uploadFile(`/player-dashboard/custom-modules/${id}/image${tzQuery()}`, file),
+  deletePlayerDashboardCustomModuleImage: (id) =>
+    request(`/player-dashboard/custom-modules/${id}/image${tzQuery()}`, { method: 'DELETE' }),
   regeneratePlayerDashboardLink: () => request('/player-dashboard/regenerate', { method: 'POST' }),
+  // People who added themselves on the Player Dashboard ("Can't find your name?").
+  listPlayerRegistrations: () => request('/player-dashboard/registrations'),
+  approvePlayerRegistration: (id) => request(`/player-dashboard/registrations/${id}/approve`, { method: 'POST' }),
+  archivePlayerRegistration: (id) => request(`/player-dashboard/registrations/${id}/archive`, { method: 'POST' }),
+  restorePlayerRegistration: (id) => request(`/player-dashboard/registrations/${id}/restore`, { method: 'POST' }),
+  reactivateRegisteredPlayer: (id) => request(`/player-dashboard/registrations/${id}/reactivate`, { method: 'POST' }),
+  updatePlayerRegistration: (id, data) =>
+    request(`/player-dashboard/registrations/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
 
   // ─── Player Cards (BetterStats): the club's settings, behind MANAGE_SETTINGS ───
   getPlayerCardSettings: () => request('/player-cards/settings'),
@@ -3514,19 +3819,37 @@ export const api = {
   // ─── Public: self-service availability (no admin auth; player cookie) ───
   // Outside the admin surface — players reach these via the magic link + PIN.
   availPublicLanding: (token) => request(`/public/availability/${token}`),
+  availPublicRegisterForm: (token) => request(`/public/availability/${token}/register`),
+  availPublicPastPlayers: (token, q) => request(`/public/availability/${token}/past-players?q=${encodeURIComponent(q)}`),
+  availPublicRegister: (token, data) =>
+    request(`/public/availability/${token}/register`, { method: 'POST', body: JSON.stringify(data) }),
   availPublicVerify: (token, player_id, pin) =>
     request(`/public/availability/${token}/verify`, { method: 'POST', body: JSON.stringify({ player_id, pin }) }),
   availPublicSwitch: (token) =>
     request(`/public/availability/${token}/switch`, { method: 'POST' }),
   availPublicMe: (token) => request(`/public/availability/${token}/me${tzQuery()}`),
   // The verified player's own page: squads, locked selections, training.
+  // Tonight's nets for the verified player, and checking themselves in to one.
+  availPublicNets: (token) => request(`/public/availability/${token}/me/nets`),
+  availPublicNetsCheckIn: (token, sessionId) =>
+    request(`/public/availability/${token}/me/nets/${sessionId}/checkin`, { method: 'POST' }),
+  // The captain's after-the-game sheet: who is in for next week, for the side that has just played.
+  availPublicCaptain: (token) => request(`/public/availability/${token}/me/captain${tzQuery()}`),
+  availPublicCaptainSet: (token, data) =>
+    request(`/public/availability/${token}/me/captain/availability`, { method: 'POST', body: JSON.stringify({ tz: browserTz(), ...data }) }),
   availPublicProfile: (token) => request(`/public/availability/${token}/me/profile${tzQuery()}`),
+  // Pay what you owe the club by card (the page's Club admin section). The server works out the amounts.
+  availPublicPay: (token, body) =>
+    request(`/public/availability/${token}/me/pay`, { method: 'POST', body: JSON.stringify(body) }),
+  availPublicPayStatus: (token, paymentId) => request(`/public/availability/${token}/me/pay/${paymentId}`),
   // The competition ladder for the player's squads (the page's Ladder module).
   // Where the player ranks in the club this season (runs, wickets, catches). Read when Stats opens.
   availPublicRanks: (token) => request(`/public/availability/${token}/me/ranks`),
+  // One tap on a club's own link card, for the count the club sees. Nothing about who tapped is kept.
+  availPublicCustomClick: (token, id) => request(`/public/availability/${token}/me/custom/${id}/click`, { method: 'POST' }),
   availPublicLadder: (token) => request(`/public/availability/${token}/me/ladder`),
   availPublicSet: (token, data) =>
-    request(`/public/availability/${token}/me`, { method: 'POST', body: JSON.stringify(data) }),
+    request(`/public/availability/${token}/me`, { method: 'POST', body: JSON.stringify({ ...data, tz: browserTz() }) }),
   // The player's own contact details, for the Update details form. The save re-checks
   // the PIN and sends only the fields that changed ("" clears one).
   availPublicDetails: (token) => request(`/public/availability/${token}/me/details`),
@@ -3558,7 +3881,12 @@ export const api = {
   availPublicWants: (token) => request(`/public/availability/${token}/me/cards/wants`),
   availPublicAddWant: (token, key) => request(`/public/availability/${token}/me/cards/wants`, { method: 'POST', body: JSON.stringify({ key }) }),
   availPublicRemoveWant: (token, key) => request(`/public/availability/${token}/me/cards/wants?key=${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  availPublicDismissSuggestedSwap: (token, data) => request(`/public/availability/${token}/me/cards/swaps/suggested/dismiss`, { method: 'POST', body: JSON.stringify(data) }),
+  availPublicRestoreSuggestedSwap: (token, data) => request(`/public/availability/${token}/me/cards/swaps/suggested/restore`, { method: 'POST', body: JSON.stringify(data) }),
+  availPublicMarket: (token) => request(`/public/availability/${token}/me/cards/market`),
+  availPublicMarketPlayer: (token, playerId) => request(`/public/availability/${token}/me/cards/market/${encodeURIComponent(playerId)}`),
   availPublicSpares: (token) => request(`/public/availability/${token}/me/cards/spares`),
+  availPublicSetPile: (token, key, on) => request(`/public/availability/${token}/me/cards/pile`, { method: 'POST', body: JSON.stringify({ key, on }) }),
   availPublicSetSpareOpen: (token, key, open) => request(`/public/availability/${token}/me/cards/spares/open`, { method: 'POST', body: JSON.stringify({ key, open }) }),
   availPublicCard: (token, key) => request(`/public/availability/${token}/me/cards/card?key=${encodeURIComponent(key)}`),
   availPublicCardPrefs: (token) => request(`/public/availability/${token}/me/cards/prefs`),
@@ -3675,6 +4003,7 @@ export const api = {
   fanLanding: (token) => request(`/public/fantasy/${token}`),
   fanRegister: (token, data) => request(`/public/fantasy/${token}/register`, { method: 'POST', body: JSON.stringify(data) }),
   fanLogin: (token, data) => request(`/public/fantasy/${token}/login`, { method: 'POST', body: JSON.stringify(data) }),
+  fanForgotPin: (token, data) => request(`/public/fantasy/${token}/forgot-pin`, { method: 'POST', body: JSON.stringify(data) }),
   fanLogout: (token) => request(`/public/fantasy/${token}/logout`, { method: 'POST' }),
   fanPool: (token) => request(`/public/fantasy/${token}/pool`),
   fanMe: (token) => request(`/public/fantasy/${token}/me`),
@@ -3737,7 +4066,12 @@ export const api = {
   // ─── BetterSelect: Selection (lineups) ──────────────────
   bsSelectionOverview: ({ hideJuniors = false } = {}) =>
     request(`/selection/overview${hideJuniors ? '?hide_juniors=true' : ''}`),
-  bsGetSelection: (fixtureId) => request(`/selection/${fixtureId}`),
+  // `trimOld` is the Selection Whiteboard's: the server leaves out players the club's "Played within"
+  // window hides anyway. Everything else reads the whole pool.
+  bsGetSelection: (fixtureId, { trimOld = false } = {}) => request(`/selection/${fixtureId}${trimOld ? '?trim_old=true' : ''}`),
+  // Every team's selection for a day in one request: the club-wide part is worked out once and each player's
+  // record is sent once. `expandBoard` (pages/admin/betterselect/selectionBoard.js) puts it back per team.
+  bsSelectionBoard: (fixtureIds, { trimOld = false } = {}) => request(`/selection/board?ids=${fixtureIds.join(',')}${trimOld ? '&trim_old=true' : ''}`),
   // `lock` locks the side as it is confirmed (Confirm on the board does).
   bsSetSelection: (fixtureId, players, demotions = [], { lock = false } = {}) =>
     request(`/selection/${fixtureId}`, { method: 'PUT', body: JSON.stringify({ players, demotions, lock }) }),
@@ -3864,6 +4198,15 @@ export const api = {
   nmUpdateSession: (id, data) =>
     request(`/nets/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   nmDeleteSession: (id) => request(`/nets/sessions/${id}`, { method: 'DELETE' }),
+  // Time-slot sessions: save the grid's plan (first time, slot length, finish,
+  // second go, nets and their squads), and put one person in a chosen cell.
+  nmSetPlan: (id, body) =>
+    request(`/nets/sessions/${id}/plan`, { method: 'PUT', body: JSON.stringify(body) }),
+  // Change when a slot starts; every later time moves with it.
+  nmSetSlotTime: (id, body) =>
+    request(`/nets/sessions/${id}/slot-time`, { method: 'POST', body: JSON.stringify(body) }),
+  nmMoveSlot: (id, body) =>
+    request(`/nets/sessions/${id}/slots`, { method: 'POST', body: JSON.stringify(body) }),
   // The live session. Every device open on it polls nmLive with the version it
   // last saw; a matching version comes back as {version, server_time,
   // unchanged: true} and costs almost nothing. Every write below is a small,
@@ -3939,6 +4282,9 @@ export const api = {
 
   // ─── BetterSelect: Player profile ───────────────────────
   bsGetPlayerProfile: (id) => request(`/players/${id}/profile`),
+  // Mark many players active or inactive at once (Admin, Players). Returns { updated, unchanged, not_found }.
+  bulkPlayerStatus: (playerIds, status) =>
+    request('/players/bulk-status', { method: 'POST', body: JSON.stringify({ player_ids: playerIds, status }) }),
   bsUpdatePlayerProfile: (id, data) =>
     request(`/players/${id}/profile`, { method: 'PATCH', body: JSON.stringify(data) }),
   // A player held only because their name matches a person who asked to be
@@ -4004,6 +4350,11 @@ export const api = {
   // conversion across the window). First build takes a minute or two; poll.
   iqPlayerDeep: ({ org, player, playerName, clubName } = {}) =>
     request(`/iq/opposition/player-deep?org=${encodeURIComponent(org)}&player=${encodeURIComponent(player)}${playerName ? `&player_name=${encodeURIComponent(playerName)}` : ''}${clubName ? `&club_name=${encodeURIComponent(clubName)}` : ''}`),
+  // One opposition player's record against OUR club, from the scorecards of
+  // every game we've played their club: who got them out, who caught them,
+  // which of our batters they dismissed. Poll while status === 'building'.
+  iqPlayerVsUs: ({ oppKey, player, playerName, clubName } = {}) =>
+    request(`/iq/opposition/player-vs-us?opponent=${encodeURIComponent(oppKey)}&player=${encodeURIComponent(player)}${playerName ? `&player_name=${encodeURIComponent(playerName)}` : ''}${clubName ? `&club_name=${encodeURIComponent(clubName)}` : ''}`),
   // Manual scouting tags for opponent players (handedness, bowler type, notes…).
   iqOpponentTags: () => request('/iq/opposition/player-tags'),
   iqSaveOpponentTag: (playerId, body) =>
@@ -4023,7 +4374,7 @@ export const api = {
   // unified Player search, which spans our players and any external club.
   iqAllPlayers: () => request('/iq/players'),
   // Natural-language question grounded in the club's own data.
-  iqAsk: (question, history = []) => request('/iq/ask', { method: 'POST', body: JSON.stringify({ question, history }) }),
+  iqAsk: (question, history = [], signal) => request('/iq/ask', { method: 'POST', body: JSON.stringify({ question, history }), signal }),
 
   // ─── BetterIQ: Player trends & development ──────────────
   iqTrendsOverview: (seasonId, gradeId) => {
@@ -4150,6 +4501,39 @@ export const api = {
   commsAudiencePreview: (audience) =>
     request('/club-admin/comms/audience/preview', { method: 'POST', body: JSON.stringify(audience) }),
 
+  // Campaigns: automated email sequences (BetterCricket internal). The API path says
+  // "sequences" because /comms/campaigns is the Emails screen's single sends.
+  commsSeqOptions: () => request('/club-admin/comms/sequences/options'),
+  commsSeqList: () => request('/club-admin/comms/sequences'),
+  commsSeqCreate: (data) =>
+    request('/club-admin/comms/sequences', { method: 'POST', body: JSON.stringify(data) }),
+  commsSeqGet: (id) => request(`/club-admin/comms/sequences/${id}`),
+  commsSeqUpdate: (id, data) =>
+    request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
+  commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
+  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  commsSeqActivate: (id, includeExisting) =>
+    request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
+  commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),
+  commsSeqResume: (id) => request(`/club-admin/comms/sequences/${id}/resume`, { method: 'POST' }),
+  commsSeqEnd: (id) => request(`/club-admin/comms/sequences/${id}/end`, { method: 'POST' }),
+  commsSeqRunNow: (id) => request(`/club-admin/comms/sequences/${id}/run-now`, { method: 'POST' }),
+  commsSeqOverview: (id) => request(`/club-admin/comms/sequences/${id}/overview`),
+  commsSeqRecipients: (id, { q = '', state = '', limit = 50, offset = 0 } = {}) => {
+    const qs = new URLSearchParams()
+    if (q) qs.set('q', q)
+    if (state) qs.set('state', state)
+    qs.set('limit', String(limit))
+    qs.set('offset', String(offset))
+    return request(`/club-admin/comms/sequences/${id}/recipients?${qs.toString()}`)
+  },
+  commsSeqEnrolment: (id, enrolmentId) =>
+    request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}`),
+  commsSeqSteps: (id) => request(`/club-admin/comms/sequences/${id}/steps`),
+  commsSeqContactHistory: (contactId) =>
+    request(`/club-admin/comms/sequences/contacts/${contactId}/history`),
+
   commsListCampaigns: () => request('/club-admin/comms/campaigns'),
   commsCampaignEngagement: () => request('/club-admin/comms/campaigns/engagement'),
   commsCreateCampaign: (data) =>
@@ -4252,6 +4636,9 @@ export const api = {
     request(`/club-admin/fantasy/season/${seasonId}/build-pool${reset ? '?reset=true' : ''}`, { method: 'POST' }),
   fantasyGenerateRounds: (seasonId) =>
     request(`/club-admin/fantasy/season/${seasonId}/generate-rounds`, { method: 'POST' }),
+  fantasyGetStart: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/start`),
+  fantasySetStart: (seasonId, startDate) =>
+    request(`/club-admin/fantasy/season/${seasonId}/start`, { method: 'PUT', body: JSON.stringify({ start_date: startDate }) }),
   fantasyListPool: (seasonId) => request(`/club-admin/fantasy/season/${seasonId}/pool`),
   fantasyPatchPool: (poolId, data) =>
     request(`/club-admin/fantasy/pool/${poolId}`, { method: 'PATCH', body: JSON.stringify(data) }),

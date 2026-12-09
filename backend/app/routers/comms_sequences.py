@@ -1,0 +1,412 @@
+"""BetterComms Campaigns: the super-admin API (BetterCricket internal only, for now).
+
+A Campaign here is an automated email sequence; see ``services/comms_sequences.py`` for what it
+does and ``services/comms_sequence_reports.py`` for what it reports. The word is reserved in the
+URL space too: ``/club-admin/comms/campaigns`` is the Emails screen's single sends, so this lives
+under ``/club-admin/comms/sequences``.
+
+Every route needs a super admin acting as the BetterCricket outreach org (``require_super_outreach``).
+Opening it to clubs later means replacing that one dependency and widening what ``run_sequence``
+accepts; nothing else assumes the outreach org.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.db import (
+    CommsContact, CommsSegment, CommsSequence, CommsSequenceBaseline, CommsSequenceEnrolment,
+    CommsTemplate, Organisation, User, get_db,
+)
+from app.routers.auth import get_current_club, require_super_admin
+from app.services import comms_sequence_reports as reports
+from app.services import comms_sequences as eng
+from app.services.marketing_org import org_is_outreach
+
+router = APIRouter(prefix="/club-admin/comms/sequences", tags=["club-admin-comms-sequences"])
+
+_TASKS: set[asyncio.Task] = set()
+
+
+async def require_super_outreach(
+    user: User = Depends(require_super_admin),
+    club: Organisation = Depends(get_current_club),
+) -> tuple:
+    """A super admin, acting as BetterCricket's own outreach org. Returns ``(user, org)``."""
+    if not org_is_outreach(club):
+        raise HTTPException(status_code=403, detail="Campaigns run from the BetterCricket outreach workspace.")
+    return user, club
+
+
+_require = Depends(require_super_outreach)
+
+
+# ─── shapes ──────────────────────────────────────────────────────────────────
+
+class SequenceIn(BaseModel):
+    name: str
+    description: Optional[str] = None
+    goal_kind: str = "none"
+    goal_label: Optional[str] = None
+    goal_segment_id: Optional[str] = None
+    entry_segment_id: Optional[str] = None
+    recipient_mode: str = "primary_admin"
+    recipient_roles: List[str] = Field(default_factory=list)
+    schedule_mode: str = "rolling"
+    recurrence: dict = Field(default_factory=dict)
+    send_time: str = "09:00"
+    timezone: Optional[str] = None
+    steps: List[dict] = Field(default_factory=list)
+
+
+class ActivateIn(BaseModel):
+    # False = enrol only clubs that qualify from now on; True = include those that already qualify.
+    include_existing: bool = True
+
+
+def _out(q: CommsSequence, *, detail: bool = True) -> dict:
+    d = {
+        "id": str(q.id), "name": q.name, "description": q.description, "status": q.status,
+        "goal_kind": q.goal_kind, "goal_label": q.goal_label,
+        "goal_segment_id": str(q.goal_segment_id) if q.goal_segment_id else None,
+        "entry_segment_id": str(q.entry_segment_id) if q.entry_segment_id else None,
+        "recipient_mode": q.recipient_mode, "recipient_roles": q.recipient_roles or [],
+        "schedule_mode": q.schedule_mode, "recurrence": q.recurrence or {},
+        "send_time": q.send_time, "timezone": q.timezone, "steps": q.steps or [],
+        "include_existing": q.include_existing,
+        "activated_at": q.activated_at.isoformat() if q.activated_at else None,
+        "ended_at": q.ended_at.isoformat() if q.ended_at else None,
+        "last_run_at": q.last_run_at.isoformat() if q.last_run_at else None,
+        "last_run_note": q.last_run_note,
+        "created_at": q.created_at.isoformat() if q.created_at else None,
+        "updated_at": q.updated_at.isoformat() if q.updated_at else None,
+    }
+    return d
+
+
+def _definition(body: SequenceIn) -> dict:
+    return {
+        "name": (body.name or "").strip(),
+        "description": (body.description or "").strip() or None,
+        "goal_kind": body.goal_kind,
+        "goal_label": (body.goal_label or "").strip() or None,
+        "goal_segment_id": eng._uuid_or_none(body.goal_segment_id),
+        "entry_segment_id": eng._uuid_or_none(body.entry_segment_id),
+        "recipient_mode": body.recipient_mode,
+        "recipient_roles": sorted({str(r).strip() for r in body.recipient_roles if str(r).strip()}),
+        "schedule_mode": body.schedule_mode,
+        "recurrence": body.recurrence if isinstance(body.recurrence, dict) else {},
+        "send_time": (body.send_time or "").strip(),
+        "timezone": (body.timezone or eng.DEFAULT_TZ).strip(),
+        "steps": eng.clean_steps(body.steps),
+    }
+
+
+def _save_errors(d: dict) -> list[str]:
+    """What stops even a DRAFT being saved: a name and values from the known vocabularies. The rest
+    can be filled in later; activation checks all of it."""
+    errs = []
+    if not d["name"]:
+        errs.append("Give the campaign a name.")
+    for key, allowed in (("goal_kind", eng.GOAL_KINDS), ("recipient_mode", eng.RECIPIENT_MODES),
+                         ("schedule_mode", eng.SCHEDULE_MODES)):
+        if d[key] not in allowed:
+            errs.append(f"{key} must be one of: {', '.join(allowed)}.")
+    return errs
+
+
+async def _get(db: AsyncSession, org: Organisation, sid: str) -> CommsSequence:
+    u = eng._uuid_or_none(sid)
+    q = await db.get(CommsSequence, u) if u else None
+    if q is None or q.organisation_id != org.id:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    return q
+
+
+async def _check_references(db: AsyncSession, org: Organisation, q) -> list[str]:
+    """Activation-time checks that need the database: the segments and templates the campaign leans
+    on exist, and every email it can send has a subject."""
+    errs = []
+    if q.entry_segment_id is None:
+        errs.append("Choose the segment of clubs that qualify.")
+    else:
+        seg = await db.get(CommsSegment, q.entry_segment_id)
+        if seg is None or seg.organisation_id != org.id:
+            errs.append("The entry segment no longer exists.")
+    if q.goal_kind == "segment":
+        seg = await db.get(CommsSegment, q.goal_segment_id) if q.goal_segment_id else None
+        if seg is None or seg.organisation_id != org.id:
+            errs.append("The goal segment no longer exists.")
+    for i, st in enumerate(q.steps or []):
+        label = st.get("name") or f"Step {i + 1}"
+        for v in st.get("variants") or []:
+            tpl = await db.get(CommsTemplate, eng._uuid_or_none(v.get("template_id"))) if v.get("template_id") else None
+            if tpl is None or tpl.organisation_id != org.id:
+                errs.append(f"{label}: a template no longer exists.")
+            elif not ((v.get("subject") or tpl.subject or "").strip()):
+                errs.append(f"{label}: the template \"{tpl.name}\" has no subject. Give it one or set one on the step.")
+            if v.get("segment_id"):
+                seg = await db.get(CommsSegment, eng._uuid_or_none(v["segment_id"]))
+                if seg is None or seg.organisation_id != org.id:
+                    errs.append(f"{label}: a segment used by the step no longer exists.")
+    if q.entry_segment_id is None and (q.recipient_mode == "segment_contacts" or any(
+            st.get("recipient_mode") == "segment_contacts" for st in (q.steps or []))):
+        errs.append("Choose the entry segment, since its contacts are the recipients.")
+    return errs
+
+
+def _actor(user: User) -> str:
+    return (user.display_name or user.username or user.email or "an admin").strip()
+
+
+# ─── options, list, CRUD ─────────────────────────────────────────────────────
+
+@router.get("/options")
+async def options(ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    segs = (await db.execute(select(CommsSegment).where(CommsSegment.organisation_id == org.id)
+                             .order_by(CommsSegment.name))).scalars().all()
+    tpls = (await db.execute(select(CommsTemplate).where(CommsTemplate.organisation_id == org.id)
+                             .order_by(CommsTemplate.name))).scalars().all()
+    roles = (await db.execute(select(CommsContact.role, func.count(CommsContact.id)).where(
+        CommsContact.organisation_id == org.id, CommsContact.role.is_not(None), CommsContact.role != "")
+        .group_by(CommsContact.role).order_by(func.count(CommsContact.id).desc()))).all()
+    return {
+        "segments": [{"id": str(s.id), "name": s.name, "source": s.source, "origin": s.origin} for s in segs],
+        "templates": [{"id": str(t.id), "name": t.name, "subject": t.subject} for t in tpls],
+        "roles": [{"role": r, "contacts": int(n)} for r, n in roles],
+        "goal_kinds": list(eng.GOAL_KINDS), "recipient_modes": list(eng.RECIPIENT_MODES),
+        "schedule_modes": list(eng.SCHEDULE_MODES), "frequencies": list(eng.FREQUENCIES),
+        "anchors": list(eng.ANCHORS), "timezone": eng.DEFAULT_TZ,
+    }
+
+
+@router.get("")
+async def list_sequences(ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    rows = (await db.execute(select(CommsSequence).where(CommsSequence.organisation_id == org.id)
+                             .order_by(CommsSequence.created_at.desc()))).scalars().all()
+    out = []
+    for q in rows:
+        o = await reports.overview(db, q)
+        out.append({**_out(q, detail=False), "summary": {k: o[k] for k in (
+            "enrolled", "active", "completed", "goal_reached", "unique_contacts_emailed", "emails_sent",
+            "next_activity_at", "next_activity_label")}})
+    return out
+
+
+@router.post("")
+async def create_sequence(body: SequenceIn, ctx=_require, db: AsyncSession = Depends(get_db)):
+    user, org = ctx
+    d = _definition(body)
+    errs = _save_errors(d)
+    if errs:
+        raise HTTPException(status_code=422, detail=" ".join(errs))
+    q = CommsSequence(organisation_id=org.id, created_by=user.id, status="draft", **d)
+    db.add(q)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
+    await db.refresh(q)
+    return _out(q)
+
+
+@router.get("/segment-summary")
+async def segment_summary(segment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Clubs and contacts a saved segment would qualify as an entry segment, for the Setup screen."""
+    _, org = ctx
+    return await reports.segment_summary(db, org, segment_id)
+
+
+@router.get("/{sequence_id}")
+async def get_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    return _out(await _get(db, org, sequence_id))
+
+
+@router.put("/{sequence_id}")
+async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Replace the definition. Only a draft or paused campaign: changing the steps under clubs that
+    are part-way through would move them. Pause, edit, resume."""
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status in ("active", "ended"):
+        raise HTTPException(status_code=409, detail=("This campaign has ended." if q.status == "ended"
+                                                      else "Pause the campaign before editing it."))
+    d = _definition(body)
+    errs = _save_errors(d)
+    if errs:
+        raise HTTPException(status_code=422, detail=" ".join(errs))
+    for k, v in d.items():
+        setattr(q, k, v)
+    q.updated_at = datetime.now(timezone.utc)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
+    await db.refresh(q)
+    return _out(q)
+
+
+@router.delete("/{sequence_id}")
+async def delete_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Only a draft that never ran. Anything that has enrolled a club is history and is kept: end it instead."""
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    n = int((await db.scalar(select(func.count(CommsSequenceEnrolment.id)).where(
+        CommsSequenceEnrolment.sequence_id == q.id)) or 0))
+    if q.status != "draft" or n:
+        raise HTTPException(status_code=409, detail="A campaign that has run keeps its history. End it instead.")
+    await db.delete(q)
+    await db.commit()
+    return {"deleted": True}
+
+
+# ─── lifecycle ───────────────────────────────────────────────────────────────
+
+@router.post("/{sequence_id}/preview")
+async def preview_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """How many clubs qualify, how many contacts would get the first email, and per club the
+    recipients, send date and template. Changes nothing."""
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    errs = eng.validate_definition(_out(q)) + await _check_references(db, org, q)
+    res = await reports.preview(db, org, q)
+    res["blocking"] = errs
+    return res
+
+
+@router.post("/{sequence_id}/activate")
+async def activate_sequence(sequence_id: str, body: ActivateIn, ctx=_require, db: AsyncSession = Depends(get_db)):
+    user, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status not in ("draft", "paused"):
+        raise HTTPException(status_code=409, detail=f"The campaign is {q.status}.")
+    errs = eng.validate_definition(_out(q)) + await _check_references(db, org, q)
+    if errs:
+        raise HTTPException(status_code=422, detail=" ".join(errs))
+    now = datetime.now(timezone.utc)
+    first = q.status == "draft"
+    if first:
+        q.activated_at = now
+        q.activated_by = user.id
+        q.include_existing = body.include_existing
+        if not body.include_existing and q.schedule_mode == "rolling":
+            # Everyone who qualifies right now is left alone until they stop qualifying.
+            units = await eng.segment_units(db, org, q.entry_segment_id, {})
+            for k in (units or {}):
+                db.add(CommsSequenceBaseline(sequence_id=q.id, unit_key=k))
+    q.status = "active"
+    q.last_scan_at = None
+    await db.commit()
+    task = asyncio.create_task(eng.run_sequence(q.id, force_scan=True))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return {"status": "active", "include_existing": q.include_existing}
+
+
+@router.post("/{sequence_id}/pause")
+async def pause_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active campaign can be paused.")
+    q.status = "paused"
+    await db.commit()
+    return {"status": "paused"}
+
+
+@router.post("/{sequence_id}/resume")
+async def resume_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    user, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status != "paused":
+        raise HTTPException(status_code=409, detail="Only a paused campaign can be resumed.")
+    errs = eng.validate_definition(_out(q)) + await _check_references(db, org, q)
+    if errs:
+        raise HTTPException(status_code=422, detail=" ".join(errs))
+    q.status = "active"
+    q.last_scan_at = None
+    await db.commit()
+    return {"status": "active"}
+
+
+@router.post("/{sequence_id}/end")
+async def end_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """End the campaign for good: every club still in it stops and what it had left is logged as
+    cancelled. History is kept."""
+    user, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status == "ended":
+        raise HTTPException(status_code=409, detail="The campaign has already ended.")
+    now = datetime.now(timezone.utc)
+    n = await eng.stop_enrolments(db, q, f"The campaign was ended by {_actor(user)}.", now)
+    q.status, q.ended_at, q.ended_by = "ended", now, user.id
+    await db.commit()
+    return {"status": "ended", "stopped": n}
+
+
+@router.post("/{sequence_id}/run-now")
+async def run_now(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Run one pass now, instead of waiting for the next scheduled one. Acts only on what is due."""
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    if q.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active campaign runs.")
+    return await eng.run_sequence(q.id, force_scan=True)
+
+
+# ─── reporting ───────────────────────────────────────────────────────────────
+
+@router.get("/{sequence_id}/overview")
+async def overview(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    return await reports.overview(db, await _get(db, org, sequence_id))
+
+
+@router.get("/{sequence_id}/recipients")
+async def recipients(sequence_id: str, q: str = "", state: str = "", limit: int = 50, offset: int = 0,
+                     ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    if state and state not in reports.STATE_FILTERS:
+        raise HTTPException(status_code=422, detail=f"state must be one of: {', '.join(reports.STATE_FILTERS)}")
+    return await reports.recipients(db, seq, q=q, state=state, limit=max(1, min(limit, 200)), offset=max(0, offset))
+
+
+@router.get("/{sequence_id}/enrolments/{enrolment_id}")
+async def enrolment(sequence_id: str, enrolment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    eid = eng._uuid_or_none(enrolment_id)
+    e = await db.get(CommsSequenceEnrolment, eid) if eid else None
+    if e is None or e.sequence_id != seq.id:
+        raise HTTPException(status_code=404, detail="Not found")
+    return await reports.enrolment_history(db, org, seq, e)
+
+
+@router.get("/{sequence_id}/steps")
+async def steps(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    return await reports.step_report(db, await _get(db, org, sequence_id))
+
+
+@router.get("/contacts/{contact_id}/history")
+async def contact_history(contact_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    _, org = ctx
+    cid = eng._uuid_or_none(contact_id)
+    c = await db.get(CommsContact, cid) if cid else None
+    if c is None or c.organisation_id != org.id:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return await reports.contact_history(db, org, c)

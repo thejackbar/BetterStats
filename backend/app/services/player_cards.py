@@ -3,7 +3,8 @@
 What a card is
 --------------
 A REGULAR card is a player's six career figures (matches, runs, batting average, wickets, bowling
-average, dismissals) plus a RARITY rating from 1 to 99. Nothing about it is stored: figures and
+average, dismissals) plus a RARITY rating from 1 to 99 (`rate_pool` holds every weighting; keepers are rated on
+their keeping as well as their bat). Nothing about it is stored: figures and
 rarity are derived on read from the club's own numbers (`club_snapshot`, cached for a few minutes),
 so a corrected scorecard is wrong nowhere. A SPECIAL card commemorates one event (a century, a
 five-for, a 100th game) and is frozen at that moment; the event is a row in `player_special_cards`.
@@ -306,28 +307,62 @@ def _rank_bonus(rank: Optional[int]) -> int:
     return 0
 
 
+# A keeping career big enough to be rated as a keeper (keeper catches plus stumpings). Lower than this is someone who
+# kept part time, who is rated as a batter or bowler like everyone else.
+KEEPER_MIN_DISMISSALS = 40
+
+# The blend. Everyone: 40% the better of batting and bowling, 15% the weaker (so an all-rounder is ahead of a
+# specialist), 15% outfield dismissals, 30% games played (long service is celebrated). A keeper swaps the bat/ball pair
+# for 30% keeping and 25% the better of batting and bowling, so the gloves count and the bat separates one keeper from
+# another.
+W_MAIN, W_SECOND, W_FIELD, W_GAMES = 0.40, 0.15, 0.15, 0.30
+W_KEEP, W_KEEPER_SKILL = 0.30, 0.25
+RANK_BOARDS = ("runs", "wickets", "dismissals", "matches", "keeping")
+
+
+def _keeping(f: dict) -> int:
+    return int(f.get("catches_wk") or 0) + int(f.get("stumpings") or 0)
+
+
+def _outfield(f: dict) -> int:
+    """Catches not taken as keeper, plus run outs. A keeper's catches and stumpings are rated as keeping instead."""
+    catches = int(f.get("catches") or 0)
+    return max(catches - int(f.get("catches_wk") or 0), 0) + int(f.get("run_outs") or 0)
+
+
 def rate_pool(figs: dict[str, dict]) -> dict[str, dict]:
     """`{pid: {"score": 1..99, "tier": ...}}` for every player in `figs`.
 
-    The score blends where a player sits in the club (percentiles, so a small club's best is still
-    its best), weighted to the stronger of batting and bowling, then adds a bonus for standing on the
-    club's all-time boards (runs, wickets, dismissals, matches). Players with no matches get 1."""
-    played = {p: f for p, f in figs.items() if f["matches"] > 0}
+    Each part is measured against everyone in the club's pool, so a small club's best is still its best:
+    batting (65% runs percentile, 35% average percentile once 10 innings), bowling (65% wickets, 35% average once
+    10 wickets, lower is better), outfield dismissals, games played, and for anyone who has kept, keeping:
+    100 x sqrt(their keeper catches and stumpings / the club's best tally). Keeping is scaled to the club's best,
+    not a percentile, because only a handful of players ever keep and a percentile would put one stumping in the top 1%.
+    A player with KEEPER_MIN_DISMISSALS or more whose keeping is at least as strong as their weaker of bat and ball is
+    blended as a keeper. Then a bonus for the club's all-time boards (runs, wickets, dismissals, matches, keeping):
+    the best two ranks, 6 for 1st, 4 for 2nd or 3rd, 2 for 4th to 10th, capped at 10. Players with no matches get 1.
+    Figures without `catches`/`catches_wk` (older callers) rate exactly as dismissals did before: no keeping, and
+    fielding falls back to `dismissals`."""
+    played = {p: dict(f) for p, f in figs.items() if f["matches"] > 0}
     out = {p: {"score": 1, "tier": "common"} for p in figs}
     if not played:
         return out
+    for f in played.values():
+        split = "catches" in f
+        f["keeping"] = _keeping(f) if split else 0
+        f["outfield"] = _outfield(f) if split else int(f.get("dismissals") or 0)
 
     def col(key):
         return sorted(f[key] for f in played.values())
 
-    runs_s, wk_s, dis_s, mat_s = col("runs"), col("wickets"), col("dismissals"), col("matches")
+    runs_s, wk_s, fld_s, mat_s = col("runs"), col("wickets"), col("outfield"), col("matches")
+    best_keeping = max(f["keeping"] for f in played.values())
     bat_avgs = sorted(f["bat_avg"] for f in played.values() if f["bat_avg"] is not None and f["innings"] >= 10)
     bowl_avgs = sorted(f["bowl_avg"] for f in played.values() if f["bowl_avg"] is not None and f["wickets"] >= 10)
 
     ranks = {}
-    for key in ("runs", "wickets", "dismissals", "matches"):
-        order = sorted(played.values(), key=lambda f: -f[key])
-        for f in order:
+    for key in RANK_BOARDS:
+        for f in played.values():
             if f[key] <= 0:
                 continue
             ranks.setdefault(f["pid"], {})[key] = 1 + sum(1 for g in played.values() if g[key] > f[key])
@@ -339,9 +374,13 @@ def rate_pool(figs: dict[str, dict]) -> dict[str, dict]:
         bowl = _pct(wk_s, f["wickets"]) if f["wickets"] > 0 else 0.0
         if f["bowl_avg"] is not None and f["wickets"] >= 10 and bowl_avgs:
             bowl = 0.65 * bowl + 0.35 * (100.0 - _pct(bowl_avgs, f["bowl_avg"]))
-        field = _pct(dis_s, f["dismissals"]) if f["dismissals"] > 0 else 0.0
+        keep = 100.0 * (f["keeping"] / best_keeping) ** 0.5 if f["keeping"] > 0 else 0.0
+        field = _pct(fld_s, f["outfield"]) if f["outfield"] > 0 else 0.0
         longevity = _pct(mat_s, f["matches"])
-        base = 0.40 * max(bat, bowl) + 0.15 * min(bat, bowl) + 0.15 * field + 0.30 * longevity
+        if f["keeping"] >= KEEPER_MIN_DISMISSALS and keep >= min(bat, bowl):
+            base = W_KEEP * keep + W_KEEPER_SKILL * max(bat, bowl) + W_FIELD * field + W_GAMES * longevity
+        else:
+            base = W_MAIN * max(bat, bowl) + W_SECOND * min(bat, bowl) + W_FIELD * field + W_GAMES * longevity
         bonuses = sorted((_rank_bonus(r) for r in ranks.get(pid, {}).values()), reverse=True)
         bonus = min(sum(bonuses[:2]), 10)
         score = max(1, min(99, int(round(base + bonus))))
@@ -360,6 +399,7 @@ _FIGURES_SQL = """
            COALESCE(SUM(pss.wickets), 0)         AS wickets,
            COALESCE(SUM(pss.runs_conceded), 0)   AS conceded,
            COALESCE(SUM(pss.catches), 0)         AS catches,
+           COALESCE(SUM(pss.catches_wk), 0)      AS catches_wk,
            COALESCE(SUM(pss.run_outs), 0)        AS run_outs,
            COALESCE(SUM(pss.stumpings), 0)       AS stumpings
       FROM v_effective_player_season_stats pss
@@ -407,6 +447,81 @@ async def _junior_only(db: AsyncSession, org_id) -> set[str]:
         return set()
 
 
+# The club's own record of what a player is, as a code the cards filter and the challenges use. `player_role` is the club's
+# label ("Batter", "Bowler", "All Rounder", "Wicketkeeper", "Wicketkeeper-Batter"); a keeper who also bats is a keeper. A
+# player with no usable role is `None` (the screens say "no role recorded", they never guess one from the figures).
+ROLES = {"BAT": "Batter", "BOWL": "Bowler", "AR": "All Rounder", "WK": "Wicketkeeper"}
+
+
+def role_code(player_role, is_wicket_keeper=False) -> Optional[str]:
+    k = "".join(ch for ch in str(player_role or "").lower() if ch.isalpha())
+    if k:
+        if "keeper" in k or k in ("wk", "wkt"):
+            return "WK"
+        if k in ("ar", "all") or k.startswith("allround"):
+            return "AR"
+        if k.startswith("bowl") or k == "bwl":
+            return "BOWL"
+        if k.startswith("bat") or "opener" in k or "opening" in k:
+            return "BAT"
+    return "WK" if is_wicket_keeper else None
+
+
+async def _raise_to_profile(db: AsyncSession, org_id, figs: dict) -> None:
+    """Raise the card figures to what the player's profile header reads, never lower.
+
+    `_FIGURES_SQL` is Cricket Australia's season totals. The profile header adds
+    two things on top, and a card that skipped them read 43 matches and 456 runs
+    beside a profile of 45 and 475 (Applecross, Dec 2026):
+      - the scorecards we hold that CA's totals have not counted yet
+        (`held_topup`, the same function the profile calls), and
+      - matches raised to the Analysis grid's total
+        (`aggregations.grid_matches_for_players`, as the boards and Records do).
+    A failure leaves CA's figures in place: the cards must still draw.
+    """
+    from app.services import held_topup
+    from app.services.aggregations import grid_matches_for_players
+    from app.services.session_safety import rollback_keeping
+    ids = list(figs)
+    try:
+        topups = await held_topup.season_topups_for_players(db, ids, org_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("player cards: held top-up failed for %s", org_id)
+        await rollback_keeping(db)
+        topups = {}
+    for pid, seasons in topups.items():
+        f = figs.get(pid)
+        if not f:
+            continue
+        for t in seasons.values():
+            b, w, fl = t.get("bat"), t.get("bowl"), t.get("field")
+            if b:
+                f["runs"] += b["runs"]
+                f["innings"] += b["innings"]
+                f["not_outs"] = f.get("not_outs", 0) + b["not_outs"]
+            if w:
+                f["wickets"] += w["wickets"]
+                f["conceded"] = f.get("conceded", 0) + w["runs"]
+            if fl:
+                f["catches"] += fl["catches"]
+                f["catches_wk"] += fl["catches_wk"]
+                f["run_outs"] += fl["run_outs"]
+                f["stumpings"] += fl["stumpings"]
+        f["bat_avg"] = _avg(f["runs"], f["innings"], f.get("not_outs", 0))
+        f["bowl_avg"] = _bowl_avg(f.get("conceded", 0), f["wickets"])
+        f["dismissals"] = f["catches"] + f["run_outs"] + f["stumpings"]
+    try:
+        grid = await grid_matches_for_players(db, str(org_id), ids, None, None)
+    except Exception:  # noqa: BLE001
+        logger.exception("player cards: grid matches failed for %s", org_id)
+        await rollback_keeping(db)
+        grid = {}
+    for pid, m in grid.items():
+        f = figs.get(pid)
+        if f and _int(m) > f["matches"]:
+            f["matches"] = _int(m)
+
+
 async def _build_snapshot(db: AsyncSession, org_id) -> dict:
     settings = await load_settings(db, org_id)
     players = await _club_players(db, org_id)
@@ -425,6 +540,7 @@ async def _build_snapshot(db: AsyncSession, org_id) -> dict:
             "hero_photo_url": getattr(p, "hero_photo_url", None),
             "action_photo_url": getattr(p, "action_photo_url", None),
             "hero_source": getattr(p, "hero_source", None),
+            "role": role_code(getattr(p, "player_role", None), bool(getattr(p, "is_wicket_keeper", False))),
         }
 
     figs: dict[str, dict] = {}
@@ -438,14 +554,23 @@ async def _build_snapshot(db: AsyncSession, org_id) -> dict:
                 "matches": _int(r["matches"]),
                 "runs": runs,
                 "innings": innings,
+                "not_outs": not_outs,
+                "conceded": conceded,
                 "bat_avg": _avg(runs, innings, not_outs),
                 "wickets": wickets,
                 "bowl_avg": _bowl_avg(conceded, wickets),
                 "dismissals": _int(r["catches"]) + _int(r["run_outs"]) + _int(r["stumpings"]),
+                "catches": _int(r["catches"]),
+                "catches_wk": _int(r["catches_wk"]),
+                "run_outs": _int(r["run_outs"]),
+                "stumpings": _int(r["stumpings"]),
             }
     for pid in people:
-        figs.setdefault(pid, {"pid": pid, "matches": 0, "runs": 0, "innings": 0, "bat_avg": None,
-                              "wickets": 0, "bowl_avg": None, "dismissals": 0})
+        figs.setdefault(pid, {"pid": pid, "matches": 0, "runs": 0, "innings": 0, "not_outs": 0,
+                              "conceded": 0, "bat_avg": None, "wickets": 0, "bowl_avg": None, "dismissals": 0,
+                              "catches": 0, "catches_wk": 0, "run_outs": 0, "stumpings": 0})
+    if figs:
+        await _raise_to_profile(db, org_id, figs)
 
     rating = rate_pool(figs)
     pool: dict[str, list[str]] = {t: [] for t in TIERS}
@@ -637,6 +762,7 @@ def regular_card(snap: dict, pid: str) -> Optional[dict]:
         "hero_photo_url": person["hero_photo_url"],
         "action_photo_url": person["action_photo_url"],
         "hero_source": person["hero_source"],
+        "role": person.get("role"),
         "matches": f.get("matches", 0),
         "runs": f.get("runs", 0),
         "bat_avg": f.get("bat_avg"),
@@ -664,6 +790,7 @@ def special_card(snap: dict, row: dict) -> Optional[dict]:
         "hero_photo_url": person["hero_photo_url"],
         "action_photo_url": person["action_photo_url"],
         "hero_source": person["hero_source"],
+        "role": person.get("role"),
         "title": row["title"],
         "occurred_on": row["occurred_on"].isoformat() if row["occurred_on"] else None,
         "detail": row["detail"] or {},

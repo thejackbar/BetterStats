@@ -56,6 +56,7 @@ from app.services import email_service, meta_capi
 from app.services import module_subscriptions as mod_subs
 from app.services import platform_settings as ps
 from app.services import rate_limit
+from app.services import returning_club_followup
 from app.services.login_audit import client_ip
 from app.services.usage_tracker import record_event_bg
 
@@ -87,7 +88,7 @@ MIN_FILL_MS = 4000
 # a visitor whose search returned results but who never clicked one (the
 # interest-without-commitment signal the Meta Ads page can now surface).
 FUNNEL_STEPS = {
-    "club_searched", "club_prepared", "admin_details_completed",
+    "club_searched", "club_prepared", "signup_form_opened", "admin_details_completed",
     "email_code_sent", "email_verified", "acknowledgements_accepted",
     "submit_attempted", "registration_completed",
 }
@@ -150,7 +151,7 @@ class TrackStepRequest(BaseModel):
 # when it finds itself on /trial. The page offers this request instead. It is
 # stored as a club_onboarding_requests row (so a failed email never loses it)
 # and emailed to these two people.
-TRIAL_EXTENSION_NOTIFY = ("jack@bettersports.com.au", "elton@bettersports.com.au")
+TRIAL_EXTENSION_NOTIFY = returning_club_followup.STAFF_NOTIFY   # one list for both
 # A paused club that asks gets this many days straight away, ONCE per club. The
 # row is saved with source 'trial_extension_granted' (a later ask is saved as a
 # plain 'trial_extension_request' and left for staff), which is also how "once"
@@ -235,7 +236,8 @@ async def _grant_extension(db: AsyncSession, *, club: str, client_org_id: Option
 
     existing = await sst._reclaimable_existing(
         db, await find_matching_organisation(
-            db, _parse_uuid(client_org_id or ""), club, include_archived=False))
+            db, _parse_uuid(client_org_id or ""), club, include_archived=False),
+        lapsed_is_new=False)   # this request is about the registered club whose trial ran out
     if existing is None:
         return None, False, "Club not found among registered clubs, nothing extended.", None
     org = await sst._paused_org(db, existing)
@@ -608,4 +610,5 @@ async def submit(
         )
 
     # The frontend follows this straight into the new admin's live dashboard.
-    return {**result, "redirect": "/admin"}
+    # A returning admin was not signed in (no session, password untouched): they go to the sign-in page.
+    return {**result, "redirect": "/login" if result.get("returning_admin") else "/admin"}

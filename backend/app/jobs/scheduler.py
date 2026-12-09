@@ -817,6 +817,17 @@ async def webinar_upkeep():
         logger.error(f"Webinar reminder sweep failed: {e}")
 
 
+async def comms_campaigns_tick():
+    """BetterComms Campaigns: one pass over every active campaign. Enrols clubs that now qualify and
+    sends whatever is due. Each campaign is isolated, and a pass acts only on what is due, so a missed
+    or overlapping tick is harmless (steps advance before they send)."""
+    from app.services import comms_sequences
+    try:
+        await comms_sequences.run_all_active()
+    except Exception as e:
+        logger.error(f"BetterComms campaigns tick failed: {e}")
+
+
 async def comms_daily_maintenance():
     """BetterComms daily housekeeping, run just after the AWS quota window rolls
     over (midnight UTC): (1) trip the bounce/complaint circuit breaker on any
@@ -976,6 +987,57 @@ def start_scheduler():
         minute=0,
         id="daily_square_sync",
         replace_existing=True,
+    )
+    # Teamwear: payment reminders on the schedule each campaign sets (days around the due date).
+    # Never cancels an unpaid order; that stays the coordinator's call.
+    from app.services.teamwear_notify import run_reminders as _teamwear_reminders, run_square_checks as _teamwear_square
+    scheduler.add_job(
+        _teamwear_reminders,
+        trigger="cron",
+        hour=9,
+        minute=17,
+        timezone=PERTH,
+        id="daily_teamwear_reminders",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Teamwear card payments taken on a Square payment link: read them back every 15 minutes
+    # (Square has no per-club webhook here). Only links opened in the last 7 days are read.
+    scheduler.add_job(
+        _teamwear_square,
+        trigger="interval",
+        minutes=15,
+        id="teamwear_square_checks",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Card payments of what a player owes, taken on a Square payment link: read back every 15 minutes
+    # (the same reason as teamwear). Only links opened in the last 7 days are read.
+    from app.services.online_pay import run_square_checks as _online_pay_square
+    scheduler.add_job(
+        _online_pay_square,
+        trigger="interval",
+        minutes=15,
+        id="online_pay_square_checks",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Card deposits: read each BetterAdmin club's Stripe and Square deposits once a day, so the deposits report and
+    # the payments report's Deposit column are current without anyone pressing Refresh.
+    from app.services.merchant_payouts import run_daily as _deposits_daily
+    scheduler.add_job(
+        _deposits_daily,
+        trigger="cron",
+        hour=5,
+        minute=43,
+        timezone=PERTH,
+        id="daily_card_deposits",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
     # BetterFantasyCricket — settle due fantasy rounds daily (after the weekly
     # sync, and to pick up any mid-week scorecard corrections).
@@ -1207,6 +1269,17 @@ def start_scheduler():
         timezone="UTC",
         id="comms_daily_maintenance",
         replace_existing=True,
+    )
+    # BetterComms Campaigns — every 10 minutes at :03 steps. Only campaigns a super admin has
+    # activated do anything; max_instances=1 and coalesce keep a slow pass from stacking.
+    scheduler.add_job(
+        comms_campaigns_tick,
+        trigger="cron",
+        minute="3,13,23,33,43,53",
+        id="comms_campaigns_tick",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
     # BetterCricket outreach — crawl the national club directory. Two modes, both
     # opt-in via marketing_crawl_enabled:

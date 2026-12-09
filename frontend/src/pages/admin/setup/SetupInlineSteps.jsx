@@ -104,6 +104,19 @@ export function FullRebuildStep({ step, onRefresh }) {
 
 /* ── Step: Logo, colours and player names ───────────────────────────────── */
 
+// Says what the club was given at setup (services/starter_brand.py) and that
+// it is a first guess, so nobody mistakes it for something they chose.
+export function starterBrandNote(sb) {
+  const what = sb.logo && sb.colours
+    ? 'your logo and colours'
+    : sb.logo ? 'your logo' : 'your colours'
+  const cut = sb.logo && (sb.cut === 'edge' || sb.cut === 'edge_only')
+    ? ' We took the background off the logo and gave it a white edge so it reads on dark pages.'
+    : ''
+  const from = sb.logo ? ' The colours were picked from the logo.' : ''
+  return `We pulled ${what} from Cricket Australia when the club was set up.${cut}${sb.colours ? from : ''} Check they look right, then save or replace them.`
+}
+
 export function BrandingStep({ onRefresh }) {
   const [settings, setSettings] = useState(null)
   const [primary, setPrimary] = useState('#16c784')
@@ -192,6 +205,11 @@ export function BrandingStep({ onRefresh }) {
         <p className="font-mono text-[10px] text-pb-faintest mt-1.5">
           The editor opens on upload so you can crop and strip the background before it saves.
         </p>
+        {settings?.starter_brand?.applied && (settings.starter_brand.logo || settings.starter_brand.colours) && (
+          <p data-starter-brand-note className="text-[12px] text-pb-dim mt-2 max-w-md">
+            {starterBrandNote(settings.starter_brand)}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">

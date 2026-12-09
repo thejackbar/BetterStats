@@ -8,6 +8,7 @@ import { PbSpinner } from '../../lib/presskit'
 import Calendar from '../../components/admin/clubmanager/Calendar'
 import DateTimePicker from '../../components/admin/crm/DateTimePicker'
 import { PersonPicker } from '../../components/admin/clubmanager/pickers'
+import { partyLabel, headcountLabel } from '../../lib/eventHeadcount'
 
 // One input look for the whole module — the same class the shared kit's
 // TextInput/Select wear, so a hand-built control here matches a kit one.
@@ -56,7 +57,7 @@ function RegistrationRow({ reg, onChanged }) {
   return (
     <div className="flex items-center justify-between gap-2 bg-pb-surface2/40 border pb-hairline rounded px-3 py-2">
       <div>
-        <div className="text-pb-text text-sm">{reg.full_name} {reg.quantity > 1 ? `×${reg.quantity}` : ''}</div>
+        <div className="text-pb-text text-sm">{reg.full_name}{partyLabel(reg) && <span className="text-pb-faint"> · {partyLabel(reg)}</span>}</div>
         <div className="font-mono text-[10px] text-pb-faint">{reg.email || reg.phone || '—'}{reg.amount_cents > 0 ? ` · ${money(reg.amount_cents)}` : ''}</div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
@@ -71,14 +72,15 @@ function RegistrationRow({ reg, onChanged }) {
 
 function NewRegistrationForm({ eventId, onAdded }) {
   const toast = useToast()
-  const [form, setForm] = useState({ full_name: '', email: '', phone: '', quantity: 1 })
+  const [form, setForm] = useState({ full_name: '', email: '', phone: '', adults: 1, kids: 0 })
   const [busy, setBusy] = useState(false)
+  const people = form.adults + form.kids
   async function submit() {
-    if (!form.full_name.trim()) return
+    if (!form.full_name.trim() || people < 1) return
     setBusy(true)
     try {
       await api.eventCreateRegistration(eventId, form)
-      setForm({ full_name: '', email: '', phone: '', quantity: 1 })
+      setForm({ full_name: '', email: '', phone: '', adults: 1, kids: 0 })
       onAdded()
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
@@ -86,8 +88,15 @@ function NewRegistrationForm({ eventId, onAdded }) {
     <div className="flex flex-wrap gap-2 mt-2">
       <input className={`${inp} flex-1 min-w-[120px]`} placeholder="Name" value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} />
       <input className={`${inp} w-40`} placeholder="Email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
-      <input type="number" min="1" className={`${inp} w-20`} value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: Number(e.target.value) || 1 }))} />
-      <button onClick={submit} disabled={busy || !form.full_name.trim()} className="pb-btn pb-btn-sm pb-btn-secondary">
+      {/* A visible label: the boxes start at 1 and 0, so a placeholder never shows. */}
+      {[['adults', 'Adults'], ['kids', 'Kids']].map(([key, text]) => (
+        <label key={key} className="flex items-center gap-1.5">
+          <span className="font-mono text-[11px] text-pb-faint">{text}</span>
+          <input type="number" min="0" className={`${inp.replace("w-full", "")} w-20`}
+            value={form[key]} onChange={e => setForm(f => ({ ...f, [key]: Math.max(0, Math.floor(Number(e.target.value)) || 0) }))} />
+        </label>
+      ))}
+      <button onClick={submit} disabled={busy || !form.full_name.trim() || people < 1} className="pb-btn pb-btn-sm pb-btn-secondary">
         + Add (manual RSVP)
       </button>
     </div>
@@ -98,6 +107,7 @@ function RegistrationsPanel({ event }) {
   const toast = useToast()
   const [regs, setRegs] = useState(null)
   const [registeredCount, setRegisteredCount] = useState(0)
+  const [headcount, setHeadcount] = useState(null)
   const [qr, setQr] = useState(null)
   const publicUrl = `${window.location.origin}/events/${event.id}`
 
@@ -105,6 +115,7 @@ function RegistrationsPanel({ event }) {
     api.eventListRegistrations(event.id).then(d => {
       setRegs(d.registrations || [])
       setRegisteredCount(d.registered_count || 0)
+      setHeadcount(d.headcount || null)
     }).catch(e => toast.error(e.message))
   }, [event.id, toast])
 
@@ -139,6 +150,7 @@ function RegistrationsPanel({ event }) {
         <div className="font-mono text-[10px] tracking-wide3 text-pb-faintest mb-1.5">
           REGISTRATIONS {event.capacity != null ? `(${registeredCount}/${event.capacity})` : `(${registeredCount})`}
         </div>
+        {headcountLabel(headcount) && <div className="font-mono text-[11px] text-pb-dim mb-1.5">{headcountLabel(headcount)}</div>}
         {regs === null ? <PbSpinner message="Loading…" /> : (
           <div className="space-y-1.5">
             {regs.length === 0 && <div className="font-mono text-[10px] text-pb-faintest">No registrations yet.</div>}
@@ -246,7 +258,7 @@ function EventForm({ event, seedDate, types, members, onSaved, onClose }) {
         </div>
         <div>
           <label className={lbl}>DESCRIPTION</label>
-          <textarea className={inp} rows={3} placeholder="Details (optional)" value={form.description} onChange={e => set({ description: e.target.value })} />
+          <textarea className={`${inp} resize-y`} rows={8} placeholder="Details (optional). Line breaks and blank lines show on the public page as typed." value={form.description} onChange={e => set({ description: e.target.value })} />
         </div>
 
         <div className="border-t pb-hairline-t pt-3">

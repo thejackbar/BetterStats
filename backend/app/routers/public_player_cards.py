@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import get_db
 from app.routers.public_availability import _club_branding, _club_for_token, _client_ip, _player_for_session
-from app.services import player_card_alerts as alerts, player_card_challenges as challenges, player_card_catalogue as catalogue, player_card_community as community, player_card_designs as pack_designs, player_card_sets as card_sets, player_card_social as social, player_card_swaps as swaps, player_cards as cards, rate_limit
+from app.services import player_card_alerts as alerts, player_card_market as market, player_card_challenges as challenges, player_card_catalogue as catalogue, player_card_community as community, player_card_designs as pack_designs, player_card_sets as card_sets, player_card_social as social, player_card_swaps as swaps, player_cards as cards, rate_limit
 from app.services.session_safety import rollback_keeping
 
 router = APIRouter(prefix="/public/availability", tags=["public-player-cards"])
@@ -53,6 +53,8 @@ async def get_my_cards(token: str, request: Request, db: AsyncSession = Depends(
     await db.commit()
     packs = await cards.available_packs(db, pid, snap)
     collection = await cards.collection(db, club, player, snap)
+    # How many other players have each card the asker holds on their wish list: a count, never names.
+    await social.with_wanted_by(db, club, snap, pid, collection["cards"])
     return {
         "club": _club_branding(club),
         "week_resets_at": cards.week_ends_at(snap["settings"]).isoformat(),
@@ -157,12 +159,13 @@ async def get_my_swaps(token: str, request: Request, db: AsyncSession = Depends(
         "people": await swaps.swap_people(db, club, snap, me),
         "expires_days": swaps.SWAP_DAYS,
         "max_open": swaps.MAX_OUTGOING,
+        "me": me,  # the builder picks out the cards of you another player holds, and theirs that you hold
     }
 
 
 @router.get("/{token}/me/cards/catalogue")
 async def get_catalogue(token: str, request: Request, filter: str = "all", sort: str = "rarity", q: str = "", offset: int = 0, limit: int = 12, have: str = "all",
-                        set: str = "", db: AsyncSession = Depends(get_db)):
+                        set: str = "", role: str = "", db: AsyncSession = Depends(get_db)):
     """The club's whole set, a window at a time, laid out like the player's own book (players, then special cards in
     stacks). Nothing needs to be held, and nothing about anyone's collection is shown beyond whether a copy could be swapped."""
     club, player, snap = await _ready(db, request, token)
@@ -170,7 +173,7 @@ async def get_catalogue(token: str, request: Request, filter: str = "all", sort:
                        detail="Slow down. Give it a few seconds and try again.")
     if sort not in catalogue.SORTS:
         sort = "rarity"
-    return await catalogue.page(db, club, snap, str(player.id), filter=filter[:20], sort=sort, q=q[:80], offset=offset, limit=limit, have=have[:12], set_key=(set[:60] or None))
+    return await catalogue.page(db, club, snap, str(player.id), filter=filter[:20], sort=sort, q=q[:80], offset=offset, limit=limit, have=have[:12], set_key=(set[:60] or None), role=role[:8])
 
 
 @router.get("/{token}/me/cards/catalogue/holders")
@@ -225,6 +228,41 @@ async def ask_for_swap(token: str, body: SwapBody, request: Request, db: AsyncSe
     return {"id": new_id, "status": "pending"}
 
 
+# Declared before `/swaps/{swap_id}/{action}`, which would otherwise take `suggested/dismiss`.
+class DismissBody(BaseModel):
+    player_id: str
+    give_key: str
+    want_key: str
+
+
+@router.post("/{token}/me/cards/swaps/suggested/dismiss")
+async def dismiss_suggested(token: str, body: DismissBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """Hide one suggested swap (the pairing of the two cards with that player) from the asker's list."""
+    club, player, snap = await _ready(db, request, token)
+    rate_limit.enforce(f"cards-dismiss:{player.id}:{_client_ip(request)}", SWAP_LIMIT * 2, SWAP_WINDOW,
+                       detail="Slow down. Give it a few seconds and try again.")
+    try:
+        await social.dismiss_suggestion(db, club, snap, str(player.id), body.player_id, body.give_key, body.want_key)
+    except swaps.SwapError as exc:
+        await db.rollback()
+        raise _refuse(exc)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/{token}/me/cards/swaps/suggested/restore")
+async def restore_suggested(token: str, body: DismissBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """Undo a dismissal, so the suggested swap can come back."""
+    club, player, snap = await _ready(db, request, token)
+    try:
+        await social.restore_suggestion(db, club, str(player.id), body.player_id, body.give_key, body.want_key)
+    except swaps.SwapError as exc:
+        await db.rollback()
+        raise _refuse(exc)
+    await db.commit()
+    return {"ok": True}
+
+
 @router.post("/{token}/me/cards/swaps/{swap_id}/counter")
 async def counter_swap(token: str, swap_id: str, body: CounterBody, request: Request, db: AsyncSession = Depends(get_db), background_tasks: BackgroundTasks = None):
     """Answer a request with a changed one: a new request back to the person who asked, and the old one ends as countered."""
@@ -277,6 +315,7 @@ class PrefsBody(BaseModel):
     alert_wants: Optional[bool] = None
     board_hidden: Optional[bool] = None
     feed_hidden: Optional[bool] = None
+    wants_hidden: Optional[bool] = None
 
 
 class CardsBody(BaseModel):
@@ -320,6 +359,43 @@ async def remove_want(token: str, key: str, request: Request, db: AsyncSession =
     club, player, snap = await _ready(db, request, token)
     try:
         await social.remove_want(db, club, str(player.id), key)
+    except swaps.SwapError as exc:
+        await db.rollback()
+        raise _refuse(exc)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.get("/{token}/me/cards/market")
+async def get_market(token: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """What other players are after: the asker's cards in demand, and everyone with a visible wish list."""
+    club, player, snap = await _ready(db, request, token)
+    return await market.overview(db, club, snap, str(player.id))
+
+
+@router.get("/{token}/me/cards/market/{player_id}")
+async def get_market_player(token: str, player_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """One player's wish list and tradeable cards, marked against the asker's own."""
+    club, player, snap = await _ready(db, request, token)
+    try:
+        return await market.player_detail(db, club, snap, str(player.id), player_id)
+    except swaps.SwapError as exc:
+        raise _refuse(exc)
+
+
+class PileBody(BaseModel):
+    key: str
+    on: bool
+
+
+@router.post("/{token}/me/cards/pile")
+async def set_pile(token: str, body: PileBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """Put a spare in the player's pile (visible to the club in the Market), or take it out."""
+    club, player, snap = await _ready(db, request, token)
+    rate_limit.enforce(f"cards-pile:{player.id}:{_client_ip(request)}", SWAP_LIMIT * 2, SWAP_WINDOW,
+                       detail="Slow down. Give it a few seconds and try again.")
+    try:
+        await social.set_pile(db, club, snap, str(player.id), body.key, body.on)
     except swaps.SwapError as exc:
         await db.rollback()
         raise _refuse(exc)

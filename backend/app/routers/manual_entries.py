@@ -55,7 +55,7 @@ from app.models.db import (
     get_db,
 )
 from app.routers.auth import get_current_club, get_current_user
-from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, scorebook_innings
+from app.services import dismissal, game_import_staging, import_cleanup, manual_game_check, manual_premiership, manual_result, premierships, public_cache, scorebook_innings
 from app.services import import_ingest as ingest
 from app.services.grade_labels import suggest_categories, suggest_category
 from app.services.season_resolve import (
@@ -69,7 +69,10 @@ from app.services.sync import _compute_milestones
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"])
+# Every write here changes what the club's public pages show (a typed game or adjustment, an import), so the
+# pages' kept answers are rebuilt after it (services/public_cache.py). Previews and checks are skipped there.
+router = APIRouter(prefix="/club-admin/manual-entries", tags=["manual-entries"],
+                   dependencies=[Depends(public_cache.rebuild_after("manual_entry"))])
 
 
 # ─── Pydantic schemas ────────────────────────────────────────────────────────
@@ -1740,7 +1743,8 @@ async def check_scorecard_duplicate(
                g.opp_club_name, g.source, gr.name AS grade
         FROM v_effective_games g
         LEFT JOIN grades gr ON gr.id = g.grade_id
-        WHERE g.organisation_id = :org AND g.played_at = :d {exclude_clause}
+        WHERE (g.organisation_id = :org OR g.home_org_id = :org OR g.away_org_id = :org)
+          AND g.played_at = :d {exclude_clause}
         ORDER BY g.source
     """), params)).mappings().all()
     opp_toks = [w for w in re.split(r"[^a-z0-9]+", (opponent or "").lower()) if len(w) > 2]
@@ -2306,7 +2310,48 @@ async def undo_edit(
         f = (await db.execute(select(ManualFieldingStat.player_id).where(ManualFieldingStat.manual_game_id == gid))).scalars().all()
         return {pid for pid in (list(b) + list(o) + list(f)) if pid}
 
-    if action == "create":
+    if table == "game_stat_exclusions" and action in ("create", "delete"):
+        # A whole match the club left out of its players' stats (services/stat_exclusions.py).
+        # Undoing the exclusion counts the match again; undoing "counted again" leaves it out again.
+        from app.services import stat_exclusions as _sx
+        if action == "create":
+            snap = await _sx.restore(db, club.id, current_user.id, int(target_id))
+            if snap is None:
+                raise HTTPException(status_code=409, detail="That match is already counted in your stats.")
+        else:
+            snap = dict(log.before_json or {})
+            if not snap.get("game_id"):
+                raise HTTPException(status_code=400, detail="No snapshot available for this entry")
+            try:
+                await _sx.exclude(db, club.id, current_user.id, uuid.UUID(str(snap["game_id"])),
+                                  snap.get("source") or "api", snap.get("note"))
+            except _sx.Refused as e:
+                raise HTTPException(status_code=e.status, detail=str(e))
+        undo_player_ids |= set(await _sx.players_in(db, club.id, snap["game_id"], snap.get("source") or "api"))
+    elif table == "game_exclusions" and action in ("create", "delete"):
+        # A player marked as named for a synced game but not having played it
+        # (services/game_exclusions.py). Undoing the mark counts the game again;
+        # undoing its removal marks it again, unless the player has since got a
+        # line on the card or been marked by someone else.
+        from app.services import game_exclusions as _gx
+        if action == "create":
+            snap = await _gx.unmark(db, club.id, int(target_id))
+            if snap is None:
+                raise HTTPException(status_code=409, detail="That mark has already been taken off.")
+        else:
+            snap = dict(log.before_json or {})
+            if not snap.get("game_id"):
+                raise HTTPException(status_code=400, detail="No snapshot available for this entry")
+            try:
+                restored = await _gx.restore(db, club.id, snap)
+            except _gx.MarkRefused as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            if restored is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The player now has a line on the card for that game, or is already marked, so there is nothing to put back.")
+        undo_player_ids.add(uuid.UUID(str(snap["player_id"])))
+    elif action == "create":
         # Undo create → delete the row
         if table == "manual_season_adjustments":
             row = await db.get(ManualSeasonAdjustment, int(target_id))
@@ -3091,6 +3136,30 @@ async def _write_games(
                 ignored_synced += 1
             continue
 
+        # A synced game the club has already paired to a card of its OWN, where Card review chose
+        # Cricket Australia's scorecard so the synced game is the one showing (Payneham Dec 2026:
+        # two Under 16 games a person had switched to the CA card). The pair is one-to-one
+        # (uq_manual_games_superseded_by_game), so a second card cannot be paired to it: the insert
+        # failed on the index and the whole import read "every game had a row that failed". The
+        # sheet is the club's newer decision about that match, so it REPLACES that card, exactly as
+        # an overwrite replaces any other manual match (snapshot for undo, nothing the card held is
+        # lost without a record), and inherits the pair, now preferring the import. A card of
+        # ANOTHER club on a shared fixture is never ours to replace.
+        replaced_paired_card = False
+        if dup and overwrite and dup["source"] != "manual":
+            held = (await db.execute(_t(
+                "SELECT id::text AS id, organisation_id::text AS org FROM manual_games "
+                "WHERE superseded_by_game_id = :g"), {"g": dup["id"]})).mappings().first()
+            if held and held["org"] == str(club.id):
+                dup = {**dup, "id": held["id"], "source": "manual", "paired_to": dup["id"],
+                       "pair_prefers_import": True, "pairing_locked": True}
+                replaced_paired_card = True
+            elif held:
+                errors.append({"row": group[0][0], "data": group[0][1],
+                               "error": f"Game '{game_key}': this match is already paired to another "
+                                        "club's scorecard, so this import cannot take its place."})
+                continue
+
         # In overwrite mode: a MANUAL duplicate is replaced in place (snapshot +
         # delete + rewrite); a SYNCED (Cricket Australia) duplicate is SUPERSEDED
         # — the imported match becomes the record for it, the synced game steps
@@ -3367,6 +3436,11 @@ async def _write_games(
             # re-sourcing, so the caller marks it import-authoritative and the
             # season totals count the import instead of CA's own summary.
             superseded_ids.append(game_id)
+            authoritative_season_ids.add(season.id)
+        elif replaced_paired_card:
+            # The chosen card's `review_choice` is what kept this season counted match by match; the
+            # replacement has none, so the season is marked import-authoritative instead. Not added
+            # to `superseded_ids`: the game is already counted once, as an overwrite.
             authoritative_season_ids.add(season.id)
 
     return {
@@ -4353,8 +4427,10 @@ async def commit_manual_games(
 
     if not created_game_ids and not ignored:
         await db.rollback()
+        first = (errors[0].get("error") or "").strip() if errors else ""
         raise HTTPException(422, "Nothing imported — every game had a row that failed. "
-                                 "Fix the errors listed and upload again.")
+                                 + (f"First error: {first[:300]} " if first else "")
+                                 + "Fix the errors and upload again.")
     if not created_game_ids:
         # Everything the sheet held already exists and was discarded. Nothing
         # was written, so there is nothing to log or undo — but this is a

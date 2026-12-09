@@ -72,12 +72,19 @@ const byEvent = (a, b) => {
 }
 
 // What the book shows for a filter: the player cards, then the special cards grouped by kind and player.
-export function buildItems(cards, { filter, sort, meId }) {
+export const ROLE_FILTERS = [['BAT', 'Batters'], ['BOWL', 'Bowlers'], ['AR', 'All-rounders'], ['WK', 'Keepers']]
+
+export function buildItems(cards, { filter, sort, meId, role = '' }) {
   let pool = cards
-  if (filter === 'doubles') pool = pool.filter((c) => (c.copies || 1) > 1)
-  const wantPlayers = filter === 'all' || filter === 'regular' || filter === 'doubles'
+  // In your own book a double is a card held twice; in someone else's cards (browse) it is a card with a spare copy.
+  if (filter === 'doubles') pool = pool.filter((c) => (c.spare != null ? c.spare > 0 : (c.copies || 1) > 1))
+  if (filter === 'wanted') pool = pool.filter((c) => c.wanted_by > 0)
+  // The role comes from the club's own record of the player; `none` is the players it has no role for.
+  if (role) pool = pool.filter((c) => (c.role || 'none') === role)
+  const wide = filter === 'doubles' || filter === 'wanted'
+  const wantPlayers = filter === 'all' || filter === 'regular' || wide
   const cat = CATEGORIES.find((c) => c.key === filter)
-  const wantSpecials = filter === 'all' || filter === 'special' || filter === 'doubles' || !!cat
+  const wantSpecials = filter === 'all' || filter === 'special' || wide || !!cat
   const items = []
   if (wantPlayers) items.push(...pool.filter((c) => c.kind === 'player').sort(SORTERS[sort] || SORTERS.recent))
   if (wantSpecials) {
@@ -221,6 +228,11 @@ function Viewer({ card, club, accent, display, sponsor, onClose, onShare, onOffe
         <div style={{ font: `600 11px ${MONO}`, letterSpacing: 1.6, textTransform: 'uppercase', color: 'rgba(255,255,255,.75)', textAlign: 'center' }}>
           {countOf(card, browse) > 1 ? `${countOf(card, browse)} ${browse ? 'could go' : 'copies'}  ·  ` : ''}Tap the card to turn it over
         </div>
+        {!browse && card.wanted_by > 0 && (
+          <div data-viewer-wanted style={{ font: `600 11px ${MONO}`, letterSpacing: 1.2, textTransform: 'uppercase', color: onColor(accent), background: accent, borderRadius: 999, padding: '4px 12px' }}>
+            On {card.wanted_by} {card.wanted_by === 1 ? 'wish list' : 'wish lists'}
+          </div>
+        )}
         <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
           {onShare && <button type="button" data-viewer-share onClick={() => onShare(card)} style={actionBtn}>Share</button>}
           {action && <button type="button" data-viewer-action onClick={() => action.onClick(card)} style={{ ...actionBtn, background: action.primary ? action.accent : actionBtn.background, color: action.primary ? onColor(action.accent) : '#fff', border: action.primary ? 0 : actionBtn.border }}>{action.label}</button>}
@@ -265,6 +277,7 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
   const [needle, setNeedle] = useState('')
   const [have, setHave] = useState('all') // the club's set only: all | not_mine | swappable
   const [filter, setFilter] = useState('all')
+  const [role, setRole] = useState('')
   const [page, setPage] = useState(0)
   const [open, setOpen] = useState(null)
   const [stack, setStack] = useState(null)
@@ -296,10 +309,13 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
   const specialOwned = totals?.special_owned ?? 0
 
   const counts = useMemo(() => {
-    const out = { special: 0, doubles: 0 }
+    const out = { special: 0, doubles: 0, wanted: 0, none: 0, noSpare: 0, roles: {} }
     for (const c of cards) {
+      if (c.wanted_by > 0) out.wanted += 1
+      if (c.role) out.roles[c.role] = (out.roles[c.role] || 0) + 1; else out.none += 1
       if (c.kind === 'special') { out.special += 1; const k = CAT_OF[c.special_kind]; out[k] = (out[k] || 0) + 1 }
-      if (countOf(c, browse) > 1) out.doubles += 1
+      if (browse ? c.spare > 0 : countOf(c, browse) > 1) out.doubles += 1
+      if (c.spare === 0) out.noSpare += 1
     }
     return out
   }, [cards, browse])
@@ -313,8 +329,16 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
     { key: 'regular', label: 'Players' },
     ...(counts.special ? [{ key: 'special', label: 'Specials', n: counts.special }] : []),
     ...CATEGORIES.filter((c) => counts[c.key]).map((c) => ({ key: c.key, label: c.label, n: counts[c.key] })),
-    ...(browse ? [] : [{ key: 'doubles', label: 'Doubles', n: counts.doubles }]),
+    // Someone else's cards: Doubles only when it would tell the cards apart (some have a spare, some do not).
+    ...(browse ? (counts.doubles > 0 && counts.noSpare > 0 ? [{ key: 'doubles', label: 'Doubles', n: counts.doubles }] : []) : [{ key: 'doubles', label: 'Doubles', n: counts.doubles }, { key: 'wanted', label: 'Wanted', n: counts.wanted }]),
   ], [counts, browse, remote])
+  // Role chips come from the club's own player records. With none recorded there is nothing to filter on, so no row is drawn.
+  const roleChips = useMemo(() => {
+    if (remote) return [{ key: '', label: 'Any role' }, ...ROLE_FILTERS.map(([key, label]) => ({ key, label })), { key: 'none', label: 'No role recorded' }]
+    if (!Object.keys(counts.roles).length) return []
+    return [{ key: '', label: 'Any role' }, ...ROLE_FILTERS.filter(([key]) => counts.roles[key]).map(([key, label]) => ({ key, label, n: counts.roles[key] })),
+      ...(counts.none ? [{ key: 'none', label: 'No role recorded', n: counts.none }] : [])]
+  }, [counts, remote])
 
   const shownCards = useMemo(() => {
     const words = needle.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -323,25 +347,25 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
   }, [cards, needle])
   const list = useMemo(() => {
     if (remote) return remote.items || []
-    const items = buildItems(shownCards, { filter, sort, meId })
+    const items = buildItems(shownCards, { filter, sort, meId, role })
     // Grey slots are for the players still to find. Special cards are counted in the header instead.
-    const empties = !browse && (filter === 'all' || filter === 'regular') ? Math.max(0, (totals?.regular_total || 0) - owned) : 0
+    const empties = !browse && !role && (filter === 'all' || filter === 'regular') ? Math.max(0, (totals?.regular_total || 0) - owned) : 0
     return [...items, ...Array.from({ length: empties }, (_, i) => ({ empty: true, key: `empty-${i}` }))]
-  }, [shownCards, filter, sort, totals, owned, meId, browse, remote])
+  }, [shownCards, filter, role, sort, totals, owned, meId, browse, remote])
 
   const slotsPerSpread = perPage * pagesShown
   const listLength = remote ? (remote.total || 0) : list.length
   const spreads = Math.max(1, Math.ceil(listLength / slotsPerSpread))
   const at = Math.min(page, spreads - 1)
   useEffect(() => { if (page > spreads - 1) setPage(spreads - 1) }, [page, spreads])
-  useEffect(() => { setPage(0) }, [sort, filter, mode, needle, have])
+  useEffect(() => { setPage(0) }, [sort, filter, role, mode, needle, have])
   // The club's set is asked for a window at a time, a moment after typing stops.
   const onQuery = remote?.onQuery
   useEffect(() => {
     if (!onQuery) return undefined
-    const t = setTimeout(() => onQuery({ filter, sort, q: needle.trim(), offset: at * slotsPerSpread, limit: slotsPerSpread, ...(have !== 'all' ? { have } : {}) }), needle ? 250 : 0)
+    const t = setTimeout(() => onQuery({ filter, sort, q: needle.trim(), offset: at * slotsPerSpread, limit: slotsPerSpread, ...(have !== 'all' ? { have } : {}), ...(role ? { role } : {}) }), needle ? 250 : 0)
     return () => clearTimeout(t)
-  }, [onQuery, filter, sort, needle, at, slotsPerSpread, have])
+  }, [onQuery, filter, role, sort, needle, at, slotsPerSpread, have])
 
   const turn = (dir) => {
     const next = Math.max(0, Math.min(spreads - 1, at + dir))
@@ -420,6 +444,17 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
         ))}
       </div>
 
+      {roleChips.length > 0 && (
+        <div role="tablist" aria-label="Role" data-gallery-roles style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          {roleChips.map((f) => (
+            <button key={f.key || 'any'} type="button" role="tab" aria-selected={role === f.key} onClick={() => setRole(f.key)} data-gallery-role={f.key || 'any'}
+              style={{ padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: '1px solid var(--pb-hairline, rgba(255,255,255,.2))', background: role === f.key ? accent : 'transparent', color: role === f.key ? onColor(accent) : 'inherit' }}>
+              {f.label}{f.n != null && <span style={{ opacity: 0.7, marginLeft: 5 }}>{f.n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="cc-book" tabIndex={0} onKeyDown={onKey} onPointerDown={down} onPointerUp={up} aria-label="Card binder. Use the arrow keys to turn the page" style={{ outline: 'none', touchAction: 'pan-y' }}>
         <div ref={bookRef} data-book data-mode={mode} aria-busy={!!remote?.loading} style={{ opacity: remote?.loading ? 0.6 : 1, transition: 'opacity .15s', display: 'flex', gap: 0, borderRadius: 16, background: '#0a0f17', padding: 6, boxShadow: '0 10px 30px rgba(0,0,0,.35)', position: 'relative' }}>
           {Array.from({ length: pagesShown }).map((_, p) => {
@@ -433,11 +468,12 @@ export default function CardGallery({ cards = [], totals, club, accent, display 
                     if (c.stack) return <StackSlot key={c.key} item={c} width={cardW} club={club} accent={accent} display={display} sponsor={sponsor} onOpen={setStack} marked={marked} />
                     const dot = browse && onAction
                     const slot = (
-                      <button key={dot ? undefined : c.key} type="button" onClick={() => hold(c)} data-slot-card={c.key} data-tier={c.tier} aria-label={`${c.name}${c.kind === 'special' ? `, ${c.title}` : `, ${(TIERS[c.tier] || TIERS.common).label}`}${remote ? `, ${c.others || 'no'} other ${c.others === 1 ? 'player' : 'players'} could swap one` : countOf(c, browse) > 1 ? `, ${countOf(c, browse)} ${browse ? 'could go' : 'copies'}` : ''}${marked?.has(c.key) ? ', picked' : ''}`}
+                      <button key={dot ? undefined : c.key} type="button" onClick={() => hold(c)} data-slot-card={c.key} data-tier={c.tier} aria-label={`${c.name}${c.kind === 'special' ? `, ${c.title}` : `, ${(TIERS[c.tier] || TIERS.common).label}`}${remote ? `, ${c.others || 'no'} other ${c.others === 1 ? 'player' : 'players'} could swap one` : countOf(c, browse) > 1 ? `, ${countOf(c, browse)} ${browse ? 'could go' : 'copies'}` : ''}${!remote && !browse && c.wanted_by > 0 ? `, on ${c.wanted_by} ${c.wanted_by === 1 ? 'wish list' : 'wish lists'}` : ''}${marked?.has(c.key) ? ', picked' : ''}`}
                         style={{ position: 'relative', padding: 0, border: 0, background: 'none', cursor: 'pointer', width: cardW, height: cardW * (CARD_H / CARD_W), flex: 'none', textAlign: 'left', outline: marked?.has(c.key) ? `3px solid ${accent}` : 'none', outlineOffset: 2, borderRadius: cardW * 0.07 }}>
                         <ScaledCard width={cardW}><CardView card={c} club={club} accent={accent} display={display} sponsor={sponsor} /></ScaledCard>
                         {(remote ? false : countOf(c, browse) > 1) && <span data-copies style={{ position: 'absolute', right: 6, bottom: '22%', padding: '1px 7px', borderRadius: 999, background: '#0b1018', border: '1px solid rgba(255,255,255,.5)', color: '#fff', font: `700 11px ${MONO}` }}>×{countOf(c, browse)}</span>}
                         {remote && <OthersBadge card={c} accent={accent} />}
+                        {!remote && !browse && c.wanted_by > 0 && <span data-wanted-by={c.wanted_by} aria-hidden style={{ position: 'absolute', left: 6, bottom: '22%', padding: '1px 7px', borderRadius: 999, background: accent, color: onColor(accent), font: `700 10px ${MONO}`, boxShadow: '0 1px 4px rgba(0,0,0,.5)' }}>{c.wanted_by === 1 ? 'Wanted' : `Wanted ×${c.wanted_by}`}</span>}
                       </button>
                     )
                     if (!dot) return slot

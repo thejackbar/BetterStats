@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis,
   CartesianGrid, Tooltip, ReferenceLine, ReferenceArea,
 } from 'recharts'
 import { api } from '../../lib/api'
 import AdminLayout from '../../components/admin/AdminLayout'
+import { computeKpis, convertedByCreative, unmappedAds, creativeKey, NO_TAG } from './metaAdsKpi'
+import { mergeClubs, stageCounts, applyClubFilters, originCounts, originOf, ORIGINS, ORIGIN_ORDER, STAGES } from './metaAdsClubs'
 
 const DEFAULT_BUDGET = 900
 const DEFAULT_LENGTH_DAYS = 30
@@ -204,31 +206,209 @@ function Stat({ label, value, hint }) {
   )
 }
 
-// One Meta token's health, as a small header chip. Green while it has comfortable
-// runway (or never expires), amber inside the warn window, red once expired or
-// invalid. A deliberately-unset token reads as a muted "off" — it's a state, not
-// an alarm. This is the CAPI token's ONLY surface: its failure is otherwise
-// silent (server-side conversions just stop).
-function TokenChip({ label, t, warnWithin = 14 }) {
-  if (!t) return null
-  let tone = 'text-pb-faint border-pb-hairline'
-  let text = 'checking…'
-  if (!t.configured) { tone = 'text-pb-faintest border-pb-hairline'; text = 'off (not set)' }
-  else if (!t.checked) { text = 'status unknown' }
-  else if (t.valid === false) { tone = 'text-red-300 border-red-500/40 bg-red-500/10'; text = 'EXPIRED / invalid' }
-  else if (t.never) { tone = 'text-pb-dim border-pb-hairline'; text = 'valid · never expires' }
-  else if (t.days_left == null) { tone = 'text-pb-dim border-pb-hairline'; text = 'valid' }
-  else if (t.days_left <= warnWithin) {
-    tone = 'text-amber-300 border-amber-500/40 bg-amber-500/10'
-    text = `expires in ${t.days_left} day${t.days_left === 1 ? '' : 's'}`
-  } else { tone = 'text-emerald-300/90 border-emerald-500/30'; text = `expires in ${t.days_left} days` }
+// One Meta token's state in words, and how loud it should be. 'bad' is expired
+// or invalid, 'warn' is inside the warn window, 'off' is a deliberately-unset
+// token (a state, not an alarm), 'ok' is everything else.
+function tokenStatus(t, warnWithin = 14) {
+  if (!t) return { level: 'off', text: 'checking…' }
+  if (!t.configured) return { level: 'off', text: 'off (not set)' }
+  if (!t.checked) return { level: 'off', text: 'status unknown' }
+  if (t.valid === false) return { level: 'bad', text: 'EXPIRED / invalid' }
+  if (t.never) return { level: 'ok', text: 'valid, never expires' }
+  if (t.days_left == null) return { level: 'ok', text: 'valid' }
+  if (t.days_left <= warnWithin) {
+    return { level: 'warn', text: `expires in ${t.days_left} day${t.days_left === 1 ? '' : 's'}` }
+  }
+  return { level: 'ok', text: `expires in ${t.days_left} days` }
+}
+
+// Token health as ONE small pill in the header, not a section. The CAPI token
+// is still covered: its failure is otherwise silent (server-side conversions
+// just stop), so either token going bad turns the pill red and the detail for
+// both is in the tooltip.
+const TOKEN_PILL_TONE = {
+  bad: 'text-red-300 border-red-500/40 bg-red-500/10',
+  warn: 'text-amber-300 border-amber-500/40 bg-amber-500/10',
+  ok: 'text-emerald-300/90 border-emerald-500/30',
+  off: 'text-pb-faint border-pb-hairline',
+}
+function TokenPill({ health }) {
+  if (!health) return null
+  const warnWithin = health.warn_within_days
+  const parts = [['Ads token', health.ads], ['CAPI token', health.capi]]
+    .map(([label, t]) => ({ label, t, ...tokenStatus(t, warnWithin) }))
+  const levels = parts.map((p) => p.level)
+  const level = levels.includes('bad') ? 'bad' : levels.includes('warn') ? 'warn'
+    : levels.includes('ok') ? 'ok' : 'off'
+  const headline = { bad: 'Token problem', warn: 'Token expiring', ok: 'Tokens OK', off: 'Tokens unknown' }[level]
+  const detail = parts
+    .map((p) => `${p.label}: ${p.text}${p.t && p.t.error ? ` (${p.t.error})` : ''}`)
+    .join('. ')
   return (
     <span
-      title={t.error || (t.expires_at ? `Expires ${t.expires_at}` : '')}
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide2 ${tone}`}
+      data-testid="token-pill"
+      title={detail}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-wide2 ${TOKEN_PILL_TONE[level]}`}
     >
-      <span className="text-pb-faintest">{label}</span> {text}
+      {headline}
     </span>
+  )
+}
+
+// One tile of the headline strip: a big number, what it is, which side of the
+// Meta / our-database line it comes from, and the caveat as a tooltip. The
+// source tag is on every tile because the two are never to be confused.
+function KpiTile({ id, label, value, source, hint, caveat, compact = false }) {
+  return (
+    <div data-testid={`kpi-${id}`} title={caveat} className="pb-card px-3 py-2.5 min-w-0">
+      <div className="flex items-baseline justify-between gap-1">
+        <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint">{label}</div>
+        <span data-testid={`kpi-${id}-source`} className="font-mono text-[8px] uppercase tracking-wide text-pb-faintest shrink-0">
+          {source}
+        </span>
+      </div>
+      <div data-testid={`kpi-${id}-value`} className={`font-display ${compact ? 'text-lg' : 'text-2xl'} text-pb-text mt-0.5 truncate`}>
+        {value}
+      </div>
+      {hint && <div data-testid={`kpi-${id}-hint`} className="font-mono text-[9px] text-pb-faintest mt-0.5 leading-snug">{hint}</div>}
+    </div>
+  )
+}
+
+const SRC_META = 'Meta-reported'
+const SRC_OURS = 'Our tracking'
+
+// The whole ask in six tiles: what we spent, how many trials it drove, what
+// each cost, how many became paying clubs, what that earned, and the return.
+// Everything else on the page is supporting detail for these.
+function KpiStrip({ kpis, signupsLoaded }) {
+  const k = kpis
+  const dash = <span className="text-pb-faintest">&ndash;</span>
+  const pending = <span className="text-pb-faintest">&hellip;</span>
+  return (
+    <div data-testid="kpi-strip" className="mb-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <KpiTile
+          id="spend" label="Spend" source={SRC_META}
+          value={fmtMoney(k.campaignSpend)}
+          hint={k.webinarSpend > 0 ? `${fmtMoney(k.trialSpend)} trial ads, ${fmtMoney(k.webinarSpend)} webinar ads` : undefined}
+          caveat="What Meta says the campaign has spent, from the stored snapshot. Respects the counting-since window. Cost per trial and ROAS below use the trial ads' spend only."
+        />
+        <KpiTile
+          id="trials" label="Trial signups" source={SRC_OURS}
+          value={k.trials == null ? dash : fmtNum(k.trials)}
+          caveat="Our own database's count of real completed registrations attributed to this campaign, plus any manual adjustment. Not Meta's Lead count, and never narrowed by counting-since."
+        />
+        <KpiTile
+          id="cost" label="Cost / trial" source="Spend / signups"
+          value={k.costPerTrial != null ? fmtMoney(k.costPerTrial) : dash}
+          hint={k.costPerTrial == null ? k.costWhy : 'trial-ad spend / trial signups'}
+          caveat="Trial ads' own spend divided by trial signups, all time. The webinar's spend is never charged to the trial."
+        />
+        <KpiTile
+          id="converted" label="Converted to paid" source={SRC_OURS}
+          value={k.converted == null ? (signupsLoaded ? dash : pending) : fmtNum(k.converted)}
+          hint={k.trackedSignups != null ? `of ${fmtNum(k.trackedSignups)} tracked signups` : undefined}
+          caveat="Attributed clubs that now hold a paid module, from the signups table below."
+        />
+        <KpiTile
+          id="revenue" label="Revenue (est.)" source="Converted x value"
+          value={k.revenue == null ? (signupsLoaded ? dash : pending) : fmtMoney(k.revenue)}
+          hint={k.converted != null ? `${fmtNum(k.converted)} x A$${k.unit}` : undefined}
+          caveat={`An estimate, not Stripe takings: paid clubs x A$${k.unit}, the trial stream's value. Webinar registrations are never valued.`}
+        />
+        <KpiTile
+          id="roas" label="ROAS" source="Revenue / spend"
+          value={k.roas != null ? `${k.roas.toFixed(2)}x` : dash}
+          hint={k.roas == null ? k.roasWhy : 'revenue / trial-ad spend'}
+          caveat="Estimated revenue over the trial ads' own spend. Moves as trials convert: a trial that has not paid yet counts as nothing."
+        />
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mt-2">
+        <KpiTile
+          id="rate" label="Trial to paid" source={SRC_OURS} compact
+          value={k.rate != null ? fmtPct(k.rate * 100) : dash}
+          hint={k.rate != null ? `${fmtNum(k.converted)} of ${fmtNum(k.trackedSignups)}` : 'no tracked signups yet'}
+          caveat="Paid clubs over the tracked signups they came from. The number the whole plan hinges on."
+        />
+        {k.showWebinar && (
+          <KpiTile
+            id="webinar" label="Webinar regs" source={SRC_OURS} compact
+            value={fmtNum(k.webinarRegs)}
+            hint="kept separate, carries no value"
+            caveat="Webinar registrations attributed to this campaign. A different result from a trial signup, so never added to it and never valued in revenue or ROAS."
+          />
+        )}
+      </div>
+      {k.windowMismatch && (
+        <p data-testid="kpi-window-note" className="font-mono text-[9px] text-amber-300/80 mt-1.5 leading-relaxed">
+          Cost per trial and ROAS are withheld: {k.mismatchReason}, so dividing one by the other would read
+          better than the truth. Clear &ldquo;counting since&rdquo; to read them.
+        </p>
+      )}
+    </div>
+  )
+}
+
+// The counting-since seed, shown beside the KPI strip so the active window is
+// obvious. It narrows the funnel numbers and Meta's own insights (and so the
+// Spend tile). It NEVER narrows real completed registrations.
+function CountingSince({ countingSince, editing, input, setInput, saving, onOpen, onApply, onCancel, onClear }) {
+  return (
+    <div data-testid="counting-since" className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
+      {editing ? (
+        <>
+          <input
+            type="datetime-local"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={saving}
+            className="bg-pb-surface2 border border-pb-hairline rounded px-2 py-1 font-mono text-[10px] text-pb-text disabled:opacity-50"
+          />
+          <button
+            onClick={onApply}
+            disabled={saving || !input}
+            className="font-mono text-[9px] uppercase tracking-wide2 text-pb-accent hover:underline disabled:opacity-50"
+          >
+            Apply
+          </button>
+          <button
+            onClick={onCancel}
+            disabled={saving}
+            className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:underline disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="font-mono text-[10px] text-pb-dim">
+            {countingSince
+              ? <>Counting since <span data-testid="counting-since-value" className="text-pb-text">{fmtTime(countingSince)}</span></>
+              : 'Counting since launch (no reset)'}
+          </span>
+          <button
+            onClick={onOpen}
+            disabled={saving}
+            className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:text-pb-text hover:underline disabled:opacity-50"
+          >
+            Reset from&hellip;
+          </button>
+          {countingSince && (
+            <button
+              onClick={onClear}
+              disabled={saving}
+              className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:text-red-300 hover:underline disabled:opacity-50"
+            >
+              Clear
+            </button>
+          )}
+        </>
+      )}
+      <span className="font-mono text-[9px] text-pb-faintest">
+        Spend and Meta&rsquo;s figures start here. Trial signups always count every real registration.
+      </span>
+    </div>
   )
 }
 
@@ -245,45 +425,118 @@ function InsightRow({ insight }) {
   )
 }
 
-// One row of the "Clubs selected in the wizard" table. `hidden` renders it as a
-// dimmed, flagged-as-test row with a Restore action; otherwise it shows a
-// "Flag as test" action that hides it (table-only — never touches the pipeline).
-function SelectionRow({ c, hidden = false, busy = false, onFlag, onRestore }) {
+// ── Period and scope: ONE control for every on-site panel ─────────────────────
+// With a campaign selected the on-site numbers used to be all traffic, and the club
+// list went back to the start of the year. The period narrows how far back, the
+// scope says whose traffic: the selected campaign (default) or everything.
+const PERIODS = [
+  { days: 1, label: '24 hours' },
+  { days: 7, label: '7 days' },
+  { days: 14, label: '14 days' },
+  { days: 30, label: '30 days' },
+  { days: 730, label: 'Whole campaign' },
+]
+const periodLabel = (days) => (PERIODS.find((p) => p.days === days) || PERIODS[1]).label.toLowerCase()
+
+function Segmented({ options, value, onChange, testPrefix }) {
   return (
-    <tr className={`border-b pb-hairline last:border-0 hover:bg-pb-surface2/40 ${hidden ? 'opacity-50' : ''}`}>
+    <div role="group" className="inline-flex flex-wrap rounded border border-pb-hairline overflow-hidden">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          aria-pressed={value === o.value}
+          data-testid={`${testPrefix}-${o.value}`}
+          onClick={() => onChange(o.value)}
+          className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide2 ${
+            value === o.value ? 'bg-pb-accent text-white' : 'text-pb-dim hover:bg-pb-surface2'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function PeriodScopeBar({ period, onPeriod, scope, onScope, countsFrom }) {
+  return (
+    <div data-testid="period-scope-bar" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Segmented
+        testPrefix="period"
+        value={period}
+        onChange={onPeriod}
+        options={PERIODS.map((p) => ({ value: p.days, label: p.label }))}
+      />
+      <Segmented
+        testPrefix="scope"
+        value={scope}
+        onChange={onScope}
+        options={[{ value: 'campaign', label: 'This campaign' }, { value: 'all', label: 'All traffic' }]}
+      />
+      <span data-testid="scope-note" className="font-mono text-[9px] text-pb-faint">
+        {scope === 'campaign'
+          ? <>This campaign&rsquo;s visitors only{countsFrom ? <>, from {fmtDay(countsFrom)}</> : ''}.</>
+          : 'Every source, including other campaigns, email and organic.'}
+      </span>
+    </div>
+  )
+}
+
+const STAGE_BADGE = {
+  completed: 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10',
+  terms: 'border-amber-500/40 text-amber-300 bg-amber-500/10',
+  selected: 'border-violet-500/40 text-violet-300 bg-violet-500/10',
+  viewed: 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10',
+  searched: 'border-sky-500/40 text-sky-300 bg-sky-500/10',
+}
+const ORIGIN_BADGE = {
+  meta: 'border-violet-500/40 text-violet-300 bg-violet-500/10',
+  email: 'border-sky-500/40 text-sky-300 bg-sky-500/10',
+  google: 'border-blue-500/40 text-blue-300 bg-blue-500/10',
+  social: 'border-pink-500/40 text-pink-300 bg-pink-500/10',
+  ai: 'border-teal-500/40 text-teal-300 bg-teal-500/10',
+  referral: 'border-pb-hairline text-pb-dim',
+  campaign_other: 'border-pb-hairline text-pb-dim',
+  direct: 'border-pb-hairline text-pb-faint',
+  unknown: 'border-pb-hairline text-pb-faintest',
+}
+// Chips, in the order a follow-up works through them. `terms` is "reached the Terms step and
+// has not finished", the clubs worth a call.
+const STAGE_CHIPS = [
+  { key: 'all', label: 'All' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'terms', label: 'Reached terms, not finished' },
+  { key: 'selected', label: 'Selected a club' },
+  { key: 'viewed', label: 'Opened season page' },
+  { key: 'searched', label: 'Searched only' },
+]
+
+function ClubRow({ c, busy, onFlag, onRestore }) {
+  return (
+    <tr data-testid="club-row" className={`border-b pb-hairline last:border-0 hover:bg-pb-surface2/40 ${c.hidden ? 'opacity-50' : ''}`}>
       <td className="px-2 py-2 text-pb-text font-medium whitespace-nowrap">
         {c.slug ? <a href={`/${c.slug}`} className="hover:underline">{c.name}</a> : c.name}
       </td>
       <td className="px-2 py-2">
-        <span className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase ${
-          c.via_meta
-            ? 'border-violet-500/40 text-violet-300 bg-violet-500/10'
-            : 'border-pb-hairline text-pb-faint'
-        }`}>
-          {c.via_meta ? 'Meta' : 'Other'}
+        <span data-testid="club-stage" className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase whitespace-nowrap ${STAGE_BADGE[c.stage]}`}>
+          {STAGES[c.stage].label}
         </span>
+        {c.pressed_claim && c.stage === 'viewed' && (
+          <span data-testid="club-pressed-claim" title="Pressed the claim button on the season page, then did not pick a club in the trial wizard"
+            className="ml-1 font-mono text-[9px] text-pb-faint whitespace-nowrap">pressed claim</span>
+        )}
       </td>
-      <td className="px-2 py-2">
-        <span className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase ${
-          c.furthest_step === 'Registration completed'
-            ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
-            : c.furthest_step === 'Reached Terms & privacy'
-              ? 'border-amber-500/40 text-amber-300 bg-amber-500/10'
-              : 'border-pb-hairline text-pb-faint'
-        }`}>
-          {c.furthest_step}
+      <td className="px-2 py-2" title={c.origin?.detail || 'No page view of this club\'s visitor on record'}>
+        <span data-testid="club-origin" className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] whitespace-nowrap ${ORIGIN_BADGE[originOf(c)]}`}>
+          {c.origin?.label || 'Unknown'}
         </span>
       </td>
       <td className="px-2 py-2 text-pb-dim whitespace-nowrap">{c.email || '–'}</td>
       <td className="px-2 py-2 text-pb-dim whitespace-nowrap">{fmtTime(c.last_at)}</td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
-        {hidden ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onRestore}
-            className="font-mono text-[9px] uppercase text-pb-faint hover:text-pb-text disabled:opacity-40"
-          >
+        {c.hidden ? (
+          <button type="button" disabled={busy} onClick={onRestore} className="font-mono text-[9px] uppercase text-pb-faint hover:text-pb-text disabled:opacity-40">
             Restore
           </button>
         ) : (
@@ -291,7 +544,7 @@ function SelectionRow({ c, hidden = false, busy = false, onFlag, onRestore }) {
             type="button"
             disabled={busy}
             onClick={onFlag}
-            title="Hide this row from the table (doesn't affect the Sales Pipeline)"
+            title="Hide this row from the list (doesn't affect the Sales Pipeline)"
             className="font-mono text-[9px] uppercase text-pb-faint hover:text-red-300 disabled:opacity-40"
           >
             Flag as test
@@ -302,68 +555,212 @@ function SelectionRow({ c, hidden = false, busy = false, onFlag, onRestore }) {
   )
 }
 
-// One row of the "Clubs searched" table — a club that got typed into the
-// search box (results loaded) whether or not it was then selected. `selected`
-// tells the two apart; the whole point is surfacing the searched-only ones.
-function SearchRow({ c, hidden = false, busy = false, onFlag, onRestore }) {
-  const terms = (c.queries || []).filter(Boolean)
+// The follow-up list: every club that typed into the trial page in the chosen period, one row
+// each, with the furthest stage it reached. It was two tables (selected, searched) that said the
+// same club twice; they fold on the club name. Always stacked in view, never behind a tab, and
+// an empty or failed list says so (it was lost once to a tab that opened on the funnel).
+function ClubsPanel({ selected, searched, seasonPage, scope, onScope, period, failed, busyKey, onFlag, onRestore }) {
+  const filter = useClubFilter()
+  const [stage, setStage] = useState('all')
+  const [origin, setOrigin] = useState('all')
+  const [showHidden, setShowHidden] = useState(false)
+  const [limit, setLimit] = useState(40)
+  const rows = useMemo(() => mergeClubs(selected, searched, seasonPage), [selected, searched, seasonPage])
+  const visible = rows.filter((r) => !r.hidden)
+  const hidden = rows.filter((r) => r.hidden)
+  const counts = stageCounts(visible)
+  const origins = originCounts(visible)
+  const searchedRows = filter.apply(visible)
+  const shown = applyClubFilters(searchedRows, { stage, origin })
+  const shownHidden = showHidden ? filter.apply(hidden) : []
+  const loading = !failed && (selected == null || searched == null || seasonPage == null)
+  const outside = Math.max(selected?.outside_campaign || 0, seasonPage?.outside_campaign || 0)
+  const unnamed = selected?.anonymous || 0
+  const pickedClubs = (selected?.clubs || []).length
+  const namedPicks = (selected?.clubs || []).reduce((n, c) => n + (c.visitors || 0), 0)
   return (
-    <tr className={`border-b pb-hairline last:border-0 hover:bg-pb-surface2/40 ${hidden ? 'opacity-50' : ''}`}>
-      <td className="px-2 py-2 text-pb-text font-medium whitespace-nowrap">{c.name}</td>
-      <td className="px-2 py-2">
-        <span className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase ${
-          c.via_meta
-            ? 'border-violet-500/40 text-violet-300 bg-violet-500/10'
-            : 'border-pb-hairline text-pb-faint'
-        }`}>
-          {c.via_meta ? 'Meta' : 'Other'}
+    <div data-testid="clubs-panel" className="pb-card p-4 mb-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+        <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint">
+          Clubs that searched for their club or opened its season page, and how far they got
+        </div>
+        <span className="font-mono text-[10px] text-pb-faintest flex items-center gap-2">
+          <span data-testid="clubs-count">{shown.length} of {visible.length} club{visible.length === 1 ? '' : 's'}, {periodLabel(period)}</span>
+          {hidden.length > 0 && (
+            <button type="button" onClick={() => setShowHidden((v) => !v)} className="px-1.5 py-0.5 rounded-full border border-pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-dim uppercase">
+              {showHidden ? 'Hide' : 'Show'} {hidden.length} test{hidden.length === 1 ? '' : 's'}
+            </button>
+          )}
         </span>
-      </td>
-      <td className="px-2 py-2">
-        <span className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase ${
-          c.selected
-            ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
-            : 'border-sky-500/40 text-sky-300 bg-sky-500/10'
-        }`}>
-          {c.selected ? 'Selected' : 'Searched only'}
-        </span>
-      </td>
-      <td className="px-2 py-2 text-pb-dim font-mono whitespace-nowrap" title={`${fmtNum(c.searches)} search${c.searches === 1 ? '' : 'es'}`}>
-        {fmtNum(c.visitors)}
-      </td>
-      <td className="px-2 py-2 text-pb-dim max-w-[16rem]">
-        <span className="block truncate" title={terms.join(' · ')}>
-          {terms.length ? terms.map((t) => `“${t}”`).join(' · ') : '–'}
-        </span>
-      </td>
-      <td className="px-2 py-2 text-pb-dim whitespace-nowrap">{fmtTime(c.last_at)}</td>
-      <td className="px-2 py-2 text-right whitespace-nowrap">
-        {hidden ? (
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 my-2.5">
+        {STAGE_CHIPS.map((chip) => (
           <button
+            key={chip.key}
             type="button"
-            disabled={busy}
-            onClick={onRestore}
-            className="font-mono text-[9px] uppercase text-pb-faint hover:text-pb-text disabled:opacity-40"
+            aria-pressed={stage === chip.key}
+            data-testid={`club-chip-${chip.key}`}
+            onClick={() => { setStage(chip.key); setLimit(40) }}
+            className={`px-2 py-1 rounded-full border font-mono text-[10px] ${
+              stage === chip.key ? 'border-pb-accent bg-pb-accent/15 text-pb-text' : 'border-pb-hairline text-pb-dim hover:border-pb-dim'
+            }`}
           >
-            Restore
+            {chip.label} <span data-testid={`club-chip-count-${chip.key}`} className="opacity-70">{counts[chip.key]}</span>
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onFlag}
-            title="Hide this row from the table (doesn't affect the Sales Pipeline)"
-            className="font-mono text-[9px] uppercase text-pb-faint hover:text-red-300 disabled:opacity-40"
+        ))}
+        <label className="flex items-center gap-1.5 ml-1 font-mono text-[10px] text-pb-dim">
+          Where from
+          <select
+            data-testid="club-origin-filter"
+            value={origin}
+            onChange={(e) => { setOrigin(e.target.value); setLimit(40) }}
+            className="bg-pb-surface2 border border-pb-hairline rounded px-2 py-1 font-mono text-[10px] text-pb-text"
           >
-            Flag as test
-          </button>
-        )}
-      </td>
-    </tr>
+            <option value="all">All sources ({visible.length})</option>
+            {ORIGIN_ORDER.filter((k) => origins[k]).map((k) => (
+              <option key={k} value={k}>{ORIGINS[k]} ({origins[k]})</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <ClubFilterBar filter={filter} placeholder="Search club name" />
+
+      {failed && (
+        <p data-testid="lists-failed" className="font-mono text-[10px] text-red-300 bg-red-500/10 border border-red-500/20 rounded px-3 py-2 mb-3">
+          Could not load the club list. Refresh the page to try again.
+        </p>
+      )}
+      {loading && <p className="text-xs text-pb-faint">Loading&hellip;</p>}
+      {seasonPage?.failed && (
+        <p data-testid="season-page-failed" className="font-mono text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2 mb-3">
+          Could not load the season page visits, so clubs that only opened their season page are missing below.
+        </p>
+      )}
+
+      {!failed && !loading && rows.length === 0 && (
+        <p data-testid="clubs-empty" className="text-xs text-pb-faint">
+          No club searched the trial page or opened its season page {scope === 'campaign' ? 'from this campaign ' : ''}in the last {periodLabel(period)}.
+        </p>
+      )}
+      {!failed && !loading && rows.length > 0 && shown.length === 0 && shownHidden.length === 0 && (
+        <p data-testid="clubs-no-match" className="text-xs text-pb-faint">No club matches those filters.</p>
+      )}
+
+      {(shown.length > 0 || shownHidden.length > 0) && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left font-mono text-[10px] tracking-wide2 uppercase text-pb-faint border-b pb-hairline">
+                <th className="px-2 py-2">Club</th>
+                <th className="px-2 py-2">Stage</th>
+                <th className="px-2 py-2">Where from</th>
+                <th className="px-2 py-2">Contact email</th>
+                <th className="px-2 py-2">Last seen</th>
+                <th className="px-2 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.slice(0, limit).map((c) => (
+                <ClubRow key={c.key} c={c} busy={busyKey === c.key} onFlag={() => onFlag(c)} />
+              ))}
+              {shownHidden.map((c) => (
+                <ClubRow key={'hidden-' + c.key} c={c} busy={busyKey === c.key} onRestore={() => onRestore(c)} />
+              ))}
+            </tbody>
+          </table>
+          {shown.length > limit && (
+            <button type="button" data-testid="clubs-more" onClick={() => setLimit((n) => n + 40)} className="mt-2 font-mono text-[10px] text-pb-faint hover:text-pb-text hover:underline">
+              Show {Math.min(40, shown.length - limit)} more of {shown.length - limit}
+            </button>
+          )}
+        </div>
+      )}
+
+      {scope === 'campaign' && outside > 0 && (
+        <p data-testid="clubs-outside" className="font-mono text-[9px] text-pb-faint mt-3">
+          {outside} more club{outside === 1 ? '' : 's'} started in this period from other traffic (another campaign, email or organic) and
+          {outside === 1 ? ' is' : ' are'} not listed.{' '}
+          <button type="button" onClick={() => onScope('all')} className="text-pb-accent hover:underline">Show all traffic</button>
+        </p>
+      )}
+      <p data-testid="clubs-reconcile" className="font-mono text-[9px] text-pb-faintest mt-1">
+        This list counts named clubs; the funnel above counts visitors, so it can be higher.
+        {namedPicks > 0 && <> {pickedClubs} club{pickedClubs === 1 ? '' : 's'} picked here, {namedPicks} visitor pick{namedPicks === 1 ? '' : 's'} on them (several visitors can pick one club).</>}
+        {unnamed > 0 && <> {unnamed} more pick{unnamed === 1 ? '' : 's'} could not be named (made before the club was captured on the beacon).</>}
+      </p>
+      <p className="font-mono text-[9px] text-pb-faintest mt-3">
+        One row per club, with the furthest stage it reached and where it came from: the first tagged visit we saw from that
+        visitor (UTM tags, ad click id, outreach code or referrer), so a returning visitor shows how they FIRST arrived. &ldquo;Direct&rdquo; means none of those: a typed address, a bookmark, or an app that hides the referrer (a shared
+        link can sit here). &ldquo;Opened season page&rdquo; means someone opened the club&rsquo;s own season page (from an email, an ad or the search) and went no further; views by our own team and by live customers are left out. &ldquo;Reached terms, not finished&rdquo; is the list worth a call. &ldquo;Flag as test&rdquo; hides a row here and doesn&rsquo;t touch the Sales Pipeline.
+      </p>
+    </div>
   )
 }
 
-function FunnelChart({ stages, title = 'Funnel: impressions to a completed registration' }) {
+// The on-site side of the ad click for the SELECTED campaign (the Usage page has the all-traffic one).
+function TrafficCard({ data, scope, period }) {
+  // Nothing to draw until a real answer arrives; an unexpected shape must not take the page down.
+  if (!data || !data.meta || !data.conversion) return null
+  const who = scope === 'campaign' ? 'Campaign visitors' : 'Meta visitors'
+  return (
+    <div data-testid="traffic-card" className="pb-card p-4">
+      <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-3">
+        On-site traffic, our own visit tracking, {periodLabel(period)}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
+        <Stat label={who} value={fmtNum(data.meta.visitors)} hint="site-tracked, not Meta's own count" />
+        <Stat label="Facebook" value={fmtNum(data.meta.facebook)} />
+        <Stat label="Instagram" value={fmtNum(data.meta.instagram)} />
+        <Stat label="Paid clicks" value={fmtNum(data.meta.paid)} />
+        <Stat label="Reached pricing/contact" value={fmtNum(data.conversion.reached_intent)} hint={`${data.conversion.pct}% of ${who.toLowerCase()}`} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint mb-1.5">Top ad creatives (by visitor)</div>
+          {data.creatives.length === 0 ? (
+            <p className="text-xs text-pb-faint">No tagged creatives seen in this period.</p>
+          ) : (
+            <table className="w-full text-xs">
+              <tbody>
+                {data.creatives.slice(0, 6).map((c, i) => (
+                  <tr key={i} className="border-b pb-hairline last:border-0">
+                    <td className="py-1.5 pr-2 text-pb-text">{c.content || '(untagged)'}</td>
+                    <td className="py-1.5 text-right text-pb-dim whitespace-nowrap">{fmtNum(c.visitors)} visitors</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div>
+          <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint mb-1.5">Where the clicks land</div>
+          {data.landing.length === 0 ? (
+            <p className="text-xs text-pb-faint">No landing pages recorded in this period.</p>
+          ) : (
+            <table className="w-full text-xs">
+              <tbody>
+                {data.landing.slice(0, 6).map((l, i) => (
+                  <tr key={i} className="border-b pb-hairline last:border-0">
+                    <td className="py-1.5 pr-2 text-pb-text">{l.label || l.page}</td>
+                    <td className="py-1.5 text-right text-pb-dim whitespace-nowrap">{fmtNum(l.visitors)} visitors</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+      <p className="font-mono text-[9px] text-pb-faintest mt-3">
+        From our own visit tracking (not Meta's). Full breakdown for all traffic on the{' '}
+        <a href="/admin/usage" className="text-accent hover:underline">Usage</a> page.
+      </p>
+    </div>
+  )
+}
+
+function FunnelChart({ stages, title = 'Funnel: impressions to a completed registration', topLabel = 'of top' }) {
   if (!stages?.length) return null
   const top = stages[0]?.value || 0
   return (
@@ -384,25 +781,28 @@ function FunnelChart({ stages, title = 'Funnel: impressions to a completed regis
                 </div>
               )}
               <div className="flex items-center gap-3">
-                <div className="w-40 sm:w-52 shrink-0 text-xs text-pb-text truncate" title={s.label}>{s.label}</div>
+                <div className="w-28 sm:w-56 shrink-0 text-xs text-pb-text leading-tight" title={s.label}>{s.label}</div>
                 <div className="flex-1 h-5 bg-pb-surface2 rounded overflow-hidden">
                   <div
                     className="h-full bg-pb-accent rounded"
                     style={{ width: `${widthPct}%`, opacity: fillOpacity }}
                   />
                 </div>
-                <div className="w-16 shrink-0 text-right font-mono text-xs text-pb-text">{fmtNum(s.value)}</div>
+                <div className="w-12 sm:w-16 shrink-0 text-right font-mono text-xs text-pb-text">{fmtNum(s.value)}</div>
                 <div className="w-14 shrink-0 text-right font-mono text-[10px] text-pb-faint">{fmtPct(s.pct_of_top)}</div>
               </div>
+              {s.note && (
+                <div data-testid="funnel-note" className="pl-1 mt-1 font-mono text-[9px] text-pb-faintest">{s.note}</div>
+              )}
             </div>
           )
         })}
       </div>
       <div className="flex items-center gap-3 mt-1.5 font-mono text-[9px] text-pb-faintest">
-        <div className="w-40 sm:w-52 shrink-0" />
+        <div className="w-28 sm:w-56 shrink-0" />
         <div className="flex-1" />
-        <div className="w-16 shrink-0 text-right">count</div>
-        <div className="w-14 shrink-0 text-right">of top</div>
+        <div className="w-12 sm:w-16 shrink-0 text-right">count</div>
+        <div className="w-14 shrink-0 text-right">{topLabel}</div>
       </div>
     </div>
   )
@@ -699,13 +1099,14 @@ function StreamCard({ stream, children }) {
       style={{ borderLeftColor: style.accent }}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint">{stream.label}</div>
-        <span
-          className={`shrink-0 px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase ${style.chip}`}
-          title={`Pixel content_category: ${stream.content_category}`}
+        {/* The pixel's content_category (self_serve_trial, webinar) is what tells the two streams apart
+            inside Meta. It is plumbing, so it lives in the tooltip and not on the card. */}
+        <div
+          className="font-mono text-[9px] uppercase tracking-wide text-pb-faint"
+          title={`Meta pixel content_category: ${stream.content_category}`}
         >
-          {stream.content_category}
-        </span>
+          {stream.label}
+        </div>
       </div>
       <div className="flex items-baseline gap-2 mt-0.5">
         <div data-testid="stream-results" className="font-display text-2xl text-pb-text">{fmtNum(stream.results)}</div>
@@ -741,12 +1142,20 @@ function StreamCard({ stream, children }) {
   )
 }
 
-// Per-creative results keyed on utm_content — the identifier that outlives the
+// Per-creative results keyed on utm_content, the identifier that outlives the
 // ad it was built on, so a creative can be compared across a rebuild in Ads
 // Manager and across campaigns. Each row keeps its two result counts apart.
-function CreativeTable({ creatives }) {
+//
+// Converted and ROAS are joined in from the signups report by the same tag, so
+// the table says which creative produces PAYING clubs, not just sign-ups. ROAS
+// is paid clubs x the trial's value over the creative's own spend, so a
+// creative that has not converted anyone yet reads 0.00x, not a dash.
+function CreativeTable({ creatives, ads, signupRows, unit }) {
   const rows = (creatives || []).filter((c) => c.spend > 0 || c.results > 0)
   if (!rows.length) return null
+  const convertedMap = Array.isArray(signupRows) ? convertedByCreative(signupRows) : null
+  const unmapped = unmappedAds(ads)
+  const unmappedSpend = unmapped.reduce((n, a) => n + (a.spend || 0), 0)
   return (
     <div data-testid="creative-table" className="pb-card p-4 mb-4">
       <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-3">
@@ -758,16 +1167,20 @@ function CreativeTable({ creatives }) {
             <tr className="text-left font-mono text-[10px] tracking-wide2 uppercase text-pb-faint border-b pb-hairline">
               <th className="px-2 py-2">Creative</th>
               <th className="px-2 py-2">Sells</th>
-              <th className="px-2 py-2 text-right">Spend</th>
-              <th className="px-2 py-2 text-right">LPVs</th>
-              <th className="px-2 py-2 text-right">Trial signups</th>
-              <th className="px-2 py-2 text-right">Webinar regs</th>
-              <th className="px-2 py-2 text-right">Cost / result</th>
+              <th className="px-2 py-2 text-right" title="Meta-reported">Spend</th>
+              <th className="px-2 py-2 text-right" title="Meta-reported">LPVs</th>
+              <th className="px-2 py-2 text-right" title="Our tracking">Trial signups</th>
+              <th className="px-2 py-2 text-right" title="Our tracking">Webinar regs</th>
+              <th className="px-2 py-2 text-right" title="Spend divided by this creative's own results">Cost / result</th>
+              <th className="px-2 py-2 text-right" title="Our tracking: attributed clubs that now hold a paid module">Converted</th>
+              <th className="px-2 py-2 text-right" title={`Converted x A$${unit} over this creative's own spend`}>ROAS</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((c) => {
               const style = streamStyle(c.stream)
+              const converted = convertedMap ? (convertedMap[creativeKey(c.utm_content)] || 0) : null
+              const roas = converted != null && c.spend > 0 ? (converted * unit) / c.spend : null
               return (
                 <tr data-testid="creative-row" key={c.utm_content} className="border-b pb-hairline last:border-0 hover:bg-pb-surface2/40">
                   <td className="px-2 py-2 text-pb-text font-medium whitespace-nowrap">
@@ -786,18 +1199,33 @@ function CreativeTable({ creatives }) {
                   <td className="px-2 py-2 text-right font-mono text-pb-text whitespace-nowrap">
                     {c.cost_per_result != null ? fmtMoney(c.cost_per_result) : '–'}
                   </td>
+                  <td data-testid="creative-converted" className="px-2 py-2 text-right font-mono text-pb-text">
+                    {converted == null ? '–' : converted > 0 ? <span className="text-emerald-400">{converted}</span> : 0}
+                  </td>
+                  <td data-testid="creative-roas" className="px-2 py-2 text-right font-mono text-pb-text whitespace-nowrap">
+                    {roas == null ? '–' : `${roas.toFixed(2)}x`}
+                  </td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
+      {unmapped.length > 0 && (
+        <p data-testid="unmapped-ads" className="font-mono text-[9px] text-amber-300/80 mt-3 leading-relaxed">
+          {unmapped.length} ad{unmapped.length === 1 ? '' : 's'} ({fmtMoney(unmappedSpend)} spent) ha{unmapped.length === 1 ? 's' : 've'} no
+          utm_content on record: {unmapped.map((a) => a.name).join(', ')}. Their spend sits in the
+          &ldquo;{NO_TAG}&rdquo; row, and their signups file under whatever tag the ad&rsquo;s URL carries,
+          so neither Converted nor ROAS can be read per ad until each ad&rsquo;s tag is added to AD_DESTINATIONS.
+        </p>
+      )}
       <p className="font-mono text-[9px] text-pb-faintest mt-3">
-        Spend is Meta&rsquo;s, per ad, mapped to the creative tag on its destination URL. The two result
-        columns are ours, counted from the tag on the registration itself &mdash; kept apart because a
+        Spend and LPVs are Meta-reported, per ad, mapped to the creative tag on its destination URL. The result
+        columns are our tracking, counted from the tag on the registration itself, and kept apart because a
         trial signup and a webinar registration are not the same result. &ldquo;Cost / result&rdquo; divides
-        a creative&rsquo;s own spend by its own results; a creative selling both is rare and reads as the
-        blend of the two, so compare within a stream rather than across.
+        a creative&rsquo;s own spend by its own results, so compare within a stream rather than across.
+        Converted counts clubs that now hold a paid module, and ROAS values each at A${unit} (the trial&rsquo;s
+        value; webinar registrations are never valued).
       </p>
     </div>
   )
@@ -817,20 +1245,25 @@ export default function SuperMetaAds() {
   const [adjusting, setAdjusting] = useState(false)
   const [showAdjLog, setShowAdjLog] = useState(false)
 
-  const [attribution, setAttribution] = useState(null)
+  const [onsite, setOnsite] = useState(null)
   const [adSignups, setAdSignups] = useState(null)
   const [registrationFunnel, setRegistrationFunnel] = useState(null)
   const [selectedClubs, setSelectedClubs] = useState(null)
   const [searchedClubs, setSearchedClubs] = useState(null)
-  const [showHiddenSelections, setShowHiddenSelections] = useState(false)
-  const [showSearchedOnly, setShowSearchedOnly] = useState(false)
-  const selectedFilter = useClubFilter()
-  const searchedFilter = useClubFilter()
+  const [seasonPageClubs, setSeasonPageClubs] = useState(null)
   const [busySelectionKey, setBusySelectionKey] = useState('')
+  // One period and one scope for every on-site panel below the money. It opens on ALL traffic
+  // for the last 7 days (a list going back to July is not a follow-up list); "This campaign"
+  // narrows it to the selected campaign's visitors.
+  const [period, setPeriod] = useState(7)
+  const [scope, setScope] = useState('all')
+  const [panelsNonce, setPanelsNonce] = useState(0)
 
   const [trendDays, setTrendDays] = useState(14)
   const [selectedAdId, setSelectedAdId] = useState(null)
   const [showAllInsights, setShowAllInsights] = useState(false)
+  const [listsFailed, setListsFailed] = useState(false)
+  const [showCharts, setShowCharts] = useState(false)
 
   const [campaigns, setCampaigns] = useState([])
   const [activeCampaignId, setActiveCampaignId] = useState('')
@@ -847,11 +1280,8 @@ export default function SuperMetaAds() {
       .catch((e) => setError(e.message || 'Could not load the Meta Ads dashboard.'))
       .finally(() => setLoading(false))
     api.metaAdsLeadAdjustments().then((d) => setAdjustments(d.adjustments || [])).catch(() => {})
-    api.adminUsageCampaigns({ days: 30 }).then(setAttribution).catch(() => {})
     api.metaAdsAdSignups().then(setAdSignups).catch(() => {})
-    api.metaAdsRegistrationFunnel().then((d) => setRegistrationFunnel(d.funnel || [])).catch(() => {})
-    api.metaAdsSelectedClubs().then(setSelectedClubs).catch(() => {})
-    api.metaAdsSearchedClubs().then(setSearchedClubs).catch(() => {})
+    setPanelsNonce((n) => n + 1)   // the funnel, club list and traffic card re-read for the new campaign / cutoff
     api.metaAdsCampaigns()
       .then((d) => { setCampaigns(d.campaigns || []); setActiveCampaignId(d.active_campaign_id || '') })
       .catch(() => {})
@@ -860,25 +1290,35 @@ export default function SuperMetaAds() {
 
   useEffect(() => { load() }, [load])
 
-  // Hide/unhide is keyed on the normalised club name and shared by both the
-  // "selected" and "searched" tables, so refresh both after toggling one.
-  const hideSelection = useCallback((c) => {
-    setBusySelectionKey(c.key || c.name)
-    api.metaAdsHideSelection(c.key || c.name)
-      .then(setSelectedClubs)
-      .then(() => api.metaAdsSearchedClubs().then(setSearchedClubs))
-      .catch(() => {})
-      .finally(() => setBusySelectionKey(''))
-  }, [])
+  // The funnel, the club list and the traffic card for the chosen period and scope. A response
+  // that arrives after the person has already moved on is dropped (`live`), so a slow 30-day
+  // answer cannot overwrite the 7-day one on screen.
+  useEffect(() => {
+    let live = true
+    setListsFailed(false)
+    const fail = () => { if (live) setListsFailed(true) }
+    api.metaAdsRegistrationFunnel(Math.min(period, 90), scope).then((d) => { if (live) setRegistrationFunnel(d.funnel || []) }).catch(() => {})
+    api.metaAdsSelectedClubs(period, scope).then((d) => { if (live) setSelectedClubs(d) }).catch(fail)
+    api.metaAdsSearchedClubs(period, scope).then((d) => { if (live) setSearchedClubs(d) }).catch(fail)
+    // Its own failure note: the search and selection lists still stand without it.
+    api.metaAdsSeasonPageClubs(period, scope).then((d) => { if (live) setSeasonPageClubs(d) })
+      .catch(() => { if (live) setSeasonPageClubs({ clubs: [], hidden_clubs: [], failed: true }) })
+    api.metaAdsOnsite(Math.min(period, 365), scope).then((d) => { if (live) setOnsite(d) }).catch(() => {})
+    return () => { live = false }
+  }, [period, scope, panelsNonce])
 
-  const unhideSelection = useCallback((c) => {
+  // Hide/unhide is keyed on the normalised club name and shared by both lists, so refresh both.
+  const toggleSelection = useCallback((c, call) => {
     setBusySelectionKey(c.key || c.name)
-    api.metaAdsUnhideSelection(c.key || c.name)
+    call(c.key || c.name, period, scope)
       .then(setSelectedClubs)
-      .then(() => api.metaAdsSearchedClubs().then(setSearchedClubs))
+      .then(() => api.metaAdsSearchedClubs(period, scope).then(setSearchedClubs))
+      .then(() => api.metaAdsSeasonPageClubs(period, scope).then(setSeasonPageClubs))
       .catch(() => {})
       .finally(() => setBusySelectionKey(''))
-  }, [])
+  }, [period, scope])
+  const hideSelection = useCallback((c) => toggleSelection(c, api.metaAdsHideSelection), [toggleSelection])
+  const unhideSelection = useCallback((c) => toggleSelection(c, api.metaAdsUnhideSelection), [toggleSelection])
 
   useEffect(() => {
     setHistoryLoading(true)
@@ -986,19 +1426,6 @@ export default function SuperMetaAds() {
   const budget = summary?.campaign_budget ?? DEFAULT_BUDGET
   const lengthDays = summary?.campaign_length_days ?? DEFAULT_LENGTH_DAYS
 
-  // Club-name search and Last seen range, applied to the flagged-as-test rows
-  // as well: a filter that quietly left those unfiltered would report a match
-  // count the rows on screen disagree with.
-  const selectedRows = selectedFilter.apply(selectedClubs?.clubs)
-  const selectedHiddenRows = selectedFilter.apply(selectedClubs?.hidden_clubs)
-  // searchedMatched is the search/date filter alone; searchedRows adds the
-  // "Not selected only" toggle on top. The header counts read off the former,
-  // so ticking that toggle doesn't restate how many clubs the filter found.
-  const searchedMatched = searchedFilter.apply(searchedClubs?.clubs)
-  const searchedRows = searchedMatched.filter((c) => !showSearchedOnly || !c.selected)
-  const searchedNotSelected = searchedMatched.filter((c) => !c.selected).length
-  const searchedHiddenRows = searchedFilter.apply(searchedClubs?.hidden_clubs)
-
   const header = (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -1032,68 +1459,9 @@ export default function SuperMetaAds() {
           <span className="text-sm text-pb-dim">&middot; ~{lengthDays} days from launch</span>
           {switchingCampaign && <span className="font-mono text-[10px] text-pb-faint">switching&hellip;</span>}
         </div>
-        <div className="flex flex-wrap items-center gap-2 mt-1.5">
-          {editingSince ? (
-            <>
-              <input
-                type="datetime-local"
-                value={sinceInput}
-                onChange={(e) => setSinceInput(e.target.value)}
-                disabled={savingSince}
-                className="bg-pb-surface2 border border-pb-hairline rounded px-2 py-1 font-mono text-[10px] text-pb-text disabled:opacity-50"
-              />
-              <button
-                onClick={applySince}
-                disabled={savingSince || !sinceInput}
-                className="font-mono text-[9px] uppercase tracking-wide2 text-pb-accent hover:underline disabled:opacity-50"
-              >
-                Apply
-              </button>
-              <button
-                onClick={() => setEditingSince(false)}
-                disabled={savingSince}
-                className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:underline disabled:opacity-50"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <>
-              <span
-                className="font-mono text-[10px] text-pb-faint"
-                title="Excludes earlier data from the funnel/table numbers and Meta's own insights — never from Free trial registrations, which always counts every real completed registration."
-              >
-                {summary?.counting_since
-                  ? <>Counting since {fmtTime(summary.counting_since)}</>
-                  : 'Counting since launch (no reset)'}
-              </span>
-              <button
-                onClick={openSinceEditor}
-                disabled={savingSince}
-                className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:text-pb-text hover:underline disabled:opacity-50"
-              >
-                Reset from&hellip;
-              </button>
-              {summary?.counting_since && (
-                <button
-                  onClick={clearSince}
-                  disabled={savingSince}
-                  className="font-mono text-[9px] uppercase tracking-wide2 text-pb-faint hover:text-red-300 hover:underline disabled:opacity-50"
-                >
-                  Clear
-                </button>
-              )}
-            </>
-          )}
-        </div>
-        {tokenHealth && (
-          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            <TokenChip label="Ads token" t={tokenHealth.ads} warnWithin={tokenHealth.warn_within_days} />
-            <TokenChip label="CAPI token" t={tokenHealth.capi} warnWithin={tokenHealth.warn_within_days} />
-          </div>
-        )}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <TokenPill health={tokenHealth} />
         <span className="font-mono text-[10px] text-pb-faint">
           Last updated {fmtTime(summary?.last_updated)}
         </span>
@@ -1133,6 +1501,16 @@ export default function SuperMetaAds() {
   // a date the chart may not hold.
   const provisionalFrom = history.find((d) => d.provisional)?.date || null
   const trialStream = streams.find((s) => s.stream === 'trial')
+  const webinarStream = streams.find((s) => s.stream === 'webinar')
+  const signupRows = adSignups ? adSignups.rows : null
+  const kpis = computeKpis({
+    trialStream, webinarStream, campaign, signupRows, countingSince: summary?.counting_since,
+    unattributedSpend: summary?.unattributed_spend || 0,
+  })
+  const hasFunnel = !!registrationFunnel?.some((st) => st.value > 0)
+  // A stream that has never had an ad or a result is not shown: a webinar card reading 0 on a
+  // trial-only campaign is noise.
+  const activeStreams = streams.filter((st) => st.stream === 'trial' || (st.ad_count || 0) > 0 || (st.results || 0) > 0)
   const maxCostPerLpv = ads.reduce((m, a) => (a.cost_per_lpv != null && a.cost_per_lpv > m ? a.cost_per_lpv : m), 0)
 
   return (
@@ -1143,6 +1521,18 @@ export default function SuperMetaAds() {
         {error && (
           <p className="text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 mb-4">{error}</p>
         )}
+
+        <CountingSince
+          countingSince={summary?.counting_since}
+          editing={editingSince}
+          input={sinceInput}
+          setInput={setSinceInput}
+          saving={savingSince}
+          onOpen={openSinceEditor}
+          onApply={applySince}
+          onCancel={() => setEditingSince(false)}
+          onClear={clearSince}
+        />
 
         {!tokenConfigured ? (
           <div className="pb-card p-8 text-center">
@@ -1164,6 +1554,29 @@ export default function SuperMetaAds() {
           </div>
         ) : (
           <>
+            <KpiStrip kpis={kpis} signupsLoaded={!!adSignups} />
+
+            {/* A campaign restarted under the same Meta id counts only what happened from
+                its restart date. Said out loud, with what it left out, so "1 trial signup"
+                never hides the earlier ones silently. */}
+            {summary?.counts_from && (
+              <p data-testid="counts-from-note" className="font-mono text-[9px] text-pb-faint -mt-1 mb-3 leading-relaxed">
+                Restarted: counting registrations and spend from {fmtTime(summary.counts_from)}.
+                {(summary.registrations_excluded?.before_restart || 0) > 0 && (
+                  <> {summary.registrations_excluded.before_restart} earlier registration{summary.registrations_excluded.before_restart === 1 ? '' : 's'} from this campaign
+                  {summary.registrations_excluded.before_restart === 1 ? ' is' : ' are'} from before the restart and not counted.</>
+                )}
+                {(summary.registrations_excluded?.other_traffic || 0) > 0 && (
+                  <span data-testid="other-traffic-note"> {summary.registrations_excluded.other_traffic} other registration{summary.registrations_excluded.other_traffic === 1 ? '' : 's'} finished
+                  since then from outside this campaign (organic, our email or another campaign). {summary.registrations_excluded.other_traffic === 1 ? 'It is' : 'They are'} real but
+                  not in Free trial signups or cost per trial, because no ad brought {summary.registrations_excluded.other_traffic === 1 ? 'it' : 'them'}. The club list below says where each came from.</span>
+                )}
+                {(summary.registrations_excluded?.undated || 0) > 0 && (
+                  <> {summary.registrations_excluded.undated} more carry no signup date, so cannot be placed, and are not counted.</>
+                )}
+              </p>
+            )}
+
             {/* Headlines — short, worst-first, only fires on something worth
                 a glance. Capped so this stays a quick scan, not a report. */}
             {insights.length > 0 && (
@@ -1187,21 +1600,23 @@ export default function SuperMetaAds() {
               </div>
             )}
 
-            {/* Campaign-wide delivery. These three are genuinely whole-campaign
-                figures — money out, and how far it reached — so they carry no
-                stream split. Every RESULT figure does, in the row below. */}
+            {/* Campaign-wide delivery, all Meta-reported. Whole-campaign figures
+                (money out, and how far it reached), so no stream split. Spend
+                itself is the first tile of the strip above; this keeps the
+                plan it is measured against. Every RESULT figure is split by
+                stream, in the cards below. */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
               <Stat
-                label="Spend (both products)"
-                value={fmtMoney(campaign.spend)}
-                hint={`of ${fmtMoney(budget)} · ${Math.min(100, Math.round((campaign.spend / budget) * 100))}%`}
+                label="Budget used (Meta-reported)"
+                value={`${Math.min(100, Math.round((campaign.spend / budget) * 100))}%`}
+                hint={`${fmtMoney(campaign.spend)} of ${fmtMoney(budget)} plan`}
               />
               <Stat
-                label="Cost per LPV (both)"
+                label="Cost per LPV (Meta-reported, both)"
                 value={campaign.cost_per_lpv != null ? fmtMoney(campaign.cost_per_lpv) : '–'}
               />
               <Stat
-                label="Landing page views"
+                label="Landing page views (Meta-reported)"
                 value={fmtNum(campaign.landing_page_views)}
                 hint={`${fmtNum(campaign.link_clicks)} link clicks`}
               />
@@ -1212,9 +1627,10 @@ export default function SuperMetaAds() {
                 event, told apart only by content_category. There is deliberately
                 no combined "registrations" total anywhere on this page: the two
                 cost very different amounts and only one of them is worth money. */}
-            {streams.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-1">
-                {streams.map((s) => (
+            {activeStreams.length > 0 && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-1 items-start">
+                <div className="space-y-2">
+                {activeStreams.map((s) => (
                   <StreamCard key={s.stream} stream={s}>
                     {s.stream === 'trial' && (
                       <>
@@ -1254,6 +1670,33 @@ export default function SuperMetaAds() {
                     )}
                   </StreamCard>
                 ))}
+                </div>
+                <div className="space-y-3">
+                  {/* Two views per stream. Measured from impressions, every on-site step read as a
+                      fraction of a percent, so conversion now starts at the link click and the ad's
+                      reach (impressions to landing page views) sits on its own. An older payload
+                      without the split keeps the single funnel. */}
+                  {activeStreams.filter((st) => (st.impressions || 0) > 0).map((st) => (
+                    st.conversion_funnel?.length ? (
+                      <div key={st.stream} className="space-y-3">
+                        <FunnelChart
+                          stages={st.conversion_funnel}
+                          title={`${st.label}: link clicks to a registration`}
+                          topLabel="of clicks"
+                        />
+                        {st.reach_funnel?.length > 0 && (
+                          <FunnelChart
+                            stages={st.reach_funnel}
+                            title={`${st.label}: ad reach, impressions to landing page views`}
+                            topLabel="of impr."
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <FunnelChart key={st.stream} stages={st.funnel} title={`${st.label}: impressions to a registration`} />
+                    )
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1270,6 +1713,13 @@ export default function SuperMetaAds() {
                 {fmtMoney(unattributedSpend)} of campaign spend isn&rsquo;t accounted for by any ad row
                 (a deleted ad, most likely). It sits in neither cost-per-result figure above rather than
                 being quietly charged to one of them.
+              </p>
+            )}
+
+            {unattributedSpend < -0.5 && (
+              <p data-testid="stale-spend" className="font-mono text-[9px] text-amber-300/80 mb-1">
+                The ads listed add up to {fmtMoney(-unattributedSpend)} more than the campaign&rsquo;s own spend, so some ad rows are older
+                than the last refresh. Cost per trial and ROAS are withheld until they agree. Press Refresh now.
               </p>
             )}
 
@@ -1292,6 +1742,11 @@ export default function SuperMetaAds() {
                         <span className={a.delta > 0 ? 'text-emerald-400 font-mono' : 'text-red-400 font-mono'}>
                           {a.delta > 0 ? `+${a.delta}` : a.delta}
                         </span>
+                        {a.counted === false && (
+                          <span data-testid="adjustment-not-counted" className="font-mono text-[9px] text-pb-faintest">
+                            before the restart, not counted
+                          </span>
+                        )}
                         <span className="font-mono text-[10px] text-pb-faintest">{fmtTime(a.created_at)}</span>
                         {a.created_by_email && <span className="text-pb-faint">{a.created_by_email}</span>}
                         {a.note && <span className="text-pb-dim">{a.note}</span>}
@@ -1309,206 +1764,51 @@ export default function SuperMetaAds() {
               />
             </div>
 
-            {/* One funnel PER STREAM. The single campaign-wide funnel that used
-                to sit here mixed units the moment the webinar ad started
-                spending: campaign-wide impressions above a bottom row that only
-                counted trial signups, so the drop at the end read as a
-                conversion collapse when it was two products in one column. */}
-            {streams.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
-                {streams.filter((s) => (s.impressions || 0) > 0).map((s) => (
-                  <FunnelChart
-                    key={s.stream}
-                    stages={s.funnel}
-                    title={`${s.label}: impressions to a registration`}
-                  />
-                ))}
+            {/* WHERE IT'S COMING FROM, for the SELECTED campaign. One period and one scope drive the
+                club list, the wizard funnel and the traffic card. The list leads and is never behind
+                a tab or a toggle: it is the follow-up list (it was lost once to a tab). */}
+            <div data-testid="demand-section" className="mt-6 mb-3">
+              <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-2">
+                Where it&rsquo;s coming from
               </div>
-            )}
+              <PeriodScopeBar period={period} onPeriod={setPeriod} scope={scope} onScope={setScope} countsFrom={summary?.counts_from} />
+            </div>
 
-            {/* Registration-wizard step breakdown — fills in the gap between
-                Meta's own Lead and CompleteRegistration events. */}
-            {registrationFunnel?.some((s) => s.value > 0) && (
-              <div className="mb-4">
+            <ClubsPanel
+              selected={selectedClubs}
+              searched={searchedClubs}
+              seasonPage={seasonPageClubs}
+              scope={scope}
+              onScope={setScope}
+              period={period}
+              failed={listsFailed}
+              busyKey={busySelectionKey}
+              onFlag={hideSelection}
+              onRestore={unhideSelection}
+            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4 items-start">
+              {hasFunnel ? (
                 <FunnelChart
                   stages={registrationFunnel}
-                  title="Registration wizard: where visitors drop off (last 30 days)"
+                  title={`Registration wizard: where visitors drop off (${periodLabel(period)})`}
                 />
-              </div>
-            )}
-
-            {/* Which clubs are behind the "Club selected" count — named wherever
-                we can identify them (beacon metadata, Terms-step name, or a
-                completed registration). */}
-            {selectedClubs && (selectedClubs.clubs.length > 0 || selectedClubs.anonymous > 0
-                || (selectedClubs.hidden_count || 0) > 0) && (
-              <div className="pb-card p-4 mb-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-                  <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint">
-                    Clubs selected in the wizard (all-time)
+              ) : (
+                <div data-testid="wizard-empty" className="pb-card p-4">
+                  <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-2">
+                    Registration wizard: where visitors drop off ({periodLabel(period)})
                   </div>
-                  <span className="font-mono text-[10px] text-pb-faintest flex items-center gap-2">
-                    <span>
-                      {selectedFilter.active
-                        ? <>{selectedRows.length} of {selectedClubs.identified} identified</>
-                        : <>{selectedClubs.identified} identified</>}
-                      {selectedClubs.anonymous > 0 && <> &middot; {selectedClubs.anonymous} not captured</>}
-                    </span>
-                    {(selectedClubs.hidden_count || 0) > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowHiddenSelections((v) => !v)}
-                        className="px-1.5 py-0.5 rounded-full border border-pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-dim uppercase"
-                      >
-                        {showHiddenSelections ? 'Hide' : 'Show'} {selectedClubs.hidden_count} test{selectedClubs.hidden_count === 1 ? '' : 's'}
-                      </button>
-                    )}
-                  </span>
+                  <p className="text-xs text-pb-faint">No one reached the wizard {scope === 'campaign' ? 'from this campaign ' : ''}in this period.</p>
                 </div>
+              )}
+              <TrafficCard data={onsite} scope={scope} period={period} />
+            </div>
 
-                <ClubFilterBar filter={selectedFilter} placeholder="Search club name" />
+            {/* The ads: the table says which creative produces paying clubs, the
+                cards beneath carry each ad's Winner / Laggard status and the
+                click-to-drill-down trend. */}
+            <CreativeTable creatives={summary?.creatives} ads={ads} signupRows={signupRows} unit={kpis.unit} />
 
-                {selectedFilter.active && selectedRows.length === 0
-                  && !(showHiddenSelections && selectedHiddenRows.length) ? (
-                  <p className="text-xs text-pb-faint">
-                    No club matches that search or date range.
-                  </p>
-                ) : selectedClubs.clubs.length === 0
-                  && !(showHiddenSelections && (selectedClubs.hidden_clubs || []).length) ? (
-                  <p className="text-xs text-pb-faint">
-                    {selectedClubs.anonymous} club selection{selectedClubs.anonymous === 1 ? '' : 's'} in
-                    this window, but none can be named yet — they were picked before the club was captured
-                    on the selection beacon and never reached the Terms step. New selections from now on
-                    will be named here.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="text-left font-mono text-[10px] tracking-wide2 uppercase text-pb-faint border-b pb-hairline">
-                          <th className="px-2 py-2">Club</th>
-                          <th className="px-2 py-2">Source</th>
-                          <th className="px-2 py-2">Furthest step</th>
-                          <th className="px-2 py-2">Contact email</th>
-                          <th className="px-2 py-2">Last seen</th>
-                          <th className="px-2 py-2"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedRows.map((c) => (
-                          <SelectionRow
-                            key={c.name + (c.org_id || '')}
-                            c={c}
-                            busy={busySelectionKey === (c.key || c.name)}
-                            onFlag={() => hideSelection(c)}
-                          />
-                        ))}
-                        {showHiddenSelections && selectedHiddenRows.map((c) => (
-                          <SelectionRow
-                            key={'hidden-' + c.name + (c.org_id || '')}
-                            c={c}
-                            hidden
-                            busy={busySelectionKey === (c.key || c.name)}
-                            onRestore={() => unhideSelection(c)}
-                          />
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <p className="font-mono text-[9px] text-pb-faintest mt-3">
-                  The step funnel above counts anonymous visitors; this names the clubs behind them. A club
-                  is identified from the selection beacon (captured from this release on), the club name on
-                  a Terms-step acknowledgement, or a completed registration &mdash; whichever it reached furthest.
-                  A club that reaches the Terms step is added to the Sales Pipeline as a lead automatically.
-                  &ldquo;Flag as test&rdquo; only hides a row from this table &mdash; it doesn&rsquo;t touch the pipeline.
-                </p>
-              </div>
-            )}
-
-            {/* Clubs typed into the search box (results loaded) even when no
-                club was clicked — the interest signal one step before a
-                selection. "Searched only" = searched but never selected. */}
-            {searchedClubs && (searchedClubs.clubs.length > 0
-                || (searchedClubs.hidden_count || 0) > 0) && (
-              <div className="pb-card p-4 mb-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-                  <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint">
-                    Clubs searched in the wizard (all-time)
-                  </div>
-                  <span className="font-mono text-[10px] text-pb-faintest flex items-center gap-2">
-                    <span>
-                      {searchedFilter.active
-                        ? <>{searchedMatched.length} of {searchedClubs.identified} clubs</>
-                        : <>{searchedClubs.identified} club{searchedClubs.identified === 1 ? '' : 's'}</>}
-                      {(searchedFilter.active ? searchedNotSelected : searchedClubs.searched_only_count) > 0
-                        && <> &middot; {searchedFilter.active ? searchedNotSelected : searchedClubs.searched_only_count} not selected</>}
-                    </span>
-                    {searchedClubs.searched_only_count > 0 && searchedClubs.converted_count > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowSearchedOnly((v) => !v)}
-                        className="px-1.5 py-0.5 rounded-full border border-pb-hairline text-pb-faint hover:text-pb-text hover:border-pb-dim uppercase"
-                      >
-                        {showSearchedOnly ? 'Show all' : 'Not selected only'}
-                      </button>
-                    )}
-                  </span>
-                </div>
-
-                <ClubFilterBar filter={searchedFilter} placeholder="Search club name" />
-
-                {searchedFilter.active && searchedRows.length === 0 && searchedHiddenRows.length === 0 ? (
-                  <p className="text-xs text-pb-faint">
-                    No club matches that search or date range.
-                  </p>
-                ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left font-mono text-[10px] tracking-wide2 uppercase text-pb-faint border-b pb-hairline">
-                        <th className="px-2 py-2">Top match</th>
-                        <th className="px-2 py-2">Source</th>
-                        <th className="px-2 py-2">Status</th>
-                        <th className="px-2 py-2">Visitors</th>
-                        <th className="px-2 py-2">Search terms</th>
-                        <th className="px-2 py-2">Last seen</th>
-                        <th className="px-2 py-2"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {searchedRows.map((c) => (
-                        <SearchRow
-                          key={c.name + (c.org_id || '')}
-                          c={c}
-                          busy={busySelectionKey === (c.key || c.name)}
-                          onFlag={() => hideSelection(c)}
-                        />
-                      ))}
-                      {searchedHiddenRows.map((c) => (
-                        <SearchRow
-                          key={'hidden-' + c.name + (c.org_id || '')}
-                          c={c}
-                          hidden
-                          busy={busySelectionKey === (c.key || c.name)}
-                          onRestore={() => unhideSelection(c)}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                )}
-                <p className="font-mono text-[9px] text-pb-faintest mt-3">
-                  A row is logged when a visitor&rsquo;s search returns a result, whether or not they then
-                  click one &mdash; the top match is recorded along with the text they typed. &ldquo;Searched
-                  only&rdquo; means the club showed up in a search but was never selected. &ldquo;Visitors&rdquo;
-                  counts distinct people; hover it for the raw search count. Meta-tagged rows came through the
-                  ad. &ldquo;Flag as test&rdquo; hides the row here and in the selected-clubs table.
-                </p>
-              </div>
-            )}
-
-            {/* Per-ad comparison, with click-to-drill-down trend */}
             <div className="mb-4">
               <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-2">
                 Ad-by-ad performance
@@ -1532,10 +1832,20 @@ export default function SuperMetaAds() {
             <div className="mb-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint">
-                  Trend {historyLoading && <span className="text-pb-faintest normal-case">loading&hellip;</span>}
+                  Daily trends {showCharts && historyLoading && <span className="text-pb-faintest normal-case">loading&hellip;</span>}
                 </div>
-                <RangePicker value={trendDays} onChange={setTrendDays} />
+                <div className="flex items-center gap-2">
+                  {showCharts && <RangePicker value={trendDays} onChange={setTrendDays} />}
+                  <button
+                    data-testid="toggle-charts"
+                    onClick={() => setShowCharts((v) => !v)}
+                    className="px-2.5 py-1 rounded border border-pb-hairline font-mono text-[10px] uppercase tracking-wide2 text-pb-dim hover:bg-pb-surface2"
+                  >
+                    {showCharts ? 'Hide daily charts' : 'Show daily charts'}
+                  </button>
+                </div>
               </div>
+              {showCharts && (<>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <TrendChart title="Spend per day" data={history} dataKey="spend" kind="bar" color="var(--pb-accent)" money={new Set(['spend'])} annotations={annotations} provisionalFrom={provisionalFrom} />
                 <TrendChart title="Link CTR per day" data={history} dataKey="link_ctr" kind="line" color="#3b82f6" annotations={annotations} provisionalFrom={provisionalFrom} />
@@ -1547,72 +1857,8 @@ export default function SuperMetaAds() {
                 days={history.map((d) => d.date)}
                 provisionalDays={provisionalDays}
               />
+              </>)}
             </div>
-
-            <CreativeTable creatives={summary?.creatives} />
-
-            {/* On-site attribution & conversion, from our own visit tracking rather than Meta's numbers */}
-            {attribution && (
-              <div className="pb-card p-4 mb-4">
-                <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint mb-3">
-                  On-site attribution, last {attribution.days} days
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-4">
-                  <Stat label="Meta visitors" value={fmtNum(attribution.meta.visitors)} hint="site-tracked, not Meta's own count" />
-                  <Stat label="Facebook" value={fmtNum(attribution.meta.facebook)} />
-                  <Stat label="Instagram" value={fmtNum(attribution.meta.instagram)} />
-                  <Stat label="Paid clicks" value={fmtNum(attribution.meta.paid)} />
-                  <Stat
-                    label="Reached pricing/contact"
-                    value={fmtNum(attribution.conversion.reached_intent)}
-                    hint={`${attribution.conversion.pct}% of Meta visitors`}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  <div>
-                    <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint mb-1.5">Top ad creatives (by visitor)</div>
-                    {attribution.creatives.length === 0 ? (
-                      <p className="text-xs text-pb-faint">No tagged creatives seen yet.</p>
-                    ) : (
-                      <table className="w-full text-xs">
-                        <tbody>
-                          {attribution.creatives.slice(0, 6).map((c, i) => (
-                            <tr key={i} className="border-b pb-hairline last:border-0">
-                              <td className="py-1.5 pr-2 text-pb-text">{c.content || '(untagged)'}</td>
-                              <td className="py-1.5 pr-2 text-pb-faint">{c.campaign || '–'}</td>
-                              <td className="py-1.5 text-right text-pb-dim whitespace-nowrap">{fmtNum(c.visitors)} visitors</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                  <div>
-                    <div className="font-mono text-[9px] uppercase tracking-wide text-pb-faint mb-1.5">Where Meta clicks land</div>
-                    {attribution.landing.length === 0 ? (
-                      <p className="text-xs text-pb-faint">No landing pages recorded yet.</p>
-                    ) : (
-                      <table className="w-full text-xs">
-                        <tbody>
-                          {attribution.landing.slice(0, 6).map((l, i) => (
-                            <tr key={i} className="border-b pb-hairline last:border-0">
-                              <td className="py-1.5 pr-2 text-pb-text">{l.label || l.page}</td>
-                              <td className="py-1.5 text-right text-pb-dim whitespace-nowrap">{fmtNum(l.visitors)} visitors</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                </div>
-                <p className="font-mono text-[9px] text-pb-faintest mt-3">
-                  From our own visit tracking (not Meta's), so it independently confirms whether an ad click actually
-                  went anywhere on the site. Full breakdown on the{' '}
-                  <a href="/admin/usage" className="text-accent hover:underline">Usage</a> page.
-                </p>
-              </div>
-            )}
 
             {/* Ad-driven self-serve signups joined to their engagement
                 score — which ads produced clubs that actually use the thing. */}
@@ -1620,7 +1866,7 @@ export default function SuperMetaAds() {
               <div className="pb-card p-4 mb-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
                   <div className="font-mono text-[10px] uppercase tracking-wide text-pb-faint">
-                    Self-serve trial signups &rarr; lead score
+                    Signups: the attributable-revenue record (our tracking)
                   </div>
                   {/* Divided by the TRIAL stream's own spend, not the campaign's.
                       Using campaign spend here charged every trial signup with
@@ -1662,6 +1908,7 @@ export default function SuperMetaAds() {
                             <th className="px-2 py-2">Source</th>
                             <th className="px-2 py-2">Campaign / creative</th>
                             <th className="px-2 py-2">Modules</th>
+                            <th className="px-2 py-2">Paid?</th>
                             <th className="px-2 py-2 text-right">Lead score</th>
                           </tr>
                         </thead>
@@ -1688,6 +1935,22 @@ export default function SuperMetaAds() {
                                 {r.converted_to_paid
                                   ? <span className="text-emerald-400">{r.paid_modules.length} paid</span>
                                   : `${r.trial_modules.length} on trial`}
+                              </td>
+                              <td data-testid="signup-paid" className="px-2 py-2">
+                                {r.converted_to_paid ? (
+                                  <>
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 font-mono text-[9px] uppercase">
+                                      Paid
+                                    </span>
+                                    {r.paid_modules.length > 0 && (
+                                      <div className="font-mono text-[9px] text-pb-faintest mt-0.5">{r.paid_modules.join(', ')}</div>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="inline-block px-1.5 py-0.5 rounded-full border border-pb-hairline text-pb-faint font-mono text-[9px] uppercase">
+                                    Trial
+                                  </span>
+                                )}
                               </td>
                               <td className="px-2 py-2 text-right">
                                 {r.engagement_score == null ? (

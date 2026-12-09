@@ -106,11 +106,28 @@ if HAVE_SWAPS:
         from app.services.player_card_social_ddl import STATEMENTS as SOCIAL_DDL
     except ImportError:   # the control run on the commit before the social side
         SOCIAL_DDL = []
+    try:
+        from app.services.player_card_pile_ddl import STATEMENTS as PILE_DDL
+    except ImportError:   # the control run on the commit before the pile
+        PILE_DDL = []
+    try:
+        from app.services.player_card_market_ddl import STATEMENTS as MARKET_DDL
+        from app.services import player_card_market as market
+    except ImportError:   # the control run on the commit before the Market
+        MARKET_DDL, market = [], None
+    try:
+        from app.services.player_card_dismissed_ddl import STATEMENTS as DISMISSED_DDL
+    except ImportError:   # the control run on the commit before dismissing suggested swaps
+        DISMISSED_DDL = []
     ITEM_DDL = getattr(_swap_ddl, "ITEM_STATEMENTS", [])  # absent before migration 366
 else:
     swaps = None
     SWAP_DDL = []
     SOCIAL_DDL = []
+    DISMISSED_DDL = []
+    MARKET_DDL = []
+    PILE_DDL = []
+    market = None
     COMMUNITY_DDL = []
     PACKS_DDL = []
     DESIGNS_DDL = []
@@ -196,7 +213,14 @@ async def build_schema() -> None:
             await conn.execute(text(sql.replace("OR REPLACE ", "")))
         for stmt in SUPERSEDED_DDL:
             await conn.execute(text(stmt))
-        for stmt in CARD_DDL + SWAP_DDL + SOCIAL_DDL + COMMUNITY_DDL + PACKS_DDL + DESIGNS_DDL + GIFTS_DDL + PHOTOS_DDL + LOOKS_DDL + CHALLENGES_DDL + WINNER_DDL:
+        # The player page reads player_registrations on every session (migration 398).
+        try:
+            from app.services.player_registration_ddl import STATEMENTS as _REG_DDL
+            for stmt in _REG_DDL:
+                await conn.execute(text(stmt))
+        except ImportError:
+            pass
+        for stmt in CARD_DDL + SWAP_DDL + SOCIAL_DDL + COMMUNITY_DDL + PACKS_DDL + DESIGNS_DDL + GIFTS_DDL + PHOTOS_DDL + LOOKS_DDL + CHALLENGES_DDL + WINNER_DDL + DISMISSED_DDL + MARKET_DDL + PILE_DDL:
             await conn.execute(text(stmt))
 
 
@@ -231,7 +255,7 @@ async def seed() -> None:
                  i=SEL_PLAYER, o=ORG_SELECT)
 
         async def pss(pid, sid, **kw):
-            cols = {"matches": 0, "runs": 0, "wickets": 0, "catches": 0, "batting_innings": 0, "not_outs": 0,
+            cols = {"matches": 0, "runs": 0, "wickets": 0, "catches": 0, "catches_wk": 0, "batting_innings": 0, "not_outs": 0,
                     "runs_conceded": 0, "run_outs": 0, "stumpings": 0}
             cols.update(kw)
             await ex(f"INSERT INTO player_season_stats (player_id, season_id, {', '.join(cols)}) "
@@ -242,7 +266,7 @@ async def seed() -> None:
         await pss(ALPHA, S_NOW, matches=20, runs=130, batting_innings=10, not_outs=2)      # 5 runs packs
         await pss(BRAVO, S_OLD, matches=140, wickets=243, runs_conceded=5000)
         await pss(BRAVO, S_NOW, matches=10, wickets=7, runs_conceded=200)                  # 3 wickets packs
-        await pss(CHARLIE, S_OLD, matches=90, catches=140, stumpings=38)
+        await pss(CHARLIE, S_OLD, matches=90, catches=140, catches_wk=130, stumpings=38)
         await pss(CHARLIE, S_NOW, matches=10, catches=5, stumpings=2)                      # 7 dismissals, 3 packs
         await pss(DELTA, S_NOW, matches=5, runs=40, batting_innings=5)
         await pss(ECHO, S_NOW, matches=8, runs=100, batting_innings=8)
@@ -416,6 +440,50 @@ async def main() -> None:
         check("tier follows the score", cards.tier_for(90) == "legendary" and cards.tier_for(75) == "epic"
               and cards.tier_for(55) == "rare" and cards.tier_for(54) == "common")
         check("the pool lists a player under their own tier", str(ALPHA) in snap["pool"][a["tier"]])
+        cf = snap["figs"].get(str(CHARLIE)) or {}
+        check("the figures carry keeper catches and stumpings from the effective view (keeping is rated on them)",
+              cf.get("catches_wk") == 130 and cf.get("stumpings") == 40 and cf.get("catches") == 145, str(cf))
+        check("the card still shows dismissals as catches, run outs and stumpings together", c["dismissals"] == 185, str(c["dismissals"]))
+
+    # ── Keepers in the rating (pure: rate_pool on a built pool) ─────────────
+    # A long keeping career was rated as 15% "dismissals" beside outfield catches, and a keeper who does not bowl lost
+    # the weaker-discipline 15% outright, so a club's best keeper sat in Epic. Keeping is now its own part.
+    print("\nkeepers in the rating")
+
+    def _kp(pid, m, runs, inn, wk=0, conc=0, ct=0, ctwk=0, ro=0, st=0):
+        return {"pid": pid, "matches": m, "runs": runs, "innings": inn, "bat_avg": round(runs / inn, 2) if inn else None,
+                "wickets": wk, "bowl_avg": round(conc / wk, 2) if wk else None, "dismissals": ct + ro + st,
+                "catches": ct, "catches_wk": ctwk, "run_outs": ro, "stumpings": st}
+
+    def keeper_pool(extra):
+        pool = {}
+        for i in range(60):
+            m = 5 + (i * 7) % 180
+            pool[f"f{i}"] = _kp(f"f{i}", m, m * (8 + i % 25), max(m - 2, 1), wk=(m // 2 if i % 3 == 0 else 0),
+                                conc=(m // 2) * (18 + i % 15) if i % 3 == 0 else 0, ct=m // 4, ro=i % 4)
+        pool.update({k: _kp(k, **v) for k, v in extra.items()})
+        return pool
+
+    keeper = dict(m=230, runs=2600, inn=200, ct=220, ctwk=200, ro=6, st=60)
+    batting_keeper = dict(keeper, runs=5200)
+    kp = cards.rate_pool(keeper_pool({"K": keeper, "KB": batting_keeper}))
+    check("the club's leading keeper with a modest bat is Legendary (was Epic, 75)", kp["K"]["score"] >= 90, str(kp["K"]))
+    check("between two keepers with the same keeping, the better bat rates higher", kp["KB"]["score"] > kp["K"]["score"], f'{kp["KB"]} {kp["K"]}')
+
+    def part_timer(n):
+        return cards.rate_pool(keeper_pool({"K": keeper, "P": dict(m=120, runs=1500, inn=110, ct=25 + n - 5, ctwk=n - 5, ro=3, st=5)}))["P"]["score"]
+    p38, p39, p40 = part_timer(38), part_timer(39), part_timer(40)
+    check("39 keeping dismissals is rated like any batter (one more changes nothing)", p38 == p39, f"{p38} {p39}")
+    check("40 keeping dismissals takes the keeper blend (the threshold is live, not ignored)", p40 >= p39 + 3, f"{p39} {p40}")
+    check("the keeper threshold is 40", getattr(cards, "KEEPER_MIN_DISMISSALS", None) == 40)
+
+    plain = keeper_pool({})
+    legacy = {k: {kk: vv for kk, vv in v.items() if kk not in ("catches", "catches_wk", "run_outs", "stumpings")} for k, v in plain.items()}
+    check("with nobody keeping, every player rates exactly as before (outfield dismissals are the old dismissals)",
+          cards.rate_pool(plain) == cards.rate_pool(legacy))
+    gloves = cards.rate_pool(keeper_pool({"K": keeper}))["K"]["score"]
+    no_split = cards.rate_pool(keeper_pool({"K": dict(keeper, ctwk=0, st=0, ct=280)}))["K"]["score"]
+    check("the same dismissals with nothing recorded as keeping rate lower (keeping is what lifts the keeper)", gloves > no_split, f"{gloves} {no_split}")
 
     # ── The three photographs (migration 374) ────────────────────────────────
     # A card carries the hero photo, the action shot and the club's pick between them; the frontend resolves it
@@ -1235,7 +1303,7 @@ async def main() -> None:
             check("a spare is a copy beyond the one kept (three Charlie is two spare)", by.get(f"p:{CHARLIE}", {}).get("spare") == 2, str(by.keys()))
             check("...and every pulled copy of the player's own card is a spare", by.get(f"p:{ALPHA}", {}).get("spare") == 1)
             check("a single card is not a spare", f"p:{BRAVO}" not in by and sp_["total"] == 3)
-            check("being open to offers is off until it is turned on, and no demand is shown", by[f"p:{CHARLIE}"]["open"] is False and "wanted_by" not in by[f"p:{CHARLIE}"])
+            check("being open to offers is off until it is turned on (the wish list count is shown either way)", by[f"p:{CHARLIE}"]["open"] is False and isinstance(by[f"p:{CHARLIE}"].get("wanted_by", "absent"), int), str(by[f"p:{CHARLIE}"]))
             await social.add_want(db, club, snap, d, f"p:{CHARLIE}")
             check("open to offers needs a spare (409)", await refused(social.set_open(db, club, snap, a, f"p:{BRAVO}", True)) == 409)
             await social.set_open(db, club, snap, a, f"p:{CHARLIE}", True)
@@ -1515,7 +1583,7 @@ async def main() -> None:
             await social_mod.save_prefs(db, club, a, {"feed_hidden": True}); await db.commit()
             fd2 = await community.feed(db, club, snap, d)
             check("a player who opted out is left out of it entirely (their pulls and their swaps)", not any(e["type"] in ("pull", "swap") for e in fd2["events"]))
-            check("the defaults: no email, on the board, in the feed", (await social_mod.load_prefs(db, c_)) == {"alert_swaps": False, "alert_wants": False, "board_hidden": False, "feed_hidden": False})
+            check("the defaults: no email, on the board, in the feed, wish list visible in the Market", (await social_mod.load_prefs(db, c_)) == {"alert_swaps": False, "alert_wants": False, "board_hidden": False, "feed_hidden": False, "wants_hidden": False})
             await social_mod.save_prefs(db, club, a, {"feed_hidden": False}); await db.commit()
 
             # switches and the routes
@@ -1825,6 +1893,196 @@ async def main() -> None:
                     await db.commit()
                     sg1 = await social.suggested_swaps(db, club, wl_snap, z1)
                     check("with two cards each way there is still one suggestion per player, the best pair first, and it says there are 4 ways", len(sg1) == 1 and sg1[0]["options"] == 4 and sg1[0]["give"]["spare"] is True, str(sg1)[:300])
+                    # Is a card I hold on somebody else's wish list? A count, never names.
+                    if hasattr(social, "wanted_counts"):
+                        A_, B_, C_, D_ = str(ALPHA), str(BRAVO), str(CHARLIE), str(DELTA)
+                        wc1, wc2 = await social.wanted_counts(db, club, wl_snap, z1), await social.wanted_counts(db, club, wl_snap, z2)
+                        check("a card I hold that another player has on their wish list says so: Z1 holds ALPHA and BRAVO, Z2 wants both", wc1.get((A_, None)) == 1 and wc1.get((B_, None)) == 1, str(wc1))
+                        check("...and a card I hold that nobody wants is not counted (Z1's own card)", (z1, None) not in wc1, str(wc1))
+                        check("the count carries no names: only cards come back, as numbers", all(isinstance(v, int) for v in wc1.values()) and z2 not in str(wc1))
+                        check("a card I do NOT hold is never counted for me (Z1 does not hold CHARLIE, though Z1 wants it)", (C_, None) not in wc1)
+                        # Other wishers can exist in this club, so Z1's own want is the one that is toggled: the count moves by exactly one.
+                        before = wc2.get((C_, None), 0)
+                        await social.remove_want(db, club, z1, f"p:{CHARLIE}"); await db.commit()
+                        after = (await social.wanted_counts(db, club, wl_snap, z2)).get((C_, None), 0)
+                        check("from the other side: Z1's wish for CHARLIE (held by Z2) adds exactly one to what Z2 sees", before >= 1 and before - after == 1, str((before, after)))
+                        await social.add_want(db, club, wl_snap, z1, f"p:{CHARLIE}"); await db.commit()
+                        sp1 = {c["key"]: c for c in (await social.spares(db, club, wl_snap, z1))["cards"]}
+                        check("a spare says how many players want it even when I am not open to offers", sp1.get(f"p:{ALPHA}", {}).get("open") is False and sp1.get(f"p:{ALPHA}", {}).get("wanted_by") == 1, str(sp1.get(f"p:{ALPHA}")))
+                        mine_cards = [{"key": f"p:{ALPHA}", "player_id": A_}, {"key": f"p:{BRAVO}", "player_id": B_}, {"key": f"p:{z1}", "player_id": z1}]
+                        await social.with_wanted_by(db, club, wl_snap, z1, mine_cards)
+                        check("the book's cards carry wanted_by (a held card nobody wants, Z1's own, reads 0)", [c["wanted_by"] for c in mine_cards] == [1, 1, 0], str(mine_cards))
+                        det = await social.card_detail(db, club, wl_snap, z1, f"p:{ALPHA}")
+                        check("the card page of a card I hold says how many want it", det.get("wanted_by") == 1, str({k: v for k, v in det.items() if k != "card"}))
+                        det_not = await social.card_detail(db, club, wl_snap, z1, f"p:{CHARLIE}")
+                        check("...and the card page of a card I do not hold says nothing about wishes", "wanted_by" not in det_not, str({k: v for k, v in det_not.items() if k != "card"}))
+                        # a player who already holds a copy (their list is only cleaned when read) is not counted
+                        await wl_give(Z2, ALPHA)
+                        check("a wisher who already holds a copy is not counted", (await social.wanted_counts(db, club, wl_snap, z1)).get((A_, None), 0) == 0)
+                        await db.execute(text("DELETE FROM player_card_copies WHERE owner_player_id = :p AND subject_player_id = :s"), {"p": Z2, "s": ALPHA}); await db.commit()
+                        check("...and counts again once they no longer hold it (control that the check above could have counted)", (await social.wanted_counts(db, club, wl_snap, z1)).get((A_, None)) == 1)
+                    # Dismissing a suggested swap hides that exact pairing for the one who dismissed it
+                    if hasattr(social, "dismiss_suggestion"):
+                        pair = (f"p:{ALPHA}", f"p:{CHARLIE}")
+                        await social.dismiss_suggestion(db, club, wl_snap, z1, z2, *pair); await db.commit()
+                        sg1, sg2 = await social.suggested_swaps(db, club, wl_snap, z1), await social.suggested_swaps(db, club, wl_snap, z2)
+                        check("a dismissed pairing is hidden from the one who dismissed it: the suggestion moves to another pair", len(sg1) == 1 and (sg1[0]["give"]["key"], sg1[0]["want"]["key"]) != pair and sg1[0]["options"] == 3, str(sg1)[:300])
+                        check("...and the other player still sees theirs, untouched (4 ways)", len(sg2) == 1 and sg2[0]["options"] == 4, str(sg2)[:300])
+                        await social.dismiss_suggestion(db, club, wl_snap, z1, z2, *pair); await db.commit()
+                        check("dismissing the same pairing twice is harmless", (await db.execute(text("SELECT count(*) FROM player_card_dismissed_swaps WHERE player_id = :p"), {"p": Z1})).scalar() == 1)
+                        others = [(f"p:{ALPHA}", f"p:{DELTA}"), (f"p:{BRAVO}", f"p:{CHARLIE}"), (f"p:{BRAVO}", f"p:{DELTA}")]
+                        for g_, w_ in others:
+                            await social.dismiss_suggestion(db, club, wl_snap, z1, z2, g_, w_)
+                        await db.commit()
+                        check("dismiss every pairing with a player and the suggestion goes", await social.suggested_swaps(db, club, wl_snap, z1) == [] and len(await social.suggested_swaps(db, club, wl_snap, z2)) == 1)
+                        await social.restore_suggestion(db, club, z1, z2, f"p:{BRAVO}", f"p:{DELTA}"); await db.commit()
+                        sg1 = await social.suggested_swaps(db, club, wl_snap, z1)
+                        check("undo brings that pairing back, and only that one", len(sg1) == 1 and (sg1[0]["give"]["key"], sg1[0]["want"]["key"]) == (f"p:{BRAVO}", f"p:{DELTA}") and sg1[0]["options"] == 1, str(sg1)[:300])
+                        try:
+                            await social.dismiss_suggestion(db, club, wl_snap, z1, z1, *pair); refused_self = False
+                        except Exception as exc:
+                            refused_self = isinstance(exc, swaps.SwapError)   # refused before any write, so no rollback (it would expire `club`)
+                        check("a player cannot dismiss a suggestion with themselves", refused_self)
+                        for g_, w_ in [pair] + others:
+                            await social.restore_suggestion(db, club, z1, z2, g_, w_)
+                        await db.commit()
+                        sg1 = await social.suggested_swaps(db, club, wl_snap, z1)
+                        check("with everything restored the suggestion is back to four ways (and the rest of this section is unchanged)", len(sg1) == 1 and sg1[0]["options"] == 4, str(sg1)[:300])
+                    # The Market: other players' wish lists by name, lined up against mine.
+                    if market is not None:
+                        A_, B_, C_, D_ = str(ALPHA), str(BRAVO), str(CHARLIE), str(DELTA)
+                        ov = await market.overview(db, club, wl_snap, z1)
+                        row2 = next((p for p in ov["players"] if p["player_id"] == z2), None)
+                        check("the Market lists a player with a visible wish list, with how it lines up: Z2 wants ALPHA and BRAVO (Z1 holds both) and holds CHARLIE and DELTA (Z1 wants both)", row2 is not None and row2["they_want_mine"] == 2 and row2["i_want_theirs"] == 2 and row2["swap_possible"] is True, str(row2))
+                        check("the Market never lists the asker", all(p["player_id"] != z1 for p in ov["players"]))
+                        dem = {c["key"]: c for c in ov["demand"]}
+                        check("your cards in demand name who wants them: ALPHA is wanted by Z2, and you hold two", f"p:{ALPHA}" in dem and any(w["player_id"] == z2 for w in dem[f"p:{ALPHA}"]["wanted_by"]) and dem[f"p:{ALPHA}"]["tradeable"] == 2, str(dem.get(f"p:{ALPHA}", {}).get("wanted_by")))
+                        check("...and a card you hold that nobody wants is not in demand (Z1 holds no CHARLIE: it is not offered)", f"p:{CHARLIE}" not in dem)
+                        det = await market.player_detail(db, club, wl_snap, z1, z2)
+                        wk = {c["key"]: c for c in det["wants"]}
+                        check("a player's page lists what they want with MY copies marked: ALPHA (two) and BRAVO (one)", wk.get(f"p:{ALPHA}", {}).get("mine") is True and wk[f"p:{ALPHA}"]["tradeable"] == 2 and wk.get(f"p:{BRAVO}", {}).get("tradeable") == 1, str(wk.keys()))
+                        check("...mine come first", [c["mine"] for c in det["wants"]] == sorted([c["mine"] for c in det["wants"]], reverse=True))
+                        th = {c["key"]: c for c in det["theirs"]}
+                        check("...and what they could swap with the ones on MY list marked: CHARLIE and DELTA", th.get(f"p:{CHARLIE}", {}).get("on_my_list") is True and th.get(f"p:{DELTA}", {}).get("on_my_list") is True, str({k: v.get("on_my_list") for k, v in th.items()}))
+                        check("...and only those are marked: nothing of theirs outside CHARLIE and DELTA is on my list", all(c["on_my_list"] is False for c in det["theirs"] if swaps.parse_key(c["key"])[0] not in (C_, D_)), str({k: v["on_my_list"] for k, v in th.items()}))
+                        try:
+                            await market.player_detail(db, club, wl_snap, z1, z1); refused_me = False
+                        except Exception as exc:
+                            refused_me = isinstance(exc, swaps.SwapError)
+                        check("a player cannot open their own page, or someone outside the club", refused_me)
+                        await wl_give(Z2, ALPHA)
+                        det2 = await market.player_detail(db, club, wl_snap, z1, z2)
+                        check("a card they already hold is left out of what they want (their list is only cleaned when they read it)", f"p:{ALPHA}" not in {c["key"] for c in det2["wants"]} and f"p:{BRAVO}" in {c["key"] for c in det2["wants"]})
+                        await db.execute(text("DELETE FROM player_card_copies WHERE owner_player_id = :p AND subject_player_id = :s"), {"p": Z2, "s": ALPHA}); await db.commit()
+                        # keeping a list private
+                        check("a wish list is visible until its owner switches it off", (await social.load_prefs(db, z2)).get("wants_hidden") is False)
+                        await social.save_prefs(db, club, z2, {"wants_hidden": True}); await db.commit()
+                        ov_h = await market.overview(db, club, wl_snap, z1)
+                        check("a private list is not in the Market's players", all(p["player_id"] != z2 for p in ov_h["players"]))
+                        dem_h = {c["key"]: c for c in ov_h["demand"]}
+                        check("...is not named under the card, and is only counted ('hidden')", f"p:{ALPHA}" in dem_h and all(w["player_id"] != z2 for w in dem_h[f"p:{ALPHA}"]["wanted_by"]) and dem_h[f"p:{ALPHA}"]["hidden"] >= 1, str(dem_h.get(f"p:{ALPHA}")))
+                        try:
+                            det_h = await market.player_detail(db, club, wl_snap, z1, z2)
+                        except swaps.SwapError as exc:   # the control run: the old code refused a private list's page
+                            det_h = {"refused": exc.message}
+                        check("...its page opens but shows no wish list: empty, and marked private", det_h.get("wants") == [] and det_h.get("wants_private") is True and len(det_h.get("theirs", [])) >= 1, str({k: (v if k != "theirs" else len(v)) for k, v in det_h.items()}))
+                        check("...but it still counts in the 'wanted by' numbers and still gets a suggested swap with the player it matches", (await social.wanted_counts(db, club, wl_snap, z1)).get((A_, None)) == 1 and len(await social.suggested_swaps(db, club, wl_snap, z1)) == 1)
+                        await social.save_prefs(db, club, z2, {"alert_swaps": True}); await db.commit()
+                        check("a settings change that does not mention it leaves it alone (an absent key is not a clear)", (await social.load_prefs(db, z2)).get("wants_hidden") is True)
+                        await social.save_prefs(db, club, z2, {"wants_hidden": False, "alert_swaps": False}); await db.commit()
+                        check("...and switching it back shows the list again", any(p["player_id"] == z2 for p in (await market.overview(db, club, wl_snap, z1))["players"]))
+                    # Doubles and the pile
+                    if market is not None and hasattr(social, "set_pile"):
+                        A_, B_, C_, D_ = str(ALPHA), str(BRAVO), str(CHARLIE), str(DELTA)
+                        sc = swaps.spare_copies
+                        check("a spare is a copy beyond the one kept (two held is one spare, one held is none), and every pulled copy of your own card is a spare", sc("o", ("x", None), 2) == 1 and sc("o", ("x", None), 1) == 0 and sc("o", ("x", None), 0) == 0 and sc("o", ("o", None), 1) == 1 and sc("o", ("o", None), 0) == 0)
+                        await wl_give(Z2, CHARLIE)   # Z2 now has two CHARLIE (one spare) and one DELTA
+                        th2 = {c["key"]: c for c in await swaps.tradeable_cards(db, club, wl_snap, z2)}
+                        check("another player's cards say which are doubles: CHARLIE has a spare, DELTA does not", th2[f"p:{CHARLIE}"]["spare"] == 1 and th2[f"p:{DELTA}"]["spare"] == 0 and th2[f"p:{CHARLIE}"]["tradeable"] == 2, str({k: (v["spare"], v["tradeable"]) for k, v in th2.items()}))
+                        ov = await market.overview(db, club, wl_snap, z1)
+                        md = {c["key"]: c for c in ov["my_doubles"]}
+                        check("the Market lists spares of cards on my wish list, with who holds them: CHARLIE (Z2, one spare)", f"p:{CHARLIE}" in md and any(h["player_id"] == z2 and h["spare"] == 1 and h["piled"] is False for h in md[f"p:{CHARLIE}"]["holders"]), str(md.get(f"p:{CHARLIE}", {}).get("holders")))
+                        check("...a card Z2 holds only once is not their double (DELTA: others in the club may hold spares of it, Z2 does not)", all(h["player_id"] != z2 for h in md.get(f"p:{DELTA}", {}).get("holders", [])))
+                        # the pile
+                        async def refused_pile(who, key):
+                            try:
+                                await social.set_pile(db, club, wl_snap, who, key, True); return False
+                            except swaps.SwapError:
+                                return True
+                        check("a card with no spare cannot go in the pile (DELTA, held once), nor can one the player does not hold", await refused_pile(z2, f"p:{DELTA}") and await refused_pile(z1, f"p:{CHARLIE}"))
+                        await social.set_pile(db, club, wl_snap, z2, f"p:{CHARLIE}", True); await db.commit()
+                        await social.set_pile(db, club, wl_snap, z2, f"p:{CHARLIE}", True); await db.commit()
+                        check("a spare can be flagged for the pile, and flagging twice is harmless", (await db.execute(text("SELECT count(*) FROM player_card_pile WHERE player_id = :p"), {"p": Z2})).scalar() == 1)
+                        ov = await market.overview(db, club, wl_snap, z1)
+                        row2 = next((p for p in ov["players"] if p["player_id"] == z2), None)
+                        check("the player's row says how many are in their pile and how many of those I want", row2 is not None and row2["pile"] == 1 and row2["pile_i_want"] == 1, str(row2))
+                        check("...and the double is marked as in their pile", any(h["piled"] for h in {c["key"]: c for c in ov["my_doubles"]}[f"p:{CHARLIE}"]["holders"]))
+                        det = await market.player_detail(db, club, wl_snap, z1, z2)
+                        check("their page has the pile, with the card marked as on my list and as a double", [c["key"] for c in det["pile"]] == [f"p:{CHARLIE}"] and det["pile"][0]["on_my_list"] is True and det["pile"][0]["spare"] == 1 and det["pile"][0]["piled"] is True, str(det["pile"])[:200])
+                        sp2 = {c["key"]: c for c in (await social.spares(db, club, wl_snap, z2))["cards"]}
+                        check("Spares says which of my spares are in my pile", sp2[f"p:{CHARLIE}"]["piled"] is True)
+                        # a private wish list does not hide the pile
+                        await social.save_prefs(db, club, z2, {"wants_hidden": True}); await db.commit()
+                        ov_p = await market.overview(db, club, wl_snap, z1)
+                        row_p = next((p for p in ov_p["players"] if p["player_id"] == z2), None)
+                        check("a player with a private wish list but a pile is still listed for the pile, with nothing of their list in the row", row_p is not None and row_p["wants"] == 0 and row_p["wants_private"] is True and row_p["they_want_mine"] == 0 and row_p["swap_possible"] is False and row_p["pile"] == 1, str(row_p))
+                        det_p = await market.player_detail(db, club, wl_snap, z1, z2)
+                        check("...and their page shows the pile and no wish list", det_p["wants"] == [] and det_p["wants_private"] is True and len(det_p["pile"]) == 1)
+                        await social.save_prefs(db, club, z2, {"wants_hidden": False}); await db.commit()
+                        # derived on read: lose the spare and the card leaves the pile; get another and it is back
+                        await db.execute(text("DELETE FROM player_card_copies WHERE id = (SELECT id FROM player_card_copies WHERE owner_player_id = :p AND subject_player_id = :s LIMIT 1)"), {"p": Z2, "s": CHARLIE}); await db.commit()
+                        det_g = await market.player_detail(db, club, wl_snap, z1, z2)
+                        row_g = next((p for p in (await market.overview(db, club, wl_snap, z1))["players"] if p["player_id"] == z2), None)
+                        check("a card with no spare left drops out of the pile by itself, and the flag is kept", det_g["pile"] == [] and (row_g is None or row_g["pile"] == 0) and (await db.execute(text("SELECT count(*) FROM player_card_pile WHERE player_id = :p"), {"p": Z2})).scalar() == 1)
+                        await wl_give(Z2, CHARLIE)
+                        check("...and comes back when another spare turns up", len((await market.player_detail(db, club, wl_snap, z1, z2))["pile"]) == 1)
+                        await social.set_pile(db, club, wl_snap, z2, f"p:{CHARLIE}", False); await db.commit()
+                        check("taking it out of the pile removes the flag, and the card is no longer in their pile", len((await market.player_detail(db, club, wl_snap, z1, z2))["pile"]) == 0 and (await db.execute(text("SELECT count(*) FROM player_card_pile WHERE player_id = :p"), {"p": Z2})).scalar() == 0)
+                        await db.execute(text("DELETE FROM player_card_copies WHERE id = (SELECT id FROM player_card_copies WHERE owner_player_id = :p AND subject_player_id = :s LIMIT 1)"), {"p": Z2, "s": CHARLIE}); await db.commit()
+                        check("the pile table is on merge_carry for both of its player columns", {("player_card_pile", "player_id"), ("player_card_pile", "subject_player_id")} <= {(t, c) for t, c, _i, _u in merge_carry.CARRIED})
+                    # Roles: the club's own player records, as a code on every card
+                    if hasattr(cards, "role_code"):
+                        rc = cards.role_code
+                        check("role codes: Batter, Bowler, All Rounder, Wicketkeeper and Wicketkeeper-Batter (a keeper who bats is a keeper)", [rc("Batter"), rc("Bowler"), rc("All Rounder"), rc("Wicketkeeper"), rc("Wicketkeeper-Batter")] == ["BAT", "BOWL", "AR", "WK", "WK"], str([rc("Batter"), rc("Bowler"), rc("All Rounder"), rc("Wicketkeeper"), rc("Wicketkeeper-Batter")]))
+                        check("...a missing or unreadable role is None, never a guess; a keeper flag alone makes a keeper", rc(None) is None and rc("") is None and rc("Captain") is None and rc(None, True) == "WK" and rc("Bowler", True) == "BOWL")
+                        await db.execute(text("UPDATE players SET player_role = 'Bowler' WHERE id = :p"), {"p": ALPHA})
+                        await db.execute(text("UPDATE players SET player_role = 'Wicketkeeper-Batter' WHERE id = :p"), {"p": BRAVO}); await db.commit()
+                        cards.forget(ORG)
+                        rs = await cards.club_snapshot(db, club, fresh=True)
+                        check("a card carries the club's role for the player", cards.regular_card(rs, A_)["role"] == "BOWL" and cards.regular_card(rs, B_)["role"] == "WK" and cards.regular_card(rs, C_)["role"] is None, str((cards.regular_card(rs, A_)["role"], cards.regular_card(rs, C_)["role"])))
+                        cat_b = await catalogue.page(db, club, rs, z1, role="BOWL", limit=60)
+                        cat_n = await catalogue.page(db, club, rs, z1, role="none", limit=60)
+                        cat_x = await catalogue.page(db, club, rs, z1, role="nonsense", limit=60)
+                        cat_all = await catalogue.page(db, club, rs, z1, limit=60)
+                        keys_b = {c["key"] for c in cat_b["items"] if "key" in c and not c.get("stack")}
+                        check("Club cards filtered to bowlers holds ALPHA and none of the others", f"p:{ALPHA}" in keys_b and f"p:{BRAVO}" not in keys_b and f"p:{CHARLIE}" not in keys_b, str(sorted(keys_b))[:200])
+                        keys_n = {c["key"] for c in cat_n["items"] if "key" in c and not c.get("stack")}
+                        check("...'none' is the players with no role recorded, and leaves out the ones with one", f"p:{CHARLIE}" in keys_n and f"p:{ALPHA}" not in keys_n and f"p:{BRAVO}" not in keys_n)
+                        check("...a role it does not know is no filter at all", cat_x["total"] == cat_all["total"] and cat_b["total"] < cat_all["total"])
+                        await db.execute(text("UPDATE players SET player_role = NULL WHERE id = ANY(CAST(:p AS uuid[]))"), {"p": [ALPHA, BRAVO]}); await db.commit()
+                        cards.forget(ORG)
+                        wl_snap = await cards.club_snapshot(db, club, fresh=True)
+                    # Challenges can ask for roles
+                    from app.services import player_card_challenges as challenges
+                    if hasattr(challenges, "describe_rules") and hasattr(cards, "ROLES"):
+                        ok_rules = challenges.clean_rules({"count": 4, "roles": ["BOWL", "AR"], "min_role": {"BOWL": 2}})
+                        check("a challenge can be limited to roles and ask for a minimum of one", ok_rules.get("roles") == ["BOWL", "AR"] and ok_rules.get("min_role") == {"BOWL": 2}, str(ok_rules))
+                        def refuses(raw):
+                            try:
+                                challenges.clean_rules(raw); return False
+                            except challenges.ChallengeError:
+                                return True
+                        check("...an unknown role, a minimum the roles leave out, and minimums over the count are refused", refuses({"count": 4, "roles": ["GOALIE"]}) and refuses({"count": 4, "roles": ["BAT"], "min_role": {"BOWL": 1}}) and refuses({"count": 3, "min_role": {"BAT": 2, "BOWL": 2}}))
+                        def card_(role, i):
+                            return {"kind": "player", "tier": "common", "rarity": 10, "player_id": f"p{i}", "role": role, "key": f"p:{i}"}
+                        good = [card_("BOWL", 1), card_("BOWL", 2), card_("AR", 3), card_("AR", 4)]
+                        ev = challenges.evaluate(ok_rules, good)
+                        check("a squad of two bowlers and two all-rounders meets it", ev["ok"] is True, str(ev["checks"]))
+                        ev2 = challenges.evaluate(ok_rules, [card_("BOWL", 1), card_("AR", 2), card_("AR", 3), card_("AR", 4)])
+                        check("...one bowler is short of the minimum, and the line says so", ev2["ok"] is False and any(c["id"] == "min_role:BOWL" and c["ok"] is False and c["have"] == 1 for c in ev2["checks"]), str(ev2["checks"]))
+                        ev3 = challenges.evaluate(ok_rules, [card_("BOWL", 1), card_("BOWL", 2), card_("AR", 3), card_(None, 4)])
+                        check("...a card with no role recorded does not count as any role", ev3["ok"] is False and any(c["id"] == "roles" and c["have"] == 3 for c in ev3["checks"]), str(ev3["checks"]))
+                        check("the rules read back in plain words", any("bowlers" in l for l in challenges.describe_rules(ok_rules)) and any("At least 2 bowlers" == l for l in challenges.describe_rules(ok_rules)), str(challenges.describe_rules(ok_rules)))
                     # the request over them
                     await swaps.create_swap(db, club, wl_snap, z1, z2, [{"key": f"p:{ALPHA}", "qty": 1}], [{"key": f"p:{CHARLIE}", "qty": 1}])
                     await db.commit()
@@ -2664,6 +2922,27 @@ async def main() -> None:
             check("asking again pays nothing more", not any(p["title"] == "2024 A Grade premiers" for p in again))
             await db.execute(text("DELETE FROM player_card_copies WHERE owner_player_id = :d AND subject_player_id = :s"), {"d": DELTA, "s": pair[1]}); await db.commit()
             check("losing a card later does not take the reward back, and does not pay it twice when the card returns", (await db.execute(text("SELECT count(*) FROM player_card_packs WHERE player_id = :d AND source = 'reward' AND ref_key LIKE :r"), {"d": DELTA, "r": f"{colid}:%"})).scalar() == 1 and not any(p["title"] == "2024 A Grade premiers" for p in await CH.claim_rewards(db, club, snap, me)))
+            await db.rollback()
+            club = await db.get(Organisation, ORG)
+
+            # a collection from a hand-picked group: "any 2 of these 3 Presidents" (the shape of "any 10 of the club's 23 presidents")
+            cardless = [pid for pid in snap["people"] if pid not in set(drawable)]
+            group = others[:3]
+            await db.execute(text("DELETE FROM player_card_copies WHERE owner_player_id = :d"), {"d": DELTA}); await db.commit()
+            pres = await adm5.create_challenge(adm5.ChallengeBody(kind="collection", title="Collect 2 Presidents", need=2,
+                                               selector={"type": "players", "player_ids": group + cardless[:1], "label": "  Presidents "}, reward={"quality": "special"}), db, club, admin_user)
+            club = await db.get(Organisation, ORG)
+            prow = next((c for c in pres["challenges"] if c["title"] == "Collect 2 Presidents"), {})
+            check("a hand-picked group keeps its name and only the players with a card", (prow.get("rules", {}).get("selector") or {}).get("label") == "Presidents" and sorted(prow.get("rules", {}).get("card_keys") or []) == sorted(f"p:{x}" for x in group) and prow.get("rules", {}).get("need") == 2, str(prow.get("rules")))
+            check("the admin list reads it as any 2 of 3 Presidents", prow.get("requirements") == ["Collect any 2 of 3 Presidents"], str(prow.get("requirements")))
+            check("the picker lists every eligible player, and marks one with no match played as having no card", (not cardless or any(p["id"] == cardless[0] and p.get("no_card") for p in pres["players"])) and all(not p.get("no_card") for p in pres["players"] if p["id"] in set(drawable)) and {p["id"] for p in pres["players"]} >= set(drawable), f"{len(cardless)} cardless")
+            await give(group[0]); await db.commit()
+            pv = next((c for c in (await CH.overview(db, club, snap, me))["challenges"] if c["id"] == prow.get("id")), {})
+            check("a player sees the group's name, 1 of 2 needed from 3, not complete", pv.get("group") == "Presidents" and pv.get("requirement") == "Collect any 2 of 3 Presidents" and pv.get("owned") == 1 and pv.get("need") == 2 and pv.get("total") == 3 and pv.get("complete") is False and pv.get("percent") == 50, str({k: pv.get(k) for k in ("group", "requirement", "owned", "need", "total", "complete", "percent")}))
+            await give(group[2]); await db.commit()
+            paid_p = await CH.claim_rewards(db, club, snap, me); await db.commit()
+            check("holding any 2 of the 3 pays, once", sum(1 for p in paid_p if p["title"] == "Collect 2 Presidents") == 1 and not any(p["title"] == "Collect 2 Presidents" for p in await CH.claim_rewards(db, club, snap, me)), str(paid_p))
+            check("a squad limited to a named group reads Only Presidents", "Only Presidents" in CH.describe_rules(CH.clean_rules({"count": 2, "players": group, "players_label": "Presidents"})) and "Only 2019 A Grade premiers" in CH.describe_rules(CH.clean_rules({"count": 2, "players": group, "players_label": "2019 A Grade premiers"})))
             await db.rollback()
             club = await db.get(Organisation, ORG)
 

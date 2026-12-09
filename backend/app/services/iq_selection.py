@@ -24,8 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.db import Fixture
 from app.services.grade_labels import strip_sponsor_suffix
 from app.services.iq import resolve_opponent
-from app.services.iq_filters import grade_base, grade_canonical_label, grade_match_clause, season_member_clause
+from app.services.iq_filters import grade_base, grade_canonical_label, grade_match_clause, season_member_clause, season_member_clause_cross_club
 from app.services.selection_pool import assemble_selection
+from app.services.opposition_names import opp_key_sql as _opp_key_sql
+
+_OPP_KEY_ORG = _opp_key_sql(org="CAST(:org AS UUID)")  # merged opponents read as one (v9.170.8)
 
 THIN_ATTACK = 5            # fewer front-line bowling options than this → warn
 OUT_OF_FORM_AVG = 15.0     # recent batting average below this (min 3 inns) → flag
@@ -270,7 +273,7 @@ async def _season_load(db: AsyncSession, grade_id: str | None, org_id: str | Non
             JOIN players p ON p.id = ga.player_id AND p.organisation_id = CAST(:org AS UUID)
             JOIN v_effective_games g ON g.id = ga.game_id
             JOIN grades gr ON gr.id = g.grade_id
-            WHERE TRUE {season_member_clause('gr.season_id', g["season_id"])}
+            WHERE TRUE {season_member_clause_cross_club('gr.season_id', g["season_id"])}
               AND {grade_match_clause(grade_canonical_label('gr', 'org'))}
             GROUP BY ga.player_id
             """
@@ -296,7 +299,7 @@ async def _vs_opponent(db: AsyncSession, org_id: str, opp_key: str) -> dict[str,
             FROM v_effective_batting_innings bi
             JOIN players p ON p.id = bi.player_id AND p.organisation_id = CAST(:org AS UUID)
             JOIN v_effective_games g ON g.id = bi.game_id{_OWN_JOIN}
-            WHERE {_OWN_PRED} AND COALESCE(g.opp_org_id, g.opp_club_name) = :k
+            WHERE {_OWN_PRED} AND {_OPP_KEY_ORG} = :k
             GROUP BY bi.player_id
             """
         ),
@@ -314,7 +317,7 @@ async def _vs_opponent(db: AsyncSession, org_id: str, opp_key: str) -> dict[str,
             FROM v_effective_bowling_spells bs
             JOIN players p ON p.id = bs.player_id AND p.organisation_id = CAST(:org AS UUID)
             JOIN v_effective_games g ON g.id = bs.game_id{_OWN_JOIN}
-            WHERE {_OWN_PRED} AND COALESCE(g.opp_org_id, g.opp_club_name) = :k
+            WHERE {_OWN_PRED} AND {_OPP_KEY_ORG} = :k
             GROUP BY bs.player_id
             """
         ),

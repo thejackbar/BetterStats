@@ -54,6 +54,7 @@ export const SUPER_SECTIONS = [
     label: 'Clubs & Data',
     blurb: 'Backups, merges, migration and onboarding enquiries.',
     items: [
+      { to: '/admin/super/association-socials', label: 'Association Socials', blurb: 'BetterSocials workspaces for an association, building posts for a whole grade from a match link.' },
       { to: '/admin/super/backups', label: 'Backups', blurb: 'Database backups and restore points.' },
       { to: '/admin/super/fantasy', label: 'Fantasy Competitions', blurb: 'Every club running a BetterFantasyCricket competition, with the current scores.' },
       { to: '/admin/super/migration', label: 'KlubPro Migration', blurb: 'Import player profiles and sponsors from a legacy KlubPro club.' },
@@ -91,12 +92,13 @@ export const SUPER_SECTIONS = [
   {
     key: 'reporting',
     label: 'Reporting',
-    blurb: 'Changelog, sign-ins, ad performance and usage.',
+    blurb: 'Changelog, sign-ins, ad performance, trials and usage.',
     items: [
       { to: '/admin/changelog', label: 'Changelog', blurb: 'Release history across the platform.' },
       { to: '/admin/super/login-attempts', label: 'Login Attempts', blurb: 'Recent sign-in activity and failures.' },
       { to: '/admin/super/meta-ads', label: 'Meta Ads', blurb: 'Campaign performance and ad signups.', badge: 'metaToken' },
       { to: '/admin/super/wizard-analytics', label: 'Setup Wizard Analytics', blurb: 'How clubs move through setup.' },
+      { to: '/admin/super/trial-summary', label: 'Trial Summary', blurb: 'Every club that signed up: what it is trialling, how much it has used, and when the trial ends.' },
       { to: '/admin/usage', label: 'Usage', blurb: 'Traffic, features and per-club engagement.' },
     ],
   },

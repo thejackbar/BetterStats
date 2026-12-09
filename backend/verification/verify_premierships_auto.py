@@ -230,8 +230,20 @@ async def main() -> None:
             from app.services.premierships_ddl import STATEMENTS
         except ImportError:
             STATEMENTS = []
+        try:   # migration 389: club match tags, read by the reconcile
+            from app.services.stand_breaks_ddl import STATEMENTS as _STAND_BREAKS_DDL
+        except ImportError:   # a control run on a commit before it
+            _STAND_BREAKS_DDL = []
+        STATEMENTS = list(STATEMENTS) + _STAND_BREAKS_DDL
         for stmt in STATEMENTS:
             await conn.execute(text(stmt))
+        # v_game_roles (lifespan DDL): the honour's Captain detail reads it (v9.170.12).
+        try:
+            from app.services.manual_game_roles_ddl import STATEMENTS as _ROLES, VIEW_STATEMENTS as _ROLES_VIEW
+            for stmt in list(_ROLES) + list(_ROLES_VIEW):
+                await conn.execute(text(stmt))
+        except ImportError:
+            pass
         from app.services.junior_hiding_ddl import STATEMENTS as JUNIOR_DDL
         for stmt in JUNIOR_DDL:
             await conn.execute(text(stmt))

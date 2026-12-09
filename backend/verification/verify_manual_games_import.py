@@ -260,6 +260,14 @@ def by_label(rows, key, value):
 async def main() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Lifespan DDL (v9.170.6): every venue read looks up merged spellings and typed grounds.
+        from app.services.venue_alias_ddl import STATEMENTS as VENUE_ALIAS_DDL
+        for stmt in VENUE_ALIAS_DDL:
+            await conn.execute(text(stmt))
+        # v9.170.8: every opponent read looks up the club's opposition merges.
+        from app.services.opposition_merge_ddl import STATEMENTS as OPP_MERGE_DDL
+        for stmt in OPP_MERGE_DDL:
+            await conn.execute(text(stmt))
         # Lifespan DDL (main.py), not on the ORM model: the shared "not played" predicate reads it.
         await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS innings_totals JSONB"))
         json_cols = (await conn.execute(text(

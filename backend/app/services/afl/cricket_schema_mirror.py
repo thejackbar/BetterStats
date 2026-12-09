@@ -111,6 +111,10 @@ SHARED_DDL_MODULES = (
     # Migration 335. `net_sessions.checkin_token` / `.squad_team_ids`, on the
     # shared ORM NetSession model; the player's page reads net_sessions.
     ("app.services.net_session_link_ddl", "STATEMENTS"),
+    # Migration 385. `net_sessions.mode` / `.slot_plan` and `net_attendance.net_key` /
+    # `.slot_index` / `.slot_manual`, on the shared ORM NetSession and NetAttendance
+    # models; the player's page reads net_sessions.
+    ("app.services.net_slots_ddl", "STATEMENTS"),
     # Migration 336. `team_sides`: shared routers (the player's availability page)
     # read it, so the football database needs the (empty) table.
     ("app.services.team_sides_ddl", "STATEMENTS"),
@@ -122,10 +126,15 @@ SHARED_DDL_MODULES = (
     ("app.services.audit_ddl", "STATEMENTS"),
     # Migration 340. `organisations.availability_allow_maybe`, on the shared Organisation model.
     ("app.services.availability_maybe_ddl", "STATEMENTS"),
+    # Migration 390. `organisations.availability_weeks_available/_unavailable`, on the shared Organisation model.
+    ("app.services.availability_window_ddl", "STATEMENTS"),
     # Migration 355. `organisations.availability_show_on_site`, on the shared Organisation model.
     ("app.services.availability_site_link_ddl", "STATEMENTS"),
     # Migration 372. `organisations.player_dashboard_enabled`, on the shared Organisation model.
     ("app.services.player_dashboard_ddl", "STATEMENTS"),
+    # Migration 398. `organisations.player_registration_enabled`, on the shared Organisation model,
+    # and the `player_registrations` table the shared public player page writes.
+    ("app.services.player_registration_ddl", "STATEMENTS"),
     # Migration 356. Address and emergency contact columns, on the shared Player model.
     ("app.services.player_contact_ddl", "STATEMENTS"),
 )

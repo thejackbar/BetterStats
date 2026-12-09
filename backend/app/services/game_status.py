@@ -178,11 +178,17 @@ def looks_unplayed_sql(g: str) -> str:
     real_bat = (f"EXISTS (SELECT 1 FROM batting_innings _rb WHERE _rb.game_id = {g}.id "
                 f"AND NOT COALESCE(_rb.did_not_bat, FALSE))")
     bowl = f"EXISTS (SELECT 1 FROM bowling_spells _rw WHERE _rw.game_id = {g}.id)"
+    # Same four conditions, tried cheapest first. A game with a batting line or a spell (nearly every
+    # game) leaves at the first index probe; the JSONB walk and its regexps run only for a card with
+    # no line at all. A plain AND leaves the order to the planner, which put the JSONB walk first and
+    # made the rollup in `v_effective_player_season_stats` parse every re-sourced game's innings on
+    # every read. All four are never NULL, so the CASE and the AND agree on every row.
     return f"""(
-                ({g}.status IS NULL OR {g}.status IN ({INFERABLE_STATUS_SQL}))
-                AND {_scored_innings_sql(g)} = 0
-                AND NOT {real_bat}
-                AND NOT {bowl}
+                CASE WHEN NOT ({g}.status IS NULL OR {g}.status IN ({INFERABLE_STATUS_SQL})) THEN FALSE
+                     WHEN {real_bat} THEN FALSE
+                     WHEN {bowl} THEN FALSE
+                     ELSE {_scored_innings_sql(g)} = 0
+                END
             )"""
 
 
@@ -199,7 +205,7 @@ def not_played_game_sql(g: str) -> str:
             f"OR {looks_unplayed_sql(g)}), FALSE)")
 
 
-def appearance_counts_as_match(ga: str = "ga") -> str:
+def appearance_counts_as_match(ga: str = "ga", *, for_stats: bool = True) -> str:
     """SQL predicate: does this `game_appearances` row count as a match played?
 
     Being named in a side is what makes a match a match, EXCEPT for a fixture
@@ -229,8 +235,16 @@ def appearance_counts_as_match(ga: str = "ga") -> str:
     (a game with a recorded contribution arrives there anyway) and load-bearing
     where this is the only source of the count, as in StatLab's `appear` CTE.
     They are kept in both cases so there is one predicate rather than two.
+
+    A MATCH THE PLAYER'S CLUB LEFT OUT OF ITS STATS (`game_stat_exclusions`, migration 401: a
+    friendly, a pre-season cup) is not a match played for any figure. ``for_stats=False`` keeps it,
+    for the one reader that is not a figure: fees, where a player who turned out for a friendly
+    still played a match day. The effective views behind the three EXISTS branches already leave
+    the match's rows out, so only the team-sheet branch needed the extra test.
     """
-    return f"""(
+    from app.services.stat_exclusion_ddl import kept_sql
+    kept = f"\n            AND {kept_sql(f'{ga}.game_id', f'{ga}.player_id')}" if for_stats else ""
+    return f"""((
                 (NOT EXISTS (
                     SELECT 1 FROM games _co
                     WHERE _co.id = {ga}.game_id
@@ -249,4 +263,4 @@ def appearance_counts_as_match(ga: str = "ga") -> str:
                     SELECT 1 FROM v_effective_fielding_stats _cf
                     WHERE _cf.game_id = {ga}.game_id AND _cf.player_id = {ga}.player_id
                 )
-            )"""
+            ){kept})"""

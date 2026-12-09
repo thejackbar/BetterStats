@@ -4,7 +4,8 @@ from typing import Optional
 from datetime import date as date_cls
 import uuid
 
-from app.services import milestone_rules, milestone_scan
+from app.services.venue_names import raw_venue_sql, venue_sql
+from app.services import milestone_cache, milestone_rules, milestone_scan
 from app.services.club_grades import club_game_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
@@ -14,6 +15,10 @@ from app.services.summary_only_seasons import (
 )
 from app.services.grade_scope import GradeScope
 from app.services.game_status import appearance_counts_as_match, called_off_sql, not_played_game_sql
+# A match the player's club left out of its stats (migration 401, services/stat_exclusions.py). The
+# effective views already leave its rows out; these are for the raw `game_appearances` reads below.
+from app.services.stat_exclusion_ddl import kept_sql as _kept_sql
+_KEPT_GA = _kept_sql("ga.game_id", "ga.player_id")
 from app.services import rate_coverage as rc
 from app.services.game_sides import sides_sql
 
@@ -224,6 +229,8 @@ async def _career_residuals(
                 COALESCE(SUM(pss.bowling_balls), 0) AS bowling_balls,
                 COALESCE(SUM(pss.maidens), 0) AS total_maidens,
                 COALESCE(SUM(pss.five_wicket_innings), 0) AS five_fors,
+                COALESCE(SUM(pss.wides), 0) AS bowling_wides,
+                COALESCE(SUM(pss.no_balls), 0) AS bowling_no_balls,
                 MAX(pss.best_bowling_wickets) AS best_bowling_wickets,
                 COALESCE(SUM(pss.catches), 0) AS total_catches,
                 COALESCE(SUM(pss.catches_wk), 0) AS total_catches_wk,
@@ -242,6 +249,18 @@ async def _career_residuals(
 
 def _n(value) -> int:
     return int(value or 0)
+
+
+def _extras_sum(*parts) -> Optional[int]:
+    """Sum wides or no-balls from several sources, or None when none recorded any.
+
+    A manual spell with a NULL count means the scorer did not track it, which is
+    different from a tracked zero. An aggregate source can only say 0, so a 0
+    there is passed in as None by the caller and cannot turn "not tracked" into
+    a figure.
+    """
+    seen = [int(p) for p in parts if p is not None]
+    return sum(seen) if seen else None
 
 
 def _ratio(numerator, denominator, places: int = 2):
@@ -535,6 +554,7 @@ async def _scoped_games_played(
             JOIN games ag ON ag.id = ga.game_id
             WHERE ga.player_id = CAST(:pid AS UUID)
               AND NOT {not_played_game_sql('ag')}
+              AND {_KEPT_GA}
         )
         {season_clause}{scope_clause}
     """
@@ -725,6 +745,11 @@ async def get_career_bowling(
             "total_runs": conceded,
             "five_fors": _n(pg.get("five_fors")) + _n(r.get("five_fors")),
             "bowling_strike_rate": _ratio(cov_balls, cov_wkts),
+            # Balls bowled, so a screen can add overs in cricket notation
+            # without summing 10.4 + 10.4 as decimals.
+            "total_balls": balls,
+            "total_wides": _extras_sum(pg.get("total_wides"), r.get("bowling_wides") or None),
+            "total_no_balls": _extras_sum(pg.get("total_no_balls"), r.get("bowling_no_balls") or None),
             "games": matches + _n(r.get("games")),
         }
     season_ids = await resolve_season_filter_no_org(session, season_id)
@@ -759,6 +784,11 @@ async def get_career_bowling(
                 COALESCE(SUM(pss.runs_conceded), 0) AS total_runs,
                 COALESCE(SUM(pss.five_wicket_innings), 0) AS five_fors,
                 COALESCE(SUM(pss.bowling_innings), 0) AS bowling_innings,
+                COALESCE(SUM(pss.wides), 0) AS total_wides,
+                COALESCE(SUM(pss.no_balls), 0) AS total_no_balls,
+                -- Each season's overs are cricket notation, so convert row by row
+                -- before adding (rule 7); SUM(overs) above is the legacy figure.
+                COALESCE(SUM(FLOOR(pss.overs) * 6 + ROUND((pss.overs - FLOOR(pss.overs)) * 10)), 0)::bigint AS total_balls,
                 ROUND(SUM(pss.bowling_balls)::numeric / NULLIF(SUM(pss.wickets), 0), 2) AS bowling_strike_rate
             FROM players p
             LEFT JOIN v_effective_player_season_stats pss ON pss.player_id = p.id{season_clause}
@@ -864,6 +894,7 @@ def _build_recent_games_cte(
             SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID)
             UNION
             SELECT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:{player_id_param} AS UUID)
+              AND {_KEPT_GA}
         ) ap
         JOIN v_effective_games g ON g.id = ap.game_id
         WHERE TRUE{club_clause}
@@ -910,6 +941,7 @@ def _build_date_filtered_games_cte(
             SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID)
             UNION
             SELECT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:{player_id_param} AS UUID)
+              AND {_KEPT_GA}
         ) ap
         JOIN v_effective_games g ON g.id = ap.game_id
         LEFT JOIN grades gr ON gr.id = g.grade_id
@@ -1024,7 +1056,7 @@ async def get_career_bowling_from_spells(
         game_filter = "AND bs.game_id IN (SELECT game_id FROM date_filtered_games)"
 
     ctes.append(f"""qualifying AS (
-        SELECT bs.wickets, bs.runs, bs.maidens, bs.overs, bs.game_id
+        SELECT bs.wickets, bs.runs, bs.maidens, bs.overs, bs.game_id, bs.wides, bs.no_balls
         FROM v_effective_bowling_spells bs
         JOIN v_effective_games g ON g.id = bs.game_id
         WHERE bs.player_id = CAST(:pid AS UUID)
@@ -1046,6 +1078,10 @@ async def get_career_bowling_from_spells(
             -- too; a caller switching between the two must not have to rename it.
             COALESCE(SUM(runs), 0) AS total_runs,
             COALESCE(SUM(CASE WHEN wickets >= 5 THEN 1 ELSE 0 END), 0) AS five_fors,
+            -- NULL (not 0) when no spell in the window recorded the count: a
+            -- manual spell's NULL means the scorer did not track it.
+            SUM(wides) AS total_wides,
+            SUM(no_balls) AS total_no_balls,
             COUNT(DISTINCT game_id) AS games,
             COUNT(*) AS spells,
             {rc.bowling_strike_rate_sql('q')} AS bowling_strike_rate,
@@ -1965,17 +2001,40 @@ def _grid_shadow_cte(player_cond: str) -> str:
     `shadow` lists, per player, the hidden game, its grade and the card that hides it, only
     where that card does not contain the player. A card of the player's within a few days
     is then the same match (see `_GRID_SHADOW_JOIN`). Small: only displaced games.
-    Needs the `appearances` CTE ahead of it."""
+    Needs the `appearances` CTE ahead of it.
+
+    MATERIALIZED, and that is load-bearing. `shadow` is read once, from the correlated LATERAL in
+    `_GRID_SHADOW_JOIN`, so Postgres 12+ folds a plain CTE into that subquery and runs the whole
+    thing (a scan of `games`, joins to `manual_games` and `game_appearances`, an anti-join against
+    `appearances`) once per appearance row: `loops=12307` in the plan, 4.5 s for 400 players on the
+    perf database, 258 s for Shoalwater Bay's Records page. Materialised, it runs once.
+
+    The grade and season joins that keep only the club's own seasons are inside the CTE for the same
+    reason. Left in the LATERAL they were hash-joined on every one of those loops even when `shadow`
+    was empty (a Records request runs with nested loops off, so there is no index probe to fall back
+    on), and that cost grows with the size of `grades` and `seasons`. Same rows either way: the
+    joins were inner."""
     return f""",
-            shadow AS (
+            shadow AS MATERIALIZED (
                 SELECT DISTINCT gas.player_id, sh.id AS game_id, sh.grade_id,
                        sh.played_at::date AS d, sc.id AS card_id
                 FROM games sh
                 JOIN manual_games sc ON sc.superseded_by_game_id = sh.id AND sc.pair_prefers_import
                 JOIN game_appearances gas ON gas.game_id = sh.id AND gas.player_id {player_cond}
                                          AND gas.is_reserve IS NOT TRUE
+                JOIN grades sdg ON sdg.id = sh.grade_id
+                JOIN seasons sds ON sds.id = sdg.season_id
+                                AND sds.organisation_id = CAST(:org_id AS UUID)
                 WHERE NOT EXISTS (SELECT 1 FROM appearances a2
                                   WHERE a2.player_id = gas.player_id AND a2.game_id = sc.id)
+            ),
+            shadow_pick AS MATERIALIZED (
+                SELECT DISTINCT ON (ap2.player_id, mg2.id) ap2.player_id, mg2.id AS game_id, sd.grade_id
+                FROM appearances ap2
+                JOIN manual_games mg2 ON mg2.id = ap2.game_id
+                JOIN shadow sd ON sd.player_id = ap2.player_id AND sd.card_id <> mg2.id
+                              AND ABS(sd.d - mg2.played_at::date) <= 3
+                ORDER BY ap2.player_id, mg2.id, ABS(sd.d - mg2.played_at::date), sd.game_id
             )"""
 
 
@@ -1996,19 +2055,13 @@ _GRID_GR_JOIN = (_GRID_TWIN_JOINS
 
 # Where the player's own side of a same-club fixture has no link (its game is hidden behind
 # the other side's card), the card is still that game: a card of theirs within three days of a
-# game in `shadow` is filed under that game's grade, ahead of its own link. Reads `ap` and
-# `shadow`, so only the queries built on the appearances CTE use it.
+# game in `shadow` is filed under that game's grade, ahead of its own link. `shadow_pick` has
+# already chosen, once per (player, card), the nearest such game (closest date, then game id),
+# so this is a keyed join; it used to be a correlated LATERAL over `shadow`, run for every
+# appearance row. Reads `ap` and `shadow_pick`, so only the queries built on the appearances CTE
+# use it.
 _GRID_SHADOW_JOIN = """
-            LEFT JOIN LATERAL (
-                SELECT sd.grade_id FROM shadow sd
-                JOIN grades sdg ON sdg.id = sd.grade_id
-                JOIN seasons sds ON sds.id = sdg.season_id
-                                AND sds.organisation_id = CAST(:org_id AS UUID)
-                WHERE g.source = 'manual' AND sd.player_id = ap.player_id AND sd.card_id <> g.id
-                  AND ABS(sd.d - g.played_at::date) <= 3
-                ORDER BY ABS(sd.d - g.played_at::date), sd.game_id
-                LIMIT 1
-            ) sh_tw ON TRUE"""
+            LEFT JOIN shadow_pick sh_tw ON sh_tw.player_id = ap.player_id AND sh_tw.game_id = g.id"""
 _GRID_GR_JOIN_AP = (_GRID_TWIN_JOINS + _GRID_SHADOW_JOIN
                     + "\n            JOIN grades gr ON gr.id = CASE WHEN sh_tw.grade_id IS NOT NULL"
                     " THEN sh_tw.grade_id WHEN ts_tw.id IS NOT NULL THEN tg_tw.id ELSE g.grade_id END")
@@ -2740,6 +2793,44 @@ async def raise_games_to_grid_total(
     return grid_total
 
 
+async def raise_season_rows_to_grid(
+    session: AsyncSession,
+    player_id: str,
+    org_id: str,
+    scope: Optional[GradeScope],
+    rows: list[dict],
+) -> list[dict]:
+    """Lift each season table row's matches to that season's figure on the Analysis grid.
+
+    The header is raised to the grid's total (`raise_games_to_grid_total`), so a season table
+    that stayed on CA's season totals could add up to less than the header beside it. Roy Marsh
+    (Piara Waters) read 297 in the header and 295 down the table: in 2012/13 and 2015/16 CA's
+    per-grade rows count a game we hold no scorecard for, and the season view's reserve rule
+    (`LEAST(R, CA - N)`) took that game off CA's season total as if it were his 12th man game.
+    The grid, working per grade, kept it. Raising each row to the grid's row for the same season
+    makes the table add up to the header.
+
+    Raise-only, for the same reason as the header. Matched on the grid's folded season id, which
+    is the id the season table folds onto too; a row the grid has no season for (a prior-seasons
+    lump, another club's year) is left as it was. Sets ``matches_from_grid`` on a raised row.
+    """
+    if not rows or not org_id:
+        return rows
+    breakdown = await get_player_team_breakdown(session, player_id, org_id, None, scope=scope)
+    by_id = {str(s.get("season_id")): _n(s.get("matches"))
+             for s in breakdown.get("season_rows") or [] if s.get("season_id")}
+    by_name = {(s.get("year"), s.get("season_name")): _n(s.get("matches"))
+               for s in breakdown.get("season_rows") or []}
+    for row in rows:
+        grid = by_id.get(str(row.get("season_id")))
+        if grid is None:
+            grid = by_name.get((row.get("year"), row.get("season_name")))
+        if grid is not None and grid > _n(row.get("matches")):
+            row["matches"] = grid
+            row["matches_from_grid"] = True
+    return rows
+
+
 # ── Folding a real season back into one row ──────────────────────────────────
 # A club's real-world season can be split across several `seasons` rows, and a
 # player's rows can land on ANOTHER CLUB'S row entirely. A fixture between two
@@ -2924,6 +3015,7 @@ async def _season_by_season_scoped(
                           JOIN games ag ON ag.id = ga.game_id
                           WHERE ga.player_id = CAST(:pid AS UUID)
                             AND NOT {not_played_game_sql('ag')}
+                            AND {_KEPT_GA}
                 ) t
                 JOIN scoped_games sg ON sg.game_id = t.game_id
                 GROUP BY sg.sid
@@ -3387,7 +3479,8 @@ async def get_game_fall_of_wickets(session: AsyncSession, game_id: str, org_id: 
                 COALESCE(p.display_name_override, p.name, fow.batter_name) AS player_name,
                 p.id::text AS player_id,
                 fow.batter_name
-            FROM v_effective_fall_of_wickets fow
+            -- The card copy: a match the club left out of its stats still shows whole (migration 401).
+            FROM v_card_fall_of_wickets fow
             LEFT JOIN players p ON p.id = fow.player_id
                 AND (CAST(:org_id AS uuid) IS NULL OR p.organisation_id = CAST(:org_id AS uuid))
             WHERE fow.game_id = :gid
@@ -3430,7 +3523,8 @@ async def get_upcoming_milestones_for_org(
     nginx's 60s ``/api/`` limit for at least one club — where the panel then
     rendered "No upcoming milestones" rather than an error. See that module.
     """
-    rows = await milestone_scan.upcoming_career_milestones(session, org_id)
+    # Kept per club and rebuilt after each sync (`milestone_cache`); the figures are the same ones.
+    rows = await milestone_cache.upcoming_career_milestones(session, org_id)
 
     # Score formula: milestone_value² / needed.
     # Heavily weights milestone size so 500-from-9000 beats 1-from-100.
@@ -4918,10 +5012,22 @@ async def get_player_by_opposition(
                 CROSS JOIN player_org po
                 LEFT JOIN game_appearances ga ON ga.game_id = pgi.game_id AND ga.player_id = CAST(:pid AS UUID)
                 WHERE TRUE{scope_clause}
+                  -- A match the player's club left out of its stats (migration 401).
+                  AND {_kept_sql("pgi.game_id", "CAST(:pid AS UUID)")}
             ),
             player_games AS (
-                SELECT * FROM player_games_raw
-                WHERE opp_key IS NULL OR opp_key NOT IN (SELECT oid FROM excluded_orgs)
+                -- The club's opposition merges (v9.170.8, `opposition_names`): a merged name
+                -- reads as the club it was merged into, under that club's key and name. Applied
+                -- after the own-club exclusion, so a merge never brings our own games back.
+                SELECT pgr.game_id, pgr.played_at, pgr.result,
+                       COALESCE(om.canonical_key, pgr.opp_key) AS opp_key,
+                       COALESCE(om.canonical_name, pgr.opp_name) AS opp_name
+                FROM player_games_raw pgr
+                CROSS JOIN player_org po
+                LEFT JOIN opposition_merges om
+                       ON om.org_id = po.organisation_id AND om.alias_key = pgr.opp_key
+                      AND om.undone_at IS NULL
+                WHERE pgr.opp_key IS NULL OR pgr.opp_key NOT IN (SELECT oid FROM excluded_orgs)
             ),
             opp_display AS (
                 -- Most recently seen display name for each opp_key.
@@ -5035,6 +5141,10 @@ async def get_player_by_venue(
     scope_clause += await _club_game_clause(session, player_id, params)
     if _scoped(scope):
         scope.bind(params)
+    # The ground as the player's club reads it (its venue merges, services/venue_names).
+    _ORG = "(SELECT p0.organisation_id FROM players p0 WHERE p0.id = CAST(:pid AS UUID))"
+    _V = venue_sql("g.venue", _ORG, game_id="g.id")
+    _RAW = raw_venue_sql("g.venue", _ORG, game_id="g.id")
     result = await session.execute(
         text(f"""
             WITH player_game_ids AS (
@@ -5053,20 +5163,20 @@ async def get_player_by_venue(
                 -- venue sum aligned with the career total. Abandoned games are
                 -- still recorded but don't show up in venue/opposition counts.
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) AS games,
                     COUNT(*) FILTER (WHERE g.result = 'WIN') AS wins,
                     COUNT(*) FILTER (WHERE g.result = 'LOSS') AS losses
                 FROM player_game_ids pgi
                 JOIN v_effective_games g ON g.id = pgi.game_id
-                WHERE g.venue IS NOT NULL
+                WHERE {_RAW} IS NOT NULL
                   AND g.result IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             batting_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COUNT(*) FILTER (WHERE bi.did_not_bat IS NOT TRUE AND bi.runs IS NOT NULL) AS innings,
                     COALESCE(SUM(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE), 0) AS total_runs,
                     MAX(bi.runs) FILTER (WHERE bi.did_not_bat IS NOT TRUE) AS high_score,
@@ -5081,35 +5191,35 @@ async def get_player_by_venue(
                 FROM v_effective_batting_innings bi
                 JOIN v_effective_games g ON g.id = bi.game_id
                 WHERE bi.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             bowling_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(bs.wickets), 0) AS wickets,
                     COALESCE(SUM(bs.runs), 0) AS bowling_runs,
                     COALESCE(SUM(bs.overs), 0) AS bowling_overs
                 FROM v_effective_bowling_spells bs
                 JOIN v_effective_games g ON g.id = bs.game_id
                 WHERE bs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             ),
             fielding_by_venue AS (
                 SELECT
-                    g.venue,
+                    {_V} AS venue,
                     COALESCE(SUM(fs.catches), 0) AS catches,
                     COALESCE(SUM(fs.catches_wk), 0) AS catches_wk,
                     COALESCE(SUM(fs.stumpings), 0) AS stumpings
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id
                 WHERE fs.player_id = CAST(:pid AS UUID)
-                  AND g.venue IS NOT NULL
+                  AND {_RAW} IS NOT NULL
                   {scope_clause}
-                GROUP BY g.venue
+                GROUP BY {_V}
             )
             SELECT
                 gv.venue,
@@ -5486,18 +5596,28 @@ async def get_game_partnerships(session: AsyncSession, game_id: str, org_id: str
                 p1.id::text AS batter1_id,
                 p2.id::text AS batter2_id,
                 COALESCE(p1.display_name_override, p1.name, pt.batter1_name) AS batter1_name,
-                COALESCE(p2.display_name_override, p2.name, pt.batter2_name) AS batter2_name
-            FROM v_effective_partnerships pt
+                COALESCE(p2.display_name_override, p2.name, pt.batter2_name) AS batter2_name,
+                -- A stand no wicket ended (a retirement or the end of the innings), migration 389.
+                COALESCE(pt.is_unbroken, FALSE) AS is_unbroken
+            -- The card copy: a match the club left out of its stats still shows whole (migration 401).
+            FROM v_card_partnerships pt
             LEFT JOIN players p1 ON p1.id = pt.batter1_id
                 AND (CAST(:org_id AS uuid) IS NULL OR p1.organisation_id = CAST(:org_id AS uuid))
             LEFT JOIN players p2 ON p2.id = pt.batter2_id
                 AND (CAST(:org_id AS uuid) IS NULL OR p2.organisation_id = CAST(:org_id AS uuid))
             WHERE pt.game_id = :gid
-            ORDER BY pt.innings_number, pt.wicket_number
+            ORDER BY pt.innings_number, pt.wicket_number, pt.id
         """),
         {"gid": game_id, "org_id": org_id},
     )
     return [dict(r) for r in result.mappings()]
+
+
+# A batting or bowling average is only ranked among players with enough innings or wickets behind it,
+# the same bar the collectable cards use for their rarity, so one good afternoon cannot top a board.
+RANK_MIN_BAT_INNINGS = 10
+RANK_MIN_BOWL_WICKETS = 10
+RANK_KEYS = ("matches_rank", "runs_rank", "bat_avg_rank", "wickets_rank", "bowl_avg_rank", "dismissals_rank", "catches_rank")
 
 
 async def get_player_rankings(
@@ -5506,70 +5626,74 @@ async def get_player_rankings(
     org_id: str,
     season_id: Optional[str] = None,
 ) -> dict:
-    """Return the player's rank for runs, wickets, and catches within their org.
-    Returns None for each category if the player is outside the top 100."""
+    """The player's club rank for matches, runs, batting average, wickets, bowling average, dismissals and
+    catches. A key is None when the player is outside the top 100, has none of that figure, or (an average)
+    has not reached the minimum innings or wickets."""
     season_ids = await resolve_season_filter(session, org_id, season_id)
     season_clause = " AND pss.season_id = ANY(:season_ids)" if season_ids else ""
-    params: dict = {"org_id": org_id, "player_id": player_id}
+    params: dict = {"org_id": org_id, "player_id": player_id,
+                    "min_inn": RANK_MIN_BAT_INNINGS, "min_wk": RANK_MIN_BOWL_WICKETS}
     if season_ids:
         params["season_ids"] = season_ids
 
     result = await session.execute(
         text(f"""
-            WITH batting_agg AS (
-                SELECT pss.player_id, SUM(pss.runs) AS total_runs
+            WITH agg AS (
+                SELECT pss.player_id,
+                       COALESCE(SUM(pss.matches), 0) AS m,
+                       COALESCE(SUM(pss.runs), 0) AS runs,
+                       COALESCE(SUM(pss.batting_innings), 0) AS inn,
+                       COALESCE(SUM(pss.not_outs), 0) AS nos,
+                       COALESCE(SUM(pss.wickets), 0) AS wk,
+                       COALESCE(SUM(pss.runs_conceded), 0) AS conceded,
+                       COALESCE(SUM(pss.catches), 0) AS catches,
+                       COALESCE(SUM(pss.catches + pss.run_outs + pss.stumpings), 0) AS dism
                 FROM v_effective_player_season_stats pss
                 JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
+                -- The array is what limits the view to this club's players. The join on its own
+                -- cannot: Postgres will not push a join condition into the view's grouped
+                -- rollups, so without it every re-sourced and typed game on the platform was
+                -- rolled up first and then thrown away (19s against 1.4s on a 6,000-player
+                -- test platform). The join stays for the club check and the name columns.
+                WHERE pss.player_id = ANY(ARRAY(SELECT id FROM players WHERE organisation_id = :org_id))
+                  AND p.organisation_id = :org_id{season_clause}
                 GROUP BY pss.player_id
             ),
-            batting_ranked AS (
+            flagged AS (
+                SELECT *,
+                       (inn >= :min_inn AND inn - nos > 0 AND runs > 0) AS bat_ok,
+                       (wk >= :min_wk) AS bowl_ok
+                FROM agg
+            ),
+            ranked AS (
                 SELECT player_id,
-                       RANK() OVER (ORDER BY total_runs DESC NULLS LAST) AS runs_rank
-                FROM batting_agg
-            ),
-            bowling_agg AS (
-                SELECT pss.player_id, SUM(pss.wickets) AS total_wickets
-                FROM v_effective_player_season_stats pss
-                JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
-                GROUP BY pss.player_id
-            ),
-            bowling_ranked AS (
-                SELECT player_id,
-                       RANK() OVER (ORDER BY total_wickets DESC NULLS LAST) AS wickets_rank
-                FROM bowling_agg
-            ),
-            fielding_agg AS (
-                SELECT pss.player_id, SUM(pss.catches) AS total_catches
-                FROM v_effective_player_season_stats pss
-                JOIN players p ON p.id = pss.player_id
-                WHERE p.organisation_id = :org_id{season_clause}
-                GROUP BY pss.player_id
-            ),
-            fielding_ranked AS (
-                SELECT player_id,
-                       RANK() OVER (ORDER BY total_catches DESC NULLS LAST) AS catches_rank
-                FROM fielding_agg
+                       m, runs, wk, catches, dism,
+                       RANK() OVER (ORDER BY m DESC) AS matches_rank,
+                       RANK() OVER (ORDER BY runs DESC) AS runs_rank,
+                       RANK() OVER (ORDER BY wk DESC) AS wickets_rank,
+                       RANK() OVER (ORDER BY catches DESC) AS catches_rank,
+                       RANK() OVER (ORDER BY dism DESC) AS dismissals_rank,
+                       bat_ok, bowl_ok,
+                       RANK() OVER (PARTITION BY bat_ok
+                                    ORDER BY runs::numeric / NULLIF(inn - nos, 0) DESC NULLS LAST) AS bat_avg_rank,
+                       RANK() OVER (PARTITION BY bowl_ok
+                                    ORDER BY conceded::numeric / NULLIF(wk, 0) ASC NULLS LAST) AS bowl_avg_rank
+                FROM flagged
             )
             SELECT
-                (SELECT CASE WHEN runs_rank <= 100 THEN runs_rank ELSE NULL END
-                 FROM batting_ranked WHERE player_id = :player_id) AS runs_rank,
-                (SELECT CASE WHEN wickets_rank <= 100 THEN wickets_rank ELSE NULL END
-                 FROM bowling_ranked WHERE player_id = :player_id) AS wickets_rank,
-                (SELECT CASE WHEN catches_rank <= 100 THEN catches_rank ELSE NULL END
-                 FROM fielding_ranked WHERE player_id = :player_id) AS catches_rank
+                CASE WHEN m > 0 AND matches_rank <= 100 THEN matches_rank END AS matches_rank,
+                CASE WHEN runs > 0 AND runs_rank <= 100 THEN runs_rank END AS runs_rank,
+                CASE WHEN bat_ok AND bat_avg_rank <= 100 THEN bat_avg_rank END AS bat_avg_rank,
+                CASE WHEN wk > 0 AND wickets_rank <= 100 THEN wickets_rank END AS wickets_rank,
+                CASE WHEN bowl_ok AND bowl_avg_rank <= 100 THEN bowl_avg_rank END AS bowl_avg_rank,
+                CASE WHEN dism > 0 AND dismissals_rank <= 100 THEN dismissals_rank END AS dismissals_rank,
+                CASE WHEN catches > 0 AND catches_rank <= 100 THEN catches_rank END AS catches_rank
+            FROM ranked WHERE player_id = :player_id
         """),
         params,
     )
     row = result.mappings().first()
-    if not row:
-        return {"runs_rank": None, "wickets_rank": None, "catches_rank": None}
-    return {
-        "runs_rank": row["runs_rank"],
-        "wickets_rank": row["wickets_rank"],
-        "catches_rank": row["catches_rank"],
-    }
+    return {k: (row[k] if row else None) for k in RANK_KEYS}
 
 
 async def _sirs_base_clauses(session, org_id, season_id, grade_name, finals_only, params, captain_only=False, stat_alias='bi', scope=None):

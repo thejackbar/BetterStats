@@ -33,6 +33,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("SECRET_KEY", "verify-secret-key-for-tests-only")
+# This suite changes data and reads the same request again, so the kept Records answers (services/records_cache.py,
+# which serve for up to five minutes by design) are switched off for it.
+os.environ.setdefault("BETTERSTATS_RECORDS_CACHE_TTL", "0")
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -99,6 +102,14 @@ async def build_schema() -> None:
         await conn.execute(text("CREATE SCHEMA public"))
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
         await conn.run_sync(Base.metadata.create_all)
+        # Lifespan DDL (v9.170.6): every venue read looks up merged spellings and typed grounds.
+        from app.services.venue_alias_ddl import STATEMENTS as VENUE_ALIAS_DDL
+        for stmt in VENUE_ALIAS_DDL:
+            await conn.execute(text(stmt))
+        # v9.170.8: every opponent read looks up the club's opposition merges.
+        from app.services.opposition_merge_ddl import STATEMENTS as OPP_MERGE_DDL
+        for stmt in OPP_MERGE_DDL:
+            await conn.execute(text(stmt))
         # Lifespan DDL (main.py), not on the ORM model: the shared "not played" predicate reads it.
         await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS innings_totals JSONB"))
         for stmt in COMP_DDL:

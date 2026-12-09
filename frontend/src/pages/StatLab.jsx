@@ -42,15 +42,21 @@ const TARGETS = [
 //   innings — dismissal and batting position (per-innings)
 //   match   — 'all' match filters, 'season_scope' (season + grade/match type),
 //             or 'scope' (grade/match type only — a family career has no games)
+//   perPlayer — the "Per player" cap (context.per_player): at most N rows per
+//             player, taken in the sort order (statlab.PER_PLAYER_TARGETS)
+//   noCompetition — the report sums SEASON TOTALS, which belong to no grade and so to no
+//             competition (a competition is a property of a grade). The Competition filter
+//             is not offered and is dropped on switching to it: a pick would empty the
+//             table rather than split it. Family by grade and the player targets answer it.
 const TARGET_GUIDE = {
   player_career:     { blurb: 'One row per player, totalled across their whole career.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  player_season:     { blurb: 'One row per player per season, so you can find the best single seasons.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  player_grade:      { blurb: 'One row per player per grade, to compare how someone went in each grade.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  family_career:     { blurb: 'One row per family, adding up every member\'s career.', player: false, attrs: false, innings: false, match: 'scope' },
-  family_season:     { blurb: 'One row per family per season.', player: false, attrs: false, innings: false, match: 'season_scope' },
+  player_season:     { blurb: 'One row per player per season, so you can find the best single seasons.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
+  player_grade:      { blurb: 'One row per player per grade, to compare how someone went in each grade.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
+  family_career:     { blurb: 'One row per family, adding up every member\'s career.', player: false, attrs: false, innings: false, match: 'scope', noCompetition: true },
+  family_season:     { blurb: 'One row per family per season.', player: false, attrs: false, innings: false, match: 'season_scope', noCompetition: true },
   family_grade:      { blurb: 'One row per family per grade.', player: false, attrs: true,  innings: true,  match: 'all' },
-  innings_list:      { blurb: 'Every individual batting innings, one row each.', player: true,  attrs: true,  innings: true,  match: 'all' },
-  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all' },
+  innings_list:      { blurb: 'Every individual batting innings, one row each.', player: true,  attrs: true,  innings: true,  match: 'all', perPlayer: true },
+  spell_list:        { blurb: 'Every individual bowling spell, one row each.', player: true,  attrs: true,  innings: false, match: 'all', perPlayer: true, spells: true },
   match_list:        { blurb: 'Every club match, with both teams\' totals and the margin.', player: true,  attrs: false, innings: false, match: 'all' },
   team_innings_list: { blurb: 'Every team innings, ours and the opposition\'s.', player: false, attrs: false, innings: false, match: 'all' },
   partnership_list:  { blurb: 'Every partnership, one row per stand.', player: true,  attrs: false, innings: false, match: 'all' },
@@ -67,17 +73,22 @@ const PLAYER_KEYS = ['player_id', 'player_name']
 const ATTR_KEYS = ['captain_only', 'keeper_only', 'gender', 'overseas', 'player_role',
   'award_category', 'award_subcategory', 'award_name', 'office_bearer', 'family_id']
 const INNINGS_KEYS = ['dismissals', 'dismissal', 'position_min', 'position_max']
-const SCOPE_KEYS = ['categories', 'formats']
+const SCOPE_KEYS = ['categories', 'formats', 'competitions']
 const SEASON_KEYS = ['season_ids', 'season_id']
 
 // Drop the context a target cannot use, so switching tabs never leaves a
 // hidden filter scoping the results (or a chip naming one that does nothing).
-function pruneContext(ctx, guide) {
+function pruneContext(ctx, guide, derived = null) {
   const out = { ...(ctx || {}) }
   const drop = (keys) => keys.forEach(k => { delete out[k] })
+  if (derived !== 'bowler_fielder_dismissals') drop(['fielder_role'])
+  if (derived !== 'win_rate_together') drop(['min_games'])
+  if (derived || !guide.perPlayer) drop(['per_player'])
   if (!guide.player) drop(PLAYER_KEYS)
+  if (!guide.spells) drop(['plausible_only'])
   if (!guide.attrs) drop(ATTR_KEYS)
   if (!guide.innings) drop(INNINGS_KEYS)
+  if (guide.noCompetition) drop(['competitions'])
   if (guide.match !== 'all') {
     const keep = new Set([...SCOPE_KEYS, ...(guide.match === 'season_scope' ? SEASON_KEYS : []),
       ...PLAYER_KEYS, ...ATTR_KEYS, ...INNINGS_KEYS])
@@ -245,6 +256,8 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Most hundreds in a season',    target: 'player_season', sortBy: 'hundreds',            sortDir: 'desc', filters: [{ field: 'hundreds', op: 'gte', value: '1' }], context: {} },
       { type: 'derived', key: 'consecutive_hundreds',          label: 'Most consecutive hundreds',  description: 'Longest run of innings scoring 100+.' },
       { type: 'preset', label: 'Centurions',                   target: 'player_career', sortBy: 'hundreds',            sortDir: 'desc', filters: [{ field: 'hundreds', op: 'gte', value: '1' }], context: {} },
+      { type: 'preset', label: 'First hundred for each player', target: 'innings_list', sortBy: 'played_at',           sortDir: 'asc',  filters: [{ field: 'runs', op: 'gte', value: '100' }], context: { per_player: '1' } },
+      { type: 'preset', label: 'Highest score for each player', target: 'innings_list', sortBy: 'runs',                sortDir: 'desc', filters: [], context: { per_player: '1' } },
       { type: 'derived', key: 'century_each_innings',          label: 'A century in each innings',  description: 'Players who scored 100+ in both innings of a match.' },
       { type: 'derived', key: 'century_and_duck',              label: 'Century and duck in same match', description: 'A 100 and a 0 in the same match.' },
       { type: 'derived', key: 'innings_without_century',       label: 'Most innings without a century', description: 'Players with most innings and no 100.' },
@@ -297,7 +310,18 @@ const PRESET_GROUPS = [
       { type: 'derived', key: 'partnership_aggregates_pair',     label: 'Top partnership aggregates',  description: 'Total partnership runs per pair of batters.' },
       { type: 'derived', key: 'century_partnerships_pair',       label: 'Most century partnerships by pair', description: 'Count of 100+ partnerships per pair.' },
       { type: 'derived', key: 'best_partnership_pair',           label: 'Best partnership by pair',    description: 'Highest single partnership for each pair.' },
+      { type: 'derived', key: 'opening_batting_pairs',           label: 'Opening batting pairs',       description: 'Pairs who shared the first-wicket stand, by number of stands.' },
       { type: 'preset', label: 'On this day — partnerships',     target: 'partnership_list', sortBy: 'runs', sortDir: 'desc', filters: [], context: { on_this_day: true } },
+    ],
+  },
+  {
+    key: 'teammates', label: 'Teammates & Pairs', defaultOpen: false,
+    items: [
+      { type: 'derived', key: 'games_together',            label: 'Most games played together', description: 'Pairs of players ranked by matches in the same side.' },
+      { type: 'derived', key: 'win_rate_together',         label: 'Best win rate together',     description: 'Pairs ranked by the share of their matches the side won.' },
+      { type: 'derived', key: 'bowler_fielder_dismissals', label: 'Bowler and fielder dismissals', description: 'Who takes the catches and stumpings off whose bowling. Filter to the wicketkeeper.' },
+      { type: 'derived', key: 'opening_bowling_pairs',     label: 'Opening bowling pairs',      description: 'Pairs who took the new ball together.' },
+      { type: 'derived', key: 'opening_batting_pairs',     label: 'Opening batting pairs',      description: 'Pairs who shared the first-wicket stand.' },
     ],
   },
   {
@@ -316,6 +340,7 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Most five-wicket innings',         target: 'player_career', sortBy: 'five_wicket_innings', sortDir: 'desc', filters: [{ field: 'five_wicket_innings', op: 'gte', value: '1' }], context: {} },
       { type: 'preset', label: 'Most 5WI in a season',             target: 'player_season', sortBy: 'five_wicket_innings', sortDir: 'desc', filters: [], context: {} },
       { type: 'derived', key: 'consecutive_5wi',                   label: 'Most consecutive 5-wicket innings', description: 'Longest run of bowling spells with 5+ wickets.' },
+      { type: 'preset', label: 'First five-for for each player',   target: 'spell_list',    sortBy: 'played_at',           sortDir: 'asc',  filters: [{ field: 'wickets', op: 'gte', value: '5' }], context: { per_player: '1' } },
       { type: 'derived', key: 'consecutive_innings_with_wicket',   label: 'Most consecutive innings taking a wicket', description: 'Longest bowling streak with 1+ wicket.' },
       // Debut
       { type: 'derived', key: 'bowling_on_debut',                  label: 'Best bowling on debut',     description: 'Best figures in a player\'s first spell.' },
@@ -334,7 +359,6 @@ const PRESET_GROUPS = [
       { type: 'derived', key: 'hat_tricks',                        label: 'Hat tricks',                description: 'From Admin → Awards (manually recorded).' },
       { type: 'derived', key: 'ducks_inflicted',                   label: 'Most ducks inflicted',      description: 'Bowlers who dismissed batters for 0 most often.' },
       { type: 'derived', key: 'golden_ducks_inflicted',            label: 'Most golden ducks inflicted', description: 'Bowlers who dismissed batters for 0 off 0–1 balls.' },
-      { type: 'derived', key: 'bowler_fielder_combo',              label: 'Top bowler/fielder combinations', description: 'Most productive bowler+catcher partnerships.' },
       // The batter's side of this ("Highest C&B count") is under Batting; this
       // is the bowler's, ranked by caught-and-bowled wickets taken.
       { type: 'derived', key: 'caught_and_bowled_bowler',           label: 'Highest C&B count (bowler)', description: 'Bowlers ranked by caught-and-bowled wickets taken.' },
@@ -363,6 +387,7 @@ const PRESET_GROUPS = [
   {
     key: 'match', label: 'Match', defaultOpen: false,
     items: [
+      { type: 'derived', key: 'record_by_venue',                     label: 'Record by venue',            description: 'Wins, losses and draws at each ground. Type a venue to see one ground.' },
       { type: 'preset', label: 'Biggest successful chases',          target: 'team_innings_list', sortBy: 'target', sortDir: 'desc', filters: [{ field: 'is_ours', op: 'eq', value: '1' }, { field: 'is_chase', op: 'eq', value: '1' }], context: {} },
       { type: 'preset', label: 'Biggest chases against us',          target: 'team_innings_list', sortBy: 'target', sortDir: 'desc', filters: [{ field: 'is_ours', op: 'eq', value: '0' }, { field: 'is_chase', op: 'eq', value: '1' }], context: {} },
       { type: 'preset', label: 'Lowest totals we defended',          target: 'team_innings_list', sortBy: 'runs',   sortDir: 'asc',  filters: [{ field: 'is_ours', op: 'eq', value: '1' }, { field: 'is_defended', op: 'eq', value: '1' }, { field: 'runs', op: 'gt', value: '0' }], context: {} },
@@ -423,22 +448,57 @@ const COLUMN_SETS = {
   partnership_list: ['runs','balls','wicket_number','batter1_runs','batter2_runs'],
 }
 
+// The career, season, grade and family tables lead with batting. A report
+// ranked on a bowling or fielding figure ("Top wicket takers") swaps to the
+// matching set so the columns describe what is being ranked, not 100s and
+// ducks. The backend already returns every key below for each of these targets.
+const BOWLING_KEYS = new Set([
+  'bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average',
+  'bowling_economy','bowling_strike_rate','five_wicket_innings','best_bowling_wickets',
+])
+const FIELDING_KEYS = new Set(['catches','catches_wk','catches_non_wk','run_outs','stumpings'])
+const BOWLING_COLUMN_SETS = {
+  player_career: ['matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+  player_season: ['matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+  player_grade:  ['matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+  family_career: ['member_count','matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+  family_season: ['member_count','matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+  family_grade:  ['member_count','matches','bowling_innings','wickets','overs','maidens','runs_conceded','bowling_average','bowling_economy','bowling_strike_rate','five_wicket_innings'],
+}
+const FIELDING_COLUMN_SETS = {
+  player_career: ['matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+  player_season: ['matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+  player_grade:  ['matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+  family_career: ['member_count','matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+  family_season: ['member_count','matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+  family_grade:  ['member_count','matches','catches','catches_wk','catches_non_wk','run_outs','stumpings'],
+}
+
+// Column keys for a target, led by the discipline the report is sorted on.
+// Anything else (batting, matches, no sort) keeps the original batting-first set.
+function columnSetFor(target, sortBy) {
+  if (BOWLING_KEYS.has(sortBy) && BOWLING_COLUMN_SETS[target]) return BOWLING_COLUMN_SETS[target]
+  if (FIELDING_KEYS.has(sortBy) && FIELDING_COLUMN_SETS[target]) return FIELDING_COLUMN_SETS[target]
+  return COLUMN_SETS[target] || []
+}
+
 const CONTEXT_KEYS = [
-  'season_id','season_ids','grade_id','grade_name','grade_names','opposition','date_from','date_to',
+  'season_id','season_ids','grade_id','grade_name','grade_names','opposition','venue','date_from','date_to',
   'min_year','max_year','finals_only','captain_only','keeper_only','result','results',
   'dismissal','dismissals','position_min','position_max',
-  'first_n_matches','milestone_runs','on_this_day',
+  'first_n_matches','milestone_runs','on_this_day','per_player',
   'gender','overseas','player_role','award_category','award_subcategory','award_name','office_bearer',
-  'family_id','categories','formats',
+  'family_id','categories','formats','competitions',
   // player_name rides along only so a shared link can say who it is; the
   // backend reads player_id and ignores the name.
   'player_id','player_name',
+  'plausible_only',
 ]
 // Context keys whose value is a list. Carried through the URL as a repeated
 // param (?c_grade_names=1st+Grade&c_grade_names=3rd+Grade) rather than a
 // comma-joined string — a grade name can contain a comma.
 const CONTEXT_ARRAY_KEYS = new Set(['season_ids', 'grade_names', 'results', 'dismissals'])
-const CONTEXT_BOOL_KEYS = new Set(['finals_only', 'captain_only', 'keeper_only', 'on_this_day'])
+const CONTEXT_BOOL_KEYS = new Set(['finals_only', 'captain_only', 'keeper_only', 'on_this_day', 'plausible_only'])
 
 // Every filter whose values come from a known list is multi-select: the list
 // key is what the picker writes, the single key is what it used to write and
@@ -473,6 +533,12 @@ function setMulti(ctx, listKey, singleKey, values) {
 // joining CONTEXT_ARRAY_KEYS, and the picker splits and joins around them.
 const csvList = (v) => (v ? String(v).split(',').map(x => x.trim()).filter(Boolean) : [])
 const csvJoin = (list) => (list && list.length ? list.join(',') : '')
+
+// A competition rides as a comma-joined list of ids (what `?competitions=` takes). Its label comes
+// from the club's own list; an id the club no longer has (a deleted competition in an old link or
+// saved report) is named as such rather than shown as a uuid. The server drops it from the scope.
+const competitionLabel = (competitions, id) =>
+  (competitions || []).find(c => String(c.id) === String(id))?.name || 'a competition no longer listed'
 
 const GRADE_TYPE_OPTIONS = GRADE_CATEGORIES.map(c => ({ value: c, label: CATEGORY_LABELS[c] || c }))
 const MATCH_TYPE_OPTIONS = MATCH_FORMATS.map(f => ({ value: f, label: FORMAT_LABELS[f] || f }))
@@ -519,10 +585,60 @@ const PAIR_DERIVED = new Set([
   'partnership_aggregates_pair',
   'century_partnerships_pair',
   'top_partnerships_by_wicket',
+  'games_together',
+  'win_rate_together',
+  'opening_bowling_pairs',
+  'opening_batting_pairs',
 ])
 // Derived reports that render as two separate named-role columns (BOWLER / FIELDER)
 // rather than the combined "A & B" pair format.
-const DUO_DERIVED = new Set(['bowler_fielder_combo'])
+const DUO_DERIVED = {
+  bowler_fielder_combo: ['BOWLER', 'FIELDER'],
+  bowler_fielder_dismissals: ['BOWLER', 'FIELDER'],
+}
+// Pair reports that can be narrowed to one player's pairs (context.player_id), and that read
+// the match filters only: a pair has two players, so one gender, captain or keeper flag cannot
+// describe it. The player picker shows for these and the attribute and innings filters do not.
+const PAIR_GUIDE = { player: true, attrs: false, innings: false, match: 'all' }
+const DERIVED_GUIDE = {
+  games_together: PAIR_GUIDE,
+  win_rate_together: PAIR_GUIDE,
+  bowler_fielder_dismissals: PAIR_GUIDE,
+  opening_bowling_pairs: PAIR_GUIDE,
+  opening_batting_pairs: PAIR_GUIDE,
+  // Batting minutes only exist as a season total (statlab.derived_most_minutes_in_season).
+  most_minutes_in_season: { ...FULL_GUIDE, noCompetition: true },
+  // One row per ground: match filters and one player (the side's record there with them in it).
+  record_by_venue: { player: true, attrs: false, innings: false, match: 'all' },
+}
+// Derived reports whose rows are not players or pairs: the identity column they lead with.
+const DERIVED_DIMS = {
+  record_by_venue: [{ key: 'venue', label: 'VENUE' }],
+}
+const DERIVED_UNITS = { record_by_venue: 'VENUES' }
+const DERIVED_PLAYER_HINT = { record_by_venue: 'Only the matches this player played in.' }
+const guideFor = (target, derived) => (derived ? (DERIVED_GUIDE[derived] || FULL_GUIDE) : (TARGET_GUIDE[target] || FULL_GUIDE))
+const PAIR_PLAYER_HINT = 'Only pairs this player is in.'
+// The controls only one report reads. Dropped when another report is picked so no hidden
+// setting keeps scoping the table and no chip names one that does nothing.
+const FIELDER_ROLE_OPTIONS = [
+  { value: '', label: 'All fielders' },
+  { value: 'keeper', label: 'Wicketkeeper (stumpings and catches behind)' },
+  { value: 'fielder', label: 'Fielders, not keeping' },
+]
+const FIELDER_ROLE_CHIP = { keeper: 'Fielder: wicketkeeper', fielder: 'Fielder: not keeping' }
+const MIN_GAMES_OPTIONS = [3, 5, 10, 20, 30, 50]
+// The per-player cap: each player's first N rows under the report's own sort,
+// after the filters. Sorted by date oldest first with runs >= 100 and "1", it
+// is every player's first hundred.
+const PER_PLAYER_OPTIONS = [
+  { value: '', label: 'All rows' },
+  { value: '1', label: '1 each' },
+  { value: '2', label: '2 each' },
+  { value: '3', label: '3 each' },
+  { value: '5', label: '5 each' },
+  { value: '10', label: '10 each' },
+]
 
 let _treeIdCounter = 1000
 const newTreeId = () => ++_treeIdCounter
@@ -563,7 +679,7 @@ function treeLeafCount(node) {
 // sees what's currently scoping their query (e.g. "Finals only" was the source of
 // confusion when "Top batting on debut" returned a player's first FINALS innings
 // rather than their actual debut).
-function summarizeContextChips(ctx, seasons, grades) {
+function summarizeContextChips(ctx, seasons, grades, competitions) {
   if (!ctx) return []
   const out = []
   // `keys` is what a chip clears when it's dismissed — usually just its own,
@@ -584,13 +700,21 @@ function summarizeContextChips(ctx, seasons, grades) {
       const s = (seasons || []).find(x => x.id === id)
       return s ? formatSeason(s) : id
     })
+  {
+    // Right after Season and before Grade, the order the picker draws them in.
+    const picked = csvList(ctx.competitions)
+    if (picked.length) push('competitions', listChipLabel('Competition', 'Competitions',
+      picked.map(id => competitionLabel(competitions, id))))
+  }
   pushMulti('grade_names', 'grade_name', 'Grade', 'Grades')
   if (ctx.opposition) push('opposition', `Vs: ${ctx.opposition}`)
+  if (ctx.venue)      push('venue', `At: ${ctx.venue}`)
   if (ctx.date_from)  push('date_from', `From: ${ctx.date_from}`)
   if (ctx.date_to)    push('date_to', `To: ${ctx.date_to}`)
   if (ctx.min_year)   push('min_year', `Min year: ${ctx.min_year}`)
   if (ctx.max_year)   push('max_year', `Max year: ${ctx.max_year}`)
   if (ctx.finals_only)  push('finals_only', 'Finals only')
+  if (ctx.plausible_only) push('plausible_only', 'Figures that add up only')
   if (ctx.captain_only) push('captain_only', 'As captain')
   if (ctx.keeper_only)  push('keeper_only', 'As keeper')
   if (ctx.on_this_day)  push('on_this_day', 'On this day')
@@ -610,6 +734,9 @@ function summarizeContextChips(ctx, seasons, grades) {
   if (ctx.position_max) push('position_max', `Position ≤ ${ctx.position_max}`)
   if (ctx.first_n_matches) push('first_n_matches', `First ${ctx.first_n_matches} matches`)
   if (ctx.milestone_runs)  push('milestone_runs', `Milestone: ${ctx.milestone_runs} runs`)
+  if (ctx.fielder_role)    push('fielder_role', FIELDER_ROLE_CHIP[ctx.fielder_role] || `Fielder: ${ctx.fielder_role}`)
+  if (ctx.min_games)       push('min_games', `Min games: ${ctx.min_games}`)
+  if (ctx.per_player)      push('per_player', String(ctx.per_player) === '1' ? 'One per player' : `Up to ${ctx.per_player} per player`)
   if (ctx.gender)        push('gender', `Gender: ${ctx.gender}`)
   if (ctx.overseas)      push('overseas', `Overseas: ${ctx.overseas}`)
   if (ctx.player_role)   push('player_role', `Role: ${ctx.player_role}`)
@@ -735,7 +862,7 @@ const isFieldActive = (v) => v !== undefined && v !== null && v !== '' && v !== 
 // needs ctrl-click on a desktop, so this is a button + panel of checkboxes:
 // every grade is one tap, and un-ticking one out of a run of them is the
 // thing a range picker can't do.
-function MultiCheckSelect({ options, values, onChange, allLabel = 'All', searchPlaceholder = 'Search…' }) {
+function MultiCheckSelect({ options, values, onChange, allLabel = 'All', searchPlaceholder = 'Search…', unknownLabel }) {
   const [open, setOpen] = useState(false)
   const [term, setTerm] = useState('')
   const wrapRef = useRef(null)
@@ -745,7 +872,8 @@ function MultiCheckSelect({ options, values, onChange, allLabel = 'All', searchP
   // been renamed or merged away, arriving from a saved report) still gets a row
   // so it can be seen and un-ticked, rather than silently scoping the query.
   const known = new Set((options || []).map(o => o.value))
-  const rows = [...(options || []), ...picked.filter(v => !known.has(v)).map(v => ({ value: v, label: v }))]
+  // `unknownLabel` is for a value that is an id (a competition), where the raw id would read as noise.
+  const rows = [...(options || []), ...picked.filter(v => !known.has(v)).map(v => ({ value: v, label: unknownLabel ? unknownLabel(v) : v }))]
   const shown = term
     ? rows.filter(o => String(o.label).toLowerCase().includes(term.toLowerCase()))
     : rows
@@ -991,6 +1119,17 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
   const showInningsFilters = guide.innings
   const allMatch = guide.match === 'all'
   const showSeason = guide.match !== 'scope'
+  // Competition: the club's own named groups of grades (one per association unless it has split
+  // them). Offered only where there is a choice to make (two or more), which is the rule the public
+  // pill row follows, and NOT tied to the club's "Show the Competition filter on public pages"
+  // setting: that switch keeps the public pages simple and decides what their "All" pill sums, and
+  // StatLab is the power-user tool, where nothing ticked is simply no competition filter. Kept drawn
+  // while a pick exists (an old link) so it can still be unticked. Not offered on the reports that
+  // sum season totals, which belong to no grade (`guide.noCompetition`).
+  const availableCompetitions = gradeMeta?.available_competitions || []
+  const pickedCompetitions = csvList(ctx.competitions)
+  const showCompetition = !guide.noCompetition
+    && (availableCompetitions.length > 1 || pickedCompetitions.length > 0)
   // Family targets are themselves family-aggregations, so a "filter to one
   // family" dropdown is redundant (you'd just see one row). Hide it there.
   const isFamilyTarget = typeof target === 'string' && target.startsWith('family_')
@@ -1010,6 +1149,19 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
             onChange={next => onChange(setMulti(ctx, 'season_ids', 'season_id', next))}
             allLabel="All seasons"
             searchPlaceholder="Search seasons…"
+          />
+        </div>
+      </div>}
+      {showCompetition && <div>
+        <Label>Competition</Label>
+        <div className="mt-1">
+          <MultiCheckSelect
+            options={availableCompetitions.map(c => ({ value: String(c.id), label: c.name }))}
+            values={pickedCompetitions}
+            onChange={next => set('competitions', csvJoin(next))}
+            allLabel="All competitions"
+            searchPlaceholder="Search competitions…"
+            unknownLabel={() => 'A competition no longer listed'}
           />
         </div>
       </div>}
@@ -1076,6 +1228,14 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
         <Label>Opposition</Label>
         <input className={`${inputCls} mt-1 ${isFieldActive(ctx.opposition) ? activeFieldCls : ''}`} value={ctx.opposition || ''} placeholder="e.g. Bayswater" onChange={e => set('opposition', e.target.value)} />
       </div>
+      <div data-testid="statlab-venue-filter">
+        <Label>Venue</Label>
+        <div className="mt-1">
+          <PickerInput orgId={orgId} kind="venue" value={ctx.venue || ''}
+                       placeholder="Any ground (part of a name works)"
+                       onChange={v => set('venue', v)} />
+        </div>
+      </div>
       <div>
         <Label>Result</Label>
         <div className="mt-1">
@@ -1093,7 +1253,8 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
           { k: 'captain_only', label: 'As captain', attr: true },
           { k: 'keeper_only',  label: 'As keeper', attr: true },
           { k: 'on_this_day',  label: 'On this day' },
-        ].filter(f => !f.attr || guide.attrs).map(({ k, label }) => (
+          { k: 'plausible_only', label: 'Figures that add up only', spells: true },
+        ].filter(f => (!f.attr || guide.attrs) && (!f.spells || guide.spells)).map(({ k, label }) => (
           <label
             key={k}
             className={`flex items-center gap-1 text-xs px-2 py-1 rounded border transition cursor-pointer ${ctx[k] ? 'text-pb-accent border-pb-accent/60 bg-pb-accent/10' : 'text-pb-dim border-transparent'}`}
@@ -1135,6 +1296,24 @@ function ContextFiltersPanel({ ctx, onChange, seasons, grades, targetShape, targ
           <select className={selectCls + ' mt-1'} value={ctx.first_n_matches || '50'}
                   onChange={e => set('first_n_matches', e.target.value)}>
             {[10, 25, 50, 100, 200].map(n => <option key={n} value={n}>First {n}</option>)}
+          </select>
+        </div>
+      )}
+      {activeDerived === 'bowler_fielder_dismissals' && (
+        <div>
+          <Label>Fielder</Label>
+          <select className={`${selectCls} mt-1 ${isFieldActive(ctx.fielder_role) ? activeFieldCls : ''}`}
+                  value={ctx.fielder_role || ''} onChange={e => set('fielder_role', e.target.value)}>
+            {FIELDER_ROLE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+      )}
+      {activeDerived === 'win_rate_together' && (
+        <div>
+          <Label>Minimum games together</Label>
+          <select className={selectCls + ' mt-1'} value={ctx.min_games || '10'}
+                  onChange={e => set('min_games', e.target.value)}>
+            {MIN_GAMES_OPTIONS.map(n => <option key={n} value={n}>{n} games with a known side</option>)}
           </select>
         </div>
       )}
@@ -1523,6 +1702,21 @@ export default function StatLab() {
   // Forward ref to runQuery so effects declared before it can call it.
   const runQueryRef = useRef(null)
 
+  // Arrival from Ask BetterIQ's "Send to StatLab" (services/iq_statlab.py). The
+  // link is this page's own URL plus three keys read once here: `derived` (a
+  // derived report to open), `run=1` (run it straight away instead of landing
+  // on "Pick a report") and `title` (what the report was asked as). Captured on
+  // the first render, because the URL sync below rewrites the address bar.
+  const arrivalRef = useRef(null)
+  if (arrivalRef.current === null) {
+    arrivalRef.current = {
+      run: searchParams.get('run') === '1',
+      derived: searchParams.get('derived') || null,
+      title: (searchParams.get('title') || '').slice(0, 90) || null,
+      done: false,
+    }
+  }
+
   // Load schema once
   useEffect(() => {
     let cancelled = false
@@ -1591,11 +1785,15 @@ export default function StatLab() {
 
   const targetMeta = useMemo(() => TARGETS.find(t => t.key === query.target) || TARGETS[0], [query.target])
   const targetMetrics = useMemo(() => schema?.targets?.[query.target]?.metrics || [], [schema, query.target])
+  // What Sort by offers: the metrics plus sort-only columns (the date on the
+  // innings and spell lists). An older backend sends no `sorts`; fall back.
+  const targetSorts = useMemo(() => schema?.targets?.[query.target]?.sorts || targetMetrics, [schema, query.target, targetMetrics])
 
   // If user switches target and the current sortBy isn't valid, snap to default
   useEffect(() => {
     if (!schema) return
-    const validMetrics = schema.targets?.[query.target]?.metrics || []
+    const t = schema.targets?.[query.target]
+    const validMetrics = t?.sorts || t?.metrics || []
     if (!validMetrics.includes(query.sortBy)) {
       const def = schema.targets?.[query.target]?.default_sort || validMetrics[0]
       if (def) setQuery(q => ({ ...q, sortBy: def }))
@@ -1637,6 +1835,21 @@ export default function StatLab() {
   }, [orgId])
   runQueryRef.current = runQuery
 
+  // Run the report an Ask BetterIQ link carried in, once the club and the
+  // schema are known (the schema says whether the derived report exists; an
+  // unknown one falls back to the table in the URL rather than a 400).
+  useEffect(() => {
+    const a = arrivalRef.current
+    if (!a?.run || a.done || !orgId || !schema || reportSlug) return
+    a.done = true
+    const derived = a.derived && schema.derived?.[a.derived] ? a.derived : null
+    const q = queryRef.current
+    const next = derived ? { ...q, filterTree: emptyTree() } : q
+    if (derived) setQuery(next)
+    setActivePreset(derived ? null : a.title)
+    runQuery(next, derived)
+  }, [orgId, schema, reportSlug, runQuery])
+
   const applyPreset = useCallback(async (preset) => {
     const next = {
       target: preset.target,
@@ -1661,7 +1874,9 @@ export default function StatLab() {
   }, [runQuery, clubSlug, navigate, reportSlug])
 
   const applyDerived = useCallback(async (name) => {
-    const next = { ...queryRef.current, filterTree: emptyTree() }
+    const cur = queryRef.current
+    // A chosen player stays chosen on a report that can use one; the rest drop what they cannot read.
+    const next = { ...cur, filterTree: emptyTree(), context: pruneContext(cur.context, guideFor(null, name), name) }
     setQuery(next)
     setActivePreset(null)
     await runQuery(next, name)
@@ -1707,6 +1922,17 @@ export default function StatLab() {
     }))
   }, [])
 
+  // "All rows" removes the key, so a saved report or link never carries an empty cap.
+  const setPerPlayer = useCallback((v) => {
+    setQuery(q => {
+      const context = { ...(q.context || {}) }
+      if (v) context.per_player = v
+      else delete context.per_player
+      return { ...q, context }
+    })
+  }, [])
+  const showPerPlayer = !activeDerived && !!guideFor(query.target, activeDerived).perPlayer
+
   const changePage = useCallback((page) => {
     runQuery(undefined, undefined, page)
   }, [runQuery])
@@ -1745,14 +1971,17 @@ export default function StatLab() {
   const tableColumns = useMemo(() => {
     if (activeDerived && schema?.derived?.[activeDerived]) {
       // Skip player identity columns — those are rendered as the dim column already.
-      const dimKeys = new Set(['player_id', 'player_name', 'player_a_id', 'player_a_name', 'player_b_id', 'player_b_name', 'pair'])
+      const dimKeys = new Set(['player_id', 'player_name', 'player_a_id', 'player_a_name', 'player_b_id', 'player_b_name', 'pair',
+        ...(DERIVED_DIMS[activeDerived] || []).map(c => c.key)])
       return schema.derived[activeDerived].columns.filter(c => !dimKeys.has(c.key))
     }
-    const set = COLUMN_SETS[query.target] || []
+    const set = columnSetFor(query.target, query.sortBy)
     // Promote filtered fields and the active sort to the front
     const filteredKeys = treeFields(query.filterTree)
     const order = []
-    const seen = new Set()
+    // A column the row's identity already shows (the DATE of a list sorted by
+    // date) is not repeated as a metric column.
+    const seen = new Set(entityHeader(query.target, null).map(c => c.key))
     ;[...filteredKeys, query.sortBy, ...set].forEach(k => {
       if (!seen.has(k) && METRIC_LABELS[k]) { order.push(k); seen.add(k) }
     })
@@ -1763,7 +1992,7 @@ export default function StatLab() {
     if (!sortedRows.length) return
     const dimCols = entityHeader(query.target, activeDerived)
     const cols = activeDerived
-      ? schema.derived[activeDerived].columns
+      ? schema.derived[activeDerived].columns.filter(c => !dimCols.some(d => d.key === c.key))
       : tableColumns
     const header = [...dimCols.map(c => c.label), ...cols.map(c => c.label || c.key)]
     const lines = [header.join(',')]
@@ -1991,7 +2220,7 @@ export default function StatLab() {
                   </span>
                   {(() => {
                     const fc = treeLeafCount(query.filterTree)
-                    const cc = summarizeContextChips(query.context, seasons, grades).length
+                    const cc = summarizeContextChips(query.context, seasons, grades, gradeMeta?.available_competitions).length
                     const total = fc + cc
                     const accent = total > 0
                     return (
@@ -2002,7 +2231,7 @@ export default function StatLab() {
                   })()}
                   <span className={`font-mono text-[11px] text-pb-faintest transition-transform duration-150 inline-block ${showCustomise ? 'rotate-90' : ''}`}>›</span>
                 </button>
-                {(activeDerived || activePreset || openReport || treeLeafCount(query.filterTree) > 0 || summarizeContextChips(query.context, seasons, grades).length > 0) && (
+                {(activeDerived || activePreset || openReport || treeLeafCount(query.filterTree) > 0 || summarizeContextChips(query.context, seasons, grades, gradeMeta?.available_competitions).length > 0) && (
                   <button
                     onClick={resetAll}
                     title="Reset report, filters and context"
@@ -2015,21 +2244,21 @@ export default function StatLab() {
               {showCustomise && (
                 <div className="px-4 pb-4 pt-3 pb-hairline-t space-y-3">
                   {/* One player first — everything below then narrows their rows. */}
-                  {!activeDerived && (TARGET_GUIDE[query.target] || FULL_GUIDE).player && (
+                  {guideFor(query.target, activeDerived).player && (
                     <PlayerPicker
                       orgId={orgId}
                       playerId={query.context?.player_id}
                       playerName={query.context?.player_name}
                       onChange={setPlayer}
-                      hint={PLAYER_FILTER_HINT[query.target]}
+                      hint={activeDerived ? (DERIVED_PLAYER_HINT[activeDerived] || PAIR_PLAYER_HINT) : PLAYER_FILTER_HINT[query.target]}
                     />
                   )}
-                  {/* Sort + Direction + Limit on one row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
+                  {/* Sort + Direction + Per player + Limit on one row */}
+                  <div className={`grid grid-cols-1 ${showPerPlayer ? 'sm:grid-cols-[1fr_auto_auto_auto]' : 'sm:grid-cols-[1fr_auto_auto]'} gap-2 items-end`}>
                     <div>
                       <Label>Sort by</Label>
                       <select className={selectCls + ' mt-1'} value={query.sortBy} onChange={e => setQuery(q => ({ ...q, sortBy: e.target.value }))}>
-                        {targetMetrics.map(m => <option key={m} value={m}>{METRIC_LABELS[m]?.label || m}</option>)}
+                        {targetSorts.map(m => <option key={m} value={m}>{METRIC_LABELS[m]?.label || m}</option>)}
                       </select>
                     </div>
                     <div>
@@ -2043,6 +2272,17 @@ export default function StatLab() {
                         ))}
                       </div>
                     </div>
+                    {showPerPlayer && (
+                      <div>
+                        <Label>Per player</Label>
+                        <select aria-label="Rows per player"
+                                className={`${selectCls} mt-1 w-28 ${isFieldActive(query.context?.per_player) ? activeFieldCls : ''}`}
+                                value={query.context?.per_player ? String(query.context.per_player) : ''}
+                                onChange={e => setPerPlayer(e.target.value)}>
+                          {PER_PLAYER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </div>
+                    )}
                     <div>
                       <Label>Limit</Label>
                       <select className={selectCls + ' mt-1 w-24'} value={query.limit} onChange={e => setQuery(q => ({ ...q, limit: Number(e.target.value) }))}>
@@ -2069,7 +2309,7 @@ export default function StatLab() {
                         seasons={seasons}
                         grades={grades}
                         targetShape={targetMeta.shape}
-                        guide={activeDerived ? FULL_GUIDE : (TARGET_GUIDE[query.target] || FULL_GUIDE)}
+                        guide={guideFor(query.target, activeDerived)}
                         target={query.target}
                         activeDerived={activeDerived}
                         orgId={orgId}
@@ -2121,7 +2361,7 @@ export default function StatLab() {
                     <div className="flex items-center gap-3">
                       <Label>
                         {(() => {
-                          const unit = activeDerived ? 'PLAYERS' : (targetMeta.shape === 'list' ? 'ROWS' : 'GROUPS')
+                          const unit = activeDerived ? (DERIVED_UNITS[activeDerived] || ((PAIR_DERIVED.has(activeDerived) || DUO_DERIVED[activeDerived]) ? 'PAIRS' : 'PLAYERS')) : (targetMeta.shape === 'list' ? 'ROWS' : 'GROUPS')
                           const reportName = activeDerived
                             ? schema?.derived?.[activeDerived]?.label
                             : (openReport ? openReport.title : activePreset)
@@ -2169,7 +2409,7 @@ export default function StatLab() {
                   </div>
                 </div>
                 {(() => {
-                  const ctxChips = summarizeContextChips(query.context, seasons, grades)
+                  const ctxChips = summarizeContextChips(query.context, seasons, grades, gradeMeta?.available_competitions)
                   const fc = treeLeafCount(query.filterTree)
                   if (ctxChips.length === 0 && fc === 0) return null
                   return (
@@ -2220,18 +2460,39 @@ export default function StatLab() {
                   )
                 })()}
                 {(() => {
-                  // What the figures leave out, and the one case a filter
-                  // genuinely can't be answered — better said out loud than
-                  // left as an unexplained empty table.
+                  // What the figures leave out, and the cases a filter genuinely can't be
+                  // answered — better said out loud than left as an unexplained empty table.
                   const note = scopeNote(scope, 'Grade type')
                   const aggregateOnly = query.target === 'family_career' || query.target === 'family_season'
                   const formatUnanswerable = !!scope?.format_active && aggregateOnly
-                  if (!note && !formatUnanswerable) return null
+                  // A competition belongs to a grade; these reports sum season totals, which
+                  // belong to none. The picker is not offered on them, so this is only reached by
+                  // an old link or saved report that carries one.
+                  const competitionUnanswerable = !!scope?.competition_active
+                    && !!guideFor(query.target, activeDerived).noCompetition
+                  // On a career or season table a competition pick leaves out history that is
+                  // filed under no competition (season totals with no scorecards, imports), so
+                  // the figures stop adding up to the career. Ticking every competition counts it.
+                  const offered = (gradeMeta?.available_competitions || []).map(c => String(c.id))
+                  const pickedIds = (scope?.competitions || []).map(String)
+                  const coversAll = offered.length > 0 && offered.every(id => pickedIds.includes(id))
+                  const historyLeftOut = !!scope?.competition_active && !coversAll && !competitionUnanswerable
+                    && !activeDerived && (query.target === 'player_career' || query.target === 'player_season')
+                  const lines = []
+                  if (formatUnanswerable) {
+                    lines.push('A match type is a property of each fixture, and this target sums season totals, which carry no format. Use Family by grade, or a player target, to read a format split.')
+                  } else if (note) {
+                    lines.push(note)
+                  }
+                  if (competitionUnanswerable) {
+                    lines.push('A competition is a property of each grade, and this report sums season totals, which belong to no grade. Use Family by grade, or a player target, to read a competition split.')
+                  } else if (historyLeftOut) {
+                    lines.push('Season totals and imported history are not filed under a competition, so they are left out while one is picked. Tick every competition to count them.')
+                  }
+                  if (!lines.length) return null
                   return (
-                    <div className="px-5 sm:px-6 py-2 pb-hairline-b text-[11px] text-pb-faint">
-                      {formatUnanswerable
-                        ? 'A match type is a property of each fixture, and this target sums season totals, which carry no format. Use Family by grade, or a player target, to read a format split.'
-                        : note}
+                    <div className="px-5 sm:px-6 py-2 pb-hairline-b text-[11px] text-pb-faint flex flex-col gap-1">
+                      {lines.map(l => <div key={l}>{l}</div>)}
                     </div>
                   )
                 })()}
@@ -2285,6 +2546,11 @@ export default function StatLab() {
 // ─── Results table ────────────────────────────────────────────────────────────
 
 function entityHeader(target, activeDerived) {
+  if (activeDerived && DERIVED_DIMS[activeDerived]) return DERIVED_DIMS[activeDerived]
+  if (activeDerived && DUO_DERIVED[activeDerived]) {
+    const [a, b] = DUO_DERIVED[activeDerived]
+    return [{ key: 'player_a_name', label: a }, { key: 'player_b_name', label: b }]
+  }
   if (activeDerived && PAIR_DERIVED.has(activeDerived)) {
     return [{ key: 'pair', label: 'PAIR' }]
   }
@@ -2327,6 +2593,7 @@ function entityHeader(target, activeDerived) {
     case 'match_list':
       return [
         { key: 'opposition', label: 'VS' },
+        { key: 'venue',      label: 'VENUE' },
         { key: 'grade_name', label: 'GRADE' },
         { key: 'played_at',  label: 'DATE' },
         { key: 'result',     label: 'RESULT' },
@@ -2348,12 +2615,36 @@ function entityHeader(target, activeDerived) {
 // Enter opens it from the keyboard. Same behaviour as a partnership row on Records.
 const SCORECARD_TARGETS = new Set(['team_innings_list', 'match_list'])
 
+// A spell whose figures break a rule of the game (services/spell_check.py):
+// shown, never hidden unasked, with what is wrong. "Figures that add up only"
+// leaves these out of the table.
+const FIGURES_CHECK_WORDS = {
+  maidens_over_overs: 'More maidens than overs',
+  maidens_with_runs: 'All maidens, yet runs conceded',
+  over_limit: 'More overs than a bowler may bowl',
+}
+function FiguresFlag({ row }) {
+  let words = FIGURES_CHECK_WORDS[row?.figures_check]
+  if (!words) return null
+  // The limit is read off the grade's own games, so say what it is and why.
+  if (row.figures_check === 'over_limit' && row.bowler_limit) {
+    words = `${words} (${row.bowler_limit} in this grade's ${row.innings_overs ? `${Number(row.innings_overs)}-over ` : ''}games)`
+  }
+  return (
+    <span data-testid="figures-flag" title="These figures cannot be right. The scorecard needs fixing."
+      className="block text-[10.5px] font-normal mt-0.5" style={{ color: 'var(--pb-amber)' }}>
+      Doesn't add up: {words.toLowerCase()}
+    </span>
+  )
+}
+FiguresFlag.displayName = 'FiguresFlag'
+
 function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort, sortBy, clubSlug, rowOffset = 0 }) {
   const navigate = useNavigate()
   const opensScorecard = !activeDerived && SCORECARD_TARGETS.has(target)
   const dimCols = activeDerived
-    ? (DUO_DERIVED.has(activeDerived)
-        ? [{ key: 'player_a_name', label: 'BOWLER' }, { key: 'player_b_name', label: 'FIELDER' }]
+    ? (DERIVED_DIMS[activeDerived] || DUO_DERIVED[activeDerived]
+        ? entityHeader(target, activeDerived)
         : PAIR_DERIVED.has(activeDerived)
             ? [{ key: 'pair', label: 'PAIR' }]
             : [{ key: 'player_name', label: 'PLAYER' }])
@@ -2391,9 +2682,10 @@ function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort
                 onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open() },
               } : {})}>
               <td className="py-2.5 pl-5 font-mono text-pb-faintest">{rowOffset + i + 1}</td>
-              {dimCols.map(dc => (
+              {dimCols.map((dc, di) => (
                 <td key={dc.key} className="py-2.5 pr-3 font-medium text-pb-text">
                   {renderDimCell(dc.key, row, clubSlug)}
+                  {di === 0 && <FiguresFlag row={row} />}
                 </td>
               ))}
               {columns.map(col => (
@@ -2421,7 +2713,7 @@ function formatCell(v, col) {
   if (col?.key === 'overs') return fmtOvers(v)
   // Averages / strike rates / economy → always 2 decimals.
   if (col?.decimal) return fmt2(v)
-  if (col?.key === 'played_at' && typeof v === 'string') {
+  if ((col?.key === 'played_at' || col?.key === 'first_game' || col?.key === 'last_game') && typeof v === 'string') {
     try { return new Date(v).toISOString().slice(0, 10) } catch { return v }
   }
   // Numeric counts (runs, wickets, matches, balls…) → thousands separators.

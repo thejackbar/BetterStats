@@ -1,3 +1,4 @@
+from sqlalchemy import event
 from sqlalchemy import (
     Column, Boolean, Integer, BigInteger, Numeric, Date, Text, ForeignKey,
     TIMESTAMP, JSON, UniqueConstraint, LargeBinary, Index, text
@@ -32,9 +33,34 @@ engine = create_async_engine(
     # under a second. Only the record book had turned it off, for itself. This
     # is OLTP-sized work against a 370 MB database; there is nothing here JIT
     # can win back. A startup parameter, so no pooled connection can lack it.
-    connect_args={"server_settings": {"jit": "off"}},
+    # application_name names this app's sessions in pg_stat_activity, so a person can tell them from a backup or a
+    # psql session, and services/boot_guard.end_own_sessions can end exactly these on a clean stop.
+    connect_args={"server_settings": {"jit": "off", "application_name": "betterstats-api"}},
 )
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+# ── Start-up lock timeout ───────────────────────────────────────────────────────────────────────
+# The lifespan re-runs ~37 blocks of idempotent DDL on every boot. Each `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+# and `CREATE OR REPLACE VIEW` takes an ACCESS EXCLUSIVE lock even when it changes nothing, so one long read left
+# running by the previous container (a killed container does not stop its queries) makes boot wait behind it, and
+# every later reader of that table queues behind the waiting ALTER. With a lock timeout the wait ends with a clear
+# error instead of an open-ended hang, and the container entrypoint (scripts/start.sh) starts the API again.
+#
+# Only transactions opened while `BOOT_LOCK_TIMEOUT_MS[0]` is non-zero get it, and as SET LOCAL, so it ends with
+# the transaction and never reaches a pooled connection that serves a request. The lifespan sets it at its top and
+# clears it just before `yield`. The application_name lets the boot watchdog find our waiting boot statements.
+BOOT_LOCK_TIMEOUT_MS = [0]
+BOOT_APPLICATION_NAME = "betterstats-boot"
+APP_APPLICATION_NAME = "betterstats-api"      # keep in step with the engine's server_settings above
+
+
+@event.listens_for(engine.sync_engine, "begin")
+def _boot_lock_timeout(conn):
+    ms = BOOT_LOCK_TIMEOUT_MS[0]
+    if ms:
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {int(ms)}")
+        conn.exec_driver_sql(f"SET LOCAL application_name = '{BOOT_APPLICATION_NAME}'")
 
 
 async def get_db():
@@ -328,6 +354,9 @@ class Organisation(Base):
     # only in the menu bar, and turning this on for everyone would change every
     # existing club's public site without anyone asking for it.
     public_header_logo = Column(Boolean, nullable=False, server_default="false", default=False)
+    # What services/starter_brand put on this club at setup (migration 417): a record, read
+    # against logo_url / theme_config to tell whether the club still shows it. NULL = never.
+    starter_brand = Column(JSONB, nullable=True)
     # Show the Competition filter row on the club's public stats pages. Off by
     # default: a club that has grouped its grades into competitions still keeps
     # the filter to itself until it opts in, and while it is on the "All" pill
@@ -420,6 +449,10 @@ class Organisation(Base):
     # (migration 080 backfilled module_overrides from it); it is no longer read.
     tier = Column(Text, nullable=False, server_default="good", default="good")
     module_overrides = Column(JSONB, nullable=False, server_default="[]", default=list)
+    # NULL for a real club; 'association' for a BetterSocials-only workspace with no
+    # club behind it (migration 392, services/social_competition.py). A workspace is
+    # never is_active, so the sync scheduler and public pages already pass it by.
+    workspace_kind = Column(Text, nullable=True)
     # ─── Subscription state (migration 057) ──────────────────────────────────
     # Drives entitlement now (status gates module access) and reflects the
     # manual-invoicing state in-app ahead of Stripe. Statuses: active/trial/
@@ -550,6 +583,10 @@ class Organisation(Base):
     availability_show_squad = Column(Boolean, nullable=False, server_default="false", default=False)
     # False = the club records only Available / Unavailable (migration 340).
     availability_allow_maybe = Column(Boolean, nullable=False, server_default="true", default=True)
+    # How many weeks ahead a player may answer on their own page (migration 390).
+    # NULL = no limit. Available and Maybe share the first; Unavailable has its own.
+    availability_weeks_available = Column(Integer, nullable=True)
+    availability_weeks_unavailable = Column(Integer, nullable=True)
     # Whether the club's public site shows a "Player Page" button to the
     # self-service link (migration 355). On by default; only used when the link is on.
     availability_show_on_site = Column(Boolean, nullable=False, server_default="true", default=True)
@@ -560,6 +597,14 @@ class Organisation(Base):
     # chosen, which reads as on unless the club hid the page from its site. A club with
     # BetterSelect ignores it and keeps availability_self_service_enabled.
     player_dashboard_enabled = Column(Boolean, nullable=True)
+    # "Let people add themselves" on the Player Dashboard (migration 398). NULL reads as on.
+    player_registration_enabled = Column(Boolean, nullable=True)
+    # The order of the cards on the Player Dashboard grid (migration 400): built-in section ids and
+    # `custom:<id>` for the club's own modules. NULL = the standard order, the club's own cards last.
+    player_dashboard_layout = Column(JSONB, nullable=True)
+    # How a player pays their fees, shown under Fees on the Player Dashboard (migration 400): PayID,
+    # bank account, reference, a pay-online link, other ways. Keys: services/player_dashboard.FEE_PAY_FIELDS.
+    fees_payment_details = Column(JSONB, nullable=True)
     # ─── BetterFantasyCricket: public fantasy link (migration 087) ────────────
     # The per-club magic link members and supporters use to register and play
     # (mirrors availability_link_token). Rotatable; resolves to the club's
@@ -1996,6 +2041,10 @@ class NetSession(Base):
     # the session has to see the same clock. ends_at is absolute, so each device
     # derives its own countdown from it against the server time it is handed.
     live_state = Column(JSONB, nullable=True)
+    # Migration 385. 'manual' = the batting queue and timer; 'auto' = a grid of
+    # nets by time slots, planned in slot_plan (see services/net_slots.py).
+    mode = Column(Text, nullable=False, server_default="manual")
+    slot_plan = Column(JSONB, nullable=True)
     created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
@@ -2063,6 +2112,13 @@ class NetAttendance(Base):
     # The live screen uses it to announce somebody arriving on their own and
     # stay quiet for a row the manager just added themselves.
     source = Column(Text, nullable=False, server_default="admin")
+    # Migration 385: where they sit on an automatic session's grid. net_key is a
+    # net id from the session's slot_plan, slot_index is the slot (0 = first),
+    # slot_manual is True once somebody dragged them there so a re-plan leaves
+    # them put. Clock times are derived from the plan, never stored.
+    net_key = Column(Text, nullable=True)
+    slot_index = Column(Integer, nullable=True)
+    slot_manual = Column(Boolean, nullable=False, server_default="false")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     session = relationship("NetSession", back_populates="attendees")
@@ -2246,6 +2302,9 @@ class Partnership(Base):
     # (migration 147).
     batter1_name = Column(Text, nullable=True)
     batter2_name = Column(Text, nullable=True)
+    # TRUE for a stand no wicket ended (a retirement, or still going at the end of the innings);
+    # NULL when the source does not say (migration 389, services/stand_breaks_ddl).
+    is_unbroken = Column(Boolean, nullable=True)
 
     game = relationship("Game", back_populates="partnerships")
     batter1 = relationship("Player", foreign_keys=[batter1_id])
@@ -2359,6 +2418,9 @@ class ManualPartnershipRecord(Base):
     is_not_out = Column(Boolean, server_default="false", nullable=False)
     notes = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    # The match the stand was made in (a synced or a manual game id, so no foreign key), so the
+    # records board can open its scorecard. Migration 389.
+    linked_game_id = Column(UUID(as_uuid=True), nullable=True)
 
     org = relationship("Organisation")
     batter1 = relationship("Player", foreign_keys=[batter1_id])
@@ -2581,6 +2643,28 @@ class ManualGameRole(Base):
     is_wicket_keeper = Column(Boolean, nullable=False, server_default="false", default=False)
 
 
+class GameCaptainFill(Base):
+    """A captain the club typed for a game whose card names none for its side (migration 409).
+
+    The DDL lives in ``services/manual_game_roles_ddl.CAPTAIN_FILL_STATEMENTS``; mapped here so
+    ``create_all`` harnesses have it and an ORM read does not fail. No FK to games, so a resync or a
+    Full Rebuild keeps it. ``v_game_roles`` counts it only while the card has no captain for the club.
+    """
+    __tablename__ = "game_captain_fills"
+    __table_args__ = (
+        Index("uq_game_captain_fills_live", "org_id", "game_id",
+              unique=True, postgresql_where=text("cleared_at IS NULL")),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    org_id = Column(UUID(as_uuid=True), nullable=False)
+    game_id = Column(UUID(as_uuid=True), nullable=False)
+    player_id = Column(UUID(as_uuid=True), ForeignKey("players.id", ondelete="CASCADE"), nullable=False)
+    set_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    set_by = Column(UUID(as_uuid=True), nullable=True)
+    cleared_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class ManualBowlerWicket(Base):
     __tablename__ = "manual_bowler_wickets"
 
@@ -2616,6 +2700,8 @@ class ManualPartnership(Base):
     # matches `partnerships` (migration 147).
     batter1_name = Column(Text, nullable=True)
     batter2_name = Column(Text, nullable=True)
+    # Same meaning as partnerships.is_unbroken (migration 389).
+    is_unbroken = Column(Boolean, nullable=True)
 
 
 class ManualSeasonAdjustment(Base):
@@ -3926,6 +4012,10 @@ class EventRegistration(Base):
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     quantity = Column(Integer, nullable=False, server_default="1", default=1)
+    # Migration 407. When either is set, quantity is adults + kids. NULL on
+    # registrations taken before the split (the old form asked for a total).
+    adults = Column(Integer, nullable=True)
+    kids = Column(Integer, nullable=True)
     amount_cents = Column(Integer, nullable=False, server_default="0", default=0)
     payment_status = Column(Text, nullable=False, server_default="free", default="free")
     notes = Column(Text, nullable=True)
@@ -4594,6 +4684,8 @@ class MerchSquareConnection(Base):
     location_name = Column(Text, nullable=True)
     sync_enabled = Column(Boolean, nullable=False, server_default="true")
     sync_sales = Column(Boolean, nullable=False, server_default="true")
+    # Migration 402: true once the club connected with the payment scopes teamwear card checkout needs.
+    can_take_payments = Column(Boolean, nullable=False, server_default="false", default=False)
     last_sync_at = Column(TIMESTAMP(timezone=True), nullable=True)
     last_sync_status = Column(Text, nullable=True)   # 'ok' | 'error'
     last_sync_error = Column(Text, nullable=True)
@@ -4897,6 +4989,108 @@ class CommsSegmentMember(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     segment_id = Column(UUID(as_uuid=True), ForeignKey("comms_segments.id", ondelete="CASCADE"), nullable=False)
     contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequence(Base):
+    """A BetterComms Campaign: an automated email sequence (migration 418).
+
+    Named ``sequence`` in code because ``comms_campaigns`` is one email send. Super admin and the
+    BetterCricket outreach org only for now. See services/comms_sequences.py.
+    """
+    __tablename__ = "comms_sequences"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "name", name="uq_comms_sequence_org_name"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    goal_kind = Column(Text, nullable=False, server_default="none", default="none")
+    goal_label = Column(Text, nullable=True)
+    # No FKs to segments or templates on purpose: deleting one must not cascade into the history.
+    goal_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    entry_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    recipient_mode = Column(Text, nullable=False, server_default="primary_admin", default="primary_admin")
+    recipient_roles = Column(JSONB, nullable=False, server_default="[]", default=list)
+    schedule_mode = Column(Text, nullable=False, server_default="rolling", default="rolling")
+    recurrence = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    send_time = Column(Text, nullable=False, server_default="09:00", default="09:00")
+    timezone = Column(Text, nullable=False, server_default="Australia/Melbourne", default="Australia/Melbourne")
+    steps = Column(JSONB, nullable=False, server_default="[]", default=list)
+    status = Column(Text, nullable=False, server_default="draft", default="draft")  # draft | active | paused | ended
+    include_existing = Column(Boolean, nullable=False, server_default="true", default=True)
+    activated_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    activated_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    ended_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_cycle = Column(Text, nullable=True)
+    last_scan_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_run_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_run_note = Column(Text, nullable=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequenceBaseline(Base):
+    """A unit that already qualified when "enrol only those who qualify from now on" was chosen."""
+    __tablename__ = "comms_sequence_baseline"
+
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), primary_key=True)
+    unit_key = Column(Text, primary_key=True)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CommsSequenceEnrolment(Base):
+    """One club (or one club-less contact) going through one campaign."""
+    __tablename__ = "comms_sequence_enrolments"
+    __table_args__ = (
+        UniqueConstraint("sequence_id", "unit_key", "cycle", name="uq_comms_sequence_enrolment"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), nullable=False)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    unit_key = Column(Text, nullable=False)
+    cycle = Column(Text, nullable=False, server_default="", default="")
+    marketing_club_id = Column(UUID(as_uuid=True), ForeignKey("marketing_clubs.id", ondelete="SET NULL"), nullable=True)
+    anchor_contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="SET NULL"), nullable=True)
+    label = Column(Text, nullable=False, server_default="", default="")
+    status = Column(Text, nullable=False, server_default="active", default="active")  # active | completed | goal_reached | stopped
+    enrolled_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    entry_criteria = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    next_step = Column(Integer, nullable=False, server_default="0", default=0)
+    next_due_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_step_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    last_sent_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    hold_reason = Column(Text, nullable=True)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    end_reason = Column(Text, nullable=True)
+
+
+class CommsSequenceEvent(Base):
+    """The audit trail of a campaign: who qualified, what was sent, why anything was skipped."""
+    __tablename__ = "comms_sequence_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sequence_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequences.id", ondelete="CASCADE"), nullable=False)
+    enrolment_id = Column(UUID(as_uuid=True), ForeignKey("comms_sequence_enrolments.id", ondelete="CASCADE"), nullable=False)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    step = Column(Integer, nullable=True)
+    step_name = Column(Text, nullable=True)
+    # enrolled | sent | failed | skipped | cancelled | goal_reached | completed | stopped
+    event_type = Column(Text, nullable=False)
+    contact_id = Column(UUID(as_uuid=True), ForeignKey("comms_contacts.id", ondelete="SET NULL"), nullable=True)
+    email = Column(Text, nullable=True)
+    contact_name = Column(Text, nullable=True)
+    template_id = Column(UUID(as_uuid=True), nullable=True)
+    template_name = Column(Text, nullable=True)
+    reason = Column(Text, nullable=True)
+    criteria = Column(JSONB, nullable=False, server_default="{}", default=dict)
+    recipient_id = Column(UUID(as_uuid=True), nullable=True)   # comms_recipients.id: delivery status
+    campaign_id = Column(UUID(as_uuid=True), nullable=True)    # the ledger comms_campaigns row
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
 

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.iq_filters import season_grade_clause
 
 from app.services import grassroots_scores_client as gr
+from app.services.opposition_names import opp_key_sql
 
 logger = logging.getLogger(__name__)
 
@@ -201,18 +202,22 @@ async def team_phases(session: AsyncSession, org_id: str, season_id=None, grade_
     return out
 
 
+
 async def opponent_phases(session: AsyncSession, org_id: str, opp_key=None, opp_name=None) -> dict:
     """An opponent's typical innings shape, taken from our recent games vs them
     (we keep both sides of every scorecard, and the ball feed carries both too)."""
     if not opp_key and not opp_name:
         return {"available": False, "innings": 0, "phases": [], "insight": None, "note": "Opponent not identified."}
-    rows = await session.execute(text("""
+    # A merged opponent (v9.170.8) matches on the key it now reads as, too.
+    merged = opp_key_sql(org="CAST(:org AS UUID)")
+    rows = await session.execute(text(f"""
         SELECT g.id::text AS id, g.opp_org_id AS opp
         FROM games g
         JOIN grades gr ON gr.id = g.grade_id
         JOIN seasons s ON s.id = gr.season_id
         WHERE s.organisation_id = CAST(:org AS UUID)
-          AND (g.opp_org_id = :key OR lower(g.opp_club_name) = lower(:key) OR lower(g.opp_club_name) = lower(:name))
+          AND (g.opp_org_id = :key OR lower(g.opp_club_name) = lower(:key) OR lower(g.opp_club_name) = lower(:name)
+               OR {merged} = :key)
         ORDER BY g.played_at DESC NULLS LAST
         LIMIT :lim
     """), {"org": org_id, "key": opp_key or "", "name": opp_name or "", "lim": MAX_GAMES})

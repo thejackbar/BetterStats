@@ -1324,3 +1324,11 @@ runs a meeting from, reached from OPEN MEETING on each row of the meetings list.
   overwrite a list someone has started.
 
 <!-- END original CLAUDE.md L9672-9924 -->
+
+## v9.144.3.4: event details keep their layout (2026-11-17)
+
+A club pasted an email-style write-up (emoji lines, blank lines, bank details) into an event's Details. The textarea stored the newlines but `PublicEventRegister.jsx` rendered it in a centred `<p>`, so it collapsed into one paragraph. The details now render left aligned in a card with `whitespace-pre-line break-words`, bare `http(s)` links become tappable, and the admin Details textarea is 8 rows and resizable. Checked in Chromium at 390px with the event API stubbed: no horizontal overflow, link present.
+
+## v9.170.4: event registrations record adults and kids (2026-12-04)
+
+A club's events coordinator needed the kids count for a Christmas party (Santa). The public form's single Number of people box is now Adults and Kids, on every event. Migration 407 (`services/event_headcount_ddl.py`, mirrored in the lifespan) adds nullable `event_registrations.adults` and `kids`. When either is sent, `quantity` is their sum, so capacity, price and `financials` keep reading `quantity` unchanged; one price per person, adult or kid. A body with only `quantity` (an older cached page) still registers, with adults and kids left NULL. Old registrations are not backfilled: the mix is unknown, so `services/events.headcount` reports them as `not_split` beside the adult and kid totals, and the admin list shows "4 people". Editing adults or kids recomputes `quantity`; emptying both is a 422. `verification/verify_event_adults_kids.py` runs the shipped route bodies on Postgres (17 pass; the previous commit fails 12, the 5 backward-compatible checks pass on both). Public form driven in Chromium at 390 and 1200px with the API stubbed: request carries `adults`, `kids`, `quantity`, no overflow, Register disabled at 0 and 0.

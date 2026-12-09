@@ -75,6 +75,7 @@
 **Governance schema (217)**
 47. Tables `club_objectives`, `committee_task_dependencies`, `meeting_motion_votes`, `committee_notes`; motion `is_resolution`/`resolution_ref`/`resolved_at`; document `entity_type`/`entity_id`. Lifespan-mirrored. Only a carried motion can become a resolution. Named votes RE-DERIVE tallies. `ActionTimeline`: ticks snap to the 1st; `chain()` needs the `walking` cycle guard.
 48. `owes_money` is derived, never SQL: `services/fees.owing_player_ids`.
+49. Event registrations: `quantity` is the total that capacity and price read; when `adults`/`kids` are set it is their sum. NULL adults and kids means a pre-split registration, reported as `not_split`, never guessed (v9.170.4).
 
 ## Traps and failure signatures
 - Search loses focus after one character: rule 5 (type per character to test; `fill()` cannot catch it).

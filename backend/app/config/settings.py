@@ -44,6 +44,32 @@ class Settings(BaseSettings):
     # reads the release notes and writes the club-facing summary.
     product_blast_changelog_url: str = ""
     product_blast_model: str = "claude-sonnet-4-6"
+
+    # ─── Support chat (Chatwoot) — services/support_chat.py ────────────────────
+    # The admin app's help window is Chatwoot's website widget. Everything here is
+    # off until set: an unset value hides the window and turns the bot off, and a
+    # conversation with no bot goes straight to a person. Nothing is stored in
+    # our database, Chatwoot keeps the conversations.
+    #   chatwoot_base_url        public address of Chatwoot, e.g. https://help.betterat.cricket
+    #   chatwoot_internal_url    address the backend uses to call its API (the
+    #                            compose service, http://chatwoot-rails:3000). Empty = base_url.
+    #   chatwoot_website_token   the website inbox's token (the widget script needs it)
+    #   chatwoot_hmac_token      the inbox's "identity validation" secret. The widget
+    #                            only trusts who a person is when we sign it.
+    #   chatwoot_account_id      the Chatwoot account number (1 on a fresh install)
+    #   chatwoot_bot_token       the agent bot's access token (replies and hand-offs)
+    #   chatwoot_webhook_secret  random string in the bot's webhook URL path
+    #   chatwoot_mentions        optional "Jack:3,Elton:4" (name:agent id). A hand-off
+    #                            note @mentions each, which pings them in Chatwoot.
+    chatwoot_base_url: str = ""
+    chatwoot_internal_url: str = ""
+    chatwoot_website_token: str = ""
+    chatwoot_hmac_token: str = ""
+    chatwoot_account_id: str = ""
+    chatwoot_bot_token: str = ""
+    chatwoot_webhook_secret: str = ""
+    chatwoot_mentions: str = ""
+    support_chat_model: str = "claude-sonnet-4-6"
     cors_origins: str = "http://localhost:3000"
 
     # ─── KlubPro → BetterStats migration tooling (super-admin onboarding only) ──
@@ -81,6 +107,10 @@ class Settings(BaseSettings):
     # nginx strips the /api prefix, so the public route resolves at
     # {public_base_url}/api/public/comms/unsubscribe/{token}.
     public_base_url: str = "https://betterat.cricket"
+    # Comma-separated club slugs kept off the public "Trusted by clubs at" strip
+    # even when they hold an active BetterStats subscription (env:
+    # TRUSTED_CLUBS_EXCLUDE). The strip lists every paying club by default.
+    trusted_clubs_exclude: str = ""
 
     # ---- Instructional video storage ---------------------------------------
     # Video files live on the host's media volume, NOT in Postgres and NOT in
@@ -317,7 +347,7 @@ class Settings(BaseSettings):
     # Users > System users > Assign assets > Generate new token).
     meta_access_token: str = ""
     meta_ad_account_id: str = "1030195476512456"
-    meta_campaign_id: str = "120250149119070121"  # BC_AU_Trials_CBO_Aug2026 (prev BC_AU_SelfServe_Aug2026: 120249890918010121; early-bird: 120249237210710121)
+    meta_campaign_id: str = "120251284365570121"  # BC_AU_Trial_CBO_Sep2026, renamed in Meta to "November 2026 Trial Campaign" on 10 Nov 2026 (prev BC_AU_Trials_CBO_Aug2026: 120250149119070121; BC_AU_SelfServe_Aug2026: 120249890918010121; early-bird: 120249237210710121). Only the default: a campaign picked in the HQ dropdown is stored in platform_settings and wins.
     meta_api_version: str = "v21.0"
 
     @property
@@ -385,6 +415,20 @@ class Settings(BaseSettings):
     # (Connect → Webhooks), not stripe_webhook_secret. Blank = the Connect
     # webhook route rejects every event (fails closed).
     stripe_connect_webhook_secret: str = ""
+    # The platform's Connect "client id" (ca_...), from Stripe Dashboard > Settings > Connect > Settings. It
+    # lets a club log in to its OWN Stripe account and link it (OAuth); nothing is created under the platform
+    # account. The redirect (stripe_connect_oauth_redirect below) must be listed under the same page's
+    # Redirects. Blank = Connect Stripe on the Card payments screen says it is unavailable.
+    stripe_connect_client_id: str = ""
+
+    @property
+    def stripe_oauth_configured(self) -> bool:
+        return bool(self.stripe_secret_key and self.stripe_connect_client_id)
+
+    @property
+    def stripe_connect_oauth_redirect(self) -> str:
+        # nginx strips the /api prefix, so this resolves at the public callback.
+        return f"{self.public_base_url}/api/public/stripe-connect/oauth/callback"
 
     @property
     def stripe_configured(self) -> bool:

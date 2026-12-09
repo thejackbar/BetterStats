@@ -1,0 +1,492 @@
+"""BetterComms Campaigns: what a campaign did, and what it is about to do.
+
+Everything here is read-only. It answers two questions for a super admin:
+
+  * "How is the campaign performing?"  -> ``overview``, ``step_report``
+  * "Who at this club received which email, when, and what are they due next?"
+                                        -> ``recipients``, ``enrolment_history``, ``contact_history``
+
+plus the pre-activation ``preview``. Unique contacts and total sends are always counted
+separately: one admin who gets three emails is one contact and three sends.
+
+Delivery and bounce outcomes are read from ``email_events`` (the SES webhook's audit), joined on the
+``recipient_id`` each sent event carries. Where the provider has not confirmed anything the status is
+"sent", never "delivered".
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Optional
+
+from sqlalchemy import and_, distinct, exists, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.db import (
+    CommsContact, CommsSequence, CommsSequenceEnrolment, CommsSequenceEvent, CommsTemplate,
+    EmailEvent, MarketingClub,
+)
+from app.services import club_trial_window
+from app.services import comms_sequences as eng
+
+E = CommsSequenceEnrolment
+V = CommsSequenceEvent
+
+#: Event types that mean "the engine tried to deliver, or decided not to, at a step".
+ATTEMPT_TYPES = ("sent", "failed", "skipped", "queued")
+
+STATE_FILTERS = ("sent", "waiting", "skipped", "failed", "goal_reached")
+
+
+def _iso(dt) -> Optional[str]:
+    return dt.isoformat() if dt else None
+
+
+async def _delivery_by_recipient(s: AsyncSession, recipient_ids) -> dict:
+    """``recipient_id -> 'delivered' | 'bounced' | 'complained' | 'rejected'`` where the provider has
+    said so. A recipient with nothing recorded is simply absent (the caller says "sent")."""
+    ids = [r for r in set(recipient_ids) if r]
+    if not ids:
+        return {}
+    rows = (await s.execute(
+        select(EmailEvent.recipient_id, EmailEvent.event_type)
+        .where(EmailEvent.recipient_id.in_(ids)))).all()
+    rank = {"delivery": 1, "open": 1, "click": 1, "deliverydelay": 0,
+            "reject": 3, "bounce": 4, "complaint": 5}
+    word = {"delivery": "delivered", "open": "delivered", "click": "delivered", "deliverydelay": None,
+            "reject": "rejected", "bounce": "bounced", "complaint": "complained"}
+    best: dict = {}
+    for rid, et in rows:
+        r = rank.get(et, -1)
+        if r > best.get(rid, (-1, None))[0] and word.get(et):
+            best[rid] = (r, word[et])
+    return {rid: w for rid, (_, w) in best.items()}
+
+
+# ─── overview ────────────────────────────────────────────────────────────────
+
+async def overview(s: AsyncSession, seq: CommsSequence, now: Optional[datetime] = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    by_status = dict((await s.execute(
+        select(E.status, func.count(E.id)).where(E.sequence_id == seq.id).group_by(E.status))).all())
+    enrolled_total = int(sum(by_status.values()))
+    clubs = int((await s.scalar(select(func.count(distinct(E.unit_key))).where(E.sequence_id == seq.id))) or 0)
+    ev = dict((await s.execute(
+        select(V.event_type, func.count(V.id)).where(V.sequence_id == seq.id).group_by(V.event_type))).all())
+    unique_contacts = int((await s.scalar(select(func.count(distinct(V.contact_id))).where(
+        V.sequence_id == seq.id, V.event_type == "sent"))) or 0)
+    unique_clubs_emailed = int((await s.scalar(select(func.count(distinct(V.enrolment_id))).where(
+        V.sequence_id == seq.id, V.event_type == "sent"))) or 0)
+    sent_rids = [r for (r,) in (await s.execute(select(V.recipient_id).where(
+        V.sequence_id == seq.id, V.event_type == "sent"))).all()]
+    deliv = await _delivery_by_recipient(s, sent_rids)
+    delivered = sum(1 for v in deliv.values() if v == "delivered")
+    bounced = sum(1 for v in deliv.values() if v == "bounced")
+    nxt = await s.scalar(select(func.min(E.next_due_at)).where(
+        E.sequence_id == seq.id, E.status == "active", E.next_due_at.is_not(None)))
+    held = int((await s.scalar(select(func.count(E.id)).where(
+        E.sequence_id == seq.id, E.status == "active", E.hold_reason.is_not(None)))) or 0)
+    next_label, next_at = None, nxt
+    if seq.status == "active" and seq.schedule_mode == "recurring":
+        nr = next_run(seq, now)
+        if nr is not None and (next_at is None or nr < next_at):
+            next_at, next_label = nr, "Next scheduled run"
+    elif nxt is not None:
+        next_label = "Next email due"
+    return {
+        "status": seq.status,
+        "next_activity_at": _iso(next_at), "next_activity_label": next_label,
+        "last_run_at": _iso(seq.last_run_at), "last_run_note": seq.last_run_note,
+        "enrolled": enrolled_total, "unique_clubs": clubs,
+        "active": int(by_status.get("active", 0)),
+        "completed": int(by_status.get("completed", 0)),
+        "goal_reached": int(by_status.get("goal_reached", 0)),
+        "stopped": int(by_status.get("stopped", 0)),
+        "held": held,
+        "unique_contacts_emailed": unique_contacts,
+        "clubs_emailed": unique_clubs_emailed,
+        "emails_sent": int(ev.get("sent", 0)),
+        "emails_failed": int(ev.get("failed", 0)),
+        "emails_skipped": int(ev.get("skipped", 0)),
+        "emails_in_flight": int(ev.get("queued", 0)),
+        "delivered": delivered, "bounced": bounced,
+    }
+
+
+def next_run(seq, now: datetime) -> Optional[datetime]:
+    """The next scheduled run of a recurring campaign, for the overview. Found by asking
+    ``due_cycle`` the same question at later and later moments, so it can never disagree with
+    what the engine will do."""
+    from datetime import timedelta
+    probe = now
+    probe_seq = SimpleNamespace(**{c: getattr(seq, c) for c in (
+        "recurrence", "send_time", "timezone", "activated_at")}, last_cycle=seq.last_cycle)
+    for _ in range(0, 400):
+        probe += timedelta(hours=12)
+        due = eng.due_cycle(probe_seq, probe)
+        if due is not None and due[0] != seq.last_cycle:
+            return due[1]
+    return None
+
+
+# ─── recipients ──────────────────────────────────────────────────────────────
+
+def _agg_subquery(seq_id):
+    return (select(
+        V.enrolment_id.label("eid"),
+        func.count(V.id).filter(V.event_type == "sent").label("n_sent"),
+        func.count(V.id).filter(V.event_type == "failed").label("n_failed"),
+        func.count(V.id).filter(V.event_type == "skipped").label("n_skipped"),
+    ).where(V.sequence_id == seq_id).group_by(V.enrolment_id).subquery())
+
+
+async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state: str = "",
+                     limit: int = 50, offset: int = 0) -> dict:
+    """A searchable row per enrolment: club, who was emailed, the last email, delivery status,
+    current step and what is next. ``state`` filters to sent / waiting / skipped / failed / goal_reached."""
+    agg = _agg_subquery(seq.id)
+    base = (select(E, agg.c.n_sent, agg.c.n_failed, agg.c.n_skipped)
+            .outerjoin(agg, agg.c.eid == E.id).where(E.sequence_id == seq.id))
+    n_sent = func.coalesce(agg.c.n_sent, 0)
+    n_failed = func.coalesce(agg.c.n_failed, 0)
+    n_skipped = func.coalesce(agg.c.n_skipped, 0)
+    if state == "goal_reached":
+        base = base.where(E.status == "goal_reached")
+    elif state == "sent":
+        base = base.where(n_sent > 0)
+    elif state == "failed":
+        base = base.where(n_failed > 0)
+    elif state == "skipped":
+        base = base.where(n_skipped > 0)
+    elif state == "waiting":
+        base = base.where(E.status == "active", n_sent == 0, n_failed == 0)
+    term = (q or "").strip()
+    if term:
+        like = f"%{term}%"
+        base = base.where(or_(
+            E.label.ilike(like),
+            exists().where(V.enrolment_id == E.id, or_(V.email.ilike(like), V.contact_name.ilike(like))),
+        ))
+    total = int((await s.scalar(select(func.count()).select_from(base.subquery()))) or 0)
+    rows = (await s.execute(base.order_by(E.enrolled_at.desc(), E.label).limit(limit).offset(offset))).all()
+    eids = [r[0].id for r in rows]
+    events_by: dict = {}
+    if eids:
+        for ev in (await s.execute(select(V).where(V.enrolment_id.in_(eids), V.event_type.in_(ATTEMPT_TYPES))
+                                   .order_by(V.created_at))).scalars().all():
+            events_by.setdefault(ev.enrolment_id, []).append(ev)
+    steps = seq.steps or []
+    last_sent = {k: next((x for x in reversed(v) if x.event_type == "sent"), None) for k, v in events_by.items()}
+    deliv = await _delivery_by_recipient(s, [x.recipient_id for x in last_sent.values() if x])
+    out = []
+    for e, ns, nf, nk in rows:
+        evs = events_by.get(e.id, [])
+        last = evs[-1] if evs else None
+        ls = last_sent.get(e.id)
+        if e.status == "goal_reached":
+            badge = "goal_reached"
+        elif last is None:
+            badge = "waiting"
+        else:
+            badge = {"sent": "sent", "failed": "failed", "skipped": "skipped", "queued": "sent"}[last.event_type]
+        contact_ev = ls or last
+        total_steps = len(steps)
+        if e.status != "active":
+            step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped"}.get(e.status, e.status)
+        elif e.next_step < total_steps:
+            step_txt = f"Step {e.next_step + 1} of {total_steps}: {steps[e.next_step].get('name')}"
+        else:
+            step_txt = "Finishing"
+        out.append({
+            "enrolment_id": str(e.id), "club": e.label, "marketing_club_id": str(e.marketing_club_id) if e.marketing_club_id else None,
+            "contact_id": str(contact_ev.contact_id) if contact_ev and contact_ev.contact_id else None,
+            "contact_name": contact_ev.contact_name if contact_ev else None,
+            "email": contact_ev.email if contact_ev else None,
+            "last_email": ({"template": ls.template_name, "step": ls.step_name, "at": _iso(ls.created_at)} if ls else None),
+            "delivery": (deliv.get(ls.recipient_id) or "sent") if ls else None,
+            "state": badge, "enrolment_status": e.status, "end_reason": e.end_reason,
+            "current_step": step_txt,
+            "next_email_at": _iso(e.next_due_at) if e.status == "active" else None,
+            "hold_reason": e.hold_reason if e.status == "active" else None,
+            "sent": int(ns or 0), "failed": int(nf or 0), "skipped": int(nk or 0),
+            "enrolled_at": _iso(e.enrolled_at), "cycle": e.cycle or None,
+        })
+    return {"total": total, "rows": out, "limit": limit, "offset": offset}
+
+
+# ─── one club's history ──────────────────────────────────────────────────────
+
+def _event_out(ev: CommsSequenceEvent, deliv: dict) -> dict:
+    return {
+        "id": str(ev.id), "type": ev.event_type, "at": _iso(ev.created_at),
+        "step": ev.step, "step_name": ev.step_name,
+        "contact_id": str(ev.contact_id) if ev.contact_id else None,
+        "contact_name": ev.contact_name, "email": ev.email,
+        "template_id": str(ev.template_id) if ev.template_id else None,
+        "template": ev.template_name, "reason": ev.reason, "criteria": ev.criteria or {},
+        "delivery": (deliv.get(ev.recipient_id) or "sent") if ev.event_type == "sent" else None,
+    }
+
+
+async def enrolment_history(s: AsyncSession, org, seq: CommsSequence, enrolment: CommsSequenceEnrolment,
+                            now: Optional[datetime] = None) -> dict:
+    """Every event for one club, in order, and what it is due to receive next."""
+    now = now or datetime.now(timezone.utc)
+    evs = (await s.execute(select(V).where(V.enrolment_id == enrolment.id)
+                           .order_by(V.created_at, V.id))).scalars().all()
+    deliv = await _delivery_by_recipient(s, [x.recipient_id for x in evs if x.event_type == "sent"])
+    upcoming = []
+    cache: dict = {}
+    if enrolment.status == "active":
+        steps = seq.steps or []
+        windows = await eng._windows_for_units(s, [enrolment.marketing_club_id], now)
+        org_id = (await s.scalar(select(MarketingClub.existing_org_id).where(
+            MarketingClub.id == enrolment.marketing_club_id))) if enrolment.marketing_club_id else None
+        w = windows.get(org_id)
+        sim = SimpleNamespace(enrolled_at=enrolment.enrolled_at, last_step_at=enrolment.last_step_at)
+        for i in range(enrolment.next_step, len(steps)):
+            kind, val = eng.compute_due(seq, steps[i], sim, w, now)
+            variant, tpl, seg_name, _p = await eng.choose_variant(s, org, steps[i], enrolment.unit_key, cache)
+            # Each step has its own recipient rule, so who gets it is worked out per step.
+            recips = (await eng.resolve_recipients(s, org, seq, [enrolment], cache, step=steps[i])).get(enrolment.unit_key)
+            upcoming.append({
+                "step": i, "step_name": steps[i].get("name"),
+                "due_at": _iso(val) if kind == "at" else None,
+                "skip_reason": val if kind == "skip" else None,
+                "template": tpl.name if tpl else None, "matched_segment": seg_name,
+                "recipient_mode": eng.step_recipient_rule(seq, steps[i])[0],
+                "to": [{"name": c.name, "email": c.email} for c in (recips.contacts if recips else [])],
+                "to_note": recips.note if recips else None,
+            })
+            if i == enrolment.next_step and kind == "at":
+                sim.last_step_at = val
+    return {
+        "enrolment": {
+            "id": str(enrolment.id), "club": enrolment.label, "status": enrolment.status,
+            "enrolled_at": _iso(enrolment.enrolled_at), "end_reason": enrolment.end_reason,
+            "entry_criteria": enrolment.entry_criteria or {}, "cycle": enrolment.cycle or None,
+            "hold_reason": enrolment.hold_reason,
+            "marketing_club_id": str(enrolment.marketing_club_id) if enrolment.marketing_club_id else None,
+        },
+        "events": [_event_out(x, deliv) for x in evs],
+        "upcoming": upcoming,
+    }
+
+
+async def contact_history(s: AsyncSession, org, contact: CommsContact) -> dict:
+    """Everything any campaign has done for one contact, newest first, across campaigns. Matched
+    on the contact id and, for a contact that was re-created, on the address."""
+    evs = (await s.execute(
+        select(V, CommsSequence.name)
+        .join(CommsSequence, CommsSequence.id == V.sequence_id)
+        .where(V.organisation_id == org.id,
+               or_(V.contact_id == contact.id, func.lower(V.email) == func.lower(contact.email)))
+        .order_by(V.created_at.desc()).limit(200))).all()
+    deliv = await _delivery_by_recipient(s, [v.recipient_id for v, _ in evs if v.event_type == "sent"])
+    return {"events": [{**_event_out(v, deliv), "campaign": name,
+                        "sequence_id": str(v.sequence_id), "enrolment_id": str(v.enrolment_id)}
+                       for v, name in evs]}
+
+
+# ─── step and template results ───────────────────────────────────────────────
+
+async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
+    """Per step and per template: clubs reached, emails sent, skipped, failed, and what the provider
+    confirmed (delivered, bounced, opened, clicked)."""
+    evs = (await s.execute(select(V).where(V.sequence_id == seq.id, V.event_type.in_(ATTEMPT_TYPES)))).scalars().all()
+    rids = [x.recipient_id for x in evs if x.recipient_id]
+    prov: dict = {}
+    if rids:
+        for rid, et in (await s.execute(select(EmailEvent.recipient_id, EmailEvent.event_type)
+                                        .where(EmailEvent.recipient_id.in_(rids)))).all():
+            prov.setdefault(rid, set()).add(et)
+    steps = seq.steps or []
+    out = []
+    for i, st in enumerate(steps):
+        mine = [x for x in evs if x.step == i]
+        tpls: dict = {}
+        for x in mine:
+            key = str(x.template_id) if x.template_id else None
+            t = tpls.setdefault(key, {"template_id": key, "template": x.template_name, "sent": 0, "failed": 0,
+                                      "skipped": 0, "delivered": 0, "bounced": 0, "opened": 0, "clicked": 0,
+                                      "contacts": set()})
+            if x.template_name and not t["template"]:
+                t["template"] = x.template_name
+            if x.event_type in ("sent", "queued"):
+                t["sent"] += 1
+                t["contacts"].add(x.contact_id)
+                p = prov.get(x.recipient_id, set())
+                t["delivered"] += 1 if ("delivery" in p or "open" in p or "click" in p) else 0
+                t["bounced"] += 1 if "bounce" in p else 0
+                t["opened"] += 1 if "open" in p else 0
+                t["clicked"] += 1 if "click" in p else 0
+            elif x.event_type == "failed":
+                t["failed"] += 1
+            elif x.event_type == "skipped":
+                t["skipped"] += 1
+        out.append({
+            "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "clubs_reached": len({x.enrolment_id for x in mine}),
+            "sent": sum(1 for x in mine if x.event_type in ("sent", "queued")),
+            "failed": sum(1 for x in mine if x.event_type == "failed"),
+            "skipped": sum(1 for x in mine if x.event_type == "skipped"),
+            "unique_contacts": len({x.contact_id for x in mine if x.event_type in ("sent", "queued") and x.contact_id}),
+            "templates": [{**{k: v for k, v in t.items() if k != "contacts"}, "unique_contacts": len(t["contacts"])}
+                          for t in sorted(tpls.values(), key=lambda t: -t["sent"])],
+        })
+    return {"steps": out}
+
+
+# ─── preview before activation ───────────────────────────────────────────────
+
+async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[datetime] = None) -> dict:
+    """What activating this campaign would do right now: how many clubs qualify, how many contacts
+    would get the first email, and per club the recipients, send date and template."""
+    now = now or datetime.now(timezone.utc)
+    cache: dict = {}
+    units = await eng.segment_units(s, org, seq.entry_segment_id, cache)
+    if units is None:
+        return {"problem": "Choose a saved segment for the campaign to draw clubs from."}
+    keys = list(units)
+    at_goal, gproblem = await eng.goal_units(s, org, seq, [(k, units[k].club_id) for k in keys], cache)
+    qualifying = [k for k in keys if k not in at_goal]
+    already = set()
+    if getattr(seq, "id", None) is not None and seq.schedule_mode == "rolling":
+        already = set((await s.execute(select(E.unit_key).where(E.sequence_id == seq.id, E.cycle == ""))).scalars().all())
+    sims = [SimpleNamespace(unit_key=k, marketing_club_id=units[k].club_id, anchor_contact_id=units[k].contact_id,
+                            enrolled_at=now, last_step_at=None) for k in qualifying]
+    first_step = (seq.steps or [None])[0]
+    recips = await eng.resolve_recipients(s, org, seq, sims, cache, step=first_step)   # the first email's rule
+    windows = await eng._windows_for_units(s, [units[k].club_id for k in qualifying], now)
+    club_ids = [units[k].club_id for k in qualifying if units[k].club_id]
+    org_of = {}
+    if club_ids:
+        org_of = {cid: oid for cid, oid in (await s.execute(
+            select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    steps = seq.steps or []
+    to_enrol = [k for k in qualifying if k not in already]
+    trial_ended = sum(1 for k in to_enrol
+                      if (w := windows.get(org_of.get(units[k].club_id))) is not None and w.expired)
+    contacts_total = sum(len(recips[k].contacts) for k in qualifying)
+    no_recipient = sum(1 for k in qualifying if not recips[k].contacts)
+    # A recurring campaign picks its clubs afresh at each run, so its dates are relative to a run that
+    # has not happened yet; only a rolling one has dates to show.
+    step_plan = (await _step_plan(s, org, seq, [x for x in sims if x.unit_key not in already], recips, units,
+                                  windows, org_of, now, cache)) if seq.schedule_mode == "rolling" else []
+    rows = []
+    for sim in sims[:limit]:
+        u = units[sim.unit_key]
+        r = recips[sim.unit_key]
+        w = windows.get(org_of.get(u.club_id))
+        row = {"unit_key": sim.unit_key, "club": u.label, "already_enrolled": sim.unit_key in already,
+               "recipients": [{"name": c.name, "email": c.email} for c in r.contacts],
+               "not_emailable": [{"name": c.name, "email": c.email, "reason": why} for c, why in r.dropped],
+               "note": r.note, "send_at": None, "step": None, "template": None, "matched_segment": None,
+               "trial_days_left": (club_trial_window.days_left(w.ends_at, now) if (w is not None and w.ends_at) else None)}
+        if steps:
+            kind, val = eng.compute_due(seq, steps[0], sim, w, now)
+            variant, tpl, seg_name, _p = await eng.choose_variant(s, org, steps[0], sim.unit_key, cache)
+            row.update(step=steps[0].get("name"), template=tpl.name if tpl else None, matched_segment=seg_name,
+                       send_at=_iso(val) if kind == "at" else None,
+                       note=(val if kind == "skip" else row["note"]) or (None if tpl else "No template row matches this club."))
+        rows.append(row)
+    return {
+        "clubs_qualify": len(keys), "already_at_goal": len(at_goal),
+        "clubs_to_enrol": len(to_enrol),
+        # Clubs that would start the sequence although their trial has already finished: the usual
+        # sign of an entry segment that describes history ("started a trial") instead of now.
+        "trial_ended_clubs": trial_ended,
+        "clubs_with_recipients": len(qualifying) - no_recipient, "clubs_without_recipients": no_recipient,
+        "contacts_first_email": contacts_total, "step_plan": step_plan,
+        "shown": len(rows), "rows": rows, "problem": gproblem,
+    }
+
+
+async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cache) -> list:
+    """For each step: how many clubs and contacts would get an email, on which dates, which templates,
+    and how many clubs would skip it (and why), if the clubs that would be enrolled today were enrolled
+    right now. Built from the engine's own ``compute_due`` and ``choose_variant``, so it matches what
+    would be sent. A step already due goes out on the first pass, so its date is today. A step that
+    follows the previous step counts from when that one goes out (a skipped step does not move it)."""
+    steps = seq.steps or []
+    tz = eng._tz(seq.timezone)
+    sims = list(sims)
+    base = {x.unit_key: now for x in sims}          # when the club last had a step go out
+    by_rule: dict = {}                               # one resolution per distinct recipient rule
+    plan = []
+    for i, st in enumerate(steps):
+        mode, roles = eng.step_recipient_rule(seq, st)
+        rule = (mode, tuple(roles))
+        if rule not in by_rule:
+            by_rule[rule] = recips if i == 0 else await eng.resolve_recipients(s, org, seq, sims, cache, step=st)
+        step_recips = by_rule[rule]
+        dates: dict = {}
+        tpls: dict = {}
+        skips: dict = {}
+        clubs = contacts = no_tpl = no_recipient = 0
+        for sim in sims:
+            r = step_recips[sim.unit_key]
+            w = windows.get(org_of.get(units[sim.unit_key].club_id))
+            probe = SimpleNamespace(unit_key=sim.unit_key, marketing_club_id=sim.marketing_club_id,
+                                    anchor_contact_id=sim.anchor_contact_id, enrolled_at=now,
+                                    last_step_at=base[sim.unit_key] if i else None)
+            kind, val = eng.compute_due(seq, st, probe, w, now)
+            if kind != "at":
+                skips[val] = skips.get(val, 0) + 1
+                continue
+            _v, tpl, _seg, _p = await eng.choose_variant(s, org, st, sim.unit_key, cache)
+            if tpl is None:
+                no_tpl += 1
+                continue
+            when = max(val, now)
+            base[sim.unit_key] = when
+            if not r.contacts:
+                no_recipient += 1
+                continue
+            clubs += 1
+            contacts += len(r.contacts)
+            day = when.astimezone(tz).date().isoformat()
+            d = dates.setdefault(day, {"date": day, "first_at": when, "clubs": 0, "contacts": 0})
+            d["first_at"] = min(d["first_at"], when)
+            d["clubs"] += 1
+            d["contacts"] += len(r.contacts)
+            t = tpls.setdefault(tpl.name, {"template": tpl.name, "clubs": 0, "contacts": 0})
+            t["clubs"] += 1
+            t["contacts"] += len(r.contacts)
+        plan.append({
+            "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "recipient_mode": mode, "recipient_roles": list(roles),
+            "clubs": clubs, "contacts": contacts, "clubs_skipped": sum(skips.values()),
+            "clubs_no_template": no_tpl, "clubs_no_recipient": no_recipient,
+            "skip_reasons": [{"reason": k, "clubs": v} for k, v in sorted(skips.items(), key=lambda kv: -kv[1])],
+            "dates": [{**d, "first_at": _iso(d["first_at"])} for d in sorted(dates.values(), key=lambda d: d["date"])],
+            "templates": sorted(tpls.values(), key=lambda t: -t["clubs"]),
+        })
+    return plan
+
+
+async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None) -> dict:
+    """What choosing this segment as a campaign's entry segment would qualify, right now: clubs, the
+    contacts reachable by email in them (the same gate as every audience), and how many of those
+    clubs are in a running trial, have a finished one, or have none."""
+    now = now or datetime.now(timezone.utc)
+    units = await eng.segment_units(s, org, segment_id, {})
+    if units is None:
+        return {"problem": "That segment no longer exists."}
+    club_ids = [u.club_id for u in units.values() if u.club_id]
+    windows = await eng._windows_for_units(s, club_ids, now)
+    org_of = {}
+    if club_ids:
+        org_of = {cid: oid for cid, oid in (await s.execute(
+            select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    in_trial = ended = 0
+    for u in units.values():
+        if not u.club_id:
+            continue
+        w = windows.get(org_of.get(u.club_id))
+        if w is None:
+            continue
+        in_trial += 1 if w.in_trial else 0
+        ended += 1 if w.expired else 0
+    return {"clubs": len(units), "contacts": sum(len(u.contacts) for u in units.values()),
+            "clubs_in_trial": in_trial, "clubs_trial_ended": ended}

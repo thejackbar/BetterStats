@@ -215,17 +215,26 @@ async def annotate_players(session: AsyncSession, org_id, items: list[dict],
                         cats |= set(categories_for_name(name_cats, gname))
                 groups[pid] = cats
 
-    present: set = set()
     for i in items:
         pid = str(i.get("player_id") or "")
         i["last_played_season"] = last.get(pid)
         cats = groups.get(pid) or {"senior"}
-        ordered = [c for c in AGE_GROUP_ORDER if c in cats]
-        i["age_groups"] = ordered
-        present.update(ordered)
-    current = max(last.values()) if last else None
+        i["age_groups"] = [c for c in AGE_GROUP_ORDER if c in cats]
     club_now = (activity or await load_grade_activity(session, org_id)).season_start
+    return lens_for(items, club_now)
+
+
+def lens_for(items: list[dict], club_season_start) -> dict:
+    """What the page needs to draw its filters, read off items `annotate_players` has already annotated.
+
+    Kept apart from the annotation so a kept list (`routers/records.py` Milestones) can be annotated once for
+    every player and have its lens worked out per request, on the players that request is allowed to see."""
+    present: set = set()
+    seen = [i["last_played_season"] for i in items if i.get("last_played_season") is not None]
+    for i in items:
+        present.update(i.get("age_groups") or ())
+    current = max(seen) if seen else None
     return {
-        "current_season": club_now if club_now is not None else current,
+        "current_season": club_season_start if club_season_start is not None else current,
         "age_groups": [c for c in AGE_GROUP_ORDER if c in present],
     }

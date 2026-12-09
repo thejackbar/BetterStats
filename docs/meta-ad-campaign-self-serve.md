@@ -139,6 +139,48 @@ Audience off) nor optimising for landing page views (it optimises for
 in the reporting code derives anything from ad set names — classify by ad name
 or by `content_category` instead.
 
+### 4b. BC_AU_Trial_CBO_Sep2026: the fresh start of 10 November 2026
+
+**Renamed in Meta on 10 Nov 2026 to "November 2026 Trial Campaign".** Same campaign
+id (120251284365570121), same budget, same ads; only the display name changed, so
+the Meta Ads HQ dropdown now shows the new name. The tags are deliberately NOT
+renamed: the live ad's URL parameters still say `utm_campaign=BC_AU_Trial_CBO_Sep2026`
+and the registry keys off the id and the `utm_content`, so the tag and the Meta name
+no longer match, which is cosmetic. The rule above ("utm_campaign should match the
+campaign name") describes the older campaigns.
+
+The campaign started again on 10 Nov 2026 at A$15/day for 30 days (A$450). Its
+ads carry their own tags, so signups from the restart are counted on their own
+and the Sep tags stay with the earlier run.
+
+Every ad's URL parameters (Ads Manager, the ad's Tracking section, "URL
+parameters"; do not touch the destination URL itself):
+
+```
+utm_source=meta&utm_medium=paid_social&utm_campaign=BC_AU_Trial_CBO_Sep2026&utm_content=<content>
+```
+
+| Ad (id) | Intended `utm_content` | What its URL carries today (read from Meta, 10 Nov 2026) |
+|---|---|---|
+| `Ad_CheckOutYourClub_v2_Relaunch` (120251342626760121), live | `check_out_your_club_v2` | Done: bare website URL plus the URL parameters above. |
+| `Ad_ClubSearch_Static_Sep2026` (120251550833470121), paused | `club_search_static` | The Aug tags are baked into the website URL (`utm_source=facebook`, `utm_campaign=bc_au_trials_cbo_aug2026`, `utm_content=checkout_your_club_v2`). Strip the website URL to `https://betterat.cricket/trial` and set the URL parameters, or its signups are refused. |
+| `Ad_Trial_Spreadsheet_Sep2026_v3` (120251301631290121), paused | `spreadsheet_hero_v3` | `utm_campaign=trial_evergreen_sep2026`, `utm_content=spreadsheet_hero_v3`. Counted via the content tag. Change the campaign tag when it goes back on. |
+| `Ad_Trial_Spreadsheet_Sep2026` (120251284367910121), paused | `spreadsheet_hero_v2` | `utm_campaign=trial_evergreen_sep2026`, `utm_content=spreadsheet_hero_v2`. Same. |
+| `Ad_Video_History_4x5_Nov2026` (120252402536450121), live 16 Nov 2026 | `history_video_4x5` | Done: uploaded as an ad video (creative 1152848390649200), bare website URL plus the URL parameters above. Mapped in `AD_DESTINATIONS` (v9.144.3.2). |
+
+Before switching any of them back on, open it in Ads Manager and check whether
+its tags are in the website URL field or in URL parameters. Tags in BOTH is the
+trap that cost the live ad its attribution: the browser reads the first value of
+a repeated tag, so the old one wins. The website URL should be the bare page.
+
+These are mapped in `meta_ads.AD_DESTINATIONS` and `CAMPAIGN_UTM_CAMPAIGNS`. The
+three video ads are not mapped: their reels were removed, so they cannot
+deliver. Meta still lists them in the live ad set as "with issues" (V1 Club
+Records, V3 Availability, V5 Match Socials, checked 16 Nov 2026); archive them
+rather than repairing them, the new video replaces them. A new ad gets a new `utm_content` here and in `AD_DESTINATIONS`.
+After deploying, on Meta Ads HQ: press Refresh now, then "Reset from..." with
+10 Nov 2026 so Meta's spend starts from the restart.
+
 ## 5. Creative brief (three concepts per ad set)
 
 All creative can be produced from real product screens; nothing mocked up.

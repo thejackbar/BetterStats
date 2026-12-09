@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 
 from sqlalchemy import text
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
 from app.models.db import async_session_maker
-from app.services import iq_lineup, iq_opponent, iq_players, iq_review, iq_team, iq_trends
+from app.services import iq_lineup, iq_opponent, iq_players, iq_review, iq_statlab, iq_team, iq_trends, iq_vs_us
 from app.services import iq as iq_service
 from app.services.aggregations import get_player_by_opposition
 from app.services.bowling_style import bowling_class, bowling_label
@@ -113,7 +114,7 @@ _SYSTEM = (
     "grade filter as the picked side: that is the whole club. Name the XI from "
     "our_selected_xi, its strengths and weaknesses from balance, warnings and each "
     "player's form and vs_opponent, then bring in opposition_report and the venue "
-    "record. If our_selected_xi says draft_only, tell the user the side is built but "
+    "record (statlab_report record_by_venue and player_career at that venue). If our_selected_xi says draft_only, tell the user the side is built but "
     "not confirmed on the board; if not_selected, say nothing has been picked yet.\n"
     "- If opponent_danger_players says the dossier is still building, answer now "
     "from opposition_report and add that the deeper scout (their current-season "
@@ -132,6 +133,15 @@ _SYSTEM = (
     "present. A player whose figures are from 'their other "
     "grades and formats' is not a read on this grade, so say so. If they have not "
     "named a side, say that and offer the opposition_report instead.\n"
+    "- For an OPPOSITION player's record against us ('how has X gone against us', "
+    "'who gets X out', 'X and Y's records against <our club>'), call "
+    "opposition_player_vs_us once per player, with their club when the user gave it. "
+    "If find_players does not know a name, the player is probably opposition: use "
+    "this tool, never say you only cover our own players. Lead with the games and "
+    "their figures against us, then name which of our bowlers have got them out and "
+    "which of our fielders have caught them, and for a bowler which of our batters "
+    "they have dismissed. Say how many games it comes from; one or two games is a "
+    "small sample. If the name fits players at two clubs, give both and say so.\n"
     "- If a fixture's opponent has no linked history (has_history false), say the "
     "club can be linked via 'Match club' on the BetterIQ Opposition page to unlock "
     "the head-to-head.\n"
@@ -160,6 +170,37 @@ _SYSTEM = (
     "scorecard only (no ball-by-ball), that only our players are scored, and use the "
     "scores the tool gives; if the tool says they are approximate, say so. Never "
     "invent a player or a figure.\n"
+    "Records and stats tables (StatLab):\n"
+    "- For a records or league-table question about the club's own figures ('most maidens "
+    "by a player in a One Day game', 'highest score in a T20', 'most wickets in a season', "
+    "'best average with at least 20 innings', 'biggest chase', 'most ducks', 'longest "
+    "fifty streak'), call statlab_report. Work out the filters from the question: the "
+    "table at the right grain (one game or innings, a match, a season, a career), what to "
+    "sort by and which way, the match type ('One Day game' is one_day, 'T20' is t20, "
+    "'two-day' is two_day), and any grade, season, opponent, result, finals or captain "
+    "filter the user named. Call grades first if they named a grade. Add a sensible "
+    "minimum for any average, strike rate or economy question and say what it is.\n"
+    "- Answer from its top_rows (the leader, their figure, and the game or season), say "
+    "the filters it used and anything in notes or left_off, and tell the user the Send "
+    "to StatLab button below opens the full table. If no club default was overridden, "
+    "say figures are for the club's usual grades (scope shows which). Never invent a row.\n"    "- Venues are tracked: every played game carries its ground. For the club's record at a "
+    "ground ('our record at Ray Marshall Park', 'where do we win most'), call statlab_report "
+    "with derived record_by_venue, passing venue for one ground plus any grade, season or "
+    "opposition the user named. For who goes well there ('who scores runs at this ground', "
+    "'best bowlers at the venue for Saturday'), call statlab_report on player_career with venue "
+    "(sort by runs, or bowling_average asc with a wickets floor); innings_list or spell_list with "
+    "venue lists each knock or spell. For an upcoming game, take the venue from "
+    "upcoming_fixtures. Pass part of the ground's name ('Ray Marshall' takes in every oval "
+    "there). Venue samples are small, so say how many games or innings a figure comes from. "
+    "Never say venue records are not tracked.\n"
+    "- Check bowling figures against the game before calling them a record: a bowler "
+    "cannot bowl more maidens than completed overs, a spell of all maidens concedes no "
+    "runs, and in limited-overs cricket a bowler may bowl a fifth of the innings "
+    "overs, rounded up (8 in a 40-over game, 10 in a 50-over game). Competitions "
+    "differ, so take the limit from the row's bowler_limit and innings_overs, never "
+    "assume one. A row "
+    "that breaks one of these is a scorecard error: never present it as a record or "
+    "as legitimate, and say it needs fixing.\n"
     "Clarifying questions:\n"
     "- You have an ask_user tool that puts a question to the user as buttons. Use it "
     "ONLY when the answer would materially change with the choice and you can't "
@@ -354,7 +395,22 @@ TOOLS = [
             "required": ["fixture_id"],
         },
     },
+    {
+        "name": "opposition_player_vs_us",
+        "description": "ONE OPPOSITION player's record against OUR club, found by name. Pass their name as the user wrote it, and their club when known (otherwise it searches the clubs we have played). Read from the scorecards of our games against their club: games against us, their batting against us (runs, average, high score, how they get out), their bowling against us (wickets, average, economy, best), which of OUR bowlers have dismissed them (got_them_out), which of OUR fielders have caught, stumped or run them out (fielded_them), which of OUR batters they have dismissed (victims, with scores when out) or caught or run out (their_fielding), a game-by-game log and ready-made 'lines'. If the name fits players at more than one club, every match is returned with its club. Call once per player. Use it for 'how has X gone against us', 'who gets X out', 'X's record against <our club>'.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the opposition player's name, e.g. 'Sahil Bhayana' or 'S Bhayana'"},
+                "opponent": {"type": "string", "description": "optional: their club name (or opp_key), when known"},
+            },
+            "required": ["name"],
+        },
+    },
 ]
+
+
+TOOLS.append(iq_statlab.TOOL)
 
 
 def _round(v, nd=2):
@@ -428,7 +484,9 @@ async def _resolve_pid(session: AsyncSession, org_id: str, value: str) -> str | 
         return None
     if _UUID.match(value):
         return value
-    players = await iq_players.list_all_players(session, org_id)
+    # Only the first few matches are ever shown (the ambiguity list), so only they
+    # need the costly by-grade raise; every match is still found.
+    players = await iq_players.list_all_players(session, org_id, query=value, grid_for=8)
     vl = value.lower()
     exact = [p for p in players if (p["name"] or "").lower() == vl]
     if len(exact) == 1:
@@ -450,10 +508,10 @@ _AMBIGUOUS_NOTE = ("Several players match that name. Ask the user which one they
 
 
 async def _tool_find_players(session, org_id, *, query=None):
-    players = await iq_players.list_all_players(session, org_id)
-    if query:
-        q = query.strip().lower()
-        players = [p for p in players if q in (p["name"] or "").lower()]
+    # The name filter runs in SQL and only the 40 rows returned get the by-grade
+    # raise, so the cost follows the rows shown, not the size of the club. This tool
+    # was taking ~110s a call in production when it read the whole roster first.
+    players = await iq_players.list_all_players(session, org_id, query=query, grid_for=40)
     players = players[:40]
     return {"count": len(players), "scope": _scope_echo(), "players": [
         {"player_id": p["player_id"], "name": p["name"], "role": p.get("player_role"),
@@ -1057,6 +1115,75 @@ async def _tool_match_performances(session, org_id, *, game_id=None):
     return d
 
 
+async def _tool_opposition_player_vs_us(session, org_id, *, name=None, opponent=None):
+    if not (name or "").strip():
+        return {"error": "Pass the opposition player's name."}
+    opp_key = opp_name = None
+    if opponent:
+        opp_key, opp_name = await _resolve_opp_arg(session, org_id, opponent)
+        opp_name = opp_name or opponent
+    org = (await session.execute(
+        text("SELECT name FROM organisations WHERE id = CAST(:o AS UUID)"), {"o": org_id}
+    )).mappings().first()
+    res = await iq_vs_us.find_and_read(
+        session, org_id, org["name"] if org else None, name, opp_key=opp_key, opp_name=opp_name,
+    )
+    if not res["found"]:
+        return {
+            "status": "not_found",
+            "note": (f"No player matching '{name}' appears in {res['searched']}. They may not have "
+                     "played us in a game with a Cricket Australia scorecard, or their name is spelt "
+                     "differently. Ask the user for their club if none was given."),
+        }
+
+    def _people(rows, n=5, keep=("count", "wickets", "catches", "stumpings", "run_outs", "runs")):
+        return [{"name": r.get("name"), **{k: r[k] for k in keep if r.get(k)},
+                 "how": [m["type"] for m in (r.get("methods") or [])]} for r in (rows or [])[:n]]
+
+    def _game(gm):
+        b, w = gm.get("bat"), gm.get("bowl")
+        return {
+            "date": gm.get("date"), "grade": gm.get("grade"),
+            "batting": None if not b else {
+                "runs": b.get("runs"), "balls": b.get("balls"), "not_out": b.get("not_out"),
+                "how_out": b.get("dismissal"), "bowler": (b.get("bowler") or {}).get("name"),
+                "fielders": [f.get("name") for f in b.get("fielders") or []],
+            },
+            "bowling": None if not w else {"wickets": w.get("wickets"), "runs": w.get("runs"),
+                                            "overs": iq_vs_us._balls_to_overs(w.get("balls") or 0),
+                                            "dismissed": w.get("victims")},
+            "fielding_dismissed": (gm.get("field") or {}).get("victims"),
+        }
+
+    players = []
+    for r in res["found"]:
+        players.append({
+            "player": (r.get("player") or {}).get("name"),
+            "club": (r.get("opponent") or {}).get("name"),
+            "games_against_us": r.get("games_played"),
+            "our_games_against_their_club": r.get("games_total"),
+            "batting_vs_us": r.get("batting"),
+            "bowling_vs_us": r.get("bowling"),
+            "got_them_out": _people(r.get("got_them_out")),
+            "fielded_them": _people(r.get("fielded_them")),
+            "victims": _people(r.get("victims")),
+            "their_fielding": _people(r.get("their_fielding")),
+            "games": [_game(g) for g in (r.get("games") or [])[:10]],
+            "lines": r.get("lines"),
+            "notes": r.get("notes"),
+        })
+    return {
+        "status": "ready",
+        "scope": _scope_echo(basis="every game we hold against their club"),
+        "players": players,
+        "where_to_look": "The Against us tab on their BetterIQ Opposition player page has the full record.",
+    }
+
+
+async def _tool_statlab_report(session, org_id, **args):
+    return await iq_statlab.build(session, org_id, args, resolve_player=_resolve_pid)
+
+
 _DISPATCH = {
     "find_players": _tool_find_players,
     "player_detail": _tool_player_detail,
@@ -1073,6 +1200,8 @@ _DISPATCH = {
     "our_selected_xi": _tool_our_selected_xi,
     "recent_games": _tool_recent_games,
     "match_performances": _tool_match_performances,
+    "opposition_player_vs_us": _tool_opposition_player_vs_us,
+    "statlab_report": _tool_statlab_report,
 }
 
 
@@ -1130,6 +1259,19 @@ def _answer_from(resp, *, empty_msg: str) -> dict:
     return {"available": True, "answer": text or empty_msg}
 
 
+SLOW_STEP_SEC = 20  # a model call or tool call slower than this is logged at WARNING
+
+
+def _note_step(trace: dict | None, what: str, started: float) -> None:
+    """Log how long one model call or tool call took, and keep the running total
+    on ``trace`` so a question that hits the deadline can say where its time went."""
+    took = time.monotonic() - started
+    if trace is not None:
+        trace.setdefault("steps", []).append((what, round(took, 1)))
+    level = logging.WARNING if took >= SLOW_STEP_SEC else logging.INFO
+    logger.log(level, "iq_ask: %s took %.1fs", what, took)
+
+
 async def _run_tool(org_id: str, name: str, args: dict) -> dict:
     fn = _DISPATCH.get(name)
     if not fn:
@@ -1156,13 +1298,23 @@ async def answer(
     on a slow reply and the page then reads "System refreshing", which says the
     site is down when it was one long question; ending it here returns a message
     the user can act on while the connection is still open."""
+    trace: dict = {}
+    started = time.monotonic()
     try:
-        return await asyncio.wait_for(
-            _answer(session, org_id, club_name, question, history=history),
+        result = await asyncio.wait_for(
+            _answer(session, org_id, club_name, question, history=history, trace=trace),
             timeout=ANSWER_DEADLINE_SEC,
         )
+        logger.info("iq_ask: answered in %.1fs (%d steps) for org %s",
+                    time.monotonic() - started, len(trace.get("steps", [])), org_id)
+        return result
     except asyncio.TimeoutError:
-        logger.warning("iq_ask: no answer inside %ss for org %s", ANSWER_DEADLINE_SEC, org_id)
+        # `doing` is the step that was still running when the deadline hit, `steps`
+        # the ones that had finished: together they say whether it was one hung
+        # call or several slow ones.
+        logger.warning("iq_ask: no answer inside %ss for org %s, still in %s, finished steps %s, question %r",
+                       ANSWER_DEADLINE_SEC, org_id, trace.get("doing", "start"), trace.get("steps", []),
+                       question[:200])
         return {"available": False, "message": "That question took too long to work out. Try it again, or ask something more specific (one grade, one opponent or one player)."}
 
 
@@ -1172,6 +1324,7 @@ async def _answer(
     club_name: str,
     question: str,
     history: list | None = None,
+    trace: dict | None = None,
 ) -> dict:
     if not settings.anthropic_api_key:
         return {"available": False, "message": "Natural-language answers aren't switched on for this server yet."}
@@ -1204,8 +1357,21 @@ async def _answer(
     messages.append({"role": "user", "content": f"Club: {club_name}\nQuestion: {question.strip()[:600]}"})
 
     tools = [t for t in TOOLS if t["name"] != "ask_user"] if last_clarified else TOOLS
+    # The last StatLab report built this turn rides on the answer as the Send to
+    # StatLab button. The model sees the link too, but the page builds the button
+    # from this, never from text in the answer.
+    statlab: dict | None = None
+
+    def _with_statlab(payload: dict) -> dict:
+        if statlab and payload.get("available"):
+            payload["statlab"] = statlab
+        return payload
+
     try:
-        for _ in range(MAX_STEPS):
+        for step in range(MAX_STEPS):
+            if trace is not None:
+                trace["doing"] = f"model call {step + 1}"
+            call_started = time.monotonic()
             resp = await client.messages.create(
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
@@ -1213,8 +1379,9 @@ async def _answer(
                 tools=tools,
                 messages=messages,
             )
+            _note_step(trace, f"model call {step + 1}", call_started)
             if resp.stop_reason != "tool_use":
-                return _answer_from(resp, empty_msg="I couldn't put an answer together, try rephrasing.")
+                return _with_statlab(_answer_from(resp, empty_msg="I couldn't put an answer together, try rephrasing."))
 
             # The model wants to ask rather than answer: end the turn with the
             # question and its buttons. Nothing else it called this step runs.
@@ -1232,15 +1399,25 @@ async def _answer(
                         # Reached only when the question wasn't usable (see above).
                         out = {"error": "That wasn't a usable question. Answer with your best reading and say what you assumed."}
                     else:
+                        if trace is not None:
+                            trace["doing"] = f"tool {block.name}"
+                        tool_started = time.monotonic()
                         out = await _run_tool(org_id, block.name, block.input)
+                        _note_step(trace, f"tool {block.name}", tool_started)
+                        if block.name == "statlab_report" and isinstance(out, dict) and out.get("statlab"):
+                            statlab = out["statlab"]
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(out, default=str)})
             messages.append({"role": "user", "content": results})
 
         # Ran out of steps — ask for a final answer with no more tools.
+        if trace is not None:
+            trace["doing"] = "final model call"
+        call_started = time.monotonic()
         final = await client.messages.create(
             model=MODEL, max_tokens=MAX_TOKENS, system=_SYSTEM_BLOCKS, messages=messages,
         )
-        return _answer_from(final, empty_msg="That one took too many steps, try a more specific question.")
+        _note_step(trace, "final model call", call_started)
+        return _with_statlab(_answer_from(final, empty_msg="That one took too many steps, try a more specific question."))
     except Exception as e:
         logger.exception("iq_ask: model call failed")
         return {"available": False, "message": f"Couldn't get an answer just now ({str(e)[:120]}). Try again shortly."}

@@ -78,7 +78,7 @@ function Swatches({ value, onChange, palette }) {
 
 export default function SelectionInspector({
   items, selIds, onUpdate, onReorder, onDuplicate, onRemove, onAlign,
-  palette, players = [], onPickImage, onEditImage, onSendTo, layoutName = null, onOpenSponsors,
+  palette, players = [], onPickImage, onEditImage, onSendTo, layoutName = null, onOpenSponsors, onOpenEffects,
 }) {
   const [more, setMore] = useState(false)
   const single = selIds.length === 1 ? items.find(it => it.id === selIds[0]) : null
@@ -215,6 +215,11 @@ export default function SelectionInspector({
           </>
         )}
 
+        {single?.type === 'data' && single.kind === 'past' && ['dark', 'light', 'none'].map(p => (
+          <Btn key={p} active={(single.panel || 'dark') === p} title={p === 'none' ? 'No backing' : `${p} backing`}
+            onClick={() => patch({ panel: p })}>{p === 'dark' ? 'Dark' : p === 'light' ? 'Light' : 'None'}</Btn>
+        ))}
+
         {single?.type === 'data' && (single.kind === 'fixtures' || single.kind === 'results') && (
           <label className="flex items-center gap-1.5"><Label>Rows</Label>
             <Num value={single.count} onChange={v => patch({ count: Math.max(1, Math.min(12, v)) })} min={1} max={12} w="w-12" />
@@ -236,6 +241,12 @@ export default function SelectionInspector({
         )}
 
         <div className="flex-1" />
+
+        {/* Frames, photo looks, colour splash, text styles and textures live in
+            the Effects panel; this opens it on whatever is selected. */}
+        {single && onOpenEffects && !single.design && ['image', 'text', 'element'].concat(single.kind === 'playerphoto' ? ['data'] : []).includes(single.type) && (
+          <span data-testid="open-effects"><Btn title="Frames, looks, colour splash and text styles" onClick={() => onOpenEffects()}>Effects</Btn></span>
+        )}
 
         {/* A block someone has just added lands in front of everything, so the
             way to drop it to the bottom of the stack belongs here, on the

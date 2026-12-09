@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -81,7 +82,7 @@ def _date_range_params() -> dict:
     (no hour precision), so an exact "6am" cutoff only applies to our own
     usage_events-derived numbers (_SINCE_LOWER_BOUND); this rounds down to
     the whole day it falls on."""
-    since = _since()
+    since = _window_start()
     if not since:
         return {"date_preset": "maximum"}
     return {"time_range": json.dumps({
@@ -160,6 +161,34 @@ AD_DESTINATIONS = {
     # the ad's own destination URL for get_registration_count() to tie a real
     # signup back to this campaign.
     "120250150859240121": {"campaign_id": "120250149119070121", "name": "Ad_ClubHistory_Trial_Hero_v3", "destination": "betterat.cricket/trial", "utm_content": "club_history_hero", "stream": STREAM_TRIAL},
+    # ── BC_AU_Trial_CBO_Sep2026 (current), a fresh start from 10 Nov 2026 ─────
+    # Every ad lands on /trial and carries utm_source=meta, utm_medium=paid_social,
+    # utm_campaign=BC_AU_Trial_CBO_Sep2026 (the campaign's own name, so the spend
+    # figures and the signup grouping line up) and the utm_content below. The
+    # contents are deliberately NOT the old ones (`spreadsheet_hero` belongs to
+    # the Aug campaign's ad above), or a creative's row would blend two runs.
+    # The three video ads are left out on purpose: their reels were removed, so
+    # they cannot deliver, and they are not part of this restart.
+    "120251342626760121": {"campaign_id": "120251284365570121", "name": "Ad_CheckOutYourClub_v2_Relaunch", "destination": "betterat.cricket/trial", "utm_content": "check_out_your_club_v2", "utm_campaign": "BC_AU_Trial_CBO_Sep2026", "stream": STREAM_TRIAL},
+    # The 30s 4:5 history video (your history, uploads, imports, milestones), live 16 Nov 2026.
+    # Uploaded as an ad video, not a reel (the three Sep video ads died when their reels were
+    # removed). Creative 1152848390649200; url_tags read from Meta on 16 Nov 2026 and the website
+    # URL is the bare /trial page, so the tag below is the one its signups carry.
+    "120252402536450121": {"campaign_id": "120251284365570121", "name": "Ad_Video_History_4x5_Nov2026", "destination": "betterat.cricket/trial", "utm_content": "history_video_4x5", "utm_campaign": "BC_AU_Trial_CBO_Sep2026", "stream": STREAM_TRIAL},
+    # ClubSearch's website URL still has the Aug campaign's tags baked in
+    # (utm_source=facebook, bc_au_trials_cbo_aug2026, checkout_your_club_v2), so
+    # switched on as it is, its signups are refused by this campaign. This entry
+    # is the tag it must carry once the website URL is stripped bare and the tags
+    # moved to Ads Manager's URL parameters (as was done for the live ad).
+    "120251550833470121": {"campaign_id": "120251284365570121", "name": "Ad_ClubSearch_Static_Sep2026", "destination": "betterat.cricket/trial", "utm_content": "club_search_static", "utm_campaign": "BC_AU_Trial_CBO_Sep2026", "stream": STREAM_TRIAL},
+    # The two Spreadsheet ads are tagged TODAY as the preview shows them
+    # (read from Meta on 10 Nov 2026): utm_campaign=trial_evergreen_sep2026 with
+    # utm_content=spreadsheet_hero_v3 / spreadsheet_hero_v2. That campaign tag is
+    # the Aug campaign's, so these signups reach this campaign through the
+    # utm_content alone (check 1 of _attribution_matches_campaign). Retag the
+    # campaign to BC_AU_Trial_CBO_Sep2026 when either is switched back on.
+    "120251301631290121": {"campaign_id": "120251284365570121", "name": "Ad_Trial_Spreadsheet_Sep2026_v3", "destination": "betterat.cricket/trial", "utm_content": "spreadsheet_hero_v3", "utm_campaign": "trial_evergreen_sep2026", "stream": STREAM_TRIAL},
+    "120251284367910121": {"campaign_id": "120251284365570121", "name": "Ad_Trial_Spreadsheet_Sep2026", "destination": "betterat.cricket/trial", "utm_content": "spreadsheet_hero_v2", "utm_campaign": "trial_evergreen_sep2026", "stream": STREAM_TRIAL},
     # BC_AU_SelfServe_Aug2026 — every ad lands on /trial; utm_content is the
     # same tag the ad-signups report groups by (see routers/meta_ads.py).
     "120249908493850121": {"campaign_id": "120249890918010121", "name": "Ad1_SelfServe_StaticShowcase", "destination": "betterat.cricket/trial", "utm_content": "static_showcase_full"},
@@ -193,6 +222,7 @@ CAMPAIGN_UTM_CAMPAIGNS: dict[str, set[str]] = {
         "webinar_21sep2026",
         "trial_evergreen_sep2026",
     },
+    "120251284365570121": {"BC_AU_Trial_CBO_Sep2026"},   # fresh start 10 Nov 2026
     "120249890918010121": {"BC_AU_SelfServe_Aug2026"},
     "120249237210710121": {"BC_AU_Traffic_ClubHistory_Jul2026"},
 }
@@ -203,6 +233,7 @@ CAMPAIGN_UTM_CAMPAIGNS: dict[str, set[str]] = {
 STREAM_BY_UTM_CAMPAIGN = {
     "webinar_21sep2026": STREAM_WEBINAR,
     "trial_evergreen_sep2026": STREAM_TRIAL,
+    "bc_au_trial_cbo_sep2026": STREAM_TRIAL,
 }
 
 
@@ -281,6 +312,13 @@ CAMPAIGN_LENGTH_DAYS = 30
 # resolves the active campaign's own plan via _campaign_plan() so those
 # notes only ever describe the campaign actually on screen.
 CAMPAIGN_PLANS: dict[str, tuple[float, int]] = {
+    # BC_AU_Trial_CBO_Sep2026 — started again on 10 Nov 2026 at A$15/day CBO
+    # (A$450 over 30 days). On 7 Dec it had spent A$450.80, so it was raised to
+    # A$24/day (about A$19 for the main ad set, A$4 to A$6 for an all-genders
+    # 25 to 65 test ad set) and given a 21 Dec end date: 450.80 + 14 x 24 = 786.80,
+    # over the 42 days from 10 Nov to 21 Dec. The A$1,700 it had spent before the
+    # restart is not part of this plan (see the 10 Nov marker in CAMPAIGN_ANNOTATIONS).
+    "120251284365570121": (787.0, 42),
     # BC_AU_Trials_CBO_Aug2026 — A$30/day CBO since the 8 Sep restructure (was
     # A$50/day). 30 x 30 = 900 over the pacing window. Pacing is measured from
     # the most recent change (see build_insights), not across it, so this is
@@ -299,6 +337,42 @@ CAMPAIGN_PLANS: dict[str, tuple[float, int]] = {
 # worse than saying nothing. There WILL be more of these — add a row rather
 # than reasoning about the discontinuity somewhere else.
 CAMPAIGN_ANNOTATIONS: dict[str, list[dict]] = {
+    "120251284365570121": [
+        {
+            "date": "2026-12-07",
+            "label": "Budget up, audience test",
+            # Same run, bigger budget: pacing keeps measuring from the 10 Nov restart
+            # against the extended A$787 / 42 day plan, so this marker does not reset it.
+            "resets": False,
+            "detail": (
+                "Daily budget A$15 to A$24 and an end date of 21 Dec. A second ad set "
+                "(AS_Trial_AU_All2565_FBFeed_Test, all genders 25 to 65, A$4 to A$6 a day) runs the "
+                "same image ad. Its utm_content matches the main ad set's, so on-site figures "
+                "cannot tell the two audiences apart; compare them in Meta's own ad set figures."
+            ),
+        },
+        {
+            "date": "2026-11-16",
+            "label": "Sign-up form shortened",
+            # A landing-page change, not a campaign change: shown on the chart, but spend,
+            # pacing and "since the last change" keep measuring from the 10 Nov restart.
+            "resets": False,
+            "detail": (
+                "The /trial wizard now asks for first name and email only (was six fields), sends "
+                "the email code on its own and adds a Sign-up form opened funnel step (v9.144.2). "
+                "Registration rates either side of this line come from two different forms."
+            ),
+        },
+        {
+            "date": "2026-11-10",
+            "label": "Fresh start",
+            "detail": (
+                "Started again at A$15/day over 30 days (A$450). The ads now carry their own "
+                "utm_campaign and utm_content tags. Spend and signups before this line belong to "
+                "the earlier run, so figures either side describe two different runs."
+            ),
+        },
+    ],
     "120250149119070121": [
         {
             "date": "2026-09-08",
@@ -317,6 +391,49 @@ CAMPAIGN_ANNOTATIONS: dict[str, list[dict]] = {
 # the most recent 7 days always under-report and fill in retrospectively. Every
 # figure covering that stretch is provisional; nothing alerts off it.
 ATTRIBUTION_WINDOW_DAYS = 7
+
+
+# A campaign RESTARTED as if it were a new one. HQ identifies a campaign by its
+# Meta id, and a registration keeps its tags forever, so a restart under the same
+# id would otherwise go on showing every earlier registration (the 10 Nov 2026
+# restart of BC_AU_Trial_CBO_Sep2026 showed a September one). An entry here means:
+# only registrations (and manual adjustments, and webinar registrations) dated on
+# or after it belong to this campaign, and Meta's spend and the on-site funnel are
+# measured from it too. A registration we hold NO timestamp for cannot be placed
+# either side, so it is left out and reported, never guessed.
+#
+# This is NOT the platform "counting since" setting. That one is a manual cutoff
+# that narrows Meta's insights and the funnel but never a real registration
+# (get_registration_count's rule). This is a fixed fact about one campaign, and it
+# does narrow registrations; the later of the two applies to Meta's window.
+_PERTH_TZ = timezone(timedelta(hours=8))
+CAMPAIGN_COUNTS_FROM: dict[str, datetime] = {
+    "120251284365570121": datetime(2026, 11, 10, 0, 0, tzinfo=_PERTH_TZ),   # BC_AU_Trial_CBO_Sep2026, restarted
+}
+
+
+def _counts_from() -> datetime | None:
+    """The CURRENT campaign's restart date, or None for one that never restarted."""
+    return CAMPAIGN_COUNTS_FROM.get(_campaign_id())
+
+
+def _window_start() -> datetime | None:
+    """Where Meta's insights and the on-site funnel start for the CURRENT campaign:
+    the later of the manual counting-since cutoff and the campaign's restart date."""
+    dates = [d for d in (_since(), _counts_from()) if d]
+    return max(dates) if dates else None
+
+
+def registration_scope(signed_up_at: datetime | None) -> str:
+    """'counted', 'before' (a registration from before the restart) or 'undated'
+    (no timestamp, so it cannot be placed). Always 'counted' for a campaign that
+    never restarted, so nothing changes for the others."""
+    start = _counts_from()
+    if start is None:
+        return "counted"
+    if signed_up_at is None:
+        return "undated"
+    return "counted" if signed_up_at >= start else "before"
 
 
 def _campaign_plan() -> tuple[float, int]:
@@ -339,8 +456,10 @@ def _provisional_from() -> date:
 
 def _last_change_date() -> date | None:
     """The most recent deliberate campaign change, or None. Anything before it
-    is not comparable with anything after it."""
-    dates = [_parse_insights_date(a["date"]) for a in campaign_annotations()]
+    is not comparable with anything after it. A marker with `resets: False` (a
+    change on our side, such as the sign-up form) is drawn on the chart but does
+    not restart the spend and pacing window: the campaign itself did not change."""
+    dates = [_parse_insights_date(a["date"]) for a in campaign_annotations() if a.get("resets", True)]
     settled = [d for d in dates if d]
     return max(settled) if settled else None
 
@@ -519,6 +638,26 @@ def _action_value(actions: list | None, action_types: set[str]) -> float:
     return total
 
 
+def _lead_total(actions: list | None) -> float:
+    """Meta's lead count for one insights row.
+
+    The insights `actions` list carries `lead` (the TOTAL across every source) and,
+    alongside it, `offsite_conversion.fb_pixel_lead` (the pixel's share of that same
+    total) and `onsite_conversion.lead_grouped` (on-Facebook leads). Adding all three
+    counts the same events twice. It showed as 550 "Started registering" on the HQ
+    against a lifetime `lead` total of 275 across the ads (read from Meta on 10 Nov
+    2026). So the aggregate is used when Meta gives it, and the components are summed
+    only when it does not."""
+    by_type: dict[str, float] = {}
+    for a in actions or []:
+        t = a.get("action_type")
+        if t in _LEAD_ACTION_TYPES:
+            by_type[t] = by_type.get(t, 0.0) + _num(a.get("value"))
+    if "lead" in by_type:
+        return by_type["lead"]
+    return sum(by_type.values())
+
+
 def _parse_row(row: dict) -> dict:
     """Normalise one Graph API insights row (campaign or ad level) into our shape."""
     actions = row.get("actions") or []
@@ -529,7 +668,7 @@ def _parse_row(row: dict) -> dict:
     link_clicks = _num(row.get("inline_link_clicks"))
     link_ctr = _num(row.get("inline_link_click_ctr"))
     lpv = _action_value(actions, {"landing_page_view"})
-    leads = _action_value(actions, _LEAD_ACTION_TYPES)
+    leads = _lead_total(actions)
 
     cost_per_lpv = None
     for c in cost_per_action:
@@ -807,6 +946,10 @@ def ad_note(ad: dict, all_ads: list[dict]) -> str:
 REGISTRATION_STEP_ORDER = [
     ("club_searched", "Club searched"),
     ("club_prepared", "Club selected"),
+    # v9.144.2: the wizard's admin-details form was on screen. "Club selected" also
+    # counts clicks on already-registered clubs and season-page previews, so it
+    # is not the number of people who saw the form; this is.
+    ("signup_form_opened", "Sign-up form opened"),
     ("admin_details_completed", "Admin details completed"),
     ("email_code_sent", "Verification code sent"),
     ("email_verified", "Email verified"),
@@ -867,6 +1010,160 @@ _META_VISITOR_EXISTS = _meta_visitor_exists(_SINCE_LOWER_BOUND)
 # searched" TABLES (get_selected_clubs/get_searched_clubs), which stay a full
 # follow-up/lead-management list regardless of the funnel reset.
 _META_VISITOR_EXISTS_PLAIN = _meta_visitor_exists("NOW() - (:days * INTERVAL '1 day')")
+# The lists' own window: the caller's period, narrowed (in campaign scope only) by the
+# campaign's restart date. NOT the manual counting-since cutoff (see get_selected_clubs).
+_SINCE_LOWER_BOUND_PLAIN = _SINCE_LOWER_BOUND
+_META_VISITOR_EXISTS_PLAIN_BOUND = _meta_visitor_exists(_SINCE_LOWER_BOUND)
+
+
+# ── Campaign scope for the on-site numbers ───────────────────────────────────
+# The wizard funnel, the club lists and the traffic card read `usage_events`,
+# which knows nothing about Meta campaigns, so with a campaign selected they used
+# to describe ALL traffic. A visitor belongs to the selected campaign when one of
+# their events in the window carries the campaign's own tags (utm_campaign from
+# CAMPAIGN_UTM_CAMPAIGNS, or a utm_content AD_DESTINATIONS maps to it), or is
+# plainly Meta traffic carrying no tag that names ANOTHER known campaign. That is
+# `_attribution_matches_campaign`, applied to events instead of registrations, in
+# the same order, so a visitor and the registration they go on to make are
+# classified the same way.
+def _event_in_campaign(alias: str) -> str:
+    """SQL boolean: THIS event row belongs to the selected campaign. Own tags win,
+    then plain Meta traffic that carries no tag naming another known campaign."""
+    camp = f"lower(COALESCE(NULLIF({alias}.utm_campaign, ''), substring({alias}.path from 'utm_campaign=([^&]+)')))"
+    cont = f"COALESCE(NULLIF({alias}.utm_content, ''), substring({alias}.path from 'utm_content=([^&]+)'))"
+    return f"""(
+                COALESCE({camp} = ANY(CAST(:camp_tags AS text[])), FALSE)
+                OR COALESCE({cont} = ANY(CAST(:camp_contents AS text[])), FALSE)
+                OR (
+                  ({alias}.traffic_source IN ('facebook', 'instagram')
+                   OR lower(COALESCE(NULLIF({alias}.utm_source, ''), substring({alias}.path from 'utm_source=([^&]+)')))
+                        IN ('fb', 'facebook', 'meta', 'ig', 'instagram')
+                   OR {alias}.path ~* 'fbclid=' OR {alias}.path ~* 'igshid=')
+                  AND NOT (
+                    COALESCE({camp} = ANY(CAST(:other_tags AS text[])), FALSE)
+                    OR COALESCE({cont} = ANY(CAST(:other_contents AS text[])), FALSE)
+                  )
+                )
+              )"""
+
+
+def _campaign_tag_params() -> dict:
+    """The bound arrays _event_in_campaign reads, for the CURRENT campaign."""
+    own_tags = {n.lower() for n in (CAMPAIGN_UTM_CAMPAIGNS.get(_campaign_id()) or set())}
+    own_contents = set(_current_campaign_utm_contents())
+    return {
+        "camp_tags": sorted(own_tags),
+        "camp_contents": sorted(own_contents),
+        "other_tags": sorted(set(_all_known_utm_campaigns()) - own_tags),
+        "other_contents": sorted(set(_all_known_utm_contents()) - own_contents),
+    }
+
+
+def _campaign_visitor_exists(created_at_bound: str, alias: str = "ue") -> str:
+    """SQL: this row's visitor has an event in the window that belongs to the
+    selected campaign. Bound arrays, never IN (SELECT ...) (CLAUDE.md rule 11)."""
+    return f"""
+        EXISTS (
+            SELECT 1 FROM usage_events mv
+            WHERE mv.visitor_id = {alias}.visitor_id
+              AND mv.created_at >= {created_at_bound}
+              AND {_event_in_campaign("mv")}
+        )
+"""
+
+
+SCOPES = ("campaign", "all")
+
+
+def normalise_scope(scope: str | None) -> str:
+    """Anything but an explicit 'all' is the selected campaign: fail toward the narrower view."""
+    return "all" if scope == "all" else "campaign"
+
+
+def _scope_since(scope: str, *, manual: bool) -> datetime | None:
+    """Lower bound for a scope. `manual` is whether the platform counting-since
+    setting applies too (the funnel stats honour it, the follow-up lists do not).
+    The campaign's own restart date applies only in campaign scope."""
+    if scope == "campaign":
+        return _window_start() if manual else _counts_from()
+    return _since() if manual else None
+
+
+def _scope_params(days: int, since: datetime | None) -> dict:
+    return {**_campaign_tag_params(), "days": days, "since": since}
+
+
+async def get_onsite_traffic(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS, scope: str = "campaign") -> dict:
+    """The on-site side of the ad click, for the SELECTED campaign: who arrived,
+    from where, which creative, where they landed, and whether they went on to a
+    high-intent page. The Usage page has the same card for ALL traffic; this one
+    exists because with a campaign selected, all traffic is the wrong answer.
+
+    scope='campaign' counts only page views that belong to the campaign (and only
+    from its restart date); scope='all' counts every Meta-sourced page view, the
+    Usage page's own definition. Anonymous visitors only, admin pages excluded."""
+    await _use_active_campaign(db)
+    scope = normalise_scope(scope)
+    days = max(1, min(days, 365))
+    params = _scope_params(days, _scope_since(scope, manual=False))
+    vkey = "COALESCE(ue.visitor_id::text, ue.ip_hash)"
+    meta_pred = ("(ue.traffic_source IN ('facebook', 'instagram') "
+                 "OR lower(COALESCE(NULLIF(ue.utm_source, ''), substring(ue.path from 'utm_source=([^&]+)'))) "
+                 "IN ('fb', 'facebook', 'meta', 'ig', 'instagram') OR ue.path ~* '(fbclid|igshid)=')")
+    in_scope = _event_in_campaign("ue") if scope == "campaign" else meta_pred
+    base = ("ue.event_type = 'page_view' AND ue.user_id IS NULL "
+            "AND split_part(ue.path, '?', 1) !~* '^/admin' "
+            f"AND ue.created_at >= {_SINCE_LOWER_BOUND} AND {in_scope}")
+    src = "lower(COALESCE(NULLIF(ue.utm_source, ''), substring(ue.path from 'utm_source=([^&]+)')))"
+    med = "lower(COALESCE(NULLIF(ue.utm_medium, ''), substring(ue.path from 'utm_medium=([^&]+)')))"
+    cam = "COALESCE(NULLIF(ue.utm_campaign, ''), substring(ue.path from 'utm_campaign=([^&]+)'))"
+    con = "COALESCE(NULLIF(ue.utm_content, ''), substring(ue.path from 'utm_content=([^&]+)'))"
+    land = "split_part(COALESCE(NULLIF(ue.landing_path, ''), ue.path), '?', 1)"
+
+    head = (await db.execute(text(f"""
+        SELECT COUNT(DISTINCT {vkey}) AS visitors, COUNT(*) AS views,
+               COUNT(DISTINCT {vkey}) FILTER (WHERE {src} IN ('ig', 'instagram') OR ue.path ~* 'igshid=') AS instagram,
+               COUNT(DISTINCT {vkey}) FILTER (WHERE {src} IN ('fb', 'facebook', 'meta') OR ue.path ~* 'fbclid=') AS facebook,
+               COUNT(DISTINCT {vkey}) FILTER (WHERE {med} ~ 'paid') AS paid
+        FROM usage_events ue WHERE {base}
+    """), params)).mappings().first()
+    creatives = (await db.execute(text(f"""
+        SELECT {con} AS content, {cam} AS campaign, COUNT(DISTINCT {vkey}) AS visitors
+        FROM usage_events ue WHERE {base} AND {con} IS NOT NULL
+        GROUP BY 1, 2 ORDER BY visitors DESC LIMIT 12
+    """), params)).mappings().all()
+    landing = (await db.execute(text(f"""
+        SELECT {land} AS page, COUNT(DISTINCT {vkey}) AS visitors
+        FROM usage_events ue WHERE {base}
+        GROUP BY 1 ORDER BY visitors DESC LIMIT 10
+    """), params)).mappings().all()
+    conv = (await db.execute(text(f"""
+        WITH mv AS (
+            SELECT DISTINCT {vkey} AS vkey FROM usage_events ue WHERE {base} AND {vkey} IS NOT NULL
+        ),
+        intent AS (
+            SELECT DISTINCT {vkey} AS vkey FROM usage_events ue
+            WHERE ue.event_type = 'page_view' AND ue.created_at >= {_SINCE_LOWER_BOUND}
+              AND split_part(ue.path, '?', 1) ~* '^/(pricing|contact)(/|$)'
+        )
+        SELECT (SELECT COUNT(*) FROM mv) AS visitors,
+               (SELECT COUNT(*) FROM mv WHERE vkey IN (SELECT vkey FROM intent)) AS reached_intent
+    """), params)).mappings().first()
+    visitors = int(conv["visitors"] or 0)
+    reached = int(conv["reached_intent"] or 0)
+    return {
+        "days": days,
+        "scope": scope,
+        "meta": {
+            "visitors": int(head["visitors"] or 0), "views": int(head["views"] or 0),
+            "facebook": int(head["facebook"] or 0), "instagram": int(head["instagram"] or 0),
+            "paid": int(head["paid"] or 0),
+        },
+        "conversion": {"visitors": visitors, "reached_intent": reached,
+                       "pct": round(100 * reached / visitors) if visitors else 0},
+        "creatives": [{"content": r["content"], "campaign": r["campaign"], "visitors": int(r["visitors"] or 0)} for r in creatives],
+        "landing": [{"page": r["page"], "visitors": int(r["visitors"] or 0)} for r in landing],
+    }
 
 
 async def get_club_selected_count(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS) -> int:
@@ -884,12 +1181,13 @@ async def get_club_selected_count(db: AsyncSession, days: int = CAMPAIGN_LENGTH_
           AND ue.route = 'club_prepared'
           AND ue.created_at >= {_SINCE_LOWER_BOUND}
           AND ue.visitor_id IS NOT NULL
-          AND {_META_VISITOR_EXISTS}
-    """), {"days": days, "since": _since()})).scalar()
+          AND {_campaign_visitor_exists(_SINCE_LOWER_BOUND)}
+    """), _scope_params(days, _window_start()))).scalar()
     return int(count or 0)
 
 
-async def get_registration_step_funnel(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS) -> list[dict]:
+async def get_registration_step_funnel(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS,
+                                        scope: str = "campaign") -> list[dict]:
     """In-app breakdown of WHERE within the registration wizard visitors drop
     off — the detail Meta's own reporting can't give us, since it only ever
     sees a Lead (fired at the very first step) and a CompleteRegistration
@@ -899,14 +1197,20 @@ async def get_registration_step_funnel(db: AsyncSession, days: int = CAMPAIGN_LE
     key/label/value/pct_of_top/pct_of_prev shape as compute_stream_funnel() so the
     frontend can reuse the same FunnelChart component."""
     await _use_active_campaign(db)  # resolves the counting-since cutoff, see _since()
+    scope = normalise_scope(scope)
+    # 'campaign' (the default) counts only the selected campaign's visitors; it used to
+    # count every visitor to the wizard, organic and email included, whatever campaign
+    # was selected. 'all' is that old view, kept on request.
+    visitor_clause = f"AND {_campaign_visitor_exists(_SINCE_LOWER_BOUND)}" if scope == "campaign" else ""
     rows = (await db.execute(text(f"""
         SELECT route, COUNT(DISTINCT visitor_id) AS n
-        FROM usage_events
+        FROM usage_events ue
         WHERE event_type = 'self_serve_step'
           AND created_at >= {_SINCE_LOWER_BOUND}
           AND visitor_id IS NOT NULL
+          {visitor_clause}
         GROUP BY route
-    """), {"days": days, "since": _since()})).mappings().all()
+    """), _scope_params(days, _scope_since(scope, manual=True)))).mappings().all()
     counts = {r["route"]: int(r["n"]) for r in rows}
 
     top = counts.get(REGISTRATION_STEP_ORDER[0][0], 0)
@@ -935,7 +1239,8 @@ _SELECTED_STEP_LABEL = {
 }
 
 
-async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS) -> dict:
+async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS,
+                             scope: str = "campaign") -> dict:
     """Name the clubs behind the registration wizard's "Club selected" count.
 
     The step funnel (get_registration_step_funnel) only counts anonymous
@@ -961,13 +1266,17 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
     # leads" numbers stay Meta-scoped elsewhere; this list is deliberately
     # all-source so no lead is lost.
     #
-    # Deliberately NOT windowed by the counting-since cutoff (_since()) —
+    # Deliberately NOT windowed by the manual counting-since cutoff (_since()) —
     # unlike the funnel STAT counts above it on the dashboard, this table is a
     # follow-up/lead-management tool ("who do we chase up") and a super admin
     # asking to reset the funnel to a clean baseline still wants every past
-    # lead listed here, not to have them drop out of view.
+    # lead listed here, not to have them drop out of view. The PERIOD is the
+    # caller's choice (`days`), and scope='campaign' (the default) keeps only the
+    # selected campaign's clubs and starts at its restart date; scope='all' lists
+    # every source, which is the follow-up view for organic and email starts.
     await _use_active_campaign(db)
-    window = {"days": days}
+    scope = normalise_scope(scope)
+    window = _scope_params(days, _scope_since(scope, manual=False))
     utm_contents = set(_current_campaign_utm_contents())
     _META_SOURCES = _META_ATTRIBUTION_SOURCES  # same set _attribution_matches_campaign uses
 
@@ -980,64 +1289,74 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
                MIN(created_at)          AS first_at,
                MAX(created_at)          AS last_at,
                COUNT(DISTINCT visitor_id) AS visitors,
-               bool_or({_META_VISITOR_EXISTS_PLAIN}) AS via_meta
+               bool_or({_META_VISITOR_EXISTS_PLAIN_BOUND}) AS via_meta,
+               bool_or({_campaign_visitor_exists(_SINCE_LOWER_BOUND)}) AS via_campaign,
+               {_VISITOR_ORIGIN_SQL} AS origins
         FROM usage_events ue
         WHERE event_type = 'self_serve_step'
           AND route = 'club_prepared'
-          AND created_at >= NOW() - (:days * INTERVAL '1 day')
+          AND created_at >= {_SINCE_LOWER_BOUND}
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
         GROUP BY 1, 2
     """), window)).mappings().all()
 
-    anon = (await db.execute(text("""
+    anon_clause = f"AND {_campaign_visitor_exists(_SINCE_LOWER_BOUND)}" if scope == "campaign" else ""
+    anon = (await db.execute(text(f"""
         SELECT COUNT(DISTINCT visitor_id) AS n
-        FROM usage_events
+        FROM usage_events ue
         WHERE event_type = 'self_serve_step'
           AND route = 'club_prepared'
-          AND created_at >= NOW() - (:days * INTERVAL '1 day')
+          AND created_at >= {_SINCE_LOWER_BOUND}
           AND visitor_id IS NOT NULL
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NULL
+          {anon_clause}
     """), window)).scalar() or 0
 
     # (2) Terms-step acknowledgements — carry the club name and an email.
-    ack_rows = (await db.execute(text("""
+    ack_rows = (await db.execute(text(f"""
         SELECT club_name, MIN(email) AS email,
                MIN(accepted_at) AS first_at, MAX(accepted_at) AS last_at
         FROM self_serve_acknowledgements
-        WHERE accepted_at >= NOW() - (:days * INTERVAL '1 day')
+        WHERE accepted_at >= {_SINCE_LOWER_BOUND_PLAIN}
         GROUP BY club_name
-    """), window)).mappings().all()
+    """), {"days": days, "since": _scope_since(scope, manual=False)})).mappings().all()
 
     # (3) Completed self-serve registrations — the org plus when it was created
     # (orgs carry no created_at; the idempotency key holds the timestamp).
     # All completions are listed; utm_content / utm_source come back so each one
     # can be tagged Meta-or-not in Python below.
-    done_rows = (await db.execute(text("""
+    done_rows = (await db.execute(text(f"""
         SELECT o.name AS club_name, o.slug, o.id::text AS org_id,
                MIN(k.created_at) AS at,
                MIN(o.signup_attribution->>'utm_content') AS utm_content,
-               MIN(o.signup_attribution->>'utm_source')  AS utm_source
+               MIN(o.signup_attribution->>'utm_source')  AS utm_source,
+               (array_agg(o.signup_attribution))[1] AS attribution
         FROM organisations o
         JOIN self_serve_idempotency_keys k ON k.org_id = o.id
         WHERE o.signup_source IS NOT NULL
-          AND k.created_at >= NOW() - (:days * INTERVAL '1 day')
+          AND k.created_at >= {_SINCE_LOWER_BOUND_PLAIN}
         GROUP BY o.name, o.slug, o.id
-    """), window)).mappings().all()
+    """), {"days": days, "since": _scope_since(scope, manual=False)})).mappings().all()
 
+    touches = await campaign_visit_touches(db)
     clubs: dict[str, dict] = {}
 
     def _upsert(name, rank, *, first_at=None, last_at=None, org_id=None,
-                slug=None, email=None, visitors=0, via_meta=False):
+                slug=None, email=None, visitors=0, via_meta=False, via_campaign=False, origin=None):
         key = (name or "").strip().lower()
         if not key:
             return
         c = clubs.setdefault(key, {
             "name": (name or "").strip(), "furthest_rank": 0, "furthest_step": "",
             "first_at": None, "last_at": None, "org_id": None, "slug": None,
-            "email": None, "visitors": 0, "via_meta": False,
+            "email": None, "visitors": 0, "via_meta": False, "via_campaign": False, "origin": None,
         })
         if via_meta:
             c["via_meta"] = True
+        if via_campaign:
+            c["via_campaign"] = True
+        if origin:
+            c["origin"] = pick_origin([c["origin"], origin])
         if rank > c["furthest_rank"]:
             c["furthest_rank"] = rank
             c["furthest_step"] = _SELECTED_STEP_LABEL[rank]
@@ -1058,7 +1377,8 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
         _upsert(r["club_name"], _SELECTED_STEP_RANK["selected"],
                 first_at=r["first_at"], last_at=r["last_at"],
                 org_id=r["org_id"], visitors=int(r["visitors"] or 0),
-                via_meta=bool(r["via_meta"]))
+                via_meta=bool(r["via_meta"]), via_campaign=bool(r["via_campaign"]),
+                origin=pick_origin([origin_from_event(ev) for ev in (r["origins"] or [])]))
     # Terms-step acknowledgements carry no Meta signal of their own, so they
     # enrich the furthest step (and email) of whatever club they name without
     # changing its source tag.
@@ -1069,7 +1389,10 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
         _upsert(r["club_name"], _SELECTED_STEP_RANK["completed"],
                 first_at=r["at"], last_at=r["at"], org_id=r["org_id"], slug=r["slug"],
                 via_meta=((r["utm_content"] in utm_contents)
-                          or ((r["utm_source"] or "").strip().lower() in _META_SOURCES)))
+                          or ((r["utm_source"] or "").strip().lower() in _META_SOURCES)),
+                # The registration is classified by the SAME rule as the headline count.
+                via_campaign=registration_in_campaign(r["attribution"], r["org_id"], touches),
+                origin=origin_from_attribution(r["attribution"]))
 
     # Newest selection first; a club with no timestamp (shouldn't happen — every
     # source supplies one) sinks to the bottom without tripping the aware/naive
@@ -1086,6 +1409,16 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
 
     # A super admin flags test noise (e.g. their own stripetest run) as hidden —
     # a display-only tidy-up of this table, never touching the Sales Pipeline.
+    # Campaign scope keeps only clubs the campaign's visitors reached. The rest in
+    # the period (another campaign's, organic, email, or a Terms-step
+    # acknowledgement with no campaign beacon behind it, which carries no ad signal
+    # at all) are COUNTED, not listed, so the page can say how many it left out
+    # and offer the all-traffic view, rather than hiding them silently.
+    outside_campaign = 0
+    if scope == "campaign":
+        outside_campaign = sum(1 for c in rows if not c["via_campaign"])
+        rows = [c for c in rows if c["via_campaign"]]
+
     from app.services import platform_settings
     hidden_keys = await platform_settings.get_hidden_meta_selections(db)
     visible = [c for c in rows if c["key"] not in hidden_keys]
@@ -1097,10 +1430,13 @@ async def get_selected_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
         "identified": len(visible),
         "hidden_count": len(hidden),
         "anonymous": int(anon),
+        "scope": scope,
+        "outside_campaign": outside_campaign,
     }
 
 
-async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS) -> dict:
+async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS,
+                             scope: str = "campaign") -> dict:
     """Name the clubs visitors TYPED into the search box — the step before a
     club is actually clicked/selected.
 
@@ -1121,7 +1457,8 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
     reasoning as get_selected_clubs: this is a follow-up/lead-management
     list, not a funnel stat, so a reset shouldn't drop past leads from view."""
     await _use_active_campaign(db)
-    window = {"days": days}
+    scope = normalise_scope(scope)
+    window = _scope_params(days, _scope_since(scope, manual=False))
 
     # Clubs typed into the search box, grouped by the top result the search
     # returned, tagged Meta-or-not, with a sample of the literal search terms.
@@ -1132,14 +1469,16 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
                MAX(created_at)          AS last_at,
                COUNT(DISTINCT visitor_id) AS visitors,
                COUNT(*)                   AS searches,
-               bool_or({_META_VISITOR_EXISTS_PLAIN}) AS via_meta,
+               bool_or({_META_VISITOR_EXISTS_PLAIN_BOUND}) AS via_meta,
+               bool_or({_campaign_visitor_exists(_SINCE_LOWER_BOUND)}) AS via_campaign,
+               {_VISITOR_ORIGIN_SQL} AS origins,
                (array_agg(DISTINCT NULLIF(TRIM(metadata->>'search_query'), ''))
                   FILTER (WHERE NULLIF(TRIM(metadata->>'search_query'), '') IS NOT NULL)
                )[1:5] AS queries
         FROM usage_events ue
         WHERE event_type = 'self_serve_step'
           AND route = 'club_searched'
-          AND created_at >= NOW() - (:days * INTERVAL '1 day')
+          AND created_at >= {_SINCE_LOWER_BOUND}
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
         GROUP BY 1, 2
     """), window)).mappings().all()
@@ -1148,14 +1487,14 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
     # wizard) in the same window — a searched club present here converted, the
     # rest are searched-only. Keyed by normalised name, so it lines up with the
     # search rows' own grouping regardless of which org_id each side captured.
-    selected_keys = set((await db.execute(text("""
+    selected_keys = set((await db.execute(text(f"""
         SELECT DISTINCT lower(TRIM(metadata->>'club_name')) AS k
         FROM usage_events
         WHERE event_type = 'self_serve_step'
           AND route = 'club_prepared'
-          AND created_at >= NOW() - (:days * INTERVAL '1 day')
+          AND created_at >= {_SINCE_LOWER_BOUND_PLAIN}
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
-    """), window)).scalars().all())
+    """), {"days": days, "since": _scope_since(scope, manual=False)})).scalars().all())
 
     rows: list[dict] = []
     for r in search_rows:
@@ -1171,10 +1510,15 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
             "searches": int(r["searches"] or 0),
             "queries": list(r["queries"] or []),
             "via_meta": bool(r["via_meta"]),
+            "via_campaign": bool(r["via_campaign"]),
+            "origin": pick_origin([origin_from_event(ev) for ev in (r["origins"] or [])]),
             "selected": key in selected_keys,
             "first_at": r["first_at"].isoformat() if r["first_at"] else None,
             "last_at": r["last_at"].isoformat() if r["last_at"] else None,
         })
+
+    if scope == "campaign":
+        rows = [c for c in rows if c["via_campaign"]]
 
     _floor = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda c: c["last_at"] or _floor.isoformat(), reverse=True)
@@ -1194,6 +1538,95 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS)
         "hidden_count": len(hidden),
         "searched_only_count": len(searched_only),
         "converted_count": len(visible) - len(searched_only),
+        "scope": scope,
+    }
+
+
+# A season-page view by one of our own super admins (checking a club's page from the
+# Directory) is not a lead. Their browser's visitor id is on their signed-in page views.
+_NOT_STAFF_VISITOR_SQL = """NOT EXISTS (
+            SELECT 1 FROM usage_events sv
+            JOIN club_memberships cm ON cm.user_id = sv.user_id AND cm.role = 'super_admin'
+            WHERE sv.visitor_id = ue.visitor_id AND sv.user_id IS NOT NULL
+        )"""
+
+
+async def get_season_page_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS,
+                                scope: str = "campaign") -> dict:
+    """Name the clubs whose season page (/preview/<token>) a visitor opened.
+
+    Someone opening their own club's season page from an outreach email or a teaser ad
+    is a lead even if they never touch the /trial search, so without this they were
+    invisible on the Meta Ads page. Read from the page's own `view` beacon
+    (public_teaser.teaser_event: event_type 'teaser', the club in
+    metadata.marketing_club_id), so visits made before this list existed show too.
+    `pressed_claim` is the page's claim button (`claim_go`), which hands over to the
+    trial wizard without a club_prepared beacon.
+
+    Left out: live customers (paying, or on a running trial; a lapsed trial is a lead
+    again) and views from a browser a super admin has signed in on. Same window, scope
+    and hidden list as get_searched_clubs; not windowed by the counting-since cutoff."""
+    await _use_active_campaign(db)
+    scope = normalise_scope(scope)
+    window = _scope_params(days, _scope_since(scope, manual=False))
+    from app.services.club_teaser_link import LIVE_CUSTOMER_SQL
+
+    view_rows = (await db.execute(text(f"""
+        SELECT mc.name                  AS club_name,
+               mc.grassroots_guid       AS org_id,
+               MIN(ue.created_at)       AS first_at,
+               MAX(ue.created_at)       AS last_at,
+               COUNT(DISTINCT ue.visitor_id) AS visitors,
+               COUNT(*) FILTER (WHERE ue.route = 'view') AS views,
+               bool_or(ue.route = 'claim_go') AS pressed_claim,
+               bool_or({_META_VISITOR_EXISTS_PLAIN_BOUND}) AS via_meta,
+               bool_or({_campaign_visitor_exists(_SINCE_LOWER_BOUND)}) AS via_campaign,
+               {_VISITOR_ORIGIN_SQL} AS origins
+        FROM usage_events ue
+        JOIN marketing_clubs mc ON mc.id::text = ue.metadata->>'marketing_club_id'
+        WHERE ue.event_type = 'teaser'
+          AND ue.route IN ('view', 'claim_go')
+          AND ue.created_at >= {_SINCE_LOWER_BOUND}
+          AND NULLIF(TRIM(mc.name), '') IS NOT NULL
+          AND NOT {LIVE_CUSTOMER_SQL}
+          AND {_NOT_STAFF_VISITOR_SQL}
+        GROUP BY mc.id, mc.name, mc.grassroots_guid
+    """), window)).mappings().all()
+
+    rows: list[dict] = []
+    for r in view_rows:
+        name = (r["club_name"] or "").strip()
+        rows.append({
+            "name": name,
+            "key": name.lower(),
+            "org_id": r["org_id"],
+            "visitors": int(r["visitors"] or 0),
+            "views": int(r["views"] or 0),
+            "pressed_claim": bool(r["pressed_claim"]),
+            "via_meta": bool(r["via_meta"]),
+            "via_campaign": bool(r["via_campaign"]),
+            "origin": pick_origin([origin_from_event(ev) for ev in (r["origins"] or [])]),
+            "first_at": r["first_at"].isoformat() if r["first_at"] else None,
+            "last_at": r["last_at"].isoformat() if r["last_at"] else None,
+        })
+
+    outside_campaign = 0
+    if scope == "campaign":
+        outside_campaign = sum(1 for c in rows if not c["via_campaign"])
+        rows = [c for c in rows if c["via_campaign"]]
+    rows.sort(key=lambda c: c["last_at"] or "", reverse=True)
+
+    from app.services import platform_settings
+    hidden_keys = await platform_settings.get_hidden_meta_selections(db)
+    visible = [c for c in rows if c["key"] not in hidden_keys]
+    hidden = [c for c in rows if c["key"] in hidden_keys]
+    return {
+        "clubs": visible,
+        "hidden_clubs": hidden,
+        "identified": len(visible),
+        "hidden_count": len(hidden),
+        "scope": scope,
+        "outside_campaign": outside_campaign,
     }
 
 
@@ -1358,7 +1791,10 @@ def build_insights(campaign: dict, ads: list[dict], daily_history: list[dict],
             })
 
     # Best vs worst spending ad.
-    spending_ads = [a for a in ads if (a.get("spend") or 0) >= 3 and a.get("cost_per_lpv")]
+    # Only ads that are still running: "shift budget its way" about a paused ad is
+    # advice nobody can act on (it named Ad_ClubSearch_Static_Sep2026 while paused).
+    spending_ads = [a for a in ads if (a.get("spend") or 0) >= 3 and a.get("cost_per_lpv")
+                    and (a.get("delivery_status") or "ACTIVE") == "ACTIVE"]
     if len(spending_ads) >= 2:
         best = min(spending_ads, key=lambda a: a["cost_per_lpv"])
         worst = max(spending_ads, key=lambda a: a["cost_per_lpv"])
@@ -1435,6 +1871,17 @@ async def run_snapshot(db: AsyncSession) -> dict:
     await upsert_snapshot(db, today, "campaign", campaign, reason, status)
     for ad in ads:
         await upsert_snapshot(db, today, "ad", ad)
+    # An ad with no delivery in the window gets no insights row, so an EARLIER pull the
+    # same day (lifetime figures, before a counting-since or restart date changed the
+    # window) would otherwise stay and be summed into the stream totals, the funnel, the
+    # ad list and the creative table, next to a campaign row that has moved on. It showed
+    # as "(untagged) A$217.72", three removed video ads' lifetime spend, after the 10 Nov
+    # restart. Today's rows are exactly what this pull returned, no more.
+    await db.execute(text("""
+        DELETE FROM meta_ad_snapshots
+         WHERE level = 'ad' AND campaign_id = :campaign_id AND snapshot_date = :d
+           AND COALESCE(ad_id, '') <> ALL(CAST(:ids AS text[]))
+    """), {"campaign_id": _campaign_id(), "d": today, "ids": [a["ad_id"] for a in ads if a.get("ad_id")]})
 
     # TRUE (non-cumulative) daily breakdowns, stored under their own levels
     # ('campaign'/'ad' above are lifetime-to-date-as-of-today totals, needed
@@ -1471,8 +1918,9 @@ async def get_leads_adjustment_total(db: AsyncSession) -> int:
     deflating a later one's numbers forever."""
     await _use_active_campaign(db)
     total = (await db.execute(text(
-        "SELECT COALESCE(SUM(delta), 0) FROM meta_lead_adjustments WHERE campaign_id = :campaign_id"
-    ), {"campaign_id": _campaign_id()})).scalar()
+        "SELECT COALESCE(SUM(delta), 0) FROM meta_lead_adjustments WHERE campaign_id = :campaign_id "
+        "AND (CAST(:counts_from AS timestamptz) IS NULL OR created_at >= CAST(:counts_from AS timestamptz))"
+    ), {"campaign_id": _campaign_id(), "counts_from": _counts_from()})).scalar()
     return int(total or 0)
 
 
@@ -1508,6 +1956,9 @@ async def get_lead_adjustments(db: AsyncSession, limit: int = 20) -> list[dict]:
             "note": r["note"],
             "created_by_email": r["created_by_email"],
             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            # Still listed (it is the audit trail), but an entry from before the
+            # restart is not in the running total.
+            "counted": registration_scope(r["created_at"]) == "counted",
         }
         for r in rows
     ]
@@ -1604,6 +2055,294 @@ def _attribution_matches_campaign(attribution: dict | None) -> bool:
     return click_source in {"facebook", "instagram"}
 
 
+# ── Where did a club come from? ──────────────────────────────────────────────
+# `_attribution_matches_campaign` answers ONE question: is this the selected Meta campaign's?
+# Everything else read as "Other", which is the answer nobody wanted when five clubs finished
+# registering and none of them was an ad. This reads the same UTM and referrer evidence and
+# says WHAT it was: our own email, a Meta ad (this campaign or another), Google, a link shared
+# on social or in a chat, a link from another site, or nothing at all (direct).
+#
+# The order matters and is the whole logic: an explicit Meta or paid_social tag first (an ad's link
+# carries a utm_id too, so utm_id alone is not proof of email), then our email (utm_id, an email
+# marker or medium), then Meta by click id, then Google, then AI assistants,
+# then a social or chat referrer, then any other campaign tag, then any other referrer, then
+# direct. "Direct" is honest about its limit: a typed address, a bookmark, and any app that
+# strips the referrer (WhatsApp, iMessage, most email clients) all look identical, so a shared
+# link can hide in it.
+_EMAIL_SOURCES = {"email", "e-mail", "newsletter", "edm", "brevo", "mailchimp", "sendgrid", "mailgun"}
+_PAID_SOCIAL_MEDIUMS = {"paid_social", "paid-social", "paidsocial"}
+_OWN_HOSTS = ("betterat.cricket", "betterstats.cricket", "localhost", "127.0.0.1")
+# domain -> how the page names it. A host matches its domain or any subdomain of it.
+_SOCIAL_HOSTS = {
+    "facebook.com": "Facebook", "fb.me": "Facebook", "instagram.com": "Instagram",
+    "whatsapp.com": "WhatsApp", "wa.me": "WhatsApp", "messenger.com": "Messenger",
+    "linkedin.com": "LinkedIn", "lnkd.in": "LinkedIn", "t.co": "X", "twitter.com": "X", "x.com": "X",
+    "reddit.com": "Reddit", "tiktok.com": "TikTok", "youtube.com": "YouTube",
+}
+ORIGIN_CHANNELS = ("email", "meta", "google", "ai", "social", "referral", "campaign_other", "direct")
+
+
+def _referrer_host(referrer: str | None) -> str:
+    """The referring site's host, lowercased, or '' when there is none or it is us."""
+    from urllib.parse import urlparse
+    raw = (referrer or "").strip()
+    if not raw:
+        return ""
+    host = (urlparse(raw if "//" in raw else "//" + raw).hostname or "").lower()
+    if not host or any(host == o or host.endswith("." + o) for o in _OWN_HOSTS):
+        return ""
+    return host
+
+
+def _host_is(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def classify_origin(*, utm_source: str | None = None, utm_medium: str | None = None,
+                    utm_campaign: str | None = None, utm_id: str | None = None,
+                    click_source: str | None = None, landing_path: str | None = None,
+                    referrer: str | None = None) -> dict:
+    """{'channel', 'label', 'detail'} for one visit or one registration.
+
+    `landing_path` is the stored landing URL WITH its query string, which is where a value the
+    structured fields dropped still lives: a registration's stored attribution has no `utm_id`
+    (the per-club code on our outreach email links), but its landing_path does."""
+    from urllib.parse import parse_qs, urlparse
+    q = parse_qs(urlparse(landing_path or "").query)
+    first = lambda k: (q.get(k) or [""])[0].strip()  # noqa: E731
+    src = (utm_source or first("utm_source")).strip().lower()
+    med = (utm_medium or first("utm_medium")).strip().lower()
+    cam = (utm_campaign or first("utm_campaign")).strip()
+    uid = (utm_id or first("utm_id")).strip()
+    click = (click_source or "").strip().lower()
+    host = _referrer_host(referrer)
+    path_has = lambda needle: needle in (landing_path or "").lower()  # noqa: E731
+
+    detail_parts = [f"{k}={v}" for k, v in (("utm_source", src), ("utm_medium", med), ("utm_campaign", cam),
+                                             ("utm_id", uid)) if v]
+    if click:
+        detail_parts.append(f"click={click}")
+    if host:
+        detail_parts.append(f"referrer={host}")
+    detail = ", ".join(detail_parts) or "no UTM tags and no referrer"
+
+    def out(channel: str, label: str) -> dict:
+        return {"channel": channel, "label": label, "detail": detail}
+
+    # An explicit Meta or paid-social tag beats a bare utm_id. Both our outreach email and the Meta
+    # ads carry a utm_id (the club's code on the email, the campaign id or the club code on an ad),
+    # so utm_id alone cannot say "email". Click ids stay BELOW email on purpose: Facebook's in-app
+    # browser appends fbclid to any outbound link, our emails included.
+    if src in _META_ATTRIBUTION_SOURCES or med in _PAID_SOCIAL_MEDIUMS:
+        return out("meta", "Meta ad")
+    if uid or cam.lower() == "edm" or "email" in med or med in ("e-mail", "edm") or src in _EMAIL_SOURCES:
+        return out("email", "Email (our outreach)" if uid else "Email")
+    if click in ("facebook", "instagram") or path_has("fbclid=") or path_has("igshid="):
+        return out("meta", "Meta ad")
+    if src in ("google", "adwords") or click == "google" or path_has("gclid=") or path_has("gbraid=") or path_has("wbraid="):
+        return out("google", "Google ad" if (click == "google" or path_has("gclid=")) else "Google")
+    if any(_host_is(host, h) for h in _AI_ASSISTANT_HOSTS):
+        return out("ai", f"AI assistant ({host})")
+    for domain, name in _SOCIAL_HOSTS.items():
+        if _host_is(host, domain):
+            return out("social", f"Shared on {name}")
+    if med in ("social", "share", "social_organic") or src in ("whatsapp", "linkedin", "twitter", "x", "reddit", "tiktok"):
+        return out("social", f"Shared ({src or med})")
+    if re.search(r"(^|\.)google\.", host):
+        return out("google", "Google")
+    if host:
+        return out("referral", f"Link from {host}")
+    if src or cam:
+        return out("campaign_other", f"Campaign: {src or cam}")
+    return out("direct", "Direct")
+
+
+_AI_ASSISTANT_HOSTS = (
+    "chatgpt.com", "chat.openai.com", "perplexity.ai", "claude.ai",
+    "gemini.google.com", "copilot.microsoft.com", "you.com",
+)
+
+
+def origin_from_attribution(attribution: dict | None) -> dict:
+    """The origin of a COMPLETED registration, from the first-touch record stored on it
+    (organisations.signup_attribution). An organic registration stores none, which is Direct."""
+    a = attribution or {}
+    return classify_origin(
+        utm_source=a.get("utm_source"), utm_medium=a.get("utm_medium"), utm_campaign=a.get("utm_campaign"),
+        click_source=a.get("click_source"), landing_path=a.get("landing_path"), referrer=a.get("landing_referrer"),
+    )
+
+
+def origin_from_event(ev: dict | None) -> dict | None:
+    """The origin of a visitor, from the first page view of theirs that carried any signal
+    (keys as the SQL below builds them). None when the visitor has no page view on record."""
+    if not ev:
+        return None
+    bucket = (ev.get("k") or "").lower()
+    return classify_origin(
+        utm_source=ev.get("s"), utm_medium=ev.get("m"), utm_campaign=ev.get("c"), utm_id=ev.get("i"),
+        click_source=bucket if bucket in ("facebook", "instagram", "google") else None,
+        landing_path=ev.get("p"), referrer=ev.get("r"),
+    )
+
+
+def pick_origin(origins: list[dict | None]) -> dict | None:
+    """One origin for a club that several visitors touched: the most specific channel wins,
+    and Direct only when nothing better is known, because Direct is where evidence runs out."""
+    known = [o for o in origins if o]
+    if not known:
+        return None
+    return min(known, key=lambda o: ORIGIN_CHANNELS.index(o["channel"]))
+
+
+# One scalar subquery per beacon row: the visitor's earliest page view that carried a signal
+# (a UTM, an outreach code, a bucketed source or a referrer), else their earliest page view.
+_VISITOR_ORIGIN_SQL = """(array_agg(DISTINCT (
+    SELECT jsonb_build_object('s', mv.utm_source, 'm', mv.utm_medium, 'c', mv.utm_campaign, 'i', mv.utm_id,
+                              'k', mv.traffic_source, 'r', mv.referer, 'p', mv.path)
+      FROM usage_events mv
+     WHERE mv.visitor_id = ue.visitor_id AND mv.event_type = 'page_view'
+     ORDER BY (mv.utm_source IS NULL AND mv.utm_id IS NULL AND mv.traffic_source IS NULL AND mv.referer IS NULL),
+              mv.created_at
+     LIMIT 1
+)))[1:5]"""
+
+
+# ── A registration the campaign's ad brought in, whatever its stored first touch says ──
+# `signup_attribution` is the browser's FIRST touch (lib/visitor.js keeps it in localStorage and
+# only upgrades a touch that had no signal). Two real journeys fall through it:
+#   * the browser first came through an earlier campaign's ad, then this campaign's ad, then
+#     registered: the stored tags name the old campaign, so the rule above refuses it;
+#   * the ad was clicked in Facebook's or Instagram's in-app browser, the club picked there, and
+#     the form finished in Safari or Chrome: the registering browser stored no signal at all.
+# The club list's "Where from" already read the visitors' own page views, so it said "Meta ad"
+# for these while the trial count left them out (12 counted by hand against 6, 25 Nov 2026).
+# This reads the same evidence for the count: the registering browser (the submit's
+# `conversion` event carries visitor and org) and any browser that picked that club in the
+# wizard (`club_prepared`, by club name, as the club list merges), each with a page view up to
+# the registration that belongs to this campaign (`_event_in_campaign`, the same rule as the
+# rest of the page). Our own outreach email stays email, as "Where from" ranks it.
+async def campaign_visit_touches(db: AsyncSession) -> dict[str, dict]:
+    """{org_id: touch} for self-serve registrations a browser linked to them reached through the
+    CURRENT campaign, before registering. `touch` is that browser's latest such page view's tags
+    (utm_source / utm_campaign / utm_content), so a creative is credited with the ad that
+    brought the visit, not a stale first touch."""
+    await _use_active_campaign(db)
+    rows = (await db.execute(text(f"""
+        WITH regs AS (
+            SELECT o.id, lower(trim(o.name)) AS nm, MIN(k.created_at) AS at
+              FROM organisations o
+              JOIN self_serve_idempotency_keys k ON k.org_id = o.id
+             WHERE o.signup_source IS NOT NULL AND o.archived_at IS NULL
+             GROUP BY o.id, o.name
+        ), linked AS (
+            SELECT r.id, r.at, ue.visitor_id
+              FROM regs r
+              JOIN usage_events ue ON ue.event_type = 'conversion' AND ue.org_id = r.id
+             WHERE ue.visitor_id IS NOT NULL
+            UNION
+            SELECT r.id, r.at, ue.visitor_id
+              FROM regs r
+              JOIN usage_events ue ON ue.event_type = 'self_serve_step' AND ue.route = 'club_prepared'
+                                  AND lower(trim(ue.metadata->>'club_name')) = r.nm
+             WHERE ue.visitor_id IS NOT NULL AND ue.created_at <= r.at
+        )
+        SELECT DISTINCT ON (l.id) l.id::text AS org_id,
+               COALESCE(NULLIF(mv.utm_source, ''), substring(mv.path from 'utm_source=([^&]+)')) AS utm_source,
+               COALESCE(NULLIF(mv.utm_campaign, ''), substring(mv.path from 'utm_campaign=([^&]+)')) AS utm_campaign,
+               COALESCE(NULLIF(mv.utm_content, ''), substring(mv.path from 'utm_content=([^&]+)')) AS utm_content
+          FROM linked l
+          JOIN usage_events mv ON mv.visitor_id = l.visitor_id
+         WHERE mv.event_type = 'page_view' AND mv.user_id IS NULL
+           AND mv.created_at <= l.at
+           AND {_event_in_campaign("mv")}
+         ORDER BY l.id, mv.created_at DESC
+    """), _campaign_tag_params())).mappings().all()
+    return {r["org_id"]: {"utm_source": r["utm_source"], "utm_campaign": r["utm_campaign"],
+                          "utm_content": r["utm_content"]} for r in rows}
+
+
+def registration_in_campaign(attribution: dict | None, org_id, visit_touches: dict[str, dict]) -> bool:
+    """The ONE rule for "is this registration the selected campaign's": its stored attribution
+    matches (_attribution_matches_campaign), or a browser linked to it came through the
+    campaign's ad before it registered and its stored first touch is not our own email."""
+    if _attribution_matches_campaign(attribution):
+        return True
+    if str(org_id) not in visit_touches:
+        return False
+    return origin_from_attribution(attribution).get("channel") != "email"
+
+
+async def attributed_registrations(db: AsyncSession) -> list[dict]:
+    """Every non-archived self-serve registration attributed to the CURRENT
+    campaign, each with its signup time and where it sits against the campaign's
+    restart date (`scope`: counted / before / undated). The one place that
+    decides this, so the headline count, the signups table and the creative rows
+    can never disagree about what belongs to the campaign.
+
+    A campaign that never restarted skips the timestamp join entirely: its scope
+    is always 'counted' and the query is the one it always was."""
+    await _use_active_campaign(db)
+    touches = await campaign_visit_touches(db)
+    if _counts_from() is None:
+        rows = (await db.execute(text("""
+            SELECT id, signup_attribution AS attribution, NULL::timestamptz AS signed_up_at
+            FROM organisations
+            WHERE signup_source IS NOT NULL AND archived_at IS NULL
+        """))).mappings().all()
+    else:
+        rows = (await db.execute(text("""
+            SELECT o.id, o.signup_attribution AS attribution, MIN(k.created_at) AS signed_up_at
+              FROM organisations o
+              LEFT JOIN self_serve_idempotency_keys k ON k.org_id = o.id
+             WHERE o.signup_source IS NOT NULL AND o.archived_at IS NULL
+             GROUP BY o.id, o.signup_attribution
+        """))).mappings().all()
+    out = []
+    for r in rows:
+        if not registration_in_campaign(r["attribution"], r["id"], touches):
+            continue
+        # The tags that tie it to the campaign: its own when they match, else the visit's.
+        by_visit = not _attribution_matches_campaign(r["attribution"])
+        out.append({"org_id": str(r["id"]), "attribution": r["attribution"],
+                    "campaign_tags": touches.get(str(r["id"])) if by_visit else r["attribution"],
+                    "by_visit": by_visit, "signed_up_at": r["signed_up_at"],
+                    "scope": registration_scope(r["signed_up_at"])})
+    return out
+
+
+async def get_registrations_outside_campaign(db: AsyncSession) -> int:
+    """Self-serve registrations dated from the campaign's restart on that are NOT this
+    campaign's: they finished registering, they are real, and they are not in its trial count
+    (organic, our email, another campaign's tags). Only meaningful for a restarted campaign
+    (0 otherwise), where it answers "why did 5 finish and the trial count say 0?"."""
+    start = _counts_from()
+    if start is None:
+        return 0
+    touches = await campaign_visit_touches(db)
+    rows = (await db.execute(text("""
+        SELECT o.id, o.signup_attribution AS attribution
+          FROM organisations o
+          JOIN self_serve_idempotency_keys k ON k.org_id = o.id
+         WHERE o.signup_source IS NOT NULL AND o.archived_at IS NULL
+         GROUP BY o.id, o.signup_attribution
+        HAVING MIN(k.created_at) >= CAST(:start AS timestamptz)
+    """), {"start": start})).mappings().all()
+    return sum(1 for r in rows if not registration_in_campaign(r["attribution"], r["id"], touches))
+
+
+async def get_registration_scope(db: AsyncSession) -> dict:
+    """{'count', 'before', 'undated'}: the registrations that belong to the
+    campaign, and the attributed ones left out because they pre-date its restart
+    or carry no timestamp. The left-out ones are reported, never dropped quietly."""
+    rows = await attributed_registrations(db)
+    return {
+        "count": sum(1 for r in rows if r["scope"] == "counted"),
+        "before": sum(1 for r in rows if r["scope"] == "before"),
+        "undated": sum(1 for r in rows if r["scope"] == "undated"),
+    }
+
+
 async def get_registration_count(db: AsyncSession) -> int:
     """Real, completed free-trial registrations attributed to the CURRENT
     Meta campaign — ground truth from our own DB (organisations.
@@ -1623,13 +2362,12 @@ async def get_registration_count(db: AsyncSession) -> int:
     dashboard — a genuine completed registration always counts, however long
     ago it happened. Filtered in Python rather than SQL — self-serve signup
     volume is small, and it keeps this in lockstep with ad_signups()'s own
-    filtering instead of two hand-matched queries."""
-    await _use_active_campaign(db)
-    rows = (await db.execute(text("""
-        SELECT signup_attribution FROM organisations
-        WHERE signup_source IS NOT NULL AND archived_at IS NULL AND signup_attribution IS NOT NULL
-    """))).scalars().all()
-    return sum(1 for attribution in rows if _attribution_matches_campaign(attribution))
+    filtering instead of two hand-matched queries.
+
+    A campaign restarted under the same id (CAMPAIGN_COUNTS_FROM) is the one
+    exception: it counts only the registrations from its restart date on (see
+    attributed_registrations), and reports the ones it left out."""
+    return (await get_registration_scope(db))["count"]
 
 
 async def get_registration_count_since(db: AsyncSession, since: date) -> dict:
@@ -1654,21 +2392,21 @@ async def get_registration_count_since(db: AsyncSession, since: date) -> dict:
     restructure", and not worth implying a precision we do not have.
     """
     await _use_active_campaign(db)
+    touches = await campaign_visit_touches(db)
     rows = (await db.execute(text("""
-        SELECT o.signup_attribution AS attribution,
+        SELECT o.id, o.signup_attribution AS attribution,
                MIN(k.created_at) AS signed_up_at
           FROM organisations o
           LEFT JOIN self_serve_idempotency_keys k ON k.org_id = o.id
          WHERE o.signup_source IS NOT NULL
            AND o.archived_at IS NULL
-           AND o.signup_attribution IS NOT NULL
          GROUP BY o.id, o.signup_attribution
     """))).mappings().all()
 
     count = 0
     undated = 0
     for row in rows:
-        if not _attribution_matches_campaign(row["attribution"]):
+        if not registration_in_campaign(row["attribution"], row["id"], touches):
             continue
         at = row["signed_up_at"]
         if at is None:
@@ -1698,11 +2436,13 @@ async def get_webinar_registration_counts(db: AsyncSession) -> dict:
     await _use_active_campaign(db)
     from app.services import webinar
 
+    counts_from = _counts_from()
     rows = (await db.execute(text("""
         SELECT utm_source, utm_campaign, utm_content, click_source
           FROM webinar_registrations
          WHERE event_key = :event_key
-    """), {"event_key": webinar.EVENT.key})).mappings().all()
+           AND (CAST(:counts_from AS timestamptz) IS NULL OR created_at >= CAST(:counts_from AS timestamptz))
+    """), {"event_key": webinar.EVENT.key, "counts_from": counts_from})).mappings().all()
 
     attributed = 0
     unattributed = 0
@@ -1958,6 +2698,11 @@ def build_streams(ads: list[dict], campaign: dict, *, trial_results: int,
             bucket, results,
             club_selected=club_selected if stream == STREAM_TRIAL else None,
         )
+        bucket["reach_funnel"] = compute_stream_reach_funnel(bucket)
+        bucket["conversion_funnel"] = compute_stream_conversion_funnel(
+            bucket, results,
+            club_selected=club_selected if stream == STREAM_TRIAL else None,
+        )
         if stream == STREAM_WEBINAR:
             bucket["unattributed_results"] = webinar_counts.get("unattributed", 0)
             bucket["total_registrations"] = webinar_counts.get("total", 0)
@@ -1986,25 +2731,65 @@ def compute_stream_funnel(bucket: dict, results: int, club_selected: float | Non
     registration wizard), so the webinar funnel goes straight from a landing
     page view to a registration — which is what that page actually asks for."""
     stages_raw = [
-        ("impressions", "Impressions", bucket.get("impressions") or 0),
-        ("link_clicks", "Link clicks", bucket.get("link_clicks") or 0),
-        ("landing_page_views", "Landing page views", bucket.get("landing_page_views") or 0),
+        # Each stage says WHOSE number it is. The top three are Meta's (its pixel and ad delivery),
+        # the last two are ours (visitors we saw, registrations in our database). Three instruments
+        # counting different things in different units sat in one list with nothing to tell them apart.
+        ("impressions", "Impressions (Meta)", bucket.get("impressions") or 0),
+        ("link_clicks", "Link clicks (Meta)", bucket.get("link_clicks") or 0),
+        ("landing_page_views", "Landing page views (Meta)", bucket.get("landing_page_views") or 0),
     ]
     if club_selected is not None:
-        stages_raw.append(("club_selected", "Club selected", club_selected or 0))
-        stages_raw.append(("leads", "Started registering (Meta-reported)", bucket.get("leads") or 0))
-    stages_raw.append(("results", bucket.get("result_label") or "Results", results or 0))
+        # Meta's Lead fires the moment a club is picked, which is the same moment as our
+        # `club_prepared` beacon. They are two measures of ONE step, so they are not two
+        # stages in a row: the Lead count rides on this stage as a note (it used to be its
+        # own stage, which read as a 23,200% "continued" between them).
+        stages_raw.append(("club_selected", "Club selected (our visitors)", club_selected or 0))
+    stages_raw.append(("results", f"{bucket.get('result_label') or 'Results'} (ours)", results or 0))
+    return _stages_from(stages_raw, bucket, club_selected)
 
+
+# The full funnel above runs from impressions, so every on-site stage reads as a fraction of a
+# percent of the top (6 signups showed as 0.0% though 6 of 47 club pickers is 13%). The page
+# shows two views instead: how well the ads reach (impressions to landing page views) and how
+# well people convert once they click (link clicks to the result), each measured from its own top.
+_REACH_KEYS = ("impressions", "link_clicks", "landing_page_views")
+
+
+def compute_stream_reach_funnel(bucket: dict) -> list[dict]:
+    """Ad reach: impressions to landing page views, all Meta's numbers."""
+    full = compute_stream_funnel(bucket, 0)
+    raw = [(st["key"], st["label"], st["value"]) for st in full if st["key"] in _REACH_KEYS]
+    return _stages_from(raw, bucket, None)
+
+
+def compute_stream_conversion_funnel(bucket: dict, results: int,
+                                     club_selected: float | None = None) -> list[dict]:
+    """Conversion: link clicks to the stream's own result. Impressions left out on purpose,
+    so "of top" is the share of people who clicked the ad."""
+    full = compute_stream_funnel(bucket, results, club_selected=club_selected)
+    raw = [(st["key"], st["label"], st["value"]) for st in full if st["key"] != "impressions"]
+    return _stages_from(raw, bucket, club_selected)
+
+
+def _stages_from(stages_raw: list, bucket: dict, club_selected: float | None) -> list[dict]:
     top = stages_raw[0][2] or 0
     stages: list[dict] = []
     prev: float | None = None
     for key, label, value in stages_raw:
         pct_of_top = round(100 * value / top, 1) if top else 0.0
         pct_of_prev = 100.0 if prev is None else (round(100 * value / prev, 1) if prev else 0.0)
-        stages.append({
+        stage = {
             "key": key, "label": label, "value": value,
             "pct_of_top": pct_of_top, "pct_of_prev": pct_of_prev,
-        })
+        }
+        if key == "club_selected":
+            leads = int(bucket.get("leads") or 0)
+            seen = int(club_selected or 0)
+            stage["note"] = (f"We saw {seen} distinct visitor{'' if seen == 1 else 's'} pick a club. Meta counted {leads} "
+                             f"Lead event{'' if leads == 1 else 's'} for the same step: events, not people (the same person "
+                             "picking twice counts twice), credited to the ad click. Expect them to be close, not equal.")
+            stage["meta_leads"] = leads
+        stages.append(stage)
         prev = value
     return stages
 
@@ -2022,17 +2807,14 @@ async def get_creative_performance(db: AsyncSession, ads: list[dict]) -> list[di
     await _use_active_campaign(db)
     from app.services import webinar
 
-    trial_tags = (await db.execute(text("""
-        SELECT signup_attribution FROM organisations
-         WHERE signup_source IS NOT NULL
-           AND archived_at IS NULL
-           AND signup_attribution IS NOT NULL
-    """))).scalars().all()
+    trial_tags = [r.get("campaign_tags") or r["attribution"]
+                  for r in await attributed_registrations(db) if r["scope"] == "counted"]
     webinar_tags = (await db.execute(text("""
         SELECT utm_source, utm_campaign, utm_content, click_source
           FROM webinar_registrations
          WHERE event_key = :event_key
-    """), {"event_key": webinar.EVENT.key})).mappings().all()
+           AND (CAST(:counts_from AS timestamptz) IS NULL OR created_at >= CAST(:counts_from AS timestamptz))
+    """), {"event_key": webinar.EVENT.key, "counts_from": _counts_from()})).mappings().all()
 
     rows: dict[str, dict] = {}
 
@@ -2053,9 +2835,9 @@ async def get_creative_performance(db: AsyncSession, ads: list[dict]) -> list[di
             bucket[key] += ad.get(key) or 0.0
 
     for attribution in trial_tags:
-        if _attribution_matches_campaign(attribution):
-            tag = (attribution or {}).get("utm_content")
-            _bucket(tag, stream_for_attribution(attribution) or STREAM_TRIAL)["trial_signups"] += 1
+        # attributed_registrations has already applied the campaign match AND the restart date.
+        tag = (attribution or {}).get("utm_content")
+        _bucket(tag, stream_for_attribution(attribution) or STREAM_TRIAL)["trial_signups"] += 1
     for row in webinar_tags:
         if _attribution_matches_campaign(dict(row)):
             _bucket(row["utm_content"], STREAM_WEBINAR)["webinar_registrations"] += 1
@@ -2106,7 +2888,9 @@ async def get_latest_summary(db: AsyncSession) -> dict:
                 "streams": [], "creatives": [], "unattributed_spend": 0.0,
                 "annotations": campaign_annotations(),
                 "attribution_window_days": ATTRIBUTION_WINDOW_DAYS,
-                "counting_since": _since().isoformat() if _since() else None}
+                "counting_since": _since().isoformat() if _since() else None,
+                "counts_from": _counts_from().isoformat() if _counts_from() else None,
+                "registrations_excluded": {"before_restart": 0, "undated": 0, "other_traffic": 0}}
 
     latest_date = campaign_row["snapshot_date"]
     ad_rows = (await db.execute(text("""
@@ -2129,7 +2913,9 @@ async def get_latest_summary(db: AsyncSession) -> dict:
             "delivery_status": r["delivery_status"],
         }
 
-    registrations = await get_registration_count(db)
+    registration_scope_counts = await get_registration_scope(db)
+    registrations = registration_scope_counts["count"]
+    other_traffic = await get_registrations_outside_campaign(db)
     webinar_counts = await get_webinar_registration_counts(db)
 
     campaign = _row_to_dict(campaign_row)
@@ -2228,6 +3014,16 @@ async def get_latest_summary(db: AsyncSession) -> dict:
         "campaign_length_days": campaign_length_days,
         "insights": insights,
         "counting_since": _since().isoformat() if _since() else None,
+        # The campaign's restart date (None for one that never restarted) and what
+        # it left out, so "1 trial signup" never hides the earlier ones silently.
+        "counts_from": _counts_from().isoformat() if _counts_from() else None,
+        "registrations_excluded": {
+            "before_restart": registration_scope_counts["before"],
+            "undated": registration_scope_counts["undated"],
+            # Finished registering since the restart but not this campaign's (organic, our email,
+            # another campaign): real, and deliberately not in the trial count or cost per trial.
+            "other_traffic": other_traffic,
+        },
     }
 
 
