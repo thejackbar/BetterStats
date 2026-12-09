@@ -35,7 +35,6 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlencode
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +43,7 @@ from app.auth.modules import org_entitled_modules
 from app.config.settings import settings as app_settings
 from app.models.db import Organisation, async_session_maker
 from app.services import email_service, milestone_scan
+from app.services.club_login_link import club_login_url
 from app.services import notification_events as ev
 from app.services import notifications as notif
 from app.services.milestone_rules import is_displayable, load_scheme
@@ -653,21 +653,13 @@ def _should_email_today(club_settings: dict, today: date) -> bool:
 def digest_links(org: Organisation) -> tuple[str, str]:
     """The two links in a digest: the button and the "choose what you are told about" footer.
 
-    Both go through ``/login?club=<slug>`` and not straight to ``/admin``. A bare
-    ``/admin`` knows nothing about the club the email is for: signed out, it dropped the
-    reader on the generic BetterCricket sign-in, and signed in as staff, on the home
-    organisation that is itself called "BetterCricket". The login page reads ``club`` to
-    name the club, to carry straight on when the reader is already signed in at that club,
-    and ``next`` (``/admin`` paths only) to land them on the right screen afterwards.
-    A club with no slug keeps the old plain ``/admin`` links.
-    """
-    base = app_settings.public_base_url.rstrip("/")
-    slug = (getattr(org, "slug", None) or "").strip()
-    if not slug:
-        return f"{base}/admin", f"{base}/admin/notifications"
-    club = urlencode({"club": slug})
-    return (f"{base}/login?{club}",
-            f"{base}/login?{urlencode({'club': slug, 'next': '/admin/notifications'}, safe='/')}")
+    Both go through the club's own login (``services/club_login_link``), not a bare ``/admin``,
+    which names no club: signed out it reached the generic BetterCricket sign-in, and signed in as
+    staff it opened the home organisation that is itself called "BetterCricket". A club with no
+    slug keeps the old plain links."""
+    slug = getattr(org, "slug", None)
+    return (club_login_url(slug, "/admin"),
+            club_login_url(slug, "/admin/notifications"))
 
 
 def _digest_html(club_name: str, greeting: str, groups: list[dict], link: str,

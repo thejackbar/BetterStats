@@ -20,6 +20,7 @@ from typing import Optional
 
 from app.config.settings import settings
 from app.services import email_service
+from app.services.club_login_link import club_login_url, rewrite_plain_login_links
 
 TEMPLATE_LABELS = {
     "information": "Send information",
@@ -112,7 +113,7 @@ def _button(label: str, url: str) -> str:
 
 def _render_template_hardcoded(
     key: str, *, contact_name: Optional[str], club_name: str, rep_name: str,
-    calendly_url: Optional[str] = None,
+    calendly_url: Optional[str] = None, club_slug: Optional[str] = None,
 ) -> tuple[str, str, str]:
     """The original hardcoded Python builder for a BUILT_IN_TEMPLATES key —
     kept as the fallback ``render_template`` (below) uses when the outreach
@@ -124,6 +125,9 @@ def _render_template_hardcoded(
 
     greeting = _greeting(contact_name)
     base = settings.public_base_url
+    # The sign-in link names the club when it has an account (club_slug); a prospect with none
+    # gets the plain /login, as before.
+    login_url = club_login_url(club_slug)
 
     if key == "information":
         subject = f"BetterCricket for {club_name}"
@@ -194,14 +198,14 @@ def _render_template_hardcoded(
             "trial finishes shortly, and if you need longer with it I'm happy to extend it. "
             "Just reply and let me know.</p>"
             '<p style="font-size:14px;line-height:1.5">In the meantime you can pick up where you left off:</p>'
-            + _button("Log in to BetterCricket", f"{base}/login")
+            + _button("Log in to BetterCricket", login_url)
             + '<p style="font-size:14px;line-height:1.5">Happy to answer any questions — just reply to this email, or give me a call back.</p>'
         )
         text = (
             f"{greeting} I tried calling you just now but couldn't get through, so I've left a "
             f"voicemail. {club_name}'s BetterCricket trial finishes shortly, and if you need "
             "longer with it I'm happy to extend it. Just reply and let me know. In the meantime "
-            f"you can pick up where you left off: {base}/login "
+            f"you can pick up where you left off: {login_url} "
             "Happy to answer any questions — just reply to this email, or give me a call back."
         )
     elif key == "voicemail_followup_extend_trial":
@@ -212,14 +216,14 @@ def _render_template_hardcoded(
             "trial has finished, and if you did not get a proper run at it I'm happy to put it "
             "back on for a bit longer. Just reply and let me know.</p>"
             '<p style="font-size:14px;line-height:1.5">Everything you set up is still there:</p>'
-            + _button("Log in to BetterCricket", f"{base}/login")
+            + _button("Log in to BetterCricket", login_url)
             + '<p style="font-size:14px;line-height:1.5">Happy to answer any questions — just reply to this email, or give me a call back.</p>'
         )
         text = (
             f"{greeting} I tried calling you just now but couldn't get through, so I've left a "
             f"voicemail. {club_name}'s BetterCricket trial has finished, and if you did not get a "
             "proper run at it I'm happy to put it back on for a bit longer. Just reply and let me "
-            f"know. Everything you set up is still there: {base}/login "
+            f"know. Everything you set up is still there: {login_url} "
             "Happy to answer any questions — just reply to this email, or give me a call back."
         )
     elif key == "trial_information":
@@ -247,12 +251,12 @@ def _render_template_hardcoded(
         body = (
             f'<p style="font-size:14px;line-height:1.5">{greeting} no problem — I\'ve extended '
             f"{club_name}'s BetterCricket trial so you've got more time to get everything set up.</p>"
-            + _button("Log in to BetterCricket", f"{base}/login")
+            + _button("Log in to BetterCricket", login_url)
             + '<p style="font-size:14px;line-height:1.5">Let me know if there\'s anything I can help with in the meantime.</p>'
         )
         text = (
             f"{greeting} no problem — I've extended {club_name}'s BetterCricket trial so you've "
-            f"got more time to get everything set up. {base}/login "
+            f"got more time to get everything set up. {login_url} "
             "Let me know if there's anything I can help with in the meantime."
         )
     elif key == "demo":
@@ -281,13 +285,13 @@ def _render_template_hardcoded(
             f"{club_name} set up on a paid BetterCricket subscription.</p>"
             '<p style="font-size:14px;line-height:1.5">Log in to your account and head to Account '
             "to choose your modules and subscribe:</p>"
-            + _button("Log in to subscribe", f"{base}/login")
+            + _button("Log in to subscribe", login_url)
             + '<p style="font-size:14px;line-height:1.5">Happy to answer any questions — just reply to this email.</p>'
         )
         text = (
             f"{greeting} great news — let's get {club_name} set up on a paid BetterCricket "
             f"subscription. Log in to your account and head to Account to choose your modules and "
-            f"subscribe: {base}/login "
+            f"subscribe: {login_url} "
             "Happy to answer any questions — just reply to this email."
         )
     else:  # custom — no fixed pitch, just a blank canvas to write into
@@ -719,7 +723,7 @@ def _booking_block(club_name: str, calendly_url: Optional[str]) -> str:
 
 async def render_template(
     session, key: str, *, contact_name: Optional[str], club_name: str, rep_name: str,
-    calendly_url: Optional[str] = None, utm_code: str = "",
+    calendly_url: Optional[str] = None, utm_code: str = "", club_slug: Optional[str] = None,
 ) -> tuple[str, str, str]:
     """Returns (subject, html, text) for a BUILT_IN_TEMPLATES key — from the
     editable outreach-org CommsTemplate row when one exists, else the
@@ -735,7 +739,7 @@ async def render_template(
     if row is None or not (row.html or "").strip():
         return _render_template_hardcoded(
             key, contact_name=contact_name, club_name=club_name, rep_name=rep_name,
-            calendly_url=calendly_url,
+            calendly_url=calendly_url, club_slug=club_slug,
         )
     from app.routers.comms import _merge, _is_full_doc, _html_to_text
     name_parts = (contact_name or "").strip().split()
@@ -753,13 +757,17 @@ async def render_template(
     subject = _merge(row.subject or TEMPLATE_LABELS[key], ctx)
     merged_body = _merge(row.html or "", ctx)
     html = merged_body if _is_full_doc(merged_body) else _wrap(subject, merged_body)
+    # The stored template rows still say {base}/login (seeded that way, and a super admin may have
+    # edited them): name the club here, at render time, so every copy is fixed without touching
+    # anyone's edits. A club with no account (club_slug None) keeps the plain link.
+    html = rewrite_plain_login_links(html, club_slug)
     text = _html_to_text(html)
     return subject, html, text
 
 
 async def render_template_preview(
     session, key: str, *, contact_name: Optional[str], club_name: str, rep_name: str,
-    calendly_url: Optional[str] = None, utm_code: str = "",
+    calendly_url: Optional[str] = None, utm_code: str = "", club_slug: Optional[str] = None,
 ) -> tuple[str, str]:
     """Same rendering as render_template, without sending — the Sales
     Workspace's Send Email form uses this to pre-fill the Design editor with
@@ -767,7 +775,7 @@ async def render_template_preview(
     then edits before Send actually fires."""
     subject, html, _text = await render_template(
         session, key, contact_name=contact_name, club_name=club_name,
-        rep_name=rep_name, calendly_url=calendly_url, utm_code=utm_code,
+        rep_name=rep_name, calendly_url=calendly_url, utm_code=utm_code, club_slug=club_slug,
     )
     return subject, html
 

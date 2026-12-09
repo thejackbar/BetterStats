@@ -27,6 +27,7 @@ from app.models.db import (
 )
 from app.routers.auth import SalesActor, require_sales_or_super
 from app.services import crm as crm_service
+from app.services.club_login_link import rewrite_plain_login_links
 from app.services import sales_workspace as sw
 
 logger = logging.getLogger(__name__)
@@ -1064,6 +1065,15 @@ class EmailBody(BaseModel):
     body: Optional[str] = None
 
 
+async def _club_login_slug(db: AsyncSession, club: Optional[MarketingClub]) -> Optional[str]:
+    """The slug of the club's BetterCricket account, so a sign-in link in a sales email opens
+    THAT club's login (``services/club_login_link``). None for a prospect with no account, whose
+    email then keeps the plain /login."""
+    if club is None or not club.existing_org_id:
+        return None
+    return await db.scalar(select(Organisation.slug).where(Organisation.id == club.existing_org_id))
+
+
 def _resolve_utm_code(club: Optional[MarketingClub]) -> Optional[str]:
     """Auto-generate + persist a club's utm_code the same way club_directory.py
     does for a crawled club, so a link sent before the club had one still gets
@@ -1127,7 +1137,7 @@ async def email_preview(
     subject, html_body = await se.render_template_preview(
         db, body.template, contact_name=person.full_name if person else None,
         club_name=club_name, rep_name=rep_name, calendly_url=calendly_url,
-        utm_code=utm_code or "",
+        utm_code=utm_code or "", club_slug=await _club_login_slug(db, club),
     )
     return {"subject": subject, "body": html_body}
 
@@ -1177,6 +1187,7 @@ async def send_email(
     template = body.template
 
     utm_code = _resolve_utm_code(club)
+    club_slug = await _club_login_slug(db, club)
 
     if template in se.BUILT_IN_TEMPLATES:
         # The rep's own edited copy of what /email-preview handed back (the
@@ -1196,11 +1207,14 @@ async def send_email(
                 calendly_url = links.get(rep_name)
             subject, html_body, text_body = await se.render_template(
                 db, template, contact_name=person.full_name, club_name=club_name, rep_name=rep_name,
-                calendly_url=calendly_url, utm_code=utm_code or "",
+                calendly_url=calendly_url, utm_code=utm_code or "", club_slug=club_slug,
             )
     else:
         raise HTTPException(status_code=422, detail="Unknown email template")
 
+    # The rep's edited copy is sent as written, so a plain /login link in it (an older preview,
+    # or one they pasted) is pointed at the club here as well. Idempotent.
+    html_body = rewrite_plain_login_links(html_body, club_slug)
     html_body = se.apply_sales_utm(html_body, template_key=template, rep_username=actor.user.username, utm_code=utm_code)
 
     try:
@@ -1825,7 +1839,7 @@ async def extend_trial(
     try:
         subject, html_body, text_body = await se.render_template(
             db, "trial_extension", contact_name=person.full_name, club_name=club.name,
-            rep_name=rep_name, utm_code=utm_code or "",
+            rep_name=rep_name, utm_code=utm_code or "", club_slug=org.slug,
         )
         html_body = se.apply_sales_utm(
             html_body, template_key="trial_extension", rep_username=actor.user.username, utm_code=utm_code,
