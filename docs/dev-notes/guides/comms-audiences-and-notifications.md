@@ -79,6 +79,7 @@
 38. `services/session_safety.rollback_keeping` is the ONE "rollback but keep instances readable". A bare `rollback()` expires loaded instances; the next attribute read raises MissingGreenlet far from the cause.
 39. Grade milestones (`milestone_scan.grade_milestones`): name folded through active `grade_merge_logs`, active players only, ids bound as `uuid[]` (never a subquery). One-grade players skipped, judged across ALL stats.
 40. `POST .../settings/test-email`: self-only `[Test]` digest, touches no delivery, 5 per 10 minutes.
+40a. A digest's links come from `notification_scan.digest_links(org)` (real send AND test email): `/login?club=<slug>` for the button, the same plus `next=/admin/notifications` for the footer. Never a bare `{base}/admin`: it carries no club, so a signed-out reader got the generic BetterCricket sign-in and a signed-in staff member got the home org that is literally named BetterCricket. `Login.jsx` validates both params (`club` is a slug, `next` an `/admin` path with no `//` or `..`), names the club from `GET /clubs/<slug>` (best effort, a paused club just shows no name), forwards a reader already signed in at that club, and says so when signed in at another. Any new email that links a club admin into the app should reuse this shape.
 
 **Old bell (v7.7.3)**
 
