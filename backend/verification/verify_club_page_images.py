@@ -232,7 +232,7 @@ check("the shipped template has no em or en dashes in the new section",
 # ── choosing clubs by hand: resolve_clubs, draw_clubs, the background list, the script ──
 if CONTROL:  # the feature did not exist: every entry point is absent
     for _n in ("resolve_clubs", "draw_clubs", "start_bulk", "bulk_status", "cancel_bulk", "why_not_public",
-               "embed_bare_picture"):
+               "embed_bare_picture", "link_bare_page_url", "embed_club_page"):
         if hasattr(cpi, _n):
             delattr(cpi, _n)
 
@@ -439,7 +439,7 @@ async def bare_case():
           f'<a href="{ctx2["club_page_url"]}"' in out and out.index("<a href") < out.index("<img"), out)
     check("the picture address is no longer printed as text", ">" + ctx2["club_page_image_url"] + "<" not in out
           and "<p>" + ctx2["club_page_image_url"] not in out, out)
-    check("the page link elsewhere in the copy is untouched", f"is now live at {ctx2['club_page_url']}</p>" in out, out)
+    check("picture-only rewrite leaves the page address text alone", f"is now live at {ctx2['club_page_url']}</p>" in out, out)
     check("no tokens or block markers are left", "{{" not in out and "<!--if" not in out and "<!--/if" not in out, out)
     # plain text body (no markup): escaped first, then the picture is embedded after
     plain = "Hi {{first_name}}\n\n{{club_page_image_url}}\n\nCheers"
@@ -465,11 +465,47 @@ async def bare_case():
     check("a body with no token is returned unchanged", emb("<p>Hello</p>") == "<p>Hello</p>" and emb(None) == "")
     # the render path really calls it, for the body only
     rp = COMMS_SRC[COMMS_SRC.index("def _render_parts"):COMMS_SRC.index("def _ses_config_set")]
-    check("both body branches of _render_parts embed the picture",
-          rp.count("club_page_images.embed_bare_picture(") == 2, rp.count("club_page_images.embed_bare_picture("))
+    check("both body branches of _render_parts embed the page link and picture",
+          rp.count("club_page_images.embed_club_page(") == 2, rp.count("club_page_images.embed_club_page("))
     check("the subject is merged without it (it must stay plain text)",
           "subject = _merge(subject or \"\", ctx)" in rp)
 asyncio.run(guarded("embed_bare_picture exists and runs", bare_case()))
+
+
+# ── a bare {{club_page_url}} becomes a live link ───────────────────────────
+async def link_case():
+    ln, full = cpi.link_bare_page_url, cpi.embed_club_page
+    ctx3 = {"club": "Hamilton Veterans Cricket Club", "club_page_url": f"{BASE}/hamilton",
+            "club_page_image_url": f"{BASE}/api/public/club-page/hamilton/image.png?v=1"}
+    typed = "<p>{{club}}'s public page is now live at {{club_page_url}}</p>\n<p>{{club_page_image_url}}</p>"
+    out = merge(full(typed), ctx3)
+    check("the typed address becomes a live link to the club's page",
+          f'<a href="{ctx3["club_page_url"]}"' in out and f'>{ctx3["club_page_url"]}</a>' in out, out)
+    check("the link wraps the words that were the address, not the sentence",
+          "is now live at <a" in out and "</a></p>" in out, out)
+    check("the picture is still embedded and linked in the same email",
+          f'<img src="{ctx3["club_page_image_url"]}"' in out, out)
+    check("no tokens or block markers are left", "{{" not in out and "<!--" not in out, out)
+    blank = merge(full(typed), {**ctx3, "club_page_url": "", "club_page_image_url": ""})
+    check("a club with no public page gets neither an empty link nor a broken image",
+          "<a" not in blank and "<img" not in blank and "{{" not in blank, blank)
+    check("the sentence still reads when there is no page", "is now live at </p>" in blank, blank)
+    nested = '<p><a href="https://x.test/y">see {{club_page_url}} now</a></p>'
+    check("a token inside an existing link's text is not wrapped in a second link", ln(nested) == nested, ln(nested))
+    check("a token after an earlier closed link is still linked",
+          ln('<a href="x">a</a> then {{club_page_url}}').count("<a ") == 2)
+    check("a token inside href= is left alone", ln('<a href="{{club_page_url}}">Open</a>') == '<a href="{{club_page_url}}">Open</a>')
+    check("a token inside single quotes is left alone", ln("<a href='{{club_page_url}}'>Open</a>") == "<a href='{{club_page_url}}'>Open</a>")
+    hand = (REPO / "docs/email-templates/trial-nurture/01-welcome-and-demo.html").read_text()
+    check("email 01 is unchanged by the full rewrite", full(hand) == hand)
+    check("running the link rewrite twice changes nothing more", ln(ln(typed)) == ln(typed))
+    check("padded tokens are found", "<a " in ln("<p>{{ club_page_url }}</p>"))
+    check("the subject path is not rewritten (no call there)",
+          "subject = _merge(subject or \"\", ctx)" in COMMS_SRC[COMMS_SRC.index("def _render_parts"):COMMS_SRC.index("def _ses_config_set")])
+    plain = merge(full(body_to_html("Visit {{club_page_url}} today\n\n{{club_page_image_url}}")), ctx3)
+    check("a plain-text body gets the live link and the picture too",
+          f'<a href="{ctx3["club_page_url"]}"' in plain and "<img" in plain and "Visit <a" in plain, plain)
+asyncio.run(guarded("link_bare_page_url exists and runs", link_case()))
 
 print(f"\n{'CONTROL RUN' if CONTROL else 'RUN'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)

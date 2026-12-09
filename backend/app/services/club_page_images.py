@@ -176,6 +176,38 @@ def embed_bare_picture(html: Optional[str]) -> str:
     return _BARE_PICTURE_RE.sub(lambda m: PICTURE_BLOCK, html or "")
 
 
+# The same for the page address. A bare ``{{club_page_url}}`` in the copy is a web address
+# typed as text; a send turns it into a live link to the club's home page (the address is also
+# the link text). Not touched: a token inside a tag (``href="{{club_page_url}}"``) or inside an
+# existing link's text (a nested link is invalid), so hand-built links keep working.
+_BARE_PAGE_URL_RE = re.compile(
+    r"(?<![=\"'(/])\{\{\s*club_page_url\s*\}\}(?![^<>]*>)")
+_ANCHOR_OPEN_RE = re.compile(r"<a[\s>]", re.I)
+
+PAGE_LINK = ('<!--if:club_page_url--><a href="{{club_page_url}}" '
+             'style="color:#16C784;text-decoration:underline;">{{club_page_url}}</a><!--/if-->')
+
+
+def _inside_link(html: str, pos: int) -> bool:
+    """Whether ``pos`` falls between an ``<a ...>`` and its ``</a>``."""
+    before = html[:pos]
+    opens = [m.start() for m in _ANCHOR_OPEN_RE.finditer(before)]
+    return bool(opens) and opens[-1] > before.lower().rfind("</a>")
+
+
+def link_bare_page_url(html: Optional[str]) -> str:
+    """Body HTML with each bare ``{{club_page_url}}`` replaced by a live link to the page."""
+    src = html or ""
+    return _BARE_PAGE_URL_RE.sub(
+        lambda m: m.group(0) if _inside_link(src, m.start()) else PAGE_LINK, src)
+
+
+def embed_club_page(html: Optional[str]) -> str:
+    """What a body goes through at send: the page address becomes a link and the picture
+    address becomes the linked picture. Body only: a subject must stay plain text."""
+    return embed_bare_picture(link_bare_page_url(html))
+
+
 # ── Holding a step for its picture ─────────────────────────────────────────
 
 def template_needs_picture(html: Optional[str]) -> bool:
