@@ -318,3 +318,187 @@ async def draw_pending(session_maker, *, limit: int = BATCH, club_slug: Optional
             logger.exception("Club page picture batch failed")
             summary.update(status="error", error=str(e)[:300])
             return summary
+
+
+# ── Choosing clubs by hand (the script and the All Clubs button) ───────────
+#
+# ``draw_pending`` above is the automatic job: live customers only, newest first, a picture
+# only when one is missing or old. A Super Admin asking for a picture is different: it is
+# always redrawn (that is what "re-build" means), for any club whose page is public, and a club
+# that cannot be drawn is named with the reason rather than silently dropped.
+
+MAX_MANUAL = 1000
+PAUSE_SECONDS = 1.0     # between clubs, so a long list is a trickle on our own site and not a burst
+KEEP_RESULTS = 60
+
+
+def why_not_public(row) -> Optional[str]:
+    """The reason a club's home page cannot be drawn, or None when it can. Mirrors what the
+    public image route and ``vars_by_club_ids`` require, so a picture drawn here is one the
+    email can actually use."""
+    if row.get("archived_at") is not None:
+        return "archived, so its public page is offline"
+    if not row.get("is_active"):
+        return "inactive, so its public page is offline"
+    if row.get("password_protected"):
+        return "its page is behind a Draft PIN"
+    if row.get("is_marketing_outreach"):
+        return "the BetterCricket outreach club, which has no public page"
+    if not valid_slug(row.get("slug")):
+        return "it has no usable web address"
+    return None
+
+
+async def resolve_clubs(session: AsyncSession, *, org_ids: Optional[Iterable] = None,
+                        slugs: Optional[Iterable[str]] = None, everyone: bool = False) -> tuple:
+    """``(targets, skipped)`` for a chosen set of clubs. ``targets`` are ``{org_id, slug, name}``
+    in name order; ``skipped`` are ``{ref, name, why}`` for every club that was asked for and
+    cannot be drawn, including ids and slugs that match nothing. Association workspaces are not
+    clubs and never match. ``everyone`` takes every public club."""
+    cols = ("o.id, o.slug, o.name, o.archived_at, o.is_active, "
+            "o.password_protected, o.is_marketing_outreach")
+    base = f"SELECT {cols} FROM organisations o WHERE o.workspace_kind IS NULL"
+    asked: list = []
+    if everyone:
+        rows = (await session.execute(text(base))).mappings().all()
+    else:
+        ids = [str(i) for i in (org_ids or [])]
+        sl = [str(s).strip().lower() for s in (slugs or []) if str(s).strip()]
+        asked = ids + sl
+        rows = []
+        if ids:
+            rows += (await session.execute(text(
+                base + " AND o.id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).mappings().all()
+        if sl:
+            rows += (await session.execute(text(
+                base + " AND o.slug = ANY(CAST(:sl AS text[]))"), {"sl": sl})).mappings().all()
+    targets, skipped, seen = [], [], set()
+    for r in rows:
+        r = dict(r)
+        if str(r["id"]) in seen:
+            continue
+        seen.add(str(r["id"]))
+        why = why_not_public(r)
+        if why:
+            if not everyone:   # "all" is every public club: the others are simply not in it
+                skipped.append({"ref": str(r["id"]), "name": r["name"], "why": why})
+        else:
+            targets.append({"org_id": str(r["id"]), "slug": r["slug"], "name": r["name"]})
+    found = seen | {str(r["slug"]) for r in rows}
+    for ref in dict.fromkeys(asked):
+        if ref not in found:
+            skipped.append({"ref": ref, "name": None, "why": "no such club"})
+    targets.sort(key=lambda t: (t["name"] or "").lower())
+    return targets, skipped
+
+
+async def draw_clubs(renderer, targets: list, *, base: Optional[str] = None,
+                     pause: float = PAUSE_SECONDS, should_stop=None, on_result=None) -> list:
+    """Draw each target in turn and return one result per club: ``drawn``, ``waiting`` (the page
+    has no data yet or is locked) or ``failed``. One club failing never stops the rest.
+    ``should_stop()`` is checked between clubs; ``on_result(result)`` is awaited after each."""
+    results: list = []
+    for i, t in enumerate(targets):
+        if should_stop is not None and should_stop():
+            break
+        try:
+            r = {"status": "drawn", "bytes": await draw_club(renderer, t["slug"], base=base)}
+        except NotReady as e:
+            r = {"status": "waiting", "detail": str(e)}
+        except Exception as e:  # noqa: BLE001 - one club must not stop the batch
+            logger.warning("Club page picture failed for %s: %s", t["slug"], e)
+            r = {"status": "failed", "detail": str(e)[:200]}
+        r.update(org_id=t["org_id"], slug=t["slug"], name=t["name"])
+        results.append(r)
+        if on_result is not None:
+            try:
+                await on_result(r)
+            except Exception:  # noqa: BLE001
+                logger.exception("Club page pictures: a result callback failed")
+        if pause and i < len(targets) - 1:
+            await asyncio.sleep(pause)
+    return results
+
+
+# One list at a time, in the server's own process, like the public-page rebuild: a long list is
+# a background job the screen polls, and a restart of the server ends it (the clubs already
+# drawn keep their pictures).
+_bulk: dict = {"running": False, "cancel": False, "total": 0, "done": 0, "drawn": 0, "waiting": 0,
+               "failed": 0, "current": None, "started_at": None, "finished_at": None,
+               "error": None, "results": []}
+_bulk_tasks: set = set()
+
+
+def bulk_status() -> dict:
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in _bulk.items()}
+
+
+def cancel_bulk() -> bool:
+    """Stop after the club being drawn now. True when a list was running."""
+    if _bulk["running"]:
+        _bulk["cancel"] = True
+        return True
+    return False
+
+
+async def start_bulk(session_maker, org_ids: Iterable, *, renderer_factory=None,
+                     base: Optional[str] = None, pause: float = PAUSE_SECONDS) -> dict:
+    """Start drawing the chosen clubs in the background. Returns ``{started, queued, skipped,
+    reason}`` and never raises. ``started`` is False, with ``reason``, when a list is already
+    running, nothing was chosen, nothing chosen can be drawn, or there is no event loop."""
+    out: dict = {"started": False, "queued": 0, "skipped": [], "reason": None}
+    try:
+        ids = list(dict.fromkeys(str(i) for i in org_ids))
+        if not ids:
+            out["reason"] = "Choose at least one club."
+            return out
+        if len(ids) > MAX_MANUAL:
+            out["reason"] = f"At most {MAX_MANUAL} clubs at a time. Narrow the list."
+            return out
+        if _bulk["running"]:
+            out["reason"] = "A list is already being drawn. Wait for it to finish or cancel it first."
+            return out
+        async with session_maker() as s:
+            targets, skipped = await resolve_clubs(s, org_ids=ids)
+        out["skipped"] = skipped
+        if not targets:
+            out["reason"] = "None of those clubs have a public page that can be drawn."
+            return out
+        if _bulk["running"]:   # another request got in while the clubs were being looked up
+            out["reason"] = "A list is already being drawn. Wait for it to finish or cancel it first."
+            return out
+        _bulk.update(running=True, cancel=False, total=len(targets), done=0, drawn=0, waiting=0,
+                     failed=0, current=None, started_at=time.time(), finished_at=None,
+                     error=None, results=[])
+        task = asyncio.get_running_loop().create_task(
+            _bulk_run(targets, renderer_factory, base, pause))
+        _bulk_tasks.add(task)
+        task.add_done_callback(_bulk_tasks.discard)
+        out.update(started=True, queued=len(targets))
+        return out
+    except Exception as e:  # noqa: BLE001
+        logger.exception("Club page pictures: could not start a list")
+        _bulk["running"] = False
+        out["reason"] = str(e)[:200]
+        return out
+
+
+async def _bulk_run(targets: list, renderer_factory, base, pause) -> None:
+    async def record(r: dict) -> None:
+        _bulk["done"] += 1
+        _bulk[{"drawn": "drawn", "waiting": "waiting"}.get(r["status"], "failed")] += 1
+        _bulk["results"] = (_bulk["results"] + [
+            {k: r.get(k) for k in ("org_id", "slug", "name", "status", "detail")}])[-KEEP_RESULTS:]
+        nxt = targets[_bulk["done"]] if _bulk["done"] < len(targets) else None
+        _bulk["current"] = nxt["name"] if nxt else None
+
+    try:
+        _bulk["current"] = targets[0]["name"]
+        async with (renderer_factory or HomeRenderer)() as renderer:
+            await draw_clubs(renderer, targets, base=base, pause=pause,
+                             should_stop=lambda: _bulk["cancel"], on_result=record)
+    except Exception as e:  # noqa: BLE001 - no Chromium: shown on the screen, never raised
+        logger.exception("Club page pictures: the list stopped")
+        _bulk["error"] = str(e)[:300]
+    finally:
+        _bulk.update(running=False, current=None, finished_at=time.time())

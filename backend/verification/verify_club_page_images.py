@@ -227,5 +227,200 @@ check("the shipped template has no em or en dashes in the new section",
       "—" not in tpl[tpl.index("<!--if:club_page_image_url-->"):tpl.index("<!--/if-->")]
       and "–" not in tpl[tpl.index("<!--if:club_page_image_url-->"):tpl.index("<!--/if-->")])
 
+
+# ── choosing clubs by hand: resolve_clubs, draw_clubs, the background list, the script ──
+if CONTROL:  # the feature did not exist: every entry point is absent
+    for _n in ("resolve_clubs", "draw_clubs", "start_bulk", "bulk_status", "cancel_bulk", "why_not_public"):
+        if hasattr(cpi, _n):
+            delattr(cpi, _n)
+
+ORGS = [
+    {"id": "11111111-1111-1111-1111-111111111111", "slug": "good-cc", "name": "Good CC", "archived_at": None,
+     "is_active": True, "password_protected": False, "is_marketing_outreach": False},
+    {"id": "22222222-2222-2222-2222-222222222222", "slug": "old-cc", "name": "Old CC", "archived_at": "2025-01-01",
+     "is_active": True, "password_protected": False, "is_marketing_outreach": False},
+    {"id": "33333333-3333-3333-3333-333333333333", "slug": "pin-cc", "name": "Pin CC", "archived_at": None,
+     "is_active": True, "password_protected": True, "is_marketing_outreach": False},
+    {"id": "44444444-4444-4444-4444-444444444444", "slug": "off-cc", "name": "Off CC", "archived_at": None,
+     "is_active": False, "password_protected": False, "is_marketing_outreach": False},
+    {"id": "55555555-5555-5555-5555-555555555555", "slug": "bettercricket", "name": "BetterCricket", "archived_at": None,
+     "is_active": True, "password_protected": False, "is_marketing_outreach": True},
+    {"id": "66666666-6666-6666-6666-666666666666", "slug": "new-club", "name": "New Club", "archived_at": None,
+     "is_active": True, "password_protected": False, "is_marketing_outreach": False},
+    {"id": "77777777-7777-7777-7777-777777777777", "slug": "boom", "name": "Boom CC", "archived_at": None,
+     "is_active": True, "password_protected": False, "is_marketing_outreach": False},
+    {"id": "88888888-8888-8888-8888-888888888888", "slug": "Bad Slug!", "name": "Bad Slug", "archived_at": None,
+     "is_active": True, "password_protected": False, "is_marketing_outreach": False},
+]
+
+class _OrgSession:
+    async def execute(self, q, params=None):
+        params = params or {}
+        if "ids" in params:
+            return _Rows([o for o in ORGS if o["id"] in params["ids"]])
+        if "sl" in params:
+            return _Rows([o for o in ORGS if o["slug"] in params["sl"]])
+        return _Rows(list(ORGS))
+
+class _OrgSM:
+    def __call__(self): return self
+    async def __aenter__(self): return _OrgSession()
+    async def __aexit__(self, *a): return False
+
+async def guarded(label, coro):
+    try:
+        await coro
+    except Exception as e:  # noqa: BLE001 - a missing feature must report, not crash the run
+        check(label, False, repr(e))
+
+async def resolve_case():
+    t, sk = await cpi.resolve_clubs(_OrgSession(), org_ids=[o["id"] for o in ORGS] + ["99999999-9999-9999-9999-999999999999"])
+    slugs = [x["slug"] for x in t]
+    check("a public club is a target", "good-cc" in slugs, slugs)
+    check("targets come back in name order", slugs == sorted(slugs, key=lambda x: x), slugs)
+    why = {s["name"] or s["ref"]: s["why"] for s in sk}
+    check("an archived club is skipped with its reason", "archived" in why.get("Old CC", ""), why)
+    check("a Draft PIN club is skipped with its reason", "Draft PIN" in why.get("Pin CC", ""), why)
+    check("an inactive club is skipped with its reason", "inactive" in why.get("Off CC", ""), why)
+    check("the outreach club is skipped", "outreach" in why.get("BetterCricket", ""), why)
+    check("a club with an unusable slug is skipped, never turned into a path", "web address" in why.get("Bad Slug", ""), why)
+    check("an id that matches nothing is named, not dropped",
+          why.get("99999999-9999-9999-9999-999999999999") == "no such club", why)
+    check("none of the skipped clubs is also a target",
+          not ({"old-cc", "pin-cc", "off-cc", "bettercricket", "Bad Slug!"} & set(slugs)), slugs)
+    t2, sk2 = await cpi.resolve_clubs(_OrgSession(), slugs=["Good-CC", "nope"])
+    check("a slug is matched without regard to case", [x["slug"] for x in t2] == ["good-cc"], t2)
+    check("an unknown slug is named", [s["why"] for s in sk2] == ["no such club"], sk2)
+    t3, sk3 = await cpi.resolve_clubs(_OrgSession(), everyone=True)
+    check("'all' is every public club and reports nobody as skipped",
+          sorted(x["slug"] for x in t3) == ["boom", "good-cc", "new-club"] and sk3 == [], (t3, sk3))
+    t4, _ = await cpi.resolve_clubs(_OrgSession(), org_ids=[ORGS[0]["id"], ORGS[0]["id"]], slugs=["good-cc"])
+    check("the same club asked for twice is drawn once", len(t4) == 1, t4)
+asyncio.run(guarded("resolve_clubs exists and runs", resolve_case()))
+
+class _ManualRenderer(_FakeRenderer):
+    pass
+
+async def draw_case2():
+    targets = [{"org_id": "1", "slug": s, "name": s} for s in ("good-cc", "new-club", "boom", "z")]
+    stop_after = {"n": 0}
+    seen = []
+    async def on_result(r):
+        seen.append(r["slug"])
+        stop_after["n"] += 1
+    r = await cpi.draw_clubs(_FakeRenderer(), targets, pause=0, on_result=on_result)
+    check("each club gets one result in order", [x["slug"] for x in r] == ["good-cc", "new-club", "boom", "z"], r)
+    check("statuses: drawn, waiting, failed, drawn",
+          [x["status"] for x in r] == ["drawn", "waiting", "failed", "drawn"], [x["status"] for x in r])
+    check("the callback saw every club", seen == ["good-cc", "new-club", "boom", "z"], seen)
+    r2 = await cpi.draw_clubs(_FakeRenderer(), targets, pause=0, should_stop=lambda: stop_after["n"] >= 6)
+    check("a stop request ends the list between clubs", len(r2) == 4, len(r2))
+    flag = {"stop": False}
+    async def stopper(res):
+        flag["stop"] = True
+    r3 = await cpi.draw_clubs(_FakeRenderer(), targets, pause=0, should_stop=lambda: flag["stop"], on_result=stopper)
+    check("stopping after the first club draws only the first", len(r3) == 1, len(r3))
+    async def bad_cb(res): raise RuntimeError("callback bug")
+    r4 = await cpi.draw_clubs(_FakeRenderer(), targets[:2], pause=0, on_result=bad_cb)
+    check("a broken callback does not stop the list", len(r4) == 2, len(r4))
+asyncio.run(guarded("draw_clubs exists and runs", draw_case2()))
+
+async def bulk_case():
+    st0 = cpi.bulk_status()
+    check("idle before anything is started", st0["running"] is False and st0["total"] == 0, st0)
+    gate = asyncio.Event()
+    in_flight = asyncio.Event()
+    class _SlowRenderer(_FakeRenderer):
+        async def shoot_home(self, url):
+            in_flight.set()
+            await gate.wait()
+            return await super().shoot_home(url)
+    ids = [o["id"] for o in ORGS]
+    out = await cpi.start_bulk(_OrgSM(), ids, renderer_factory=_SlowRenderer, pause=0)
+    check("a list starts and counts only the clubs that can be drawn", out["started"] and out["queued"] == 3, out)
+    check("the clubs that cannot be drawn are listed with reasons", len(out["skipped"]) == 5
+          and all(s["why"] for s in out["skipped"]), out["skipped"])
+    again = await cpi.start_bulk(_OrgSM(), ids, renderer_factory=_SlowRenderer, pause=0)
+    check("a second list while one runs is refused, with the reason",
+          again["started"] is False and "already" in (again["reason"] or ""), again)
+    check("the status shows it running with a total", cpi.bulk_status()["running"] and cpi.bulk_status()["total"] == 3,
+          cpi.bulk_status())
+    await asyncio.wait_for(in_flight.wait(), 5)
+    check("cancel reports a list was running", cpi.cancel_bulk() is True)
+    gate.set()
+    for _ in range(200):
+        if not cpi.bulk_status()["running"]:
+            break
+        await asyncio.sleep(0.01)
+    st = cpi.bulk_status()
+    check("cancelled: it stopped after the club in flight", st["running"] is False and st["done"] == 1, st)
+    check("the finished list says how it went", st["drawn"] + st["waiting"] + st["failed"] == st["done"], st)
+    check("cancel with nothing running is a no-op", cpi.cancel_bulk() is False)
+
+    # a full run to the end, no cancel
+    class _Fast(_FakeRenderer):
+        pass
+    out2 = await cpi.start_bulk(_OrgSM(), ids, renderer_factory=_Fast, pause=0)
+    for _ in range(300):
+        if not cpi.bulk_status()["running"]:
+            break
+        await asyncio.sleep(0.01)
+    st2 = cpi.bulk_status()
+    check("a whole list runs to the end", out2["started"] and st2["done"] == 3 and not st2["running"], st2)
+    check("counts match what happened: 1 drawn, 1 waiting, 1 failed",
+          (st2["drawn"], st2["waiting"], st2["failed"]) == (1, 1, 1), st2)
+    check("results name each club and status",
+          sorted((r["slug"], r["status"]) for r in st2["results"])
+          == [("boom", "failed"), ("good-cc", "drawn"), ("new-club", "waiting")], st2["results"])
+    check("nothing chosen is refused", (await cpi.start_bulk(_OrgSM(), []))["started"] is False)
+    none = await cpi.start_bulk(_OrgSM(), [ORGS[1]["id"], ORGS[2]["id"]])
+    check("a list with nothing drawable is refused with a reason",
+          none["started"] is False and "None of those" in (none["reason"] or "") and len(none["skipped"]) == 2, none)
+    big = await cpi.start_bulk(_OrgSM(), [f"{i:08d}-0000-0000-0000-000000000000" for i in range(cpi.MAX_MANUAL + 1)])
+    check("a list over the cap is refused", big["started"] is False and "At most" in (big["reason"] or ""), big)
+    class _NoChromium:
+        async def __aenter__(self): raise RuntimeError("no chromium here")
+        async def __aexit__(self, *a): return False
+    await cpi.start_bulk(_OrgSM(), ids, renderer_factory=_NoChromium, pause=0)
+    for _ in range(300):
+        if not cpi.bulk_status()["running"]:
+            break
+        await asyncio.sleep(0.01)
+    check("a browser that will not start ends the list with the error shown, not a crash",
+          cpi.bulk_status()["running"] is False and "no chromium" in (cpi.bulk_status()["error"] or ""), cpi.bulk_status())
+asyncio.run(guarded("start_bulk exists and runs", bulk_case()))
+
+# the script
+def load_script():
+    sys.modules["app.services.club_page_images"] = cpi
+    sys.modules["app.services"].club_page_images = cpi
+    sp = importlib.util.spec_from_file_location("build_club_page_image",
+                                                BACKEND / "app" / "scripts" / "build_club_page_image.py")
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+async def script_case():
+    scr = load_script()
+    lines = []
+    before = {p.name: p.stat().st_mtime_ns for p in (TMP / "club-pages").iterdir()}
+    dry = await scr.run(_OrgSM(), clubs=["good-cc", "pin-cc"], out=lines.append)
+    check("script dry run draws nothing and writes nothing",
+          dry["targets"] == 1 and dry["drawn"] == 0
+          and before == {p.name: p.stat().st_mtime_ns for p in (TMP / "club-pages").iterdir()}, (dry, lines))
+    check("script dry run says why a club is skipped", any("Draft PIN" in l for l in lines), lines)
+    check("script dry run tells you how to apply", any("--apply" in l for l in lines), lines)
+    lines.clear()
+    res = await scr.run(_OrgSM(), clubs=["good-cc", "new-club", "boom"], apply=True, pause=0,
+                        renderer_factory=_FakeRenderer, out=lines.append)
+    check("script --apply draws, reports waiting and failed separately",
+          (res["drawn"], res["waiting"], res["failed"]) == (1, 1, 1), res)
+    check("script --apply replaced the picture", (TMP / "club-pages" / "good-cc.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n")
+    allr = await scr.run(_OrgSM(), clubs=["all"], limit=2, out=lambda l: None)
+    check("script 'all' honours --limit", allr["targets"] == 2, allr)
+    none = await scr.run(_OrgSM(), clubs=["nope"], apply=True, out=lines.append)
+    check("script with an unknown club draws nothing and says so", none["targets"] == 0 and none["skipped"] == 1, none)
+asyncio.run(guarded("script runs", script_case()))
+
 print(f"\n{'CONTROL RUN' if CONTROL else 'RUN'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)
