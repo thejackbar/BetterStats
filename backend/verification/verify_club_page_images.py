@@ -64,16 +64,17 @@ def load_merge():
     tree = ast.parse(src)
     keep = []
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == "_merge":
+        if isinstance(node, ast.FunctionDef) and node.name in ("_merge", "_body_to_html"):
             keep.append(node)
         elif isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == "_OPTIONAL_BLOCK_RE" for t in node.targets):
             keep.append(node)
-    ns = {"re": re}
+    import html as _html_mod
+    ns = {"re": re, "html_lib": _html_mod}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "comms_merge", "exec"), ns)
-    return ns["_merge"], ("_OPTIONAL_BLOCK_RE" in ns)
+    return ns["_merge"], ("_OPTIONAL_BLOCK_RE" in ns), ns["_body_to_html"], src
 
-merge, has_blocks = load_merge()
+merge, has_blocks, body_to_html, COMMS_SRC = load_merge()
 if CONTROL:  # the old behaviour: only token substitution, and nothing ever waits
     def merge(text, ctx):  # noqa: F811
         out = text or ""
@@ -230,7 +231,8 @@ check("the shipped template has no em or en dashes in the new section",
 
 # ── choosing clubs by hand: resolve_clubs, draw_clubs, the background list, the script ──
 if CONTROL:  # the feature did not exist: every entry point is absent
-    for _n in ("resolve_clubs", "draw_clubs", "start_bulk", "bulk_status", "cancel_bulk", "why_not_public"):
+    for _n in ("resolve_clubs", "draw_clubs", "start_bulk", "bulk_status", "cancel_bulk", "why_not_public",
+               "embed_bare_picture"):
         if hasattr(cpi, _n):
             delattr(cpi, _n)
 
@@ -421,6 +423,53 @@ async def script_case():
     none = await scr.run(_OrgSM(), clubs=["nope"], apply=True, out=lines.append)
     check("script with an unknown club draws nothing and says so", none["targets"] == 0 and none["skipped"] == 1, none)
 asyncio.run(guarded("script runs", script_case()))
+
+
+# ── a bare {{club_page_image_url}} is embedded as the linked picture ───────
+async def bare_case():
+    emb = cpi.embed_bare_picture
+    ctx2 = {"first_name": "Mark", "club": "Hamilton Veterans Cricket Club",
+            "club_page_url": f"{BASE}/hamilton", "club_page_image_url": f"{BASE}/api/public/club-page/hamilton/image.png?v=1"}
+    # the body as it was typed in the editor: the address on a line of its own
+    typed = "<p>{{club}}'s public page is now live at {{club_page_url}}</p>\n<p>{{club_page_image_url}}</p>\n<p>Next</p>"
+    out = merge(emb(typed), ctx2)
+    check("a bare token becomes an <img> with the picture address",
+          f'<img src="{ctx2["club_page_image_url"]}"' in out, out)
+    check("the picture is wrapped in a link to the club's home page",
+          f'<a href="{ctx2["club_page_url"]}"' in out and out.index("<a href") < out.index("<img"), out)
+    check("the picture address is no longer printed as text", ">" + ctx2["club_page_image_url"] + "<" not in out
+          and "<p>" + ctx2["club_page_image_url"] not in out, out)
+    check("the page link elsewhere in the copy is untouched", f"is now live at {ctx2['club_page_url']}</p>" in out, out)
+    check("no tokens or block markers are left", "{{" not in out and "<!--if" not in out and "<!--/if" not in out, out)
+    # plain text body (no markup): escaped first, then the picture is embedded after
+    plain = "Hi {{first_name}}\n\n{{club_page_image_url}}\n\nCheers"
+    pout = merge(emb(body_to_html(plain)), ctx2)
+    check("a plain-text body gets the picture too, and the rest is still escaped text",
+          f'<img src="{ctx2["club_page_image_url"]}"' in pout and "Hi Mark<br>" in pout, pout)
+    # no picture yet: nothing at all, not a broken image or a bare token
+    blank = merge(emb(typed), {**ctx2, "club_page_image_url": ""})
+    check("with no picture yet the line disappears whole", "<img" not in blank and "club-page" not in blank
+          and "{{" not in blank, blank)
+    check("the rest of the email is intact when there is no picture", "<p>Next</p>" in blank, blank)
+    # the hand-built section in email 01 must not be rewritten
+    hand = (REPO / "docs/email-templates/trial-nurture/01-welcome-and-demo.html").read_text()
+    check("email 01's hand-built section is left exactly as written", emb(hand) == hand)
+    check("a token inside src= is left alone", emb('<img src="{{club_page_image_url}}">') == '<img src="{{club_page_image_url}}">')
+    check("a token inside single quotes or a style url() is left alone",
+          emb("<img src='{{ club_page_image_url }}'>") == "<img src='{{ club_page_image_url }}'>"
+          and emb("<div style=\"background:url({{club_page_image_url}})\">") ==
+          "<div style=\"background:url({{club_page_image_url}})\">")
+    check("running it twice changes nothing more", emb(emb(typed)) == emb(typed))
+    check("padded tokens are found", "<img" in emb("<p>{{  club_page_image_url  }}</p>"))
+    check("two bare tokens give two pictures", emb("<p>{{club_page_image_url}}</p><p>{{club_page_image_url}}</p>").count("<img") == 2)
+    check("a body with no token is returned unchanged", emb("<p>Hello</p>") == "<p>Hello</p>" and emb(None) == "")
+    # the render path really calls it, for the body only
+    rp = COMMS_SRC[COMMS_SRC.index("def _render_parts"):COMMS_SRC.index("def _ses_config_set")]
+    check("both body branches of _render_parts embed the picture",
+          rp.count("club_page_images.embed_bare_picture(") == 2, rp.count("club_page_images.embed_bare_picture("))
+    check("the subject is merged without it (it must stay plain text)",
+          "subject = _merge(subject or \"\", ctx)" in rp)
+asyncio.run(guarded("embed_bare_picture exists and runs", bare_case()))
 
 print(f"\n{'CONTROL RUN' if CONTROL else 'RUN'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)

@@ -150,6 +150,32 @@ async def vars_for_marketing_club(session: AsyncSession, club) -> dict:
     return (await vars_by_club_ids(session, [club.id])).get(club.id, dict(BLANK_VARS))
 
 
+# ── A bare {{club_page_image_url}} becomes the picture ─────────────────────
+
+# The token is an address. In a template it belongs inside ``<img src="...">``, but the visual
+# editor makes it easy to type it on a line of its own, and the email then shows a bare URL.
+# Wherever the token stands as text (not inside a tag), a send replaces it with the picture,
+# linked to the club's home page, inside an optional block so it vanishes when there is no
+# picture. A token already inside a tag (``src="{{club_page_image_url}}"``) is left alone, so a
+# hand-built section such as email 01's is not touched and the rewrite is safe to repeat.
+_BARE_PICTURE_RE = re.compile(
+    r"(?<![=\"'(/])\{\{\s*" + TEMPLATE_TOKEN + r"\s*\}\}(?![^<>]*>)")
+
+PICTURE_BLOCK = (
+    '<!--if:club_page_image_url--><div style="margin:16px 0;">'
+    '<a href="{{club_page_url}}" style="text-decoration:none;">'
+    '<img src="{{club_page_image_url}}" width="528" '
+    'alt="{{club}} on BetterCricket. Tap to open the home page." '
+    'style="display:block;width:100%;max-width:528px;height:auto;border:1px solid #4b5563;border-radius:10px;">'
+    '</a></div><!--/if-->')
+
+
+def embed_bare_picture(html: Optional[str]) -> str:
+    """Body HTML with each bare ``{{club_page_image_url}}`` replaced by the linked picture.
+    For the body only: a subject must stay plain text."""
+    return _BARE_PICTURE_RE.sub(lambda m: PICTURE_BLOCK, html or "")
+
+
 # ── Holding a step for its picture ─────────────────────────────────────────
 
 def template_needs_picture(html: Optional[str]) -> bool:

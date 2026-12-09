@@ -534,7 +534,7 @@ MERGE_VARIABLES = [
     {"name": "teaser_url", "desc": "Link to the recipient club's own season page (blank if the club has no snapshot yet). Opens a page where tapping anything invites them to claim the club", "marketing_only": True},
     {"name": "teaser_image_url", "desc": "Address of the recipient club's season picture, for an image in the email (blank until the picture has been drawn). Put it inside a link to {{teaser_url}}", "marketing_only": True},
     {"name": "club_page_url", "desc": "Link to the recipient club's live BetterCricket home page (blank if the club has no public page)", "marketing_only": True},
-    {"name": "club_page_image_url", "desc": "Address of a picture of the recipient club's live home page, for an image in the email (blank until it has been drawn). Put it inside a link to {{club_page_url}}. Wrap the section in <!--if:club_page_image_url--> ... <!--/if--> and it is left out when there is no picture", "marketing_only": True},
+    {"name": "club_page_image_url", "desc": "Address of a picture of the recipient club's live home page, for an image in the email (blank until it has been drawn). Put it on a line of its own and the email shows the picture, linked to the club's home page, or nothing if there is no picture yet. For your own layout, use it inside <img src=\"...\">, and wrap the section in <!--if:club_page_image_url--> ... <!--/if--> to leave it out when there is no picture", "marketing_only": True},
     {"name": "utm_source", "desc": "Source from this email's UTM section (place inside a link)", "marketing_only": True},
     {"name": "utm_medium", "desc": "Medium from this email's UTM section (place inside a link)", "marketing_only": True},
     {"name": "utm_campaign", "desc": "Campaign from this email's UTM section (place inside a link)", "marketing_only": True},
@@ -710,13 +710,13 @@ def _render_parts(org: Organisation, *, subject: str, body_html: str, utm: dict,
     text_tail = f"\n\n—\n{footer}\n{unsub_text}" if footer else f"\n\n—\n{unsub_text}"
     link_code = str(ctx.get("utm_code") or "").strip() if apply_utm else ""
     if _is_full_doc(body_html):
-        merged = _merge(body_html or "", ctx)
+        merged = _merge(club_page_images.embed_bare_picture(body_html or ""), ctx)
         if apply_utm:
             merged = _apply_utm(merged, utm, link_code)
         html = _inject_footer(merged, footer, unsub_url, club_name, apply_utm)
         text = _html_to_text(merged) + text_tail
     else:
-        inner = _merge(_body_to_html(body_html or ""), ctx)
+        inner = _merge(club_page_images.embed_bare_picture(_body_to_html(body_html or "")), ctx)
         if apply_utm:
             inner = _apply_utm(inner, utm, link_code)
         html = _wrap_html(org, inner, footer, unsub_url, club_name)
