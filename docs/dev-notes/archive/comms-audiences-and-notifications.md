@@ -1011,7 +1011,7 @@ Two review points. The step editor now reads Step name, Send (template rows and 
 
 Verification: the campaigns browser suite (72 checks) covers the field order, the timing in words and the dates dropping away under Only clubs that qualify from now on. The control run on the previous screen was not repeated for this layout-only change.
 
-## Emailed sign-in links name the club (v9.172.9.2)
+## Emailed sign-in links name the club (v9.172.9.3)
 
 The notification digest's "Open BetterCricket" button pointed at `{public_base_url}/admin`. That URL carries no club: signed out it reached the generic BetterCricket sign-in, and a staff member signed in at their home organisation (named BetterCricket) saw that organisation's dashboard, which read as a bogus club. A new `services/club_login_link.py` builds `/login?club=<slug>` (and `&next=/admin/...` for a deeper page); `Login.jsx` reads `club` and `next` (both validated), shows the club's name, forwards a reader already signed in at that club, and notes when they are signed in at another.
 

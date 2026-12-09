@@ -377,31 +377,170 @@ def _club_batting(inn: dict, team: dict) -> bool:
     return bool(named) and sum(1 for g in named if g in roster) * 2 > len(named)
 
 
-def _hidden_count(team: dict) -> int:
+_NO_ACC = {"keys": frozenset(), "players": 0}
+
+
+def _bat_key(n: int, order) -> str:
+    return f"batting:{n}:{order}"
+
+
+def _hidden_lines(scorecard: dict, team: dict):
+    """Every hidden line on the club's side, with the key it is known by: ``batting:<innings>:<bat
+    order>`` in the innings the club batted, ``bowling|fielding:<innings>:<n>`` (n counts that
+    innings' hidden lines of that kind, from 1) in the innings the other side batted."""
+    for inn in scorecard.get("innings") or []:
+        n = _inn_num(inn)
+        if _club_batting(inn, team):
+            for b in inn.get("batting") or []:
+                if _row_hidden(b):
+                    yield _bat_key(n, b.get("batOrder")), "batting", n, b
+        else:
+            for kind in ("bowling", "fielding"):
+                k = 0
+                for r in inn.get(kind) or []:
+                    if not _row_hidden(r):
+                        continue
+                    k += 1
+                    yield f"{kind}:{n}:{k}", kind, n, r
+
+
+def _sheet_hidden(team: dict) -> int:
     return sum(1 for p in team.get("players") or [] if is_hidden(p))
 
 
-def _bat_slots(scorecard: dict, team: dict) -> list[tuple[int, int]]:
-    """(innings, bat order) of every hidden batter in the club's first innings."""
+def _hidden_count(team: dict, acc: Optional[dict] = None) -> int:
+    """Hidden players on the team sheet still unknown: the sheet's hidden entries less those whose
+    lines are already counted on one of the club's players (`_accounted`)."""
+    return max(0, _sheet_hidden(team) - (acc or _NO_ACC)["players"])
+
+
+def _bat_slots(scorecard: dict, team: dict, acc: Optional[dict] = None) -> list[tuple[int, int]]:
+    """(innings, bat order) of every hidden batter in the club's first innings whose line is not
+    already counted on one of the club's players."""
+    keys = (acc or _NO_ACC)["keys"]
     club_inns = [i for i in scorecard.get("innings") or [] if _club_batting(i, team)]
     if not club_inns:
         return []
     n = _inn_num(club_inns[0])
     return [(n, b.get("batOrder")) for b in club_inns[0].get("batting") or []
-            if _row_hidden(b) and b.get("batOrder") is not None]
+            if _row_hidden(b) and b.get("batOrder") is not None and _bat_key(n, b.get("batOrder")) not in keys]
 
 
-def _no_bat_count(scorecard: dict, team: dict) -> int:
+def _no_bat_count(scorecard: dict, team: dict, acc: Optional[dict] = None) -> int:
     """Hidden players on the team sheet with no hidden batting spot: they did not bat (or the card
     lists no spot), so a link for them is keyed `0:k` (innings 0, k-th such player)."""
-    return max(0, _hidden_count(team) - len(_bat_slots(scorecard, team)))
+    return max(0, _hidden_count(team, acc) - len(_bat_slots(scorecard, team, acc)))
 
 
-def _extra_choices(scorecard: dict, team: dict) -> list[dict]:
+def _only_hidden(scorecard: dict, team: dict, acc: Optional[dict] = None) -> bool:
+    """Is there at most one unknown hidden player on the side (so every hidden line left is theirs)?"""
+    return max(_hidden_count(team, acc), len(_bat_slots(scorecard, team, acc))) <= 1
+
+
+async def _accounted(db: AsyncSession, org_id, game_id, scorecard: dict, team: dict) -> dict:
+    """The club side's hidden lines that are already counted on one of the club's players.
+
+    Cricket Australia can carry a player the club holds under the hidden id while the stored game
+    already has their rows (stored before CA hid them, or matched by name). Such a line is not an
+    unknown player: left in, the side reads as two hidden players and a link for the real one takes
+    only their batting spot. A hidden line is counted when exactly one stored row of the game
+    matches it: same innings and figures, the batting spot too for a batter, on a player of the club
+    who is not named on the team sheet and holds no hidden link on the game (a link's own rows never
+    explain a line). Fielding follows only a player already matched by batting or bowling.
+    Returns ``{"keys": {line keys}, "players": n}``; never raises (nothing counted on a failure)."""
+    try:
+        async with db.begin_nested():
+            return await _accounted_rows(db, org_id, game_id, scorecard, team)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fill-in hidden lines: could not check stored rows for %s: %s", game_id, exc)
+        return _NO_ACC
+
+
+async def _accounted_rows(db, org_id, game_id, scorecard, team) -> dict:
+    lines = list(_hidden_lines(scorecard, team))
+    if not lines:
+        return _NO_ACC
+    args = {"o": str(org_id), "g": str(game_id)}
+    linked = {str(r[0]) for r in (await db.execute(text(
+        "SELECT player_id FROM fill_in_hidden_links WHERE organisation_id = CAST(:o AS UUID) "
+        "AND game_id = CAST(:g AS UUID) AND removed_at IS NULL"), args)).all()}
+    by_guid, merged, unique = await _org_maps(db, org_id)
+    roster = team.get("players") or []
+    named = {}
+    for p in roster:
+        guid = p.get("participantId") or ""
+        kp = _known(guid, by_guid, merged) if guid else None
+        if kp is not None:
+            named[guid] = kp
+    named_pids = {str(v) for v in {**named, **participant_names.resolve_roster_by_name(roster, named, unique)}.values()}
+    skip = linked | named_pids
+
+    q = {
+        "batting": "SELECT b.player_id::text AS pid, b.innings_number AS n, b.batting_position AS pos, b.runs, b.balls, "
+                   "b.did_not_bat FROM batting_innings b JOIN players p ON p.id = b.player_id "
+                   "WHERE b.game_id = CAST(:g AS UUID) AND p.organisation_id = CAST(:o AS UUID)",
+        "bowling": "SELECT b.player_id::text AS pid, b.innings_number AS n, b.overs, b.maidens, b.runs, b.wickets "
+                   "FROM bowling_spells b JOIN players p ON p.id = b.player_id "
+                   "WHERE b.game_id = CAST(:g AS UUID) AND p.organisation_id = CAST(:o AS UUID)",
+        "fielding": "SELECT f.player_id::text AS pid, f.catches, f.catches_wk, f.run_outs, f.stumpings "
+                    "FROM fielding_stats f JOIN players p ON p.id = f.player_id "
+                    "WHERE f.game_id = CAST(:g AS UUID) AND p.organisation_id = CAST(:o AS UUID)",
+    }
+    rows = {k: [dict(r) for r in (await db.execute(text(sql), args)).mappings().all() if r["pid"] not in skip]
+            for k, sql in q.items()}
+
+    def num(v):
+        try:
+            return round(float(v or 0), 2)
+        except (TypeError, ValueError):
+            return None
+
+    def bat_dnb(r):
+        how = (r.get("dismissalType") or "").strip().lower()
+        return (r.get("dismissalTypeId") or 0) == 0 or how in ("absent", "did not bat", "dnb")
+
+    def fits(kind, n, line, row):
+        if kind == "batting":
+            if row["n"] != n or row["pos"] is None or row["pos"] != line.get("batOrder"):
+                return False
+            if bat_dnb(line):
+                return bool(row["did_not_bat"])
+            return (not row["did_not_bat"] and num(row["runs"]) == num(line.get("runsScored"))
+                    and num(row["balls"]) == num(line.get("ballsFaced")))
+        if kind == "bowling":
+            return (row["n"] == n and num(row["overs"]) == num(line.get("oversBowled"))
+                    and num(row["maidens"]) == num(line.get("maidensBowled"))
+                    and num(row["runs"]) == num(line.get("runsConceded"))
+                    and num(row["wickets"]) == num(line.get("wicketsTaken")))
+        ct = line.get("totalCatches")
+        if ct is None:
+            ct = (line.get("catches") or 0) + (line.get("wicketKeeperCatches") or 0)
+        return (num(max(row["catches"] or 0, row["catches_wk"] or 0)) == num(ct)
+                and num(row["run_outs"]) == num(line.get("runOuts"))
+                and num(row["stumpings"]) == num(line.get("stumpings")))
+
+    keys, players, used = set(), set(), set()
+    for want in ("batting", "bowling", "fielding"):
+        for key, kind, n, line in lines:
+            if kind != want:
+                continue
+            hits = [i for i, r in enumerate(rows[kind]) if (kind, i) not in used and fits(kind, n, line, r)
+                    and (kind != "fielding" or r["pid"] in players)]
+            if len(hits) != 1:
+                continue
+            used.add((kind, hits[0]))
+            keys.add(key)
+            players.add(rows[kind][hits[0]]["pid"])
+    return {"keys": frozenset(keys), "players": len(players)}
+
+
+def _extra_choices(scorecard: dict, team: dict, acc: Optional[dict] = None) -> list[dict]:
     """The hidden bowling and fielding lines in the innings the club did NOT bat in (the club's own
     hidden players bowled and fielded there), each keyed ``bowling:<innings>:<n>`` or
     ``fielding:<innings>:<n>`` (n counts that innings' hidden lines of that kind, from 1). With two or
-    more hidden players the card cannot say whose they were, so the club picks them for a link."""
+    more hidden players the card cannot say whose they were, so the club picks them for a link. A line
+    already counted on one of the club's players (`acc`) is nobody's to pick."""
+    keys = (acc or _NO_ACC)["keys"]
     out = []
     for inn in scorecard.get("innings") or []:
         if _club_batting(inn, team):
@@ -413,7 +552,8 @@ def _extra_choices(scorecard: dict, team: dict) -> list[dict]:
                 if not _row_hidden(r):
                     continue
                 k += 1
-                out.append({"key": f"{kind}:{n}:{k}", "kind": kind, "innings": n, "row": r})
+                if f"{kind}:{n}:{k}" not in keys:
+                    out.append({"key": f"{kind}:{n}:{k}", "kind": kind, "innings": n, "row": r})
     return out
 
 
@@ -432,7 +572,7 @@ def _extra_label(c: dict) -> str:
     return "Fielding " + ", ".join(bits)
 
 
-def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int, extras=()) -> Optional[dict]:
+def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int, extras=(), acc: Optional[dict] = None) -> Optional[dict]:
     """The rows a link takes: ``{"take": {innings: {"batting", "bowling", "fielding"}}, "only_hidden"}``.
 
     A link is keyed by where the hidden player sits on the card: ``(innings, bat order)`` for a batter
@@ -440,17 +580,23 @@ def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int, extras=()) -
     always counts the game played). When they are the side's ONLY hidden player, every hidden line of
     the club's side is theirs: later innings' batting, and the bowling and fielding in the innings the
     other side batted. Otherwise only the batting spot, plus any bowling and fielding lines the club
-    picked for them (`extras`, keys from `_extra_choices`). None when the card has no such player."""
+    picked for them (`extras`, keys from `_extra_choices`). None when the card has no such player.
+
+    `acc` (from `_accounted`) names hidden lines already counted on one of the club's players: they
+    are nobody's to take, and the player behind them is not counted as a hidden player, so the one
+    unknown hidden player left takes the rest of the side's hidden lines without the club ticking
+    them. `sheet_only` says whether the team sheet alone had one hidden player."""
+    keys = (acc or _NO_ACC)["keys"]
     innings = scorecard.get("innings") or []
     club_inns = [i for i in innings if _club_batting(i, team)]
-    only = _hidden_count(team) <= 1
+    only = _only_hidden(scorecard, team, acc)
     take: dict[int, dict] = {}
     anchor = None
     if inn_no == 0:
-        if not (1 <= int(bat_order) <= _no_bat_count(scorecard, team)):
+        if not (1 <= int(bat_order) <= _no_bat_count(scorecard, team, acc)):
             return None
     else:
-        if not club_inns or _inn_num(club_inns[0]) != inn_no:
+        if not club_inns or _inn_num(club_inns[0]) != inn_no or _bat_key(inn_no, bat_order) in keys:
             return None
         anchor = next((b for b in club_inns[0].get("batting") or []
                        if b.get("batOrder") == bat_order and _row_hidden(b)), None)
@@ -462,21 +608,19 @@ def _plan(scorecard: dict, team: dict, inn_no: int, bat_order: int, extras=()) -
         return take.setdefault(n, {"batting": [], "bowling": [], "fielding": []})
 
     if only:
-        for inn in innings:
-            n = _inn_num(inn)
-            if inn in club_inns:
-                bucket(n)["batting"] += [b for b in inn.get("batting") or [] if _row_hidden(b) and b is not anchor]
-            else:
-                # The other side batting: the club's hidden player bowled and fielded here.
-                bucket(n)["bowling"] += [b for b in inn.get("bowling") or [] if _row_hidden(b)]
-                bucket(n)["fielding"] += [f for f in inn.get("fielding") or [] if _row_hidden(f)]
+        # Every hidden line of the side not already counted on someone: in the innings the club
+        # batted, its hidden batting; in the innings the other side batted, its hidden bowling and
+        # fielding (the club's hidden player bowled and fielded there).
+        for key, kind, n, row in _hidden_lines(scorecard, team):
+            if key not in keys and row is not anchor:
+                bucket(n)[kind].append(row)
     else:
-        choices = {c["key"]: c for c in _extra_choices(scorecard, team)}
+        choices = {c["key"]: c for c in _extra_choices(scorecard, team, acc)}
         for key in extras or ():
             c = choices.get(key)
             if c is not None:
                 bucket(c["innings"])[c["kind"]].append(c["row"])
-    return {"take": take, "only_hidden": only}
+    return {"take": take, "only_hidden": only, "sheet_only": _sheet_hidden(team) <= 1}
 
 
 def _plan_card(scorecard: dict, team: dict, plan: dict) -> dict:
@@ -517,12 +661,16 @@ async def _apply_link(db: AsyncSession, org_id, game_id, scorecard: dict, link: 
     if before["appearance"] or before["batting"] or before["bowling"] or before["fielding"]:
         return None
     for team in club_teams(scorecard, org_id):
-        plan = _plan(scorecard, team, link["innings_number"], link["bat_order"], _extras_of(link))
+        acc = await _accounted(db, org_id, game_id, scorecard, team)
+        plan = _plan(scorecard, team, link["innings_number"], link["bat_order"], _extras_of(link), acc)
         if plan is None:
             continue
         await attach(db, str(org_id), uuid.UUID(str(game_id)), _plan_card(scorecard, team, plan), {_MARK: pid})
-        # `only_hidden` rides along so the match page knows every hidden line of the side is theirs.
-        return {**await _player_rows(db, game_id, pid), "only_hidden": plan["only_hidden"]}
+        # `only_hidden` rides along so the match page knows the link took the side's hidden lines;
+        # `sheet_only` says whether the sheet itself had one hidden player (then every hidden line on
+        # the page is theirs, partnerships included).
+        return {**await _player_rows(db, game_id, pid), "only_hidden": plan["only_hidden"],
+                "sheet_only": plan["sheet_only"]}
     return None
 
 
@@ -540,21 +688,22 @@ async def _hidden_rows(db: AsyncSession, org_id, game_id: str, scorecard: dict, 
     lines the club can say were theirs (`taken` when another link holds one)."""
     if not on_sheet and not _bat_slots(scorecard, team):
         return []
+    acc = await _accounted(db, org_id, game_id, scorecard, team)
     links = {(r["innings_number"], r["bat_order"]): r for r in (await db.execute(text("""
         SELECT l.id, l.innings_number, l.bat_order, l.player_id::text AS player_id, l.extra_rows,
                COALESCE(p.display_name_override, p.name) AS player_name
         FROM fill_in_hidden_links l JOIN players p ON p.id = l.player_id
         WHERE l.organisation_id = CAST(:o AS UUID) AND l.game_id = CAST(:g AS UUID) AND l.removed_at IS NULL
     """), {"o": str(org_id), "g": game_id})).mappings().all()}
-    slots = _bat_slots(scorecard, team) + [(0, k) for k in range(1, _no_bat_count(scorecard, team) + 1)]
-    only = _hidden_count(team) <= 1
-    choices = [] if only else _extra_choices(scorecard, team)
+    slots = _bat_slots(scorecard, team, acc) + [(0, k) for k in range(1, _no_bat_count(scorecard, team, acc) + 1)]
+    only = _only_hidden(scorecard, team, acc)
+    choices = [] if only else _extra_choices(scorecard, team, acc)
     held = {key: ln["player_name"] for ln in links.values() for key in _extras_of(ln)}
     out = []
     for n, order in slots:
         link = links.get((n, order))
         mine = _extras_of(link) if link else []
-        plan = _plan(scorecard, team, n, order, mine) or {"take": {}, "only_hidden": only}
+        plan = _plan(scorecard, team, n, order, mine, acc) or {"take": {}, "only_hidden": only}
         bat = [r for t in plan["take"].values() for r in t["batting"]]
         bowl = [r for t in plan["take"].values() for r in t["bowling"]]
         fld = [r for t in plan["take"].values() for r in t["fielding"]]
@@ -998,7 +1147,10 @@ async def _apply_to_scorecard(db, org_id, game_id, viewer, batting, bowling, fie
                         and r.get("innings_number") in club_inns), None)
             if dnb is not None:
                 _name(dnb, pid, name)
-        if took_more:
+        # Partnerships carry no figures to match on, so a ******** batter in a stand is named only
+        # when the team sheet itself had one hidden player (a hidden line already counted on another
+        # player can sit in a stand too).
+        if ids.get("sheet_only", took_more):
             for pt in partnerships:
                 if pt.get("innings_number") not in club_inns:
                     continue
