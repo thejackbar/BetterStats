@@ -53,7 +53,7 @@ from app.models.db import (
     CommsSequenceEvent, CommsTemplate, MarketingClub, Organisation, OrgModuleSubscription, User,
     async_session_maker,
 )
-from app.services import club_trial_window, comms_limits, comms_segments
+from app.services import club_page_images, club_trial_window, comms_limits, comms_segments
 from app.services.marketing_org import org_is_outreach
 from app.services.send_rate_limiter import send_limiter
 
@@ -897,6 +897,15 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                         if k2 == "at" and v2 <= now:
                             still.append((e, w))
                     continue
+                if e.marketing_club_id and club_page_images.template_needs_picture(tpl.html):
+                    # The step shows the club's live home page. Wait for the page to fill and the
+                    # picture to be drawn; after WAIT_HOURS it goes out without that section.
+                    pv = (await club_page_images.vars_by_club_ids(s, [e.marketing_club_id])).get(
+                        e.marketing_club_id)
+                    if club_page_images.should_hold(pv, e.next_due_at, now):
+                        e.hold_reason = club_page_images.HOLD_REASON
+                        summary["held"] += 1
+                        continue
                 if not can_send or len(r.contacts) > allowance:
                     # Held, not skipped: it stays due and is tried again. Dropped contacts are
                     # logged only when the step actually proceeds, so a held retry never repeats them.
@@ -911,7 +920,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                 to_send.append((e, w, idx, step, variant, tpl, seg_name, crit, r.contacts))
 
             if to_send:
-                trial_by_club, teaser_by_club, mcs = {}, {}, {}
+                trial_by_club, teaser_by_club, page_by_club, mcs = {}, {}, {}, {}
                 club_ids = [e.marketing_club_id for e, *_ in to_send if e.marketing_club_id]
                 if club_ids:
                     mcs = {m.id: m for m in (await s.execute(
@@ -919,6 +928,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                     from app.services import club_teaser_images
                     trial_by_club = await club_trial_window.vars_by_marketing_club(s, list(mcs.values()), now=now)
                     teaser_by_club = await club_teaser_images.vars_by_marketing_club(s, list(mcs.values()))
+                    page_by_club = await club_page_images.vars_by_club_ids(s, list(mcs.keys()))
                 _, _, _, footer = C._sender(org)
                 for e, w, idx, step, variant, tpl, seg_name, crit, contacts in to_send:
                     camp = await _ledger(s, org, seq, idx, step, variant, tpl, e.cycle or "", now)
@@ -931,7 +941,9 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                         extra = C._contact_vars(
                             mc, c.merge_vars,
                             {**trial_by_club.get(mc.id, club_trial_window.BLANK_TRIAL_VARS),
-                             **teaser_by_club.get(mc.id, {})} if mc is not None else None)
+                             **teaser_by_club.get(mc.id, {}),
+                             **page_by_club.get(mc.id, club_page_images.BLANK_VARS)}
+                            if mc is not None else None)
                         unsub = C._unsub_url(C._unsub_token(org.id, c.id, camp.id))
                         msg = C._render(org, camp, email=c.email, name=c.name, unsub_url=unsub,
                                         footer=footer, extra_vars=extra)
