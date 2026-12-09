@@ -17,7 +17,9 @@ WHAT IT CHECKS, per innings (a check is skipped where the card does not hold wha
   RUNS        the bowlers' runs plus byes and leg byes against the innings total.
   WICKETS     the bowlers' wickets against the wickets lost. More than the innings lost is impossible; fewer is
               fine (run outs), so only "more" is reported.
-  NOT BATTED  a batter marked out, 0 runs, no balls faced: usually a player who did not bat.
+  NOT BATTED  a batter marked out, 0 runs, no balls faced, on an innings where other batters do have balls
+              faced: usually a player who did not bat. Not reported where no one on the innings has balls (old
+              scorebook cards), because there a duck is a duck.
   TWICE       one name on the same innings' batting list twice. The table refuses one player twice, so this is
               a duplicate player record, which a merge would fix.
 
@@ -80,8 +82,11 @@ def check_game(g: dict, innings: dict, batting: list, bowling: list) -> list[tup
         for who, k in seen.items():
             if k > 1:
                 out.append(("TWICE", f"{label}: {who} is on the batting list {k} times (a duplicate player record?)"))
+        # Only where balls faced were kept for this innings: on a scorebook-era card no one has balls, so a duck
+        # there is a duck, not a player who did not bat.
+        balls_kept = any(b["balls"] is not None for b in bats)
         for b in bats:
-            if not b["not_out"] and (b["runs"] or 0) == 0 and b["balls"] is None:
+            if balls_kept and not b["not_out"] and (b["runs"] or 0) == 0 and b["balls"] is None:
                 out.append(("NOT BATTED", f"{label}: {b['player']} is out for 0 with no balls faced; did they bat?"))
 
         if inn is None:

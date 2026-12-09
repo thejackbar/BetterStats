@@ -11,6 +11,7 @@ real Postgres against games built to fail one sum each, plus games that must pas
     an unknown bowler (the Portland 2013 shape), batters and extras against a stored total, dismissals against
     wickets, bowlers' wickets above the innings lost, out for 0 with no balls, and a player on the list twice
     are each reported once, as the kind they are, with the figures in the sentence;
+  * out for 0 is only reported where other batters on the innings have balls faced (an old scorebook card is not flagged);
   * a check is skipped where the card does not hold what it needs (no overs, one sundries figure);
   * another club's games are never read, and the audit writes nothing (a before and after fingerprint);
   * the command line prints the report, resolves a slug, writes the CSV, and refuses an unknown club.
@@ -66,7 +67,7 @@ NAMES = ["Alpha, A", "Bravo, B", "Charlie, C", "Delta, D", "Echo, E", "Foxtrot, 
 P = {n: f"d4000000-0000-0000-0000-0000000000{i + 10}" for i, n in enumerate(NAMES)}
 OP = "d4000000-0000-0000-0000-0000000000ff"
 DUP = "d4000000-0000-0000-0000-0000000000fe"
-KEYS = ["clean", "twosides", "wrongbox", "geelong", "portland", "zero", "mismatch", "wickets", "twice", "sparse", "other"]
+KEYS = ["clean", "twosides", "wrongbox", "geelong", "portland", "zero", "scorebook", "mismatch", "wickets", "twice", "sparse", "other"]
 G = {k: f"d5000000-0000-0000-0000-0000000000{i + 10}" for i, k in enumerate(KEYS)}
 
 
@@ -162,6 +163,13 @@ async def seed() -> None:
         await bat(s, "zero", "Bravo, B", 1, 0, None, out=True)
         await bat(s, "zero", "Charlie, C", 1, 20, 25, out=False)
 
+        # 6b. SCOREBOOK: an old card with no balls faced for anyone: a duck is a duck, nothing to flag. 40 + 0 + 10 = 50, two out.
+        await game(s, "scorebook", ORG, SEASON, GRADE, date(2012, 2, 5), "Scorebook Over 60s")
+        await inn(s, "scorebook", 1, "us", byes=0, lb=0, wides=0, nb=0, total=50, wkts=2)
+        await bat(s, "scorebook", "Alpha, A", 1, 40, None)
+        await bat(s, "scorebook", "Bravo, B", 1, 0, None, out=True)
+        await bat(s, "scorebook", "Charlie, C", 1, 10, None, out=False)
+
         # 7. MISMATCH: batters 60 + 30 + extras 5 = 95 against a stored 100, and two out against five wickets.
         await game(s, "mismatch", ORG, SEASON, GRADE, date(2020, 3, 1), "Mismatch Over 60s")
         await inn(s, "mismatch", 1, "us", byes=5, lb=0, wides=0, nb=0, total=100, wkts=5)
@@ -226,9 +234,10 @@ async def main() -> None:
     text_of = lambda d: " || ".join(t for _, t in found.get(d, []))
 
     print("\n== games that must pass")
-    check("the audit read every typed game of the club and none of the other club's", res["games"] == 10, str(res["games"]))
+    check("the audit read every typed game of the club and none of the other club's", res["games"] == 11, str(res["games"]))
     check("a clean game, with overs written 12.3 + 7.3 and a did-not-bat row, reports nothing", "2017-03-01" not in found, text_of("2017-03-01"))
     check("a game between two club sides (our totals worked out from batters) reports nothing", "2017-03-02" not in found, text_of("2017-03-02"))
+    check("an old card with no balls faced for anyone does not flag its duck as NOT BATTED", "2012-02-05" not in found, text_of("2012-02-05"))
     check("a card with one sundries figure and no overs or wickets has every check skipped", "2020-06-01" not in found, text_of("2020-06-01"))
 
     print("\n== games that must be flagged, as exactly the kind they are")
@@ -289,7 +298,7 @@ async def main() -> None:
     r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=root)
     combined = r.stdout + r.stderr
     check("the command line resolves a slug, prints the games and the summary", r.returncode == 0
-          and "10 typed game(s)" in combined and "7 of 10 game(s) have something that does not add up" in combined, combined[-500:])
+          and "11 typed game(s)" in combined and "7 of 11 game(s) have something that does not add up" in combined, combined[-500:])
     rows = list(csv.DictReader(open(out, encoding="utf-8-sig")))
     check("the CSV has one row per finding with date, match, check and detail", len(rows) == 10
           and set(rows[0]) == {"date", "match", "check", "detail"} and {r_["check"] for r_ in rows} >= {"WRONG BOX", "TWICE"}, str(rows[:1]))
