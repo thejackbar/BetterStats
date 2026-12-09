@@ -28,6 +28,16 @@
 \pset tuples_only off
 SET jit = off;
 
+-- The club's sheet players, looked up first so the view below is read for those players only
+-- (a bound id array is pushed into v_effective_player_season_stats; a join afterwards is not, and
+-- reads every player of every club).
+SELECT COALESCE(array_agg(DISTINCT i.player_id)::text, '{}') AS pids
+  FROM imported_stats i
+  JOIN organisations o ON o.id = i.organisation_id AND o.name ILIKE :club
+  JOIN import_batches b ON b.id = i.import_batch_id AND b.undone_at IS NULL
+ WHERE i.season_id IS NOT NULL
+\gset
+
 WITH club AS (
     SELECT id FROM organisations WHERE name ILIKE :club
 ),
@@ -48,6 +58,7 @@ held AS (
     SELECT v.player_id, v.season_id, SUM(v.matches) AS games
       FROM v_effective_player_season_stats v
      WHERE v.source IN ('api', 'manual_game')
+       AND v.player_id = ANY(CAST(:'pids' AS uuid[]))
      GROUP BY v.player_id, v.season_id
 )
 SELECT COALESCE(p.display_name_override, p.name)                         AS "Player",
