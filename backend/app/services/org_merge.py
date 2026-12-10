@@ -80,6 +80,7 @@ async def merge_organisation(
         "players_moved": 0, "players_merged": 0,
         "season_stats_repointed": 0, "grade_stats_repointed": 0,
         "manual_games_moved": 0,
+        "members_unlinked": 0,
     }
 
     # ── Seasons ──────────────────────────────────────────────────────────
@@ -228,6 +229,31 @@ async def merge_organisation(
         )
         counts["manual_games_moved"] += 1
 
+    # ── The source club's member rows ───────────────────────────────────
+    # fee_members has a same-club foreign key, (organisation_id, player_id)
+    # onto players (organisation_id, id), with no ON UPDATE action. Moving a
+    # linked player to the target club therefore fails while the source
+    # club's member row still points at it: the second 500 on Monash into
+    # Monash Morrow. The member rows (fees, contacts, notes) are the source
+    # club's own and stay on it, untouched but for the player link, which
+    # is cleared here. Each cleared pair goes into the audit entry below so
+    # it can be put back.
+    unlinked_members = [
+        {"member_id": str(mid), "player_id": str(pid)}
+        for mid, pid in (await db.execute(
+            text("""
+                UPDATE fee_members fm SET player_id = NULL
+                FROM players p
+                WHERE fm.player_id = p.id
+                  AND fm.organisation_id = :oid
+                  AND p.organisation_id = :oid
+                RETURNING fm.id, p.id
+            """),
+            {"oid": str(source_org_id)},
+        )).all()
+    ]
+    counts["members_unlinked"] = len(unlinked_members)
+
     # Make the season, grade and game work durable before the player loop.
     # _merge_players_core commits on success and rolls back on a conflict, so
     # without this the first refused pair threw all of the above away.
@@ -295,6 +321,10 @@ async def merge_organisation(
                 {"oid": str(target_org_id), "phq": playhq_id},
             )).scalar_one_or_none()
         if target_match:
+            # Commit the plain moves made so far: a refused pair below rolls
+            # the session back, and would put those players back under the
+            # source club too.
+            await db.commit()
             # _merge_players_core requires both players already in the SAME
             # org, so re-home the source player into the target org first.
             # grassroots_id is cleared (the keeper holds it), and the PlayHQ and
@@ -358,7 +388,10 @@ async def merge_organisation(
     await log_activity(
         db, org_id=target_org_id, user_id=user_id,
         action="merge_organisation", target_type="organisation", target_id=str(target_org_id),
-        details={"source_org": {"id": str(source_org_id), "name": source_org_name}, **counts},
+        details={
+            "source_org": {"id": str(source_org_id), "name": source_org_name}, **counts,
+            "unlinked_members": unlinked_members,
+        },
     )
 
     await db.commit()

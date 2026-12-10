@@ -18,7 +18,12 @@ Runs the SHIPPED route body (`club_admin.merge_club`) against a real Postgres:
     club merge finishes and archives the source
   * seasons, grades and games land on the target either way
 
-CONTROL: against the previous org_merge.py both runs raise IntegrityError on
+Second report, from the production log after the first fix shipped: moving a
+player failed on `fk_fee_members_player_same_org` while the source club's member
+row still pointed at it. The source club's member rows stay on the source club
+with the player link cleared, and each cleared link is in the audit entry.
+
+CONTROL: against the original org_merge.py both runs raise IntegrityError on
 `uq_player_org_playhq_id` or `uq_players_org_cricketstatz` (the reported 500):
 19 of 22 checks fail. With the identity fix in but the `db.refresh(current_user)`
 after a refused pair taken out, run 2 raises MissingGreenlet: 4 checks fail.
@@ -78,6 +83,16 @@ CREATE TABLE IF NOT EXISTS org_merge_logs (
     players_merged INTEGER NOT NULL DEFAULT 0
 )
 """
+
+# Migrations 223 + 253, as main.py's lifespan runs them.
+MEMBER_FK_DDL = (
+    "DO $$ BEGIN ALTER TABLE players ADD CONSTRAINT uq_players_org_id UNIQUE (organisation_id, id); "
+    "EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$",
+    "ALTER TABLE fee_members DROP CONSTRAINT IF EXISTS fk_fee_members_player_same_org",
+    "ALTER TABLE fee_members ADD CONSTRAINT fk_fee_members_player_same_org "
+    "FOREIGN KEY (organisation_id, player_id) REFERENCES players (organisation_id, id) "
+    "ON DELETE SET NULL (player_id) NOT VALID",
+)
 
 CS_DDL = (
     "ALTER TABLE players ADD COLUMN IF NOT EXISTS cricketstatz_player_id TEXT",
@@ -140,6 +155,13 @@ async def build(tag: str):
                 "INSERT INTO players (id,organisation_id,name,status,grassroots_id,playhq_id,cricketstatz_player_id) "
                 "VALUES (:i,:o,:n,'active',:g,:p,:c)"),
                 {"i": str(pid), "o": str(org), "n": name, "g": gid, "p": phq, "c": cs})
+        # The source club's member rows for a merged and a moved player.
+        for key in ("s_both", "s_solo"):
+            ids[f"m_{key}"] = uuid.uuid4()
+            await db.execute(text(
+                "INSERT INTO fee_members (id,organisation_id,player_id,full_name,email) "
+                "VALUES (:m,:o,:p,'Member','m@example.com')"),
+                {"m": str(ids[f"m_{key}"]), "o": str(src), "p": str(ids[key])})
         await db.execute(text(
             "INSERT INTO game_appearances (game_id,player_id,team_name) VALUES (:g,:p,'x'),(:g,:q,'x')"),
             {"g": str(ids["g_shared"]), "p": str(ids["s_both"]), "q": str(ids["s_solo"])})
@@ -158,7 +180,7 @@ async def main():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         from app.services.game_exclusion_ddl import STATEMENTS as GX_DDL
-        for ddl in (*mc.EXTRA_DDL, ORG_MERGE_LOGS, *CS_DDL, *GX_DDL):
+        for ddl in (*mc.EXTRA_DDL, ORG_MERGE_LOGS, *CS_DDL, *GX_DDL, *MEMBER_FK_DDL):
             await conn.execute(text(ddl))
 
     # ── Run 1: shared players, every pair merge succeeds ───────────────────
@@ -195,6 +217,13 @@ async def main():
           await one("SELECT grade_id::text FROM games WHERE id=:g", g=str(ids["g_shared"])), str(ids["t_grade"]))
     check("source-only season moved to the target",
           await one("SELECT organisation_id::text FROM seasons WHERE id=:s", s=str(ids["s_only_season"])), str(tgt))
+    check("source club's member rows kept on the source club, contact details intact",
+          await one("SELECT COUNT(*) FROM fee_members WHERE organisation_id=:o AND email='m@example.com'", o=str(src)), 2)
+    check("... with the player link cleared",
+          await one("SELECT COUNT(*) FROM fee_members WHERE organisation_id=:o AND player_id IS NOT NULL", o=str(src)), 0)
+    check("each cleared link recorded in the audit entry",
+          await one("SELECT jsonb_array_length((details::jsonb)->'unlinked_members') FROM audit_logs "
+                    "WHERE action='merge_organisation' AND org_id=:o", o=str(tgt)), 2)
     check("org merge log written",
           await one("SELECT players_merged FROM org_merge_logs WHERE source_org_id=:o", o=str(src)), 3)
     check("result reports no skipped pairs", len(result.get("skipped_player_conflicts", [None])), 0)
