@@ -74,20 +74,20 @@ def _is_redacted_name(name: str) -> bool:
 
 
 async def _enrich_player(db: AsyncSession, p: Player) -> dict:
-    stats_res = await db.execute(select(PlayerSeasonStats).where(PlayerSeasonStats.player_id == p.id))
-    season_stats = stats_res.scalars().all()
-    innings_res = await db.execute(select(BattingInnings).where(BattingInnings.player_id == p.id))
-    game_innings = len(innings_res.scalars().all())
+    """The card's identity. Its figures are zero here and filled for the whole list at once by
+    `merge_figures.fill_figures`, which every caller runs next.
+
+    This used to read the player's season rows and every synced batting innings (two queries per
+    player, whole ORM rows loaded to be counted), and `fill_figures` then overwrote every one of
+    those numbers. On a 1,500-player club that was about 1,500 wasted queries per rescan, and the
+    Merge Duplicates screen rescans after every merge.
+    """
     return {
         "id": str(p.id),
         "name": p.display_name,
         "playhq_id": p.playhq_id,
         "claimed": p.claimed,
-        "seasons_count": len(season_stats),
-        "total_runs": sum((s.runs or 0) for s in season_stats),
-        "total_wickets": sum((s.wickets or 0) for s in season_stats),
-        "total_matches": sum((s.matches or 0) for s in season_stats),
-        "game_level_innings": game_innings,
+        **merge_figures.empty_figures(),
     }
 
 
@@ -153,7 +153,13 @@ def _fuzzy_name_pairs(players: list, ignored: set) -> list:
                 p2, k2 = block[j]
                 if p1.id == p2.id or k1 == k2 or abs(len(k1) - len(k2)) > 3:
                     continue
-                ratio = SequenceMatcher(None, k1, k2).ratio()
+                # real_quick_ratio and quick_ratio are cheap upper bounds on ratio(), so a pair they
+                # rule out could never have passed. Same pairs, a fraction of the full comparisons.
+                sm = SequenceMatcher(None, k1, k2)
+                if (sm.real_quick_ratio() < FUZZY_MERGE_THRESHOLD
+                        or sm.quick_ratio() < FUZZY_MERGE_THRESHOLD):
+                    continue
+                ratio = sm.ratio()
                 if ratio < FUZZY_MERGE_THRESHOLD:
                     continue
                 pair_key = tuple(sorted([str(p1.id), str(p2.id)]))
