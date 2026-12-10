@@ -110,6 +110,7 @@
 63. Prerequisites are items (`needs`), added by `resolve_grants` on save and mirrored by `withNeeds` on the screen, which says what it switched on. An item another chosen item needs cannot be switched off. Today only Selection needs Availability (at View); shared reads need no prerequisite.
 64. Only BetterSelect screens draw read only at View. In the other modules the screen still shows its buttons and the server refuses the write with a plain "view-only" message. Moving a screen over is the same two edits as rule 62.
 65. Not built, agreed in principle: role templates such as Captain (live linked, detaching when someone's switches change), per-club roles at a linked club (a link making someone eligible rather than granting access), a certification gate on junior data, and splitting the other shared capabilities (fees, emails, imports, BetterIQ) into per-screen ones.
+66. Merge Clubs (`services/org_merge.py`): a player of the source club is the target's player when they share a `grassroots_id` or a `playhq_id`, and the pair goes through `_merge_players_core`. Any row moved into the target club drops a PlayHQ or CricketStatz id the target already holds, or the per-club unique keys fail the request. A refused pair rolls the session back, so read names and ids into locals first and refresh `current_user` before the next pair. Check: `verification/verify_org_merge_shared_players.py`.
 
 ## Traps and failure signatures
 
@@ -164,7 +165,7 @@ Suites (`backend/verification/`, real Postgres, shipped route bodies, control ru
 - [FLAG-XCLUB-1] v7.32.1 calls `WHERE s.organisation_id = :org` "already correct" (yearbooks, iq_trends, iq_selection) | v9.62.0 says never use it for a per-game "ours" test and lists yearbook/fantasy as still having it | they differ by read shape (season-aggregate vs per-game) | "Cross-Club Player Over-Count Fix"; "A FIXTURE BELONGS TO BOTH CLUBS" | keep both, read by shape.
 - [FLAG-XCLUB-2] v9.53.10 and v9.53.11 list the career header and season table counting every game as "noticed, not fixed" | v9.53.12 applied `_club_game_clause` to every player read and asserts they agree | superseded | "seasons drawn two and three times over" (v9.53.10, v9.53.11, v9.53.12 sub-rows) | retire.
 - [FLAG-XCLUB-3] The nine tables in 142, the 02:30 Perth time and the five-pass bound come from the archive | `GROUP_CLUBS_PER_RUN = 40` and migrations 060, 062, 067, 142, 143, 167, 169, 223 exist; the rest not re-checked | "Super Admin Club Delete"; "Grouping is a job" | verify.
-- [FLAG-XCLUB-4] `services/org_merge.py` mentions `_resolve_org_grade`/`_resolve_org_player` | not in this archive | may carry more per-club id rules | verify if merging organisations.
+- [FLAG-XCLUB-4] RESOLVED 2026-12-10: `services/org_merge.py` per-club id rules checked when Merge Clubs 500'd on shared players; see rule 66.
 
 ## Section coverage
 
