@@ -58,6 +58,7 @@
 35. `--pb-on-accent` is the ONE answer for text on an accent fill (default `#08110b` in `theme.css`, per club from `onAccentInk`: white or near-black by WCAG contrast). Never hardcode a hex or `text-pb-bg` on a `var(--pb-accent)` fill. The admin app uses its own `ON_ACCENT` (`components/admin/ui.jsx`), correct there because that surface is BetterCricket amber.
 36. `organisations.public_header_logo` (migration 226) puts the crest BESIDE the club name in `PageHeader` (the real `<h1>` stays). Opt-in. Read it from the `/clubs/{slug}` payload, not `/organisations/{id}`.
 37. No italic toggle (faux-slant risk). A club wanting real bold or italic uploads that file for the role.
+37a. Any BetterPosts Style choice that changes colour belongs to the club: in `socials_style` (allowlist, `DEFAULT_STYLE_JSON`, snapshot, applied normaliser), never in a browser-only `bs_social_*` key, which follows the browser across clubs. The Colours overrides are `socials_style.roles`; this browser's copy is tagged with the club id and used only for that club. An override that wins over the picked palette says so at the palette row (`roles-override-note`). Layout parts (`bs_social_parts`) and photo looks (`bs_social_photo_fx`) are still browser-only.
 
 **Instructional videos (`/videos`, migration 280, super-admin managed)**
 38. `instructional_videos` is the record (no checked-in `data/videos.js` / `content/videos.py`). `og_preview` and `seo` read the TABLE.

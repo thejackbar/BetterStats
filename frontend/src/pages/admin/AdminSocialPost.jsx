@@ -1783,11 +1783,28 @@ const DEFAULT_STYLE_JSON = JSON.stringify({
   bg_finish: {},
   // The club's starred layouts (template ids), shown first in each post type's list.
   favourite_layouts: [],
+  // The Colours card's overrides (primary, secondary, accent, ink) over the open palette.
+  roles: {},
   // What the chips beside each roundup row show: 'form', 'h2h' or 'off'.
   round_chips: 'form',
 })
 // Only real layout ids, once each: a stored list may name a layout this build
 // does not have (football, or one since removed), which is kept but never shown.
+// Only the four role keys, each a plain #rrggbb.
+const cleanRoles = (v) => {
+  const out = {}
+  if (v && typeof v === 'object') ROLE_KEYS.forEach((k) => { if (/^#[0-9a-fA-F]{6}$/.test(v[k] || '')) out[k] = v[k] })
+  return out
+}
+// This browser's copy of the Colours overrides, with the club it was set for.
+// An untagged copy is from before the tag existed, so nobody knows whose it is.
+const readStoredRoles = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_roles') || '{}') || {}
+    if (v && typeof v === 'object' && 'roles' in v) return { org: typeof v.org === 'string' ? v.org : null, roles: cleanRoles(v.roles) }
+    return { org: null, roles: cleanRoles(v) }
+  } catch { return { org: null, roles: {} } }
+}
 const cleanFavourites = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x.length <= 16))] : [])
 
 // Saved templates live in their own table now (one row each), not in the Style
@@ -2019,10 +2036,10 @@ export default function AdminSocialPost() {
   })
   // Colour roles the club has set over whichever palette is open: the same four
   // roles every layout is drawn from (background, panel, accent, text), so one
-  // change reaches all of them. Only the keys somebody touched are stored.
-  const [roleTweaks, setRoleTweaks] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('bs_social_roles') || '{}') || {} } catch { return {} }
-  })
+  // change reaches all of them. Only the keys somebody touched are stored. They
+  // belong to the club (socials_style.roles): kept only in the browser, an accent
+  // set on one club rode over the next club's Club palette.
+  const [roleTweaks, setRoleTweaks] = useState(() => readStoredRoles().roles)
   // Per-element colours and words for the open layout, keyed by post type
   // (layoutParts.js `partsKey`). A part that is absent is what the layout always drew.
   // Squad Collage (DL9): who is in it and in what order. `order` holds player
@@ -2697,7 +2714,12 @@ export default function AdminSocialPost() {
   useEffect(() => { localStorage.setItem('bs_social_bg_tint', bgTint == null ? '' : String(bgTint)) }, [bgTint])
   useEffect(() => { localStorage.setItem('bs_social_bg_texture', bgTexture == null ? '' : bgTexture ? '1' : '0') }, [bgTexture])
   useEffect(() => { try { localStorage.setItem('bs_social_bg_finish', JSON.stringify(bgFinish)) } catch { /* private window */ } }, [bgFinish])
-  useEffect(() => { localStorage.setItem('bs_social_roles', JSON.stringify(roleTweaks)) }, [roleTweaks])
+  useEffect(() => {
+    // Not before the club is known: the load below reads this club's tagged copy,
+    // and writing first would overwrite it with an untagged one.
+    if (!settings?.id) return
+    localStorage.setItem('bs_social_roles', JSON.stringify({ org: settings.id, roles: roleTweaks }))
+  }, [roleTweaks, settings?.id])
   useEffect(() => { localStorage.setItem('bs_social_parts', JSON.stringify(layoutParts)) }, [layoutParts])
   useEffect(() => { localStorage.setItem('bs_social_bg_colors', JSON.stringify(bgColors)) }, [bgColors])
   useEffect(() => { localStorage.setItem('bs_social_bg_text', bgBigText) }, [bgBigText])
@@ -2731,6 +2753,7 @@ export default function AdminSocialPost() {
     bg_finish: bgFinish,
     favourite_layouts: favLayouts,
     round_chips: roundChips,
+    roles: roleTweaks,
   })
   useEffect(() => {
     if (!settings) return undefined
@@ -2755,6 +2778,14 @@ export default function AdminSocialPost() {
         // localStorage). Normalised into the same snapshot shape the save
         // effect builds, so the ref comparison suppresses a save-back.
         const st = s?.socials_style
+        // The Colours overrides: the club's stored copy, else this browser's
+        // only if it was set for this club. Anything else is another club's
+        // (or nobody's) and must not recolour this club's posts.
+        const storedRoles = readStoredRoles()
+        const clubRoles = st && typeof st === 'object' && 'roles' in st
+          ? cleanRoles(st.roles)
+          : (storedRoles.org && storedRoles.org === s?.id ? storedRoles.roles : {})
+        setRoleTweaks(clubRoles)
         if (st && typeof st === 'object') {
           const applied = {
             palette: typeof st.palette === 'string' ? st.palette : 'club',
@@ -2779,6 +2810,7 @@ export default function AdminSocialPost() {
             favourite_layouts: 'favourite_layouts' in st ? cleanFavourites(st.favourite_layouts) : favLayouts,
             // Absent on a style stored before the chips choice: keep this browser's.
             round_chips: 'round_chips' in st ? cleanRoundChips(st.round_chips) : roundChips,
+            roles: clubRoles,
           }
           setPaletteKey(applied.palette)
           setDarkMode(applied.dark)
@@ -6039,6 +6071,21 @@ export default function AdminSocialPost() {
                   Custom
                 </button>
               </div>
+              {/* A Colours override wins over whichever palette is picked, and
+                  that card sits well below this row: say so here, where the
+                  picked swatch would otherwise look like it is not working. */}
+              {Object.keys(roleTweaks).length > 0 && (
+                <div className="mt-2 flex items-center gap-2 flex-wrap text-[10px] font-mono text-pb-faint" data-testid="roles-override-note">
+                  <span>Set over this palette in Colours:</span>
+                  {ROLE_FIELDS.filter((f) => roleTweaks[f.key]).map((f) => (
+                    <span key={f.key} className="inline-flex items-center gap-1">
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: roleTweaks[f.key], display: 'inline-block' }} />
+                      {f.label}
+                    </span>
+                  ))}
+                  <button type="button" onClick={() => setRoleTweaks({})} className="underline hover:text-pb-text" data-testid="roles-override-reset">Use the palette's colours</button>
+                </div>
+              )}
               {savedPalettes.length > 0 && (
                 <div className="flex gap-2 flex-wrap items-center mt-2 pt-2 border-t pb-hairline">
                   <span className="font-mono text-[9px] text-pb-faintest uppercase tracking-wide2">Saved</span>
