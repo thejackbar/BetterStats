@@ -16,8 +16,9 @@ Who that is, in order (the same order the CRM uses to seed a deal's contact):
 3. The longest-standing Club Admin account, when nobody is flagged primary.
 
 Nothing is guessed: a club with none of these, or one with no BetterCricket account, resolves both to blank, and
-the name is blank when the account has none (the email still prints). Both are computed facts, never overridable
-per contact (see ``comms._apply_overrides``).
+the name is blank when the account has none (the email still prints). A super admin can set either per contact on
+the contact's record (they are in ``comms.EDITABLE_MERGE_KEYS``), which wins over what is derived here; blank
+reverts to it.
 """
 from __future__ import annotations
 
