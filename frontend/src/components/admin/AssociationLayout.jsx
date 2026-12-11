@@ -1,0 +1,47 @@
+import { CAP } from '../../lib/capabilities'
+import { useAuth } from '../../contexts/AuthContext'
+import ModuleLayout from './ModuleLayout'
+
+// BetterAssociation: an association socials workspace's own module. A workspace
+// has no club behind it, so it never sees the club dashboard; everything it does
+// is here. Associations holds the saved play.cricket.com.au association pages;
+// Round Tracker pulls a weekend across the ticked grades; the Post Designer
+// makes posts from the same weekend. Branding is the workspace's crest, colours,
+// fonts and sponsors (the club settings screen, which a workspace shares).
+//
+// Every item carries MANAGE_SOCIAL, the capability its routers enforce
+// (routers/association.py, routers/performance.py, the /admin/social routes).
+export const ASSOCIATION_NAV = [
+  { heading: 'Each weekend' },
+  { to: '/admin/performance', label: 'Round Tracker', icon: 'list', cap: CAP.MANAGE_SOCIAL, exact: true },
+  { to: '/admin/social-post', label: 'Post Designer', icon: 'share', cap: CAP.MANAGE_SOCIAL, exact: true },
+  { heading: 'Set up' },
+  { to: '/admin/association', label: 'Associations', icon: 'ladders', cap: CAP.MANAGE_SOCIAL, exact: true },
+  { to: '/admin/settings', label: 'Branding', icon: 'image', cap: CAP.MANAGE_SETTINGS, exact: true },
+]
+
+// A super admin leaves the workspace for their own club from the sidebar, since
+// the club switcher lives on the club dashboard a workspace no longer shows.
+function LeaveWorkspace() {
+  const { user, switchClub } = useAuth()
+  if (!user?.can_switch_clubs) return null
+  return (
+    <button type="button" onClick={() => switchClub(null)} data-testid="leave-workspace"
+      className="w-full mb-2.5 text-left font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-text">
+      ← LEAVE THIS WORKSPACE
+    </button>
+  )
+}
+
+export default function AssociationLayout({ children, ...rest }) {
+  return (
+    <ModuleLayout moduleName="Association" nav={ASSOCIATION_NAV} sidebarFooterTop={<LeaveWorkspace />} {...rest}>
+      {children}
+    </ModuleLayout>
+  )
+}
+
+// The workspace's landing page, used wherever a club would land on its dashboard.
+export const ASSOCIATION_HOME = '/admin/association'
+
+export const isAssociationWorkspace = (user) => user?.workspace_kind === 'association'

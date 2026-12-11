@@ -19,6 +19,7 @@ from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
+from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
 from app.routers import public_captain_availability
@@ -4850,6 +4851,11 @@ async def lifespan(app: FastAPI):
         from app.services.match_corrections_ddl import STATEMENTS as _MATCH_CORRECTIONS_DDL
         for _stmt in _MATCH_CORRECTIONS_DDL:
             await conn.execute(text(_stmt))
+        # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
+        # Same one-copy rule: this and alembic's 420 both run the one list.
+        from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL
+        for _stmt in _ASSOC_SOURCES_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
@@ -6827,6 +6833,7 @@ app.include_router(records.router)
 app.include_router(honours.router)
 app.include_router(webhooks.router)
 app.include_router(performance_router.router)  # Association Socials Performance Tracker (before admin's /admin/* routes)
+app.include_router(association_router.router)  # BetterAssociation saved links, grades and weekends (before admin's /admin/* routes)
 app.include_router(admin.router)
 app.include_router(social_media.router)   # BetterSocials media library + brand kit
 app.include_router(achievements.router)

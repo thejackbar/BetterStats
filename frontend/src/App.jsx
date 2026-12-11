@@ -22,6 +22,7 @@ import { ThemeProvider } from './contexts/ThemeContext'
 import { ToastProvider } from './contexts/ToastContext'
 import ErrorBoundary from './components/ErrorBoundary'
 import ProtectedRoute from './components/ProtectedRoute'
+import AssociationRedirect from './components/admin/AssociationRedirect'
 import LoadingSpinner from './components/LoadingSpinner'
 import Navbar from './components/Navbar'
 import SponsorFooter from './components/SponsorFooter'
@@ -194,6 +195,7 @@ const AdminClubRoom = lazy(() => import('./pages/admin/AdminClubRoom'))
 const ClubRoomPlayer = lazy(() => import('./pages/admin/ClubRoomPlayer'))
 const AdminSocialPost = lazy(() => import('./pages/admin/AdminSocialPost'))
 const AdminPerformanceTracker = lazy(() => import('./pages/admin/AdminPerformanceTracker'))
+const AssociationHome = lazy(() => import('./pages/admin/AssociationHome'))
 const AdminYearbook = lazy(() => import('./pages/admin/AdminYearbook'))
 const AdminYearbookDetail = lazy(() => import('./pages/admin/AdminYearbookDetail'))
 const SuperOverview = lazy(() => import('./pages/admin/SuperOverview'))
@@ -463,7 +465,7 @@ export default function App() {
           <Route path="/shop/:slug" element={<PublicMerchStore />} />
 
           {/* Admin (protected) */}
-          <Route path="/admin" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
+          <Route path="/admin" element={<ProtectedRoute><AssociationRedirect><AdminDashboard /></AssociationRedirect></ProtectedRoute>} />
           <Route path="/admin/betterstats" element={<ProtectedRoute requireCore><BetterStatsHome /></ProtectedRoute>} />
           <Route path="/admin/betterstats/:group" element={<ProtectedRoute requireCore><BetterStatsHome /></ProtectedRoute>} />
           {/* BetterAdmin — the merged back office. Today is its front door;
@@ -620,6 +622,7 @@ export default function App() {
           <Route path="/admin/website" element={<ProtectedRoute requireCore><AdminWebsite /></ProtectedRoute>} />
           <Route path="/admin/social-post" element={<ProtectedRoute requireModule="socials"><AdminSocialPost /></ProtectedRoute>} />
           <Route path="/admin/performance" element={<ProtectedRoute requireModule="socials"><AdminPerformanceTracker /></ProtectedRoute>} />
+          <Route path="/admin/association" element={<ProtectedRoute requireModule="socials"><AssociationHome /></ProtectedRoute>} />
           <Route path="/admin/podcast" element={<Navigate to="/admin/performance" replace />} />
           <Route path="/admin/yearbook" element={<ProtectedRoute requireCore><AdminYearbook /></ProtectedRoute>} />
           <Route path="/admin/yearbook/:seasonId" element={<ProtectedRoute requireCore><AdminYearbookDetail /></ProtectedRoute>} />
@@ -699,7 +702,7 @@ export default function App() {
           <Route path="/admin/betteriq/preview" element={<ProtectedRoute requireModule="iq"><IqPreview /></ProtectedRoute>} />
 
           {/* BetterSocials umbrella (Website + Post Designer) — Website is Core, so the hub is open to all */}
-          <Route path="/admin/bettersocials" element={<ProtectedRoute requireCore><BetterSocialsHome /></ProtectedRoute>} />
+          <Route path="/admin/bettersocials" element={<ProtectedRoute requireCore><AssociationRedirect><BetterSocialsHome /></AssociationRedirect></ProtectedRoute>} />
 
           {/* BetterComms (bulk email) — the Comms section of BetterAdmin.
               Segments and Lists are both on the sidebar and are the two things

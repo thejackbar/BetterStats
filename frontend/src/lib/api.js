@@ -283,6 +283,13 @@ export const api = {
   // Performance Tracker (routers/performance.py): one competition's round from a
   // match link, and the tracked rounds. A PATCH changes only the keys sent.
   performancePull: (q) => request(`/admin/performance/pull?q=${encodeURIComponent(q || '')}`),
+  // BetterAssociation (routers/association.py): saved association pages, their grades, the weekends they play.
+  associationSources: () => request('/admin/association/sources'),
+  associationAddSource: (url, name) => request('/admin/association/sources', { method: 'POST', body: JSON.stringify({ url, ...(name ? { name } : null) }) }),
+  associationUpdateSource: (id, fields) => request(`/admin/association/sources/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  associationArchiveSource: (id) => request(`/admin/association/sources/${id}/archive`, { method: 'POST' }),
+  associationGrades: (id, season) => request(`/admin/association/sources/${id}/grades${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
   performanceCreateRound: () => request('/admin/performance/rounds', { method: 'POST' }),
   performanceRound: (id) => request(`/admin/performance/rounds/${id}`),

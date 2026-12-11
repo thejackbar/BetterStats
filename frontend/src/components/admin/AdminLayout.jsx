@@ -427,14 +427,12 @@ export default function AdminLayout({ children }) {
         </div>
       )}
 
-      {/* Association socials workspace: no club behind it, so only BetterPosts and
-          the branding (crest, colours, fonts, sponsors) mean anything here. */}
+      {/* Association socials workspace: its tools live in the BetterAssociation
+          module (AssociationLayout). The only club-layout screen it still opens
+          is Branding, so this is the way back, nothing more. */}
       {user?.workspace_kind === 'association' && (
-        <div className="text-center font-mono text-[10px] tracking-wide2 py-1.5 px-4 bg-pb-surface2 text-pb-dim" data-testid="association-workspace-banner">
-          ASSOCIATION SOCIALS WORKSPACE · posts cover a whole grade from a match link ·{' '}
-          <Link to="/admin/social-post" className="underline hover:no-underline">BetterPosts</Link>{' · '}
-          <Link to="/admin/performance" className="underline hover:no-underline">Performance Tracker</Link>{' · '}
-          <Link to="/admin/settings" className="underline hover:no-underline">Branding</Link>
+        <div className="font-mono text-[10px] tracking-wide2 py-1.5 px-4 bg-pb-surface2 text-pb-dim" data-testid="association-workspace-banner">
+          <Link to="/admin/association" className="hover:text-pb-text">← BACK TO BETTERASSOCIATION</Link>
         </div>
       )}
 
