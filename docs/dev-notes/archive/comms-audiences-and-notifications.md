@@ -1091,3 +1091,7 @@ Proof: `backend/verification/verify_comms_campaign_log.py` (30 checks against re
 Two test notes: the heading text is CSS-uppercased so `innerText` is uppercase, and `en-AU` long weekday dates have no comma ("Thursday 10 December 2026").
 
 Follow-up (same release): the two enrolment choices were renamed ("Any club which has ever met the criteria", "Only new clubs meeting the criteria") and the second made the pre-selected default. Browser control run with the default flipped back fails on exactly the new pre-selection check. Also fixed "The 1 clubs that qualify now".
+
+## Activation defaults to only new clubs on the server too (v9.173.6.1)
+
+`ActivateIn.include_existing` now defaults to false, matching the screen's pre-selected choice. Two checks added to `verify_comms_sequences.py` (the model default, and a default activation writing the baseline and emailing nobody today); the control run against the old default fails exactly those two.

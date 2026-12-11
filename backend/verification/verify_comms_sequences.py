@@ -636,6 +636,16 @@ async def main() -> int:
         check("a baseline club that left the segment and returned is enrolled as a new qualifier",
               "admin.alpha@club.test" in nbp.to(), nbp.to())
 
+        # Activating without saying who to enrol takes the safe choice: only new clubs (the screen pre-selects the same).
+        check("the request's own default is only new clubs", rt.ActivateIn().include_existing is False, rt.ActivateIn().include_existing)
+        dflt = await rt.create_sequence(body(name="Default choice", goal_kind="none", steps=[
+            {"name": "Hello", "anchor": "enrolment", "offset_days": 0, "variants": [{"template_id": str(welcome.id)}]}]), ctx=ctx, db=db)
+        await rt.activate_sequence(dflt["id"], rt.ActivateIn(), ctx=ctx, db=db)
+        base_d = await db.scalar(select(func.count(CommsSequenceBaseline.unit_key)).where(CommsSequenceBaseline.sequence_id == uuid.UUID(dflt["id"])))
+        dp = FakeProvider()
+        await run(dflt["id"], provider=dp, force_scan=True)
+        check("activating with no choice leaves today's qualifying clubs alone", dp.sent == [] and base_d >= 6, (base_d, dp.to()))
+
         # ── 12. Recurring ────────────────────────────────────────────────────
         print("\n── Recurring (audience selected afresh on a schedule) ──")
         rec = await rt.create_sequence(body(name="Monthly update", goal_kind="none", schedule_mode="recurring",

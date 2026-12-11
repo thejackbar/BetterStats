@@ -68,8 +68,9 @@ class SequenceIn(BaseModel):
 
 
 class ActivateIn(BaseModel):
-    # False = enrol only clubs that qualify from now on; True = include those that already qualify.
-    include_existing: bool = True
+    # False (the default, and what the screen pre-selects) = enrol only new clubs meeting the criteria;
+    # True = also enrol the clubs that already qualify now.
+    include_existing: bool = False
 
 
 def _out(q: CommsSequence, *, detail: bool = True) -> dict:
