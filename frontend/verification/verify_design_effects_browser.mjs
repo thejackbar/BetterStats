@@ -390,7 +390,7 @@ async function pickRoster(page, n) {
     const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px')
     return h ? [...h.querySelectorAll('[data-collage-slot]')].map((e) => e.getAttribute('data-collage-slot')) : []
   })
-  ck('collage: four players stand in two rows of two', JSON.stringify(rows.slice().sort()) === JSON.stringify(['0', '0', '1', '1']), JSON.stringify(rows))
+  ck('collage: four players stand a lead behind a front row of three', JSON.stringify(rows.slice().sort()) === JSON.stringify(['0', '1', '1', '1']), JSON.stringify(rows))
   ck('collage: no page errors', errors.length === 0, errors.slice(0, 2).join(' | '))
   await ctx.close()
 }

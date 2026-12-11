@@ -82,6 +82,7 @@ window.__audit = (which) => {
       const l = lines.find((x) => Math.abs(x.top - r.top) < r.height * 0.5)
       if (l) { l.left = Math.min(l.left, r.left); l.right = Math.max(l.right, r.right); l.bottom = Math.max(l.bottom, r.bottom) } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
     }
+    const raw = lines.map((l) => ({ ...l })) // before any clipping, for the CLIPPED check
     // The text's glyph band, not its line box: a 0.9 line-height row legitimately has touching boxes.
     // Clipped to every box that hides overflow: an ellipsis run measures at its full length.
     for (let e = el; e && e !== post; e = e.parentElement) {
@@ -94,11 +95,13 @@ window.__audit = (which) => {
     if (!lines.length) continue
     const fs = parseFloat(getComputedStyle(el).fontSize)
     const ink = lines.map((l) => { const mid = (l.top + l.bottom) / 2; return { ...l, top: mid - fs * 0.36, bottom: mid + fs * 0.36 } })
-    runs.push({ t, el, text, lines: ink, nLines: lines.length, fs })
+    runs.push({ t, el, text, lines: ink, raw, nLines: lines.length, fs })
   }
   const out = []
   // Elements whose job is to sit on top of another run (the hollow copy of a headline over its filled copy).
-  const layered = (a, b) => a.text === b.text
+  // A faint backdrop word (data-fit-backdrop) is meant to have text over it.
+  const backdrop = (x) => !!x.el.closest('[data-fit-backdrop]')
+  const layered = (a, b) => a.text === b.text || backdrop(a) || backdrop(b)
   const clip = (s) => (s.length > 34 ? s.slice(0, 33) + '…' : s)
   for (let i = 0; i < runs.length; i++) {
     for (let j = i + 1; j < runs.length; j++) {
@@ -125,8 +128,25 @@ window.__audit = (which) => {
       if (seen.has(e)) break
       seen.add(e)
       const over = e.scrollWidth > e.clientWidth + 1
+      // Clipped means this text's own lines run past the clipping box. A box whose
+      // scroll width is wider only because of decoration placed off its edge (a
+      // glow, an icon at right: -130) cuts nothing off the text inside it.
+      const box = e.getBoundingClientRect()
+      // Rotated, tilted or skewed text (a side label, a stamp, a slanted title) is
+      // measured in its own frame: its scroll width against its box, both along the
+      // line. Viewport rects of a turned run mix in its height and would read a
+      // 12-degree stamp or a skewX(-8deg) headline as cut.
+      let turned = false
+      for (let x = r.el; x && x !== post && !turned; x = x.parentElement) {
+        const m = getComputedStyle(x).transform
+        const v = m && m !== 'none' ? m.match(/matrix\(([^)]+)\)/) : null
+        if (v) { const [a, b, c, d] = v[1].split(',').map(Number); turned = Math.abs(a - 1) > 0.001 || Math.abs(b) > 0.001 || Math.abs(c) > 0.001 || Math.abs(d - 1) > 0.001 }
+      }
+      const cut = turned
+        ? Math.max(0, e.scrollWidth - e.clientWidth)
+        : Math.max(0, ...r.raw.map((l) => Math.max(l.right - box.right, box.left - l.left)))
       if (over && cs.textOverflow === 'ellipsis') ellipsis++
-      else if (over && e.clientWidth > 0) out.push(`CLIPPED "${clip(r.text)}" (${e.scrollWidth - e.clientWidth}px cut)`)
+      else if (cut > 1 && e.clientWidth > 0) out.push(`CLIPPED "${clip(r.text)}" (${Math.round(cut)}px cut)`)
       break
     }
   }

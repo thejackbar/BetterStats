@@ -15,6 +15,8 @@ import { aspectOf, pick, share } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { realComp } from './postText'
+import { CREDIT_H } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const NAME_FONT = "'Hanken Grotesk', 'Inter', sans-serif"
@@ -65,7 +67,6 @@ function splitGeo(width, height, count = 11) {
 }
 
 // Height of the platform credit that closes the dark panel, and the gap above it.
-const CREDIT_H = 44
 const CREDIT_GAP = 12
 
 // Sponsor slot: on the dark panel, directly under the XI rows, as wide as the
@@ -123,7 +124,7 @@ export function SplitPoster({
 
   // The editor fills an empty competition with this word so other layouts have
   // something to print. Here it would sit above the round as if it were data.
-  const comp = (match.competition && match.competition !== 'COMPETITION' ? match.competition : '').toUpperCase()
+  const comp = realComp(match).toUpperCase()
   // A background picked in the editor (Design, Background) draws behind the post.
   // The pale panel's own layers then step aside so its colours are the ones
   // that show; the dark XI rail stays unless the picked one is Split Panels,
@@ -153,13 +154,6 @@ export function SplitPoster({
         <Halftone color="#ffffff" opacity={0.5} size={9} />
       </div>}
       {ownRail && <div data-layer="XI panel" style={{ position: 'absolute', left: LEFT_W, top: 0, bottom: 0, width: DARK_W, background: pc(parts, 't11Dark', dark) }} />}
-      {/* The outlined XI sits UNDER the wordmark, so the G of STARTING crosses it. */}
-      <div data-layer="Outlined XI" style={{
-        position: 'absolute', left: LEFT_W + 270, top: 48 + headShift, width: DARK_W - 270, textAlign: 'center',
-        fontFamily: DISPLAY, fontSize: 250, lineHeight: 0.92, letterSpacing: -2,
-        color: 'transparent', WebkitTextStroke: `3px ${pc(parts, 'title2Color', accent)}`, whiteSpace: 'nowrap',
-      }}>{pt(parts, 'title2', 'XI')}</div>
-
       {/* The player. Contained, never cropped: a full-length cut-out stands on the
           panel with its feet in the shade. */}
       <div data-layer="Player photo" style={{ position: 'absolute', left: 16, width: LEFT_W - 32, top: photoTop, height: photoH, background: pc(parts, 'photoBg', undefined) }}>
@@ -189,15 +183,29 @@ export function SplitPoster({
           style={{ fontFamily: DISPLAY, letterSpacing: -0.5, lineHeight: 1, color: pc(parts, 'roundColor', '#ffffff') }} />
       </div>
 
-      {side && (
-        <div data-layer="Side label" style={{ position: 'absolute', left: LIST_X - 34, top: 82 + headShift, width: 300 }}>
-          <AutoFitText text={side} max={22} min={11} lines={1}
-            style={{ fontFamily: DISPLAY, letterSpacing: 1.2, lineHeight: 1, color: pc(parts, 't11SideColor', '#ffffff') }} />
+      {/* The heading: side label and STARTING on the left, the outlined XI on the
+          right, in one row. The wordmark shrinks to the room the XI leaves, so
+          the two never cross whatever the club's display font. */}
+      <div data-layer="Starting heading" style={{
+        position: 'absolute', left: LIST_X - 34, right: EDGE, top: 48 + headShift, height: listTop - 48 - headShift - 24,
+        display: 'flex', alignItems: 'flex-end', gap: 18,
+      }}>
+        <div style={{ flex: 1, minWidth: 0, paddingBottom: 14 }}>
+          {side && (
+            <div data-layer="Side label" style={{ marginBottom: 8 }}>
+              <AutoFitText text={side} max={22} min={11} lines={1}
+                style={{ fontFamily: DISPLAY, letterSpacing: 1.2, lineHeight: 1, color: pc(parts, 't11SideColor', '#ffffff') }} />
+            </div>
+          )}
+          <div data-layer="Starting wordmark">
+            <AutoFitText text={pt(parts, 'title1', 'STARTING')} max={92} min={36} lines={1} pad={4}
+              style={{ fontFamily: DISPLAY, lineHeight: 1, letterSpacing: 1, color: pc(parts, 'title1Color', '#ffffff') }} />
+          </div>
         </div>
-      )}
-      <div data-layer="Starting wordmark" style={{ position: 'absolute', left: LIST_X - 34, top: 120 + headShift, width: LIST_R - LIST_X + 30 }}>
-        <AutoFitText text={pt(parts, 'title1', 'STARTING')} max={92} min={40} lines={1}
-          style={{ fontFamily: DISPLAY, lineHeight: 1, letterSpacing: 1, color: pc(parts, 'title1Color', '#ffffff') }} />
+        <div data-layer="Outlined XI" style={{
+          flexShrink: 0, fontFamily: DISPLAY, fontSize: 210, lineHeight: 0.86, letterSpacing: -2, paddingRight: 4,
+          color: 'transparent', WebkitTextStroke: `3px ${pc(parts, 'title2Color', accent)}`, whiteSpace: 'nowrap',
+        }}>{pt(parts, 'title2', 'XI')}</div>
       </div>
 
       {/* The XI. */}

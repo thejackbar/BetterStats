@@ -16,6 +16,7 @@ import socialsLogo from '../assets/modules/bettersocials.svg'
 import adminLogo from '../assets/modules/betteradmin.svg'
 import iqLogo from '../assets/modules/betteriq.svg'
 import fantasyLogo from '../assets/modules/betterfantasy.svg'
+import { FitLine } from './kit'
 
 const BRAND_GREEN = '#16C784'
 const GOLD = '#F5B324'
@@ -107,7 +108,7 @@ function LeaderColumn({ title, rows, accent, ink, valueKey }) {
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderTop: i ? `1px solid ${ink}12` : 'none' }}>
           <span style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 12, color: ink, opacity: 0.5, width: 14 }}>{i + 1}</span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div>
+            <FitLine size={13} style={{ fontWeight: 600, color: ink }}>{r.name}</FitLine>
             {r.sub && <div style={{ fontSize: 10, opacity: 0.55, color: ink, fontFamily: "'JetBrains Mono', monospace" }}>{r.sub}</div>}
           </div>
           <span style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 17, color: accent }}>{r[valueKey]}</span>

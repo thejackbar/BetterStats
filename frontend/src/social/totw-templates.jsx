@@ -15,6 +15,9 @@ import { aspectOf, pick, grow } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { usePostLook } from './postLook'
 import { pc, pt, inkOn, registerParts, colorPart as C, textPart as T } from './layoutParts'
+import { realComp } from './postText'
+import { FitLine } from './kit'
+import { EDGE, CREDIT_H } from './postTokens'
 
 // What the club can set on each layout (Brand, "Team Sheet elements"). Same keys
 // across the two, so a heading or a name colour carries from one to the other.
@@ -107,9 +110,9 @@ const TW_PANEL_W = [0, 380, 600, 882]
 const twPadV = (height) => grow(height, 12, 0.02)
 function slotTW(width = 1080, height = 1080, count = 3) {
   const h = grow(height, 96, 0.06)
-  const room = width - 56 * 2 - FOOT_BUG_W - 22
+  const room = width - EDGE * 2 - FOOT_BUG_W - 22
   return {
-    x: 56, y: height - twPadV(height) - h, w: Math.min(room, TW_PANEL_W[Math.max(1, Math.min(3, count))]), h,
+    x: EDGE, y: height - twPadV(height) - h, w: Math.min(room, TW_PANEL_W[Math.max(1, Math.min(3, count))]), h,
     pad: 8, gap: 20, panel: 'light',
   }
 }
@@ -193,7 +196,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
   const title2 = meta.basis === 'round' ? 'THE ROUND' : 'THE WEEK'
   return (
     <div data-layer="Masthead" style={{
-      position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px',
+      position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`,
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, width,
       boxSizing: 'border-box',
     }}>
@@ -208,7 +211,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 240, color: pc(parts, 'clubColor', undefined) }}>{team.fullName || team.name}</div>
-          {meta.comp ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6 }}>{meta.comp}</div> : null}
+          {realComp(meta.comp) ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6 }}>{realComp(meta.comp)}</div> : null}
         </div>
         <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={104} shape="shield" />
       </div>
@@ -222,10 +225,10 @@ function footer({ pal, width, height, parts }) {
   return (
     <div data-layer="Sponsors" style={{
       position: 'absolute', left: 0, right: 0, bottom: 0, height: frame(width, height).strip, boxSizing: 'border-box',
-      padding: '0 56px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+      padding: `0 ${EDGE}px`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
       background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`,
     }}>
-      <CreditMark ink={pal.ink} h={40} />
+      <CreditMark ink={pal.ink} h={CREDIT_H} />
     </div>
   )
 }
@@ -241,7 +244,7 @@ export function TeamOfWeekGrid({ palette: pal, width = 1080, height = 1080, team
   const cols = totwColumns(n)
   const rows = Math.max(1, Math.ceil(n / cols))
   const gap = 14
-  const gridW = width - 112
+  const gridW = width - EDGE * 2
   const gridH = height - F.top - F.bottom
   const cardW = Math.floor((gridW - gap * (cols - 1)) / cols)
   const cardH = Math.floor((gridH - gap * (rows - 1)) / rows)
@@ -269,7 +272,7 @@ export function TeamOfWeekGrid({ palette: pal, width = 1080, height = 1080, team
       {texture ? <div style={{ position: 'absolute', left: -50, bottom: F.strip + 64, fontFamily: DISPLAY, fontSize: 300, lineHeight: 0.8, color: pal.ink, opacity: 0.04, letterSpacing: -6, transform: 'rotate(-8deg)', userSelect: 'none', whiteSpace: 'nowrap' }}>TOTW</div> : null}
       {masthead({ pal, team, meta: totw, width, big, parts })}
       <div data-layer="Players" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'flex-start', gap,
       }}>
         {n === 0 ? emptyState(pal) : null}
@@ -332,7 +335,7 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
       {texture ? <div style={{ position: 'absolute', left: -120, top: -80, width: 640, height: Math.round(height * 1.3), background: pal.secondary, transform: 'rotate(8deg)', transformOrigin: 'top left', opacity: 0.55 }} /> : null}
       {masthead({ pal, team, meta: totw, width, big, parts })}
       <div data-layer="Players" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexDirection: 'column', borderTop: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`,
       }}>
         {n === 0 ? emptyState(pal) : null}
@@ -348,8 +351,8 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
                 <Face p={p} team={team} palette={pal} pos="center 12%" />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                {p.first ? <div style={{ fontFamily: DISPLAY, fontSize: firstSize, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(p.first).toUpperCase()}</div> : null}
-                <div style={{ fontFamily: DISPLAY, fontSize: nameSize, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.last}</div>
+                {p.first ? <FitLine size={firstSize} style={{ fontFamily: DISPLAY, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined) }}>{String(p.first).toUpperCase()}</FitLine> : null}
+                <FitLine size={nameSize} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{p.last}</FitLine>
                 {t.grade || t.opp ? (
                   <Line text={[t.grade, t.opp ? `v ${t.opp}` : ''].filter(Boolean).join(' · ')} size={subSize} color={pc(parts, 'subColor', pal.ink)} style={{ opacity: 0.6, marginTop: 2, letterSpacing: 1.2 }} />
                 ) : null}
@@ -464,7 +467,7 @@ function bottomBand({ pal, width, F, parts, texture }) {
       <div style={{ height: TW3_SCALLOP, backgroundImage: `radial-gradient(circle at 50% 100%, ${c} 0 11.5px, transparent 12px)`, backgroundSize: '24px 12px', backgroundRepeat: 'repeat-x' }} />
       <div style={{ height: F.foot, background: c, ...bandDots(texture), position: 'relative' }}>
         <div style={{ position: 'absolute', right: TW3_M, top: '50%', transform: 'translateY(-50%)', padding: '3px 10px', background: c, display: 'flex', alignItems: 'center' }}>
-          <CreditMark ink={inkOn(c)} h={Math.round(F.foot * 0.5)} />
+          <CreditMark ink={inkOn(c)} h={Math.min(CREDIT_H, Math.round(F.foot * 0.6))} />
         </div>
       </div>
     </div>
@@ -517,7 +520,7 @@ export function TeamOfWeekCards({ palette: pal, width = 1080, height = 1080, tea
         position: 'absolute', left: TW3_M, top: F.crestTop, width: leftW, height: F.crest,
         display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 6,
       }}>
-        {kicker ? <div style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 3, fontWeight: 600, opacity: 0.75, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{kicker}</div> : null}
+        {kicker ? <FitLine size={14} style={{ fontFamily: MONO, letterSpacing: 3, fontWeight: 600, opacity: 0.75 }}>{kicker}</FitLine> : null}
         {round ? (
           <AutoFitText text={round} max={roundSize} min={24}
             style={{ fontFamily: DISPLAY, letterSpacing: 1, lineHeight: 0.92, color: pc(parts, 'roundColor', pal.accent) }} />

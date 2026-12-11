@@ -19,9 +19,11 @@ import FramedImage from './FramedImage'
 import { grungePaths, halftoneDots } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, FONT, WEIGHT, MONO } from './design-templates'
 import { PastBlock, hasPast } from './pastMeetings'
+import { FitLine } from './kit'
+import { EDGE, creditSize } from './postTokens'
 
 const Credit = ({ g, ink }) => (
-  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
+  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
 )
 const fmt = (v) => (v === null || v === undefined || v === '' ? '' : (typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') : String(v)))
 // Initials of the club, not of the grade words after it ("North Perth 4th XI"
@@ -82,10 +84,10 @@ export function DesignLadder({ width = 1080, height = 1080, team = {}, palette =
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: ground, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>
       {texture && <Paths layer="Grain" paths={grungePaths(width, height, 27)} color="#000000" width={width} height={height} opacity={0.25} />}
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: Math.round(110 * f), lineHeight: 0.9 }}>{upper(pt(parts, 'dl21Title', 'LADDER'))}</div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 3, color: lit, marginTop: 8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(joinDot(s.grade, s.view !== 'Overall' ? s.view : '', s.round))}</div>
+          <FitLine size={Math.round(18 * f)} style={{ fontFamily: MONO, letterSpacing: 3, color: lit, marginTop: 8 }}>{upper(joinDot(s.grade, s.view !== 'Overall' ? s.view : '', s.round))}</FitLine>
         </div>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(90 * f)} shape="shield" />
       </div>
@@ -119,7 +121,7 @@ export function DesignLadder({ width = 1080, height = 1080, team = {}, palette =
           })}
         </div>
       ) : <Empty g={g} text={s.status === 'loading' ? 'READING THE LADDER…' : 'PICK A TEAM IN DATA TO PULL ITS LADDER'} />}
-      <div data-layer="Source" style={{ position: 'absolute', left: 48, top: g.slotY - Math.round(34 * f), fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.6 }}>{s.rows?.length ? 'LIVE LADDER · CRICKET AUSTRALIA' : ''}</div>
+      <div data-layer="Source" style={{ position: 'absolute', left: EDGE, top: g.slotY - Math.round(34 * f), fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.6 }}>{s.rows?.length ? 'LIVE LADDER · CRICKET AUSTRALIA' : ''}</div>
       <Credit g={g} ink={ink} />
     </LayerRoot>
   )
@@ -180,7 +182,7 @@ export function HeadToHead({ width = 1080, height = 1080, team = {}, opponent = 
   // Room for the widest figure on each side, so the bars start in one line.
   const figW = Math.round(Math.max(2, ...stats.flatMap((st) => [fmt(statOf(us, st.id)).length, fmt(statOf(them, st.id)).length])) * numFs * 0.6 + 6)
   // Each side's column, less room for its figure, so a full bar never pushes the number off the post.
-  const half = (width - 96 - Math.round(180 * f)) / 2 - figW - 24
+  const half = (width - EDGE * 2 - Math.round(180 * f)) / 2 - figW - 24
   const usName = upper(us?.team_name || team.name)
   const themName = upper(them?.team_name || opponent.name || 'OPPONENT')
   // Match Info's opponent may be another club than the one picked off the
@@ -194,23 +196,23 @@ export function HeadToHead({ width = 1080, height = 1080, team = {}, opponent = 
       <div data-layer="Our side" style={{ position: 'absolute', inset: 0, background: `linear-gradient(90deg, ${usC}22, transparent 50%)` }} />
       <div data-layer="Their side" style={{ position: 'absolute', inset: 0, background: `linear-gradient(270deg, ${themC}22, transparent 50%)` }} />
       {texture && <Paths layer="Grain" paths={grungePaths(width, height, 44)} color="#000000" width={width} height={height} opacity={0.3} />}
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, textAlign: 'center' }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, textAlign: 'center' }}>
         <div style={{ fontSize: Math.round(80 * f), lineHeight: 1, letterSpacing: 2 }}>{upper(pt(parts, 'dl22Title', 'HEAD TO HEAD'))}</div>
         <div style={{ fontFamily: MONO, fontSize: Math.round(17 * f), letterSpacing: 3, opacity: 0.75, marginTop: 6 }}>{upper(joinDot(s.grade, match.date, match.venue))}</div>
       </div>
-      <div data-layer="Crests" style={{ position: 'absolute', left: 48, right: 48, top: g.top + Math.round(120 * f), display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 20 }}>
+      <div data-layer="Crests" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top + Math.round(120 * f), display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 20 }}>
         <div style={{ textAlign: 'center' }}>
           <div style={{ display: 'flex', justifyContent: 'center' }}><ClubLogo src={team.logo || us?.logo_url} monogram={team.monogram} color={usC} size={crest} shape="shield" /></div>
-          <div style={{ fontSize: Math.round(30 * f), marginTop: 8, color: usC, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{usName}</div>
+          <FitLine size={Math.round(30 * f)} style={{ marginTop: 8, color: usC }}>{usName}</FitLine>
         </div>
         <div style={{ fontSize: Math.round(64 * f) }}>VS</div>
         <div style={{ textAlign: 'center' }}>
           <div style={{ display: 'flex', justifyContent: 'center' }}><ClubLogo src={themLogo} monogram={themMono} color={themC} size={crest} shape="shield" /></div>
-          <div style={{ fontSize: Math.round(30 * f), marginTop: 8, color: themC, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{themName}</div>
+          <FitLine size={Math.round(30 * f)} style={{ marginTop: 8, color: themC }}>{themName}</FitLine>
         </div>
       </div>
       {us && them && stats.length ? (
-        <div data-layer="Comparison" style={{ position: 'absolute', left: 48, right: 48, top }}>
+        <div data-layer="Comparison" style={{ position: 'absolute', left: EDGE, right: EDGE, top }}>
           {stats.map((st) => {
             const a = num(statOf(us, st.id))
             const b = num(statOf(them, st.id))
@@ -233,8 +235,8 @@ export function HeadToHead({ width = 1080, height = 1080, team = {}, opponent = 
           })}
         </div>
       ) : (!pastH && <Empty g={{ ...g, top: g.top + 120 * f }} text={s.status === 'loading' ? 'READING THE LADDER…' : !us ? 'PICK A TEAM IN DATA' : 'PICK THE OPPONENT FROM THE LADDER IN DATA'} />)}
-      {pastH > 0 && <PastBlock past={past} x={48} y={pastY} w={width - 96} h={pastH} f={f} color={ink} usC={usC} rows={5} />}
-      <div data-layer="Source" style={{ position: 'absolute', left: 48, right: 48, top: g.slotY - Math.round(40 * f), textAlign: 'center', fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.6 }}>{[us && them ? 'LADDER: CRICKET AUSTRALIA' : '', pastH ? 'PAST MEETINGS: YOUR CLUB\'S RESULTS' : ''].filter(Boolean).join(' · ')}</div>
+      {pastH > 0 && <PastBlock past={past} x={EDGE} y={pastY} w={width - EDGE * 2} h={pastH} f={f} color={ink} usC={usC} rows={5} />}
+      <div data-layer="Source" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(40 * f), textAlign: 'center', fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.6 }}>{[us && them ? 'LADDER: CRICKET AUSTRALIA' : '', pastH ? 'PAST MEETINGS: YOUR CLUB\'S RESULTS' : ''].filter(Boolean).join(' · ')}</div>
       <Credit g={g} ink={ink} />
     </LayerRoot>
   )
@@ -266,16 +268,16 @@ export function StatLeaders({ width = 1080, height = 1080, team = {}, palette = 
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: ground, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>
       <svg data-layer="Halftone" width={width} height={height} style={{ position: 'absolute', inset: 0, opacity: 0.06 }}><g fill={ink}>{dots.map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} />)}</g></svg>
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 20 }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 20 }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: Math.round(96 * f), lineHeight: 0.92 }}>{upper(pt(parts, 'dl23Title', L.title || 'STAT LEADERS'))}</div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 3, color: lit, marginTop: 8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(L.scope || '')}</div>
+          <FitLine size={Math.round(18 * f)} style={{ fontFamily: MONO, letterSpacing: 3, color: lit, marginTop: 8 }}>{upper(L.scope || '')}</FitLine>
         </div>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(84 * f)} shape="shield" />
       </div>
       {lead ? (
         <>
-          <div data-layer="Leader" style={{ position: 'absolute', left: 48, right: 48, top: heroTop, height: heroH }}>
+          <div data-layer="Leader" style={{ position: 'absolute', left: EDGE, right: EDGE, top: heroTop, height: heroH }}>
             {lead.photo && (
               <div style={{ position: 'absolute', right: -20, top: 0, width: Math.round(width * 0.55), height: heroH }}>
                 <FramedImage item={{ w: Math.round(width * 0.55), h: heroH, fit: 'contain', objPos: 'center bottom', fx: { outline: { width: Math.round(5 * f), color: 'white' } } }} src={lead.photo} resolve={resolve} />
@@ -289,11 +291,11 @@ export function StatLeaders({ width = 1080, height = 1080, team = {}, palette = 
               {lead.sub && <div style={{ fontFamily: MONO, fontSize: Math.round(16 * f), letterSpacing: 2, opacity: 0.75, marginTop: 4 }}>{upper(lead.sub)}</div>}
             </div>
           </div>
-          <div data-layer="Others" style={{ position: 'absolute', left: 48, right: 48, top: restY }}>
+          <div data-layer="Others" style={{ position: 'absolute', left: EDGE, right: EDGE, top: restY }}>
             {rest.map((r, i) => (
               <div key={`${r.name}-${i}`} data-leader-row="" style={{ height: rowH, display: 'flex', alignItems: 'center', gap: 18, borderTop: `1px solid ${ink}26` }}>
                 <span style={{ fontFamily: MONO, fontSize: Math.round(18 * f), width: Math.round(40 * f), opacity: 0.7, flexShrink: 0 }}>{i + 2}</span>
-                <span style={{ flex: 1, minWidth: 0, fontSize: nameFs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(r.name)}</span>
+                <FitLine size={nameFs} style={{ flex: 1, minWidth: 0 }}>{upper(r.name)}</FitLine>
                 {subW > 0 && <span data-leader-sub="" style={{ fontFamily: MONO, fontSize: subFs, letterSpacing: 1, opacity: 0.7, width: subW, flexShrink: 0, textAlign: 'right', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(r.sub || '')}</span>}
                 <span data-leader-value="" style={{ fontSize: valFs, color: lit, width: valW, flexShrink: 0, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{r.value}</span>
               </div>

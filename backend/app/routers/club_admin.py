@@ -1016,6 +1016,10 @@ _SOCIALS_STYLE_KEYS = {
     # What the chips beside each roundup row show: the team's recent form
     # ('form'), its record against that row's opponent ('h2h'), or nothing.
     "round_chips",
+    # The Brand panel's Colours overrides (primary, secondary, accent, ink) over
+    # the open palette. Per club: kept only in the browser, one club's accent
+    # rode over the next club's Club palette.
+    "roles",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
