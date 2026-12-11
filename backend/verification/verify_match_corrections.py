@@ -307,6 +307,30 @@ async def main() -> None:
           and ht[0]["season"] == str(SEASON_A) and ht[0]["subcategory"] == "Hat Tricks", str(ht))
     sc = await scorecard(A)
     check("the scorecard tags Tom", sc.get("hat_trick_player_ids") == [str(P["ten"])], str(sc.get("hat_trick_player_ids")))
+    # Piara Waters' third match: a fixture against another club on BetterCricket, read from THAT club's
+    # side (it synced first, and the admin's link named no club). Tom is on the card as their opposition,
+    # linked to our player, and must still be tagged.
+    sc_b = await scorecard(B)
+    tom_rows = [r for r in (sc_b.get("bowling") or []) + (sc_b.get("opp_bowling") or [])
+                if r.get("player_id") == str(P["ten"])]
+    check("read from the other club's side, Tom is on the card linked to our player", bool(tom_rows),
+          str([(r.get("player_name"), r.get("player_id")) for r in (sc_b.get("opp_bowling") or [])]))
+    check("and is tagged there too", str(P["ten"]) in (sc_b.get("hat_trick_player_ids") or []),
+          str(sc_b.get("hat_trick_player_ids")))
+    # StatLab's hat-trick board (services/statlab.derived_hat_tricks).
+    from app.services import statlab as sl, statlab_cache as slc
+    async with Session() as db:
+        board = await sl.derived_hat_tricks(db, org_id=str(A), limit=50, context={})
+    tom_b = next((r for r in board if r.get("player_id") == str(P["ten"])), {})
+    check("StatLab lists Tom's hat-trick", tom_b.get("hat_tricks") == 1, str(board))
+    check("its season reads as the season's name, not its id",
+          tom_b.get("seasons") == "Summer 2008/09", str(tom_b.get("seasons")))
+    check("and it links to the match's scorecard",
+          [m.get("game_id") for m in tom_b.get("match_links") or []] == [str(G1)]
+          and tom_b.get("matches") == "1 Nov 2008", str({k: tom_b.get(k) for k in ("matches", "match_links")}))
+    check("the board is never answered from StatLab's kept copy (a tick shows at once)",
+          not slc.cacheable("derived", name="hat_tricks", limit=50, page=1, ctx={})
+          and slc.cacheable("derived", name="golden_ducks", limit=50, page=1, ctx={}))
     res, err = await call(mc.set_hat_trick, game_id=str(G1), player_id=str(P["ten"]), data=mc.HatTrickIn(hat_trick=True), **kw)
     check("ticking again changes nothing", (res or {}).get("action") == "unchanged" and
           len(await rows("SELECT 1 FROM player_achievements WHERE achievement = 'Hat Trick'")) == 1)
