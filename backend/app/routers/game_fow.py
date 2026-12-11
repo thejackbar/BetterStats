@@ -77,12 +77,10 @@ async def _load(db: AsyncSession, club: Organisation, game_id: str):
             detail="Cricket Australia's scorecard for this match is not available right now. Try again shortly.")
     if relink._our_team(card, club.id) is None:
         raise HTTPException(status_code=409, detail="This club's team is not on that scorecard.")
-    by_guid, merged, _unique = await relink._org_maps(db, club.id)
-
-    def resolve(guid):
-        return relink._known(guid, by_guid, merged) if guid else None
-
-    return row.id, card, resolve
+    by_guid, merged, unique = await relink._org_maps(db, club.id)
+    # The way sync recognises a player, full-name attach included, so a stand keeps the player
+    # sync stored the game's batting under (see `participant_relink.card_resolver`).
+    return row.id, card, relink.card_resolver(card, club.id, by_guid, merged, unique)
 
 
 @router.get("/{game_id}/fall-of-wickets/editor")

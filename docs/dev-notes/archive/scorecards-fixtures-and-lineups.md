@@ -1020,3 +1020,13 @@ Reported: Applecross 3rd XI v Western Suburbs, 4 Nov 2023. Ieuan O'Donohue (a ju
 - `row_ids` adds `sheet_only` (the sheet alone had one hidden entry). The match page names ******** partners in stands for a link only then: stands carry no figures, and a counted player can sit in one.
 - Not done: a link made before this keeps its old rows. `_apply_link` writes nothing for a player who already has rows on the game, so sync does not top it up. The club removes the link and links again. The Cricket Australia payload for this game was not read (the request was refused in the session), so the check covers both shapes: Glenn's rows named with the hidden id, and fully hidden.
 - Checks: `verify_fill_in_stats.py` 136 (the previous commit fails 8 of the 12 new ones, runs to the end).
+
+## Typed fall of wickets keeps the player sync stored by name (v9.172.12.2)
+
+Reported by Piara Waters while typing 2006/07 to 2013/14 scorebooks into the fall of wickets editor: on roughly a quarter to a third of cards the Partnerships panel listed every stand's runs with no batters. Those cards carry a Cricket Australia participant id the club does not hold (older registration ids). Sync attaches such a player by a team-sheet full name exactly one club player holds (`participant_names.resolve_roster_by_name`, through `_team_pid`), so batting is stored against the player. `routers/game_fow._load` built its resolver from id and merge redirect only and threw away `_org_maps`' unique-name map, so `_stand_batters` stored the card's short name ("B Bivens") with no player id. `games.py` then strips a name-only partnership batter when `include_fill_ins_in_stats` is off, and the frontend hides the whole batter span, scores included.
+
+Fix: `participant_relink.card_resolver` (id, merge, then the full-name attach over every team the club owns on the card), used by `game_fow._load`. Sync's own `apply_in_sync` already passed `_team_pid`, which includes the attach, so a Full Rebuild was already right; only the editor path was wrong. A card saved before the fix is put right by saving its fall of wickets again (or a Full Rebuild). A full name held by two players is never attached (unchanged rule).
+
+Not changed: `scripts/backfill_partnerships.py` and `scripts/refresh_card_figures.py` still build a club-wide id-plus-merge resolver (their resolver is built once per club, not per card). Worth moving to `card_resolver` if the same symptom shows on backfilled stands.
+
+Check: `verification/verify_fow_name_attached.py` (12 checks; control on the previous commit fails 3, stand 2 and 3 stored as `B Bivens` with no player). `verify_fow_overrides.py` (46) and `verify_stand_breaks.py` (35) still pass.
