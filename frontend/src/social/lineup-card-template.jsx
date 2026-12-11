@@ -27,6 +27,7 @@ import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
 import { realComp } from './postText'
+import { CREDIT_H } from './postTokens'
 
 // The club's chosen display face and its weight (Style, Font in the editor), the
 // same variables every other layout reads, so the card follows the brand.
@@ -358,7 +359,7 @@ export function LineupCard({
 
       {g.barH > 0 && (
         <div data-layer="Platform credit" style={{ position: 'absolute', left: 36, top: height - g.lift - 16 - 52, height: 52, display: 'flex', alignItems: 'center' }}>
-          <CreditMark ink={barLight ? '#0b0b0c' : '#ffffff'} h={52} />
+          <CreditMark ink={barLight ? '#0b0b0c' : '#ffffff'} h={CREDIT_H} />
         </div>
       )}
     </LayerRoot>

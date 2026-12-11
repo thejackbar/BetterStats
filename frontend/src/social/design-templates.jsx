@@ -33,7 +33,7 @@ import { FitLine, FitLines } from './kit'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
 import { realComp } from './postText'
-import { EDGE } from './postTokens'
+import { EDGE, creditSize } from './postTokens'
 
 export const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 export const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -237,7 +237,7 @@ export function MatchDayV({ width = 1080, height = 1080, team = {}, opponent = {
           <PinIcon size={Math.round(40 * f)} color={ink} />
         </div>
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -309,7 +309,7 @@ export function GamedayEcho({ width = 1080, height = 1080, team = {}, opponent =
       {name && (
         <div data-layer="Player name" style={{ position: 'absolute', right: EDGE, top: footY - Math.round(10 * f), textAlign: 'right', fontSize: Math.round(40 * f), lineHeight: 0.95, color: ink, maxWidth: width * 0.34 }}>{name.split(' ').map((w, i) => <div key={i}>{w}</div>)}</div>
       )}
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -381,7 +381,7 @@ export function GameDayCard({ width = 1080, height = 1080, team = {}, opponent =
       <div data-layer="Club logo" style={{ position: 'absolute', right: inset + 30, bottom: height - cardBottom + Math.round(26 * f) }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(78 * f)} shape="shield" />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -502,7 +502,7 @@ export function SquadCollage({ width = 1080, height = 1080, team = {}, opponent 
         </div>
         <PastStrip past={past} x={Math.round(pw * 0.03)} y={Math.round(ph * 0.8 - 44 * f)} w={Math.round(pw * 0.7)} f={f * 0.8} color="#111111" align="left" bg={paper} />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink="#ffffff" h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink="#ffffff" h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -565,7 +565,7 @@ export function FinalScoreV({ width = 1080, height = 1080, palette = {}, result:
       <div data-layer="Match details" style={{ position: 'absolute', left: EDGE, right: EDGE, top: metaY, textAlign: 'center', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, opacity: 0.85 }}>
         {upper(joinDot(r.grade || r.comp, r.round, r.date))}
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -636,7 +636,7 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
         })}
         {!rows.length && <div style={{ fontFamily: MONO, fontSize: 24, letterSpacing: 2, opacity: 0.7 }}>{kind === 'fixtures' ? 'NO FIXTURES PULLED YET' : 'NO RESULTS PULLED YET'}</div>}
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -712,7 +712,7 @@ function ColourPopPoster({ width, height, team = {}, palette, parts, player, chi
       <div data-layer="Club logo" style={{ position: 'absolute', left: 40, top: g.top }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(88 * f)} shape="shield" />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }

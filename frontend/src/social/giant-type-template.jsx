@@ -21,7 +21,7 @@ import { LayerRoot } from './postLayers'
 import { cornerLine, glowDisc, hatch, niceName, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
-import { EDGE } from './postTokens'
+import { EDGE, creditSize } from './postTokens'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -147,7 +147,7 @@ export function GiantType({
       </div>
 
       <div data-layer="Platform credit" style={{ position: 'absolute', left: 0, right: 0, top: pick(g.A, { square: 52, portrait: 68, story: 178 }), display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
-        <CreditMark ink={ink} h={Math.round(34 * f)} />
+        <CreditMark ink={ink} h={creditSize(f)} />
       </div>
     </LayerRoot>
   )

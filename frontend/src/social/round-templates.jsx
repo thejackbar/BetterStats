@@ -17,7 +17,7 @@ import { clubOfTeamName } from './clubNames'
 import { usePostLook } from './postLook'
 import { FitLine, FitLines } from './kit'
 import { realComp, metaLine } from './postText'
-import { EDGE } from './postTokens'
+import { EDGE, CREDIT_H, KICKER } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
@@ -72,12 +72,15 @@ function Slab({ children, bg, fg, size = 20, style = {} }) {
   )
 }
 
-function Kicker({ children, color, size = 13, style = {} }) {
-  return <div style={{ fontFamily: MONO, fontSize: size, letterSpacing: 2, color, ...style }}>{children}</div>
+// The round line under a heading wraps to two lines at most, then shrinks; a
+// section label is the smaller fixed size. Sizes and the gap are KICKER tokens.
+function Kicker({ children, color, label = false, style = {} }) {
+  if (label) return <div style={{ fontFamily: MONO, fontSize: KICKER.label, letterSpacing: 2, color, ...style }}>{children}</div>
+  return <FitLines size={KICKER.size} style={{ fontFamily: MONO, letterSpacing: 2, lineHeight: 1.35, color, ...style }}>{children}</FitLines>
 }
 
 function Bug({ ink }) {
-  return <CreditMark ink={ink} h={40} />
+  return <CreditMark ink={ink} h={CREDIT_H} />
 }
 
 // The strip along the foot of a roundup post. It no longer draws the sponsor
@@ -408,7 +411,7 @@ export function FixtureList({ palette: pal, width = 1080, height = 1080, meta = 
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={14} style={{ marginTop: 14 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 8, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
@@ -563,7 +566,7 @@ export function FixtureGrid({ palette: pal, width = 1080, height = 1080, meta = 
       {topBar({ pal, width, height, parts, rule: false, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <div style={{ fontFamily: DISPLAY, fontSize: pick(S.A, { square: 76, portrait: 76, story: 70 }), letterSpacing: -1, lineHeight: 0.9, color: pc(parts, 'title1Color', undefined) }}>{title}</div> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15} style={{ marginTop: 8 }}>{`// ${metaLine([meta.round, meta.comp])}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${metaLine([meta.round, meta.comp])}`}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: 22, color: pc(parts, 'dateColor', pal.accent), marginTop: 6 }}>{meta.date}</div>
         </>
       ) })}
@@ -643,7 +646,7 @@ export function FixtureBoard({ palette: pal, width = 1080, height = 1080, meta =
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 8, display: 'grid', gridTemplateColumns: cols, gap: 18, padding: '0 14px 10px', borderBottom: `1px solid ${pc(parts, 'fx4HeadLine', `${pal.ink}22`)}` }}>
@@ -726,11 +729,11 @@ export function FixtureHeadline({ palette: pal, width = 1080, height = 1080, met
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, rule: false, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: headB, height: panelH, boxSizing: 'border-box', background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${pc(parts, 'cardBorder', pal.accent)}`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <Kicker color={pc(parts, 'fx5FeatureColor', pal.accent)} size={13} style={{ marginBottom: 22 }}>{`// ${featureLabel ? featureLabel + ' · ' : ''}${feat.neutral ? compOf(meta) : feat.grade}`}</Kicker>
+        <Kicker color={pc(parts, 'fx5FeatureColor', pal.accent)} label style={{ marginBottom: 22 }}>{`// ${featureLabel ? featureLabel + ' · ' : ''}${feat.neutral ? compOf(meta) : feat.grade}`}</Kicker>
         <div style={{ display: 'flex', alignItems: 'center', gap: 44 }}>
           <div style={{ textAlign: 'center', width: 280 }}>
             <Shield logo={fFirst.logo} monogram={fFirst.mono} color={pal.ink} size={crest} />
@@ -748,7 +751,7 @@ export function FixtureHeadline({ palette: pal, width = 1080, height = 1080, met
         </div>
       </div>
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: headB + panelH + 28, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
-        <Kicker color={pc(parts, 'fx5AlsoColor', pal.ink)} size={12} style={{ opacity: 0.55, marginBottom: 12 }}>{`// ${alsoLabel ? alsoLabel + ' ' : ''}${meta.date}`}</Kicker>
+        <Kicker color={pc(parts, 'fx5AlsoColor', pal.ink)} label style={{ opacity: 0.55, marginBottom: 12 }}>{`// ${alsoLabel ? alsoLabel + ' ' : ''}${meta.date}`}</Kicker>
         <div style={{ ...(S.A === 'square' ? null : { flex: 1, minHeight: 0, gridAutoRows: '1fr' }), display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '6px 34px' }}>
           {rest.map((r, i) => {
             const home = r.ha === 'H'
@@ -817,7 +820,7 @@ export function FixtureSchedule({ palette: pal, width = 1080, height = 1080, met
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 10, bottom: bodyEnd(height) }}>
@@ -924,7 +927,7 @@ export function ResultMarginHero({ palette: pal, width = 1080, height = 1080, re
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 56, ...anchor(S.A, null, { bottom: potmB + 148 + 180, justifyContent: 'center' }), display: 'flex', flexDirection: 'column' }}>
@@ -1041,7 +1044,7 @@ export function ResultBroadcast({ palette: pal, width = 1080, height = 1080, res
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={12} style={{ marginTop: 11, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 18, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
@@ -1130,7 +1133,7 @@ export function ResultVersusColumns({ palette: pal, width = 1080, height = 1080,
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, rule: false, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
       {/* One column from header to credit strip: the two team columns take what the
@@ -1144,7 +1147,7 @@ export function ResultVersusColumns({ palette: pal, width = 1080, height = 1080,
           <Column t={{ ...r.them, bat: r.topBat.them, bowl: r.topBowl.them }} isWinner={!won && !tied} />
         </div>
         <div style={{ flexShrink: 0, padding: '18px 26px 22px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}`, textAlign: 'center' }}>
-          <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} size={12} style={{ marginBottom: 8 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
+          <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} label style={{ marginBottom: 8 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: b(44), letterSpacing: 0, lineHeight: 1.02, color: pc(parts, 'resultLineColor', undefined) }}>{line}</div>
           {(r.potm.first || r.potm.last) && (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, marginTop: 14, padding: '10px 20px', background: pc(parts, 'potmBg', `${pal.ink}10`), border: `1.5px solid ${pc(parts, 'potmRule', pal.accent)}` }}>
@@ -1206,7 +1209,7 @@ export function ResultStar({ palette: pal, width = 1080, height = 1080, result: 
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, rule: false, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height, false).h + 42, ...anchor(S.A, null, { bottom: barB + 148 + 190 }), display: 'flex', alignItems: 'center', gap: 44 }}>
@@ -1315,7 +1318,7 @@ export function ResultInningsBars({ palette: pal, width = 1080, height = 1080, r
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 30, ...anchor(S.A, null, { bottom: potmB + 248, justifyContent: 'center' }), display: 'flex', flexDirection: 'column', gap: 56 }}>
@@ -1323,7 +1326,7 @@ export function ResultInningsBars({ palette: pal, width = 1080, height = 1080, r
         <Bar t={r.them} val={themR} rr={themRR} win={!won && !tied} fill={`${pc(parts, 'rs5ThemBar', pal.ink)}55`} fillInk={pc(parts, 'rs5ThemBarText', pal.ink)} />
       </div>
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, ...anchor(S.A, { top: 720 }, { bottom: potmB + 148 }), padding: '16px 26px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}`, textAlign: 'center' }}>
-        <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} size={12} style={{ marginBottom: 6 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
+        <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} label style={{ marginBottom: 6 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
         <div style={{ fontFamily: DISPLAY, fontSize: b(42), letterSpacing: 0, lineHeight: 1.02, color: pc(parts, 'resultLineColor', undefined) }}>{line}</div>
       </div>
       {(r.potm.first || r.potm.last) && (
@@ -1564,7 +1567,7 @@ export function ResultsList({ palette: pal, width = 1080, height = 1080, meta = 
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1675,7 +1678,7 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '40px 56px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1689,8 +1692,8 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(180), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'grid', gridTemplateColumns: neutral ? '6px 1fr 1fr' : '150px 1fr 1fr', gap: 12, marginBottom: 8 }}>
           <div />
-          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} size={12} style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BatHeading', 'TOP RUN SCORERS')}</Kicker>
-          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} size={12} style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BowlHeading', 'TOP WICKET TAKERS')}</Kicker>
+          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} label style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BatHeading', 'TOP RUN SCORERS')}</Kicker>
+          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} label style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BowlHeading', 'TOP WICKET TAKERS')}</Kicker>
         </div>
         {rows.map((r, i) => {
           const w = r.outcome === 'W'
@@ -1798,7 +1801,7 @@ export function ResultsScoreboard({ palette: pal, width = 1080, height = 1080, m
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <div style={{ fontFamily: DISPLAY, fontSize: b(76), letterSpacing: -1, lineHeight: 0.9, color: pc(parts, 'title1Color', undefined) }}>{pt(parts, 'title1', 'RESULTS')}</div>
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15} style={{ marginTop: 8 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1879,7 +1882,7 @@ export function ResultsRecord({ palette: pal, width = 1080, height = 1080, meta 
       {texture && !neutral ? <div style={{ position: 'absolute', right: -50, top: slot.y + slot.h + 8, fontFamily: DISPLAY, fontSize: share(height, 620), lineHeight: 0.74, color: pal.ink, opacity: 0.05, letterSpacing: -18, userSelect: 'none' }}>{rec.w}–{rec.l}</div> : null}
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '48px 56px 30px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', background: pc(parts, 'headerBg', undefined) }}>
         <div>
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)}>{`// ${kickParts(meta)}`}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: b(110), letterSpacing: -2, lineHeight: 0.85, marginTop: 6 }}>{partPicked(parts, 'title1Color') ? <span style={{ color: pc(parts, 'title1Color', undefined) }}>{title1}</span> : title1}<br />{partPicked(parts, 'title2Color') ? <span style={{ color: pc(parts, 'title2Color', undefined) }}>{title2}</span> : title2}</div>
         </div>
         {/* The club is a crest here: its name is already in the record strip, and the room it took goes to the sponsor slot below the title. */}
@@ -1965,7 +1968,7 @@ export function ResultsHeadline({ palette: pal, width = 1080, height = 1080, met
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1995,7 +1998,7 @@ export function ResultsHeadline({ palette: pal, width = 1080, height = 1080, met
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}><RowForm past={f.past} size={24} style={{ marginLeft: 0 }} /></div>
       </div>
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(560) + lift, bottom: rrFoot(width, height).reserve }}>
-        <Kicker color={pc(parts, 'rr4OtherColor', pal.ink)} size={12} style={{ opacity: 0.55, marginBottom: 8 }}>{`// ${pt(parts, 'rr4OtherWord', 'OTHER RESULTS')}`}</Kicker>
+        <Kicker color={pc(parts, 'rr4OtherColor', pal.ink)} label style={{ opacity: 0.55, marginBottom: 8 }}>{`// ${pt(parts, 'rr4OtherWord', 'OTHER RESULTS')}`}</Kicker>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           {rest.map((r, i) => {
             const w = r.outcome === 'W'
@@ -2055,7 +2058,7 @@ export function ResultsBoard({ palette: pal, width = 1080, height = 1080, meta =
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
@@ -2151,7 +2154,7 @@ export function ResultsSplit({ palette: pal, width = 1080, height = 1080, meta =
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)} · ${pt(parts, 'rr6Tagline', 'HOW THE GRADES WENT')}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)} · ${pt(parts, 'rr6Tagline', 'HOW THE GRADES WENT')}`}</Kicker>
         </div>
         <BrandLockup team={{ name: club.full || club.name, fullName: club.full, monogram: club.mono, logo: club.logo }} palette={pal} size={110} layout="row" align="right" nameSize={34} nameColor={pc(parts, 'clubColor', undefined)} />
       </div>
@@ -2307,7 +2310,7 @@ export function ResultSummary({ palette: pal, width = 1080, height = 1080, resul
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={t(28)} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'MATCH SUMMARY')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={12} style={{ marginTop: 11, opacity: 0.72 }}>{`${clubOfTeamName(r.us.name)} V ${clubOfTeamName(r.them.name)}${headLine(r, false) ? ` · ${headLine(r, false)}` : ''}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`${clubOfTeamName(r.us.name)} V ${clubOfTeamName(r.them.name)}${headLine(r, false) ? ` · ${headLine(r, false)}` : ''}`}</Kicker>
         </>
       ) })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 22, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column', gap: 22 }}>

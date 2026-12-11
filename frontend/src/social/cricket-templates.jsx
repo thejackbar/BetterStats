@@ -19,7 +19,7 @@ import { clubOfTeamName } from './clubNames'
 import { pickHero } from '../lib/playerShots'
 import { realComp as realCompOf } from './postText'
 import { FitLine } from './kit'
-import { EDGE } from './postTokens'
+import { EDGE, CREDIT_H } from './postTokens'
 
 // The BetterCricket credit mark used in every template's footer — the real
 // brand logo (black on a light footer, white on a dark one), no wordmark text.
@@ -811,7 +811,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
         position: 'absolute', right: 40, bottom: 36,
         display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6,
       }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.35} id="g1" />
     </LayerRoot>
@@ -992,7 +992,7 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
       </div>
       {watchStrip({ items: watch, A, ink: palette.ink, style: { position: 'absolute', left: EDGE, right: EDGE, bottom: 88, zIndex: 2 } })}
       <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: 32, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.4} id="g2" />
     </LayerRoot>
@@ -1178,7 +1178,7 @@ export function T3_SideNumbered({ width = 1080, height = 1080, team, opponent, m
         {/* The footer is as tall as the sponsor slot (the grid sits in its left
             side, bottom-aligned with the column), with the credit on the right. */}
         <div style={{ boxSizing: 'border-box', height: slot.h + 12, flexShrink: 0, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 12, paddingTop: 10, borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}` }}>
-          <CreditMark ink={palette.ink} h={44} />
+          <CreditMark ink={palette.ink} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.3} id="g3" />
@@ -1308,7 +1308,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
           {(team.fullName || team.name).toUpperCase()}
           <div style={{ opacity: 0.65, fontSize: 13, letterSpacing: 2, marginTop: 3, color: pc(parts, 't4SeasonColor', undefined) }}>{match.season}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.25} id="g4" />
     </LayerRoot>
@@ -1441,7 +1441,7 @@ export function T5_Brutalist({ width = 1080, height = 1080, team, opponent, matc
         </div>
         <div />
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <CreditMark ink={palette.ink} h={44} />
+          <CreditMark ink={palette.ink} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.32} id="g5" />
@@ -1603,7 +1603,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: 1.5, color: pc(parts, 'roundColor', palette.accent), opacity: 0.85 }}>{match.competition} · {match.round}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 24, letterSpacing: 1.5, color: pc(parts, 't6WhenColor', footInk), marginTop: 2 }}>{match.date.toUpperCase()} · {match.time}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.35} id="g6" />
     </LayerRoot>
@@ -1905,7 +1905,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
             </div>
           ))}
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.28} id="g8" />
     </LayerRoot>
@@ -2089,7 +2089,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 32, letterSpacing: 2, lineHeight: 1, color: pc(parts, 't9VenueColor', undefined) }}>{match.venue.toUpperCase()}</div>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, letterSpacing: 1.5, marginTop: 4, color: pc(parts, 't9RoundColor', undefined) }}>{match.round}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.4} id="g9" />
     </LayerRoot>
@@ -2369,7 +2369,7 @@ export function T10_TeamSheet({ width = 1080, height = 1080, team, opponent, mat
         {/* The sponsor grid is placed over this by the editor (SLOT_T10). */}
         <div aria-hidden="true" style={{ width: slot.w, height: 1, flexShrink: 0 }} />
         <div style={{ flexShrink: 0, marginLeft: 'auto' }}>
-          <CreditMark ink={paperInk} h={40} />
+          <CreditMark ink={paperInk} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.4} id="g10" />
@@ -2433,7 +2433,7 @@ function _companionFooter({ width, height, palette, left, parts }) {
       <div style={{ flex: 1, minWidth: 0, paddingRight: 20 }}>{left}</div>
       <div style={{ width: slot.w, height: slot.h, flexShrink: 0, marginRight: 16, borderRadius: 18, background: `${palette.ink}0d` }} />
       <div style={{ width: _CREDIT_W, flexShrink: 0, display: 'flex', justifyContent: 'flex-end' }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
     </div>
   )
@@ -2888,7 +2888,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
         </div>
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: foot, boxSizing: 'border-box', padding: '0 48px', background: pc(parts, 'footerBg', palette.primary), borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <CreditMark ink={palette.ink} h={40} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.3} id="ca4" />
     </LayerRoot>
@@ -3060,7 +3060,7 @@ ScMatchup.displayName = 'ScMatchup'
 // read `scBar`, so the room the bar keeps and the place the grid goes cannot
 // drift apart. Until v9.145.4 this drew two logo slots of its own, which is why a
 // scorecard only ever carried two sponsors.
-const SC_BAR = { side: 32, bottom: 16, h: 56, padX: 22, credit: 44, gap: 24 }
+const SC_BAR = { side: 32, bottom: 16, h: 56, padX: 22, credit: CREDIT_H, gap: 24 }
 function scBar(width, height) {
   const top = height - SC_BAR.bottom - SC_BAR.h
   return { left: SC_BAR.side, right: width - SC_BAR.side, top, h: SC_BAR.h }

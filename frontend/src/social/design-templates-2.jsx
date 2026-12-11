@@ -27,10 +27,10 @@ import { halftoneDots, grungePaths, burstPaths, rng } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, keptLook, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast } from './pastMeetings'
 import { FitLine } from './kit'
-import { EDGE } from './postTokens'
+import { EDGE, creditSize } from './postTokens'
 
 const Credit = ({ g, ink }) => (
-  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
+  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
 )
 const Root = ({ width, height, bg, ink, children }) => (
   <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: bg, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>{children}</LayerRoot>

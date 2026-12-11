@@ -13,6 +13,7 @@
 // removes it like any block.
 import { LayerRoot } from './postLayers'
 import { CreditMark } from './cricket-templates'
+import { CREDIT_H } from './postTokens'
 
 export function CustomLayout({ width = 1080, height = 1080, palette }) {
   return (
@@ -21,7 +22,7 @@ export function CustomLayout({ width = 1080, height = 1080, palette }) {
       background: palette.primary, color: palette.ink, fontFamily: "'Inter', sans-serif",
     }}>
       <div data-layer="Platform credit" style={{ position: 'absolute', right: 36, bottom: 30, pointerEvents: 'none' }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
     </LayerRoot>
   )

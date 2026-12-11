@@ -20,10 +20,10 @@ import { grungePaths, halftoneDots } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, FONT, WEIGHT, MONO } from './design-templates'
 import { PastBlock, hasPast } from './pastMeetings'
 import { FitLine } from './kit'
-import { EDGE } from './postTokens'
+import { EDGE, creditSize } from './postTokens'
 
 const Credit = ({ g, ink }) => (
-  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
+  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
 )
 const fmt = (v) => (v === null || v === undefined || v === '' ? '' : (typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') : String(v)))
 // Initials of the club, not of the grade words after it ("North Perth 4th XI"

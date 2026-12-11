@@ -17,7 +17,7 @@ import { usePostLook } from './postLook'
 import { pc, pt, inkOn, registerParts, colorPart as C, textPart as T } from './layoutParts'
 import { realComp } from './postText'
 import { FitLine } from './kit'
-import { EDGE } from './postTokens'
+import { EDGE, CREDIT_H } from './postTokens'
 
 // What the club can set on each layout (Brand, "Team Sheet elements"). Same keys
 // across the two, so a heading or a name colour carries from one to the other.
@@ -228,7 +228,7 @@ function footer({ pal, width, height, parts }) {
       padding: '0 56px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
       background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`,
     }}>
-      <CreditMark ink={pal.ink} h={40} />
+      <CreditMark ink={pal.ink} h={CREDIT_H} />
     </div>
   )
 }
@@ -467,7 +467,7 @@ function bottomBand({ pal, width, F, parts, texture }) {
       <div style={{ height: TW3_SCALLOP, backgroundImage: `radial-gradient(circle at 50% 100%, ${c} 0 11.5px, transparent 12px)`, backgroundSize: '24px 12px', backgroundRepeat: 'repeat-x' }} />
       <div style={{ height: F.foot, background: c, ...bandDots(texture), position: 'relative' }}>
         <div style={{ position: 'absolute', right: TW3_M, top: '50%', transform: 'translateY(-50%)', padding: '3px 10px', background: c, display: 'flex', alignItems: 'center' }}>
-          <CreditMark ink={inkOn(c)} h={Math.round(F.foot * 0.5)} />
+          <CreditMark ink={inkOn(c)} h={Math.min(CREDIT_H, Math.round(F.foot * 0.6))} />
         </div>
       </div>
     </div>

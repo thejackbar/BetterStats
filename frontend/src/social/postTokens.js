@@ -6,3 +6,14 @@
 // and the Design and Clean layouts 48; one margin now, the roomier-for-content
 // of the two, so no layout loses width.
 export const EDGE = 48
+
+// CREDIT_H: the height of the platform credit mark on every layout. Layouts that
+// grow at portrait and story (the Design and Clean `f` factor) use creditSize(f).
+// The Design layouts drew it at 30 and the classic ones at 40 to 52; one size now.
+export const CREDIT_H = 38
+export const creditSize = (f = 1) => Math.round(CREDIT_H * f)
+
+// KICKER: the small mono line under a heading ("// ROUND 5 · SAT 26 SEP") and
+// the section label above a block ("// MATCH RESULT"). One size each, and one gap
+// between a heading and its round line.
+export const KICKER = { size: 14, label: 12, gap: 12 }

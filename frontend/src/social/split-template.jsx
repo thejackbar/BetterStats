@@ -16,6 +16,7 @@ import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
 import { realComp } from './postText'
+import { CREDIT_H } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const NAME_FONT = "'Hanken Grotesk', 'Inter', sans-serif"
@@ -66,7 +67,6 @@ function splitGeo(width, height, count = 11) {
 }
 
 // Height of the platform credit that closes the dark panel, and the gap above it.
-const CREDIT_H = 44
 const CREDIT_GAP = 12
 
 // Sponsor slot: on the dark panel, directly under the XI rows, as wide as the

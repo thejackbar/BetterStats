@@ -29,7 +29,7 @@ import FramedImage from './FramedImage'
 import { geo, slotOf, joinDot, upper, resolver, hasText, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FitLine, FitLines } from './kit'
-import { EDGE } from './postTokens'
+import { EDGE, creditSize } from './postTokens'
 
 const BODY = "'Hanken Grotesk', 'Inter', sans-serif"
 
@@ -37,7 +37,7 @@ const Root = ({ width, height, bg, ink, children }) => (
   <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: bg, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>{children}</LayerRoot>
 )
 const Credit = ({ g, ink }) => (
-  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
+  <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
 )
 // Small spaced capitals: the one secondary type style these layouts use.
 const small = (f, size = 20) => ({ fontFamily: MONO, fontWeight: 500, fontSize: Math.round(size * f), letterSpacing: Math.round(3 * f), lineHeight: 1.3 })

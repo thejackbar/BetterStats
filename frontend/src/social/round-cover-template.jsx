@@ -23,7 +23,7 @@ import { LayerRoot } from './postLayers'
 import { cornerLine, glowDisc, badgeStyle, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
-import { EDGE } from './postTokens'
+import { EDGE, CREDIT_H } from './postTokens'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -159,7 +159,7 @@ export function RoundCover({
       </div>
 
       <div data-layer="Platform credit" style={{ position: 'absolute', right: 40, top: pick(g.A, { square: 40, portrait: 52, story: 170 }), height: 38, display: 'flex', alignItems: 'center' }}>
-        <CreditMark ink={ink} h={38} />
+        <CreditMark ink={ink} h={CREDIT_H} />
       </div>
     </LayerRoot>
   )
