@@ -22,6 +22,7 @@ import { LayerRoot } from './postLayers'
 import { hatch } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { realComp } from './postText'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -90,7 +91,7 @@ export function ResultHighlights({
   }))
   const kicker = `${String(r.round || '').toUpperCase().replace(/^ROUND\s*/, 'RND ')}${them.name ? ` ${[pt(parts, 'rs8Versus', 'V'), String(them.name).toUpperCase()].filter(Boolean).join(' ')}` : ''}`.trim()
   const title = String(r.title || 'ROUND HIGHLIGHTS').toUpperCase()
-  const compLine = String(r.comp && r.comp !== 'COMPETITION' ? r.comp : '').toUpperCase()
+  const compLine = realComp(r.comp).toUpperCase()
   const gradeLine = String(r.grade || '').toUpperCase()
   const labelLen = pick(g.A, { square: 380, portrait: 440, story: 460 })
   const rowFont = Math.round(32 * f)

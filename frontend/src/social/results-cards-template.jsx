@@ -24,6 +24,7 @@ import { LayerRoot } from './postLayers'
 import { pc, pt, pcAlpha, inkOn, registerParts, colorPart, textPart, alphaPart, picked as partPicked } from './layoutParts'
 import { perfKeys } from './round-templates'
 import { matchStory } from './matchStory'
+import { FitLine } from './kit'
 
 const FONT = "var(--social-display-font, 'Anton', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 400)'
@@ -214,7 +215,7 @@ export function ResultsCards({
               padding: `${pad}px ${pad}px`, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: gapY,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: f(12), minWidth: 0, flexShrink: 0 }}>
-                <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONT, fontWeight: WEIGHT, fontSize: kickF, letterSpacing: 3, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'rr8CardKicker', accent) }}>{kicker}</div>
+                <FitLine size={kickF} style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONT, fontWeight: WEIGHT, letterSpacing: 3, lineHeight: 1.1, color: pc(parts, 'rr8CardKicker', accent) }}>{kicker}</FitLine>
                 <RowForm past={r.past} size={f(22)} />
                 {tagWord ? (
                   <span data-tag={story.tone} style={{
@@ -229,7 +230,7 @@ export function ResultsCards({
               {story.innings.map((inn) => (
                 <div key={inn.side} data-innings={inn.side} style={{ display: 'flex', alignItems: 'center', gap: f(12), minWidth: 0, flexShrink: 0 }}>
                   <Crest logo={sideLogo[inn.side]} mono={sideMono[inn.side]} size={crest} ink={ink} />
-                  <span style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONT, fontWeight: WEIGHT, fontSize: lineF, letterSpacing: 1, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'rr8NameColor', ink) }}>{sideName[inn.side]}</span>
+                  <FitLine size={lineF} style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONT, fontWeight: WEIGHT, letterSpacing: 1, lineHeight: 1.1, color: pc(parts, 'rr8NameColor', ink) }}>{sideName[inn.side]}</FitLine>
                   <span style={{ flexShrink: 0, fontFamily: FONT, fontWeight: WEIGHT, fontSize: lineF, letterSpacing: 1, lineHeight: 1.1, whiteSpace: 'nowrap', color: pc(parts, 'rr8ScoreColor', ink) }}>
                     {inn.score}{inn.overs ? ` (${inn.overs})` : ''}
                   </span>

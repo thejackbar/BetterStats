@@ -26,6 +26,7 @@ import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { realComp } from './postText'
 
 // The club's chosen display face and its weight (Style, Font in the editor), the
 // same variables every other layout reads, so the card follows the brand.
@@ -257,7 +258,7 @@ export function LineupCard({
   const detailsW = width - EDGE - detailsX
   const fixture = pick(A, { square: 58, portrait: 64, story: 70 })
   const small = pick(A, { square: 40, portrait: 44, story: 48 })
-  const compText = (match.competition && match.competition !== 'COMPETITION' ? match.competition : '').toUpperCase()
+  const compText = realComp(match).toUpperCase()
 
   return (
     <LayerRoot style={{

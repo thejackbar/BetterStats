@@ -26,6 +26,7 @@ import FramedImage from './FramedImage'
 import { halftoneDots, grungePaths, burstPaths, rng } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, keptLook, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast } from './pastMeetings'
+import { FitLine } from './kit'
 
 const Credit = ({ g, ink }) => (
   <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
@@ -401,7 +402,7 @@ export function TheOval({ width = 1080, height = 1080, team = {}, palette = {}, 
                 {src ? <FramedImage item={{ w: chip, h: chip, fit: 'cover', objPos: 'center top' }} src={src} resolve={resolve} /> : <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={chip * 0.6} shape="shield" /></div>}
               </div>
               <div style={{ background: '#000000b3', padding: '3px 6px', marginTop: -10, position: 'relative', fontSize: Math.round(chip * 0.17), lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(p.last || p.first)}</div>
-              {p.totw?.line && <div style={{ fontFamily: MONO, fontSize: Math.round(chip * 0.1), color: accent, background: '#000000b3', padding: '0 4px 3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(p.totw.line)}</div>}
+              {p.totw?.line && <FitLine size={Math.round(chip * 0.1)} style={{ fontFamily: MONO, color: accent, background: '#000000b3', padding: '0 4px 3px' }}>{upper(p.totw.line)}</FitLine>}
             </div>
           )
         })}
@@ -434,7 +435,7 @@ export function SplitFinal({ width = 1080, height = 1080, palette = {}, result: 
     <div style={{ position: 'absolute', left: 56, right: 56, top, textAlign: align }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, justifyContent: align === 'left' ? 'flex-start' : 'flex-end' }}>
         {align === 'left' && <ClubLogo src={t.logo} monogram={t.mono} color={ink} size={Math.round(70 * f)} shape="shield" />}
-        <span style={{ fontSize: Math.round(40 * f), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: width * 0.6 }}>{upper(t.name)}{isWin && !tied ? ' ✓' : ''}</span>
+        <FitLine size={Math.round(40 * f)} style={{ maxWidth: width * 0.6 }}>{upper(t.name)}{isWin && !tied ? ' ✓' : ''}</FitLine>
         {align === 'right' && <ClubLogo src={t.logo} monogram={t.mono} color={ink} size={Math.round(70 * f)} shape="shield" />}
       </div>
       <div style={{ fontSize: scoreFs, lineHeight: 0.95, letterSpacing: -4, opacity: isWin || tied ? 1 : 0.7 }}>{t.score || '—'}</div>

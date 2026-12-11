@@ -15,6 +15,8 @@ import { aspectOf, pick, grow } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { usePostLook } from './postLook'
 import { pc, pt, inkOn, registerParts, colorPart as C, textPart as T } from './layoutParts'
+import { realComp } from './postText'
+import { FitLine } from './kit'
 
 // What the club can set on each layout (Brand, "Team Sheet elements"). Same keys
 // across the two, so a heading or a name colour carries from one to the other.
@@ -208,7 +210,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 240, color: pc(parts, 'clubColor', undefined) }}>{team.fullName || team.name}</div>
-          {meta.comp ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6 }}>{meta.comp}</div> : null}
+          {realComp(meta.comp) ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6 }}>{realComp(meta.comp)}</div> : null}
         </div>
         <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={104} shape="shield" />
       </div>
@@ -348,8 +350,8 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
                 <Face p={p} team={team} palette={pal} pos="center 12%" />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                {p.first ? <div style={{ fontFamily: DISPLAY, fontSize: firstSize, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(p.first).toUpperCase()}</div> : null}
-                <div style={{ fontFamily: DISPLAY, fontSize: nameSize, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.last}</div>
+                {p.first ? <FitLine size={firstSize} style={{ fontFamily: DISPLAY, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined) }}>{String(p.first).toUpperCase()}</FitLine> : null}
+                <FitLine size={nameSize} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{p.last}</FitLine>
                 {t.grade || t.opp ? (
                   <Line text={[t.grade, t.opp ? `v ${t.opp}` : ''].filter(Boolean).join(' · ')} size={subSize} color={pc(parts, 'subColor', pal.ink)} style={{ opacity: 0.6, marginTop: 2, letterSpacing: 1.2 }} />
                 ) : null}
@@ -517,7 +519,7 @@ export function TeamOfWeekCards({ palette: pal, width = 1080, height = 1080, tea
         position: 'absolute', left: TW3_M, top: F.crestTop, width: leftW, height: F.crest,
         display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 6,
       }}>
-        {kicker ? <div style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 3, fontWeight: 600, opacity: 0.75, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{kicker}</div> : null}
+        {kicker ? <FitLine size={14} style={{ fontFamily: MONO, letterSpacing: 3, fontWeight: 600, opacity: 0.75 }}>{kicker}</FitLine> : null}
         {round ? (
           <AutoFitText text={round} max={roundSize} min={24}
             style={{ fontFamily: DISPLAY, letterSpacing: 1, lineHeight: 0.92, color: pc(parts, 'roundColor', pal.accent) }} />

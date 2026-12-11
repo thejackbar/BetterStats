@@ -14,6 +14,8 @@ import { LayerRoot } from './postLayers'
 import { slotTW, bandFrame, bandFooter, PlayerFace as Face } from './totw-templates'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { realComp } from './postText'
+import { FitLine } from './kit'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
@@ -74,7 +76,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 240, color: pc(parts, 'clubColor', undefined) }}>{team.fullName || team.name}</div>
-          {meta.comp ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6, color: pc(parts, 'compColor', undefined) }}>{meta.comp}</div> : null}
+          {realComp(meta.comp) ? <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.6, opacity: 0.6, marginTop: 6, color: pc(parts, 'compColor', undefined) }}>{realComp(meta.comp)}</div> : null}
         </div>
         <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={104} shape="shield" />
       </div>
@@ -137,10 +139,10 @@ export function MilestoneCards({ palette: pal, width = 1080, height = 1080, team
         {M.map((m, i) => {
           const info = (
             <>
-              <div style={{ fontFamily: MONO, fontSize: unitSize, letterSpacing: 2, color: pc(parts, 'unitColor', pal.accent), fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(m.unit || '').toUpperCase()}</div>
+              <FitLine size={unitSize} style={{ fontFamily: MONO, letterSpacing: 2, color: pc(parts, 'unitColor', pal.accent), fontWeight: 700 }}>{String(m.unit || '').toUpperCase()}</FitLine>
               <AutoFitText text={m.value} max={valueMax} min={28} lines={1}
                 style={{ fontFamily: DISPLAY, letterSpacing: -1, lineHeight: 0.95, color: pc(parts, 'numColor', pal.ink), maxWidth: '100%' }} />
-              {dateLine(m) ? <div style={{ fontFamily: MONO, fontSize: Math.max(10, unitSize - 3), letterSpacing: 1.2, opacity: 0.6, color: pc(parts, 'subColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dateLine(m).toUpperCase()}</div> : null}
+              {dateLine(m) ? <FitLine size={Math.max(10, unitSize - 3)} style={{ fontFamily: MONO, letterSpacing: 1.2, opacity: 0.6, color: pc(parts, 'subColor', undefined) }}>{dateLine(m).toUpperCase()}</FitLine> : null}
             </>
           )
           const nameBand = (
@@ -259,7 +261,7 @@ export function MilestoneBoard({ palette: pal, width = 1080, height = 1080, team
               <Face p={m} team={team} palette={pal} pos="center 12%" />
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              {m.first && !tight ? <div style={{ fontFamily: DISPLAY, fontSize: firstSize, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(m.first).toUpperCase()}</div> : null}
+              {m.first && !tight ? <FitLine size={firstSize} style={{ fontFamily: DISPLAY, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined) }}>{String(m.first).toUpperCase()}</FitLine> : null}
               <div style={{ fontFamily: DISPLAY, fontSize: nameSize, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {m.first && tight ? <span style={{ fontSize: Math.round(nameSize * 0.62), letterSpacing: 1.5, opacity: 0.7, marginRight: 8, color: pc(parts, 'firstColor', undefined) }}>{String(m.first).toUpperCase()}</span> : null}{m.last}
               </div>

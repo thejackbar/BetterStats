@@ -22,6 +22,7 @@ import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { FitLine } from './kit'
 
 const MONO = "'JetBrains Mono', monospace"
 const SPORT = "var(--social-display-font, 'Barlow Condensed', sans-serif)"
@@ -78,7 +79,7 @@ function Heading({ team, event, P, ink, A, titleMax, kickerColor, fontFamily = S
     <div style={{ flexShrink: 0, height: headingH(A, titleMax, event), overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: pick(A, { square: 14, portrait: 20, story: 26 }) }}>
         {team.logo ? <ClubLogo src={team.logo} size={56} /> : <ClubLogo monogram={team.monogram} color={P.accent} size={56} shape="shield" />}
-        <div style={{ fontFamily: SPORT, fontSize: 26, fontWeight: 700, letterSpacing: 2.5, textTransform: 'uppercase', color: pc(parts, 'clubColor', ink), lineHeight: 1, maxWidth: 640, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{team.fullName || team.name}</div>
+        <FitLine size={26} style={{ fontFamily: SPORT, fontWeight: 700, letterSpacing: 2.5, textTransform: 'uppercase', color: pc(parts, 'clubColor', ink), lineHeight: 1, maxWidth: 640 }}>{team.fullName || team.name}</FitLine>
       </div>
       {event.kicker ? <div style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 5, textTransform: 'uppercase', color: pc(parts, 'kickerColor', kickerColor || P.accent), marginBottom: 8 }}>{event.kicker}</div> : null}
       <div style={{ height: Math.round(titleMax * 0.98) }}>
@@ -147,7 +148,7 @@ export function EVL_Agenda({ team, event = {}, list = {}, width = 1080, height =
                   <AutoFitText text={(it.title || '').toUpperCase()} max={title} min={16} lines={1} measureDeps={[it.title, title]}
                     style={{ fontFamily: SPORT, fontWeight: 700, lineHeight: 1.05, letterSpacing: 0.5, textTransform: 'uppercase', color: pc(parts, 'nameColor', undefined) }} />
                 </div>
-                {sub(it) ? <div style={{ fontFamily: MONO, fontSize: small, letterSpacing: 1.5, color: pc(parts, 'subColor', 'rgba(255,255,255,0.62)'), marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub(it)}</div> : null}
+                {sub(it) ? <FitLine size={small} style={{ fontFamily: MONO, letterSpacing: 1.5, color: pc(parts, 'subColor', 'rgba(255,255,255,0.62)'), marginTop: 4 }}>{sub(it)}</FitLine> : null}
               </div>
               {it.price ? <div style={{ fontFamily: SPORT, fontWeight: 800, fontSize: Math.round(title * 0.9), color: pc(parts, 'priceColor', P.accent), flexShrink: 0, whiteSpace: 'nowrap', letterSpacing: 0.5 }}>{it.price}</div> : null}
             </div>
@@ -262,7 +263,7 @@ export function EVL_Calendar({ team, event = {}, list = {}, width = 1080, height
             <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
               <div style={{ minWidth: Math.round(legendRowH * 0.95), height: Math.round(legendRowH * 0.8), padding: '0 6px', boxSizing: 'border-box', borderRadius: 8, background: tagBg, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(tagBg) : paper), fontFamily: SPORT, fontWeight: 800, fontSize: Math.round(legendRowH * 0.5), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>{it.day ? `${it.day}${lit.has(Number(it.day)) && lit.get(Number(it.day)) === it ? '' : ' ' + (it.mon || '')}` : '·'}</div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: Math.round(legendRowH * 0.4), lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{it.title}</div>
+                <FitLine size={Math.round(legendRowH * 0.4)} style={{ fontWeight: 700, lineHeight: 1.1, color: pc(parts, 'nameColor', undefined) }}>{it.title}</FitLine>
                 {it.time ? <div style={{ fontFamily: MONO, fontSize: Math.round(legendRowH * 0.26), letterSpacing: 1, color: pc(parts, 'subColor', a(ink, 0.55)), whiteSpace: 'nowrap' }}>{it.time}</div> : null}
               </div>
             </div>
@@ -342,7 +343,7 @@ export function EVL_Cards({ team, event = {}, list = {}, width = 1080, height = 
                       {it.price ? <div style={{ fontFamily: SPORT, fontWeight: 800, fontSize: Math.round(t * 0.9), color: pc(parts, 'priceColor', P.accent), letterSpacing: 0.5, whiteSpace: 'nowrap' }}>{it.price}</div> : null}
                     </div>
                     <div style={{ fontFamily: SPORT, fontWeight: 800, fontSize: t, lineHeight: 1.02, textTransform: 'uppercase', letterSpacing: 0.5, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', color: pc(parts, 'nameColor', undefined) }}>{it.title}</div>
-                    {sub(it) ? <div style={{ fontFamily: MONO, fontSize: s, letterSpacing: 1, color: pc(parts, 'subColor', 'rgba(255,255,255,0.62)'), marginTop: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub(it)}</div> : null}
+                    {sub(it) ? <FitLine size={s} style={{ fontFamily: MONO, letterSpacing: 1, color: pc(parts, 'subColor', 'rgba(255,255,255,0.62)'), marginTop: 5 }}>{sub(it)}</FitLine> : null}
                   </div>
                 </div>
               ))}

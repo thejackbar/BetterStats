@@ -94,6 +94,7 @@ import { TeamOfWeekGrid, TeamOfWeekBoard, TeamOfWeekCards, TOTW_MIN, TOTW_MAX, T
 import { MAKEUP_KINDS, MAKEUP_LABELS, FANTASY_MAKEUP, makeupSize, poolKinds, pickMakeup, shortfallText } from '../../social/totwMakeup'
 import { exportNodeToPng } from '../../social/exportImage'
 import { shortClubName, stripGradeTail } from '../../social/clubNames'
+import { realComp, postDate, postTime, dropGradeAfterDash } from '../../social/postText'
 import { crestColour, paletteFromColour } from '../../social/crestColour'
 import { NO_WINNER_KINDS, noWinnerLine, noWinnerWord, detectNoWinner } from '../../social/resultOutcome'
 import { SocialBackground, SocialBackgroundDefs, SOCIAL_BACKGROUNDS, GRADIENT_ANGLES, LINED_BACKGROUNDS, CLEAN_BACKGROUNDS, LIGHT_BACKGROUNDS, DEFAULT_COLORS as BG_DEFAULT_COLORS } from '../../social/SocialBackgrounds'
@@ -4441,8 +4442,10 @@ export default function AdminSocialPost() {
     competition: match.competition || 'COMPETITION',
     round: match.round || 'ROUND 1',
     venue: match.venue || 'HOME GROUND',
-    date: match.date || 'SAT 1 JAN',
-    time: match.time || '1:00 PM',
+    // A synced fixture hands over an ISO day and a 24-hour clock ("2026-12-12",
+    // "12:30"); every layout prints them the way a club writes them.
+    date: postDate(match.date) || 'SAT 1 JAN',
+    time: postTime(match.time) || '1:00 PM',
     season: match.season || cricketSeasonOf(),
   }
 
@@ -4590,8 +4593,13 @@ export default function AdminSocialPost() {
   // They share the club identity, sponsor logos and round meta with the rest.
   const clubMark = { name: team.name, full: team.fullName, mono: team.monogram, logo: team.logo }
   // allVs only travels when it is on, so a post nobody touched is as it was.
-  const roundMeta = { round: matchData.round, date: matchData.date, comp: matchData.competition, season: matchData.season, ...(roundOpts.allVs ? { allVs: true } : null) }
-  const asClubs = (rows) => (roundOpts.clubOnly ? rows.map((r) => clubOnlyRow(r, shortClubNames)) : rows)
+  // A roundup spans grades, so the editor's placeholder competition is no competition.
+  const roundMeta = { round: matchData.round, date: matchData.date, comp: realComp(matchData.competition), season: matchData.season, ...(roundOpts.allVs ? { allVs: true } : null) }
+  // The row prints its grade in its own column, so an opposition's grade after
+  // a dash ("SMCC 8th XI - One Day Grade 4") only repeats it: always dropped.
+  const asClubs = (rows) => (roundOpts.clubOnly
+    ? rows.map((r) => clubOnlyRow(r, shortClubNames))
+    : rows.map((r) => (r && typeof r.opp === 'string' ? { ...r, opp: dropGradeAfterDash(r.opp) } : r)))
   if (tmpl.kind === 'fixtures') {
     extraProps.meta = roundMeta
     extraProps.fixtures = asClubs(withRowPast(roundPagesOn ? chunkEven(fixtures, roundPage.count)[roundPage.idx] || [] : fixtures))

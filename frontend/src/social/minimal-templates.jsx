@@ -28,6 +28,7 @@ import { pc, pt, registerParts, colorPart, textPart } from './layoutParts'
 import FramedImage from './FramedImage'
 import { geo, slotOf, joinDot, upper, resolver, hasText, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
+import { FitLine } from './kit'
 
 const BODY = "'Hanken Grotesk', 'Inter', sans-serif"
 
@@ -289,9 +290,9 @@ function CleanRound({ width, height, palette, meta = {}, rows = [], club = {}, p
           return (
             <div key={i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(18 * f), borderTop: i === 0 ? `2px solid ${hi}` : `1px solid ${soft(ink, 0.35)}` }}>
               <span style={{ ...small(f, Math.min(17, t(17))), width: Math.round(150 * f), flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.8 }}>{upper(r.grade)}</span>
-              <span style={{ flex: 1, minWidth: 0, fontSize: t(40), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <FitLine size={t(40)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
                 {kind === 'fixtures' ? `${r.ha === 'A' ? '@ ' : 'V '}${upper(r.opp)}` : upper(r.opp)}
-              </span>
+              </FitLine>
               <RowForm past={r.past} size={t(22)} />
               {kind === 'fixtures' ? (
                 <span style={{ ...small(f, Math.min(19, t(19))), whiteSpace: 'nowrap', textAlign: 'right' }}>{upper(joinDot(r.time, r.venue))}</span>

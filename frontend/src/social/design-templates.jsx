@@ -31,6 +31,7 @@ import FramedImage from './FramedImage'
 import { mixHex } from './crestColour'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
+import { realComp } from './postText'
 
 export const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 export const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -54,7 +55,7 @@ export const slotOf = (width, height) => {
   return { x: Math.round((width - w) / 2), y: g.slotY, w, h: g.slotH, pad: 6, gap: 22, panel: 'light' }
 }
 
-export const hasText = (v) => v && v !== 'COMPETITION'
+export const hasText = (v) => !!realComp(v)
 
 // A colour that reads on `ground`: `want` when the two differ enough in
 // lightness, else `fallback` (a navy kit colour on a black poster is invisible).
