@@ -112,7 +112,7 @@ import { useBlankLayer } from '../../social/useBlankLayer'
 import { useTemplateLayers } from '../../social/useTemplateLayers'
 import { PostLayerProvider } from '../../social/postLayers'
 import { PostLookContext, alphaHex, DEFAULT_VEIL, cleanFinish, MAX_FINISH } from '../../social/postLook'
-import { partsFor, partsKey, cleanParts, inkOn } from '../../social/layoutParts'
+import { partsFor, partsKey, cleanParts, cleanPartsMap, inkOn } from '../../social/layoutParts'
 import { useEditHistory } from '../../social/useEditHistory'
 import { usePages } from '../../social/usePages'
 import PageStrip from '../../components/admin/socialpost/PageStrip'
@@ -1784,11 +1784,15 @@ const DEFAULT_STYLE_JSON = JSON.stringify({
   bg_finish: {},
   // The club's starred layouts (template ids), shown first in each post type's list.
   favourite_layouts: [],
-  // The Colours card's overrides (primary, secondary, accent, ink) over the open palette.
-  roles: {},
   // What the chips beside each roundup row show: 'form', 'h2h' or 'off'.
   round_chips: 'form',
+  // The Colours card's overrides (primary, secondary, accent, ink) over the open palette.
+  roles: {},
+  // Each layout's own colours, strengths and words, keyed by post type (layoutParts.js).
+  parts: {},
 })
+// Keys in the same order as styleSnapshot below: the two are compared as JSON
+// strings, so a different order reads as a change and saves the defaults back.
 // Only real layout ids, once each: a stored list may name a layout this build
 // does not have (football, or one since removed), which is kept but never shown.
 // Only the four role keys, each a plain #rrggbb.
@@ -1805,6 +1809,16 @@ const readStoredRoles = () => {
     if (v && typeof v === 'object' && 'roles' in v) return { org: typeof v.org === 'string' ? v.org : null, roles: cleanRoles(v.roles) }
     return { org: null, roles: cleanRoles(v) }
   } catch { return { org: null, roles: {} } }
+}
+// This browser's copy of the layout parts, with the club it was set for. The
+// copy from before the tag has no owner on record; the first club to open the
+// editor adopts it (it was every club's before, so that is no worse) and tags it.
+const readStoredParts = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_parts') || '{}') || {}
+    if (v && typeof v === 'object' && 'parts' in v && ('org' in v)) return { org: typeof v.org === 'string' ? v.org : null, tagged: true, parts: cleanPartsMap(v.parts) }
+    return { org: null, tagged: false, parts: cleanPartsMap(v) }
+  } catch { return { org: null, tagged: false, parts: {} } }
 }
 const cleanFavourites = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x.length <= 16))] : [])
 
@@ -2076,9 +2090,8 @@ export default function AdminSocialPost() {
     try { const v = JSON.parse(localStorage.getItem('bs_social_photo_fx') || 'null'); return v && typeof v === 'object' ? v : null } catch { return null }
   })
   useEffect(() => { try { localStorage.setItem('bs_social_photo_fx', JSON.stringify(photoFx)) } catch { /* private window */ } }, [photoFx])
-  const [layoutParts, setLayoutParts] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('bs_social_parts') || '{}') || {} } catch { return {} }
-  })
+  // They belong to the club (socials_style.parts), like the Colours overrides.
+  const [layoutParts, setLayoutParts] = useState(() => readStoredParts().parts)
 
   const [match, setMatch] = useState({ competition: '', round: '', venue: '', date: '', time: '', season: '' })
   const patchMatch = patch => setMatch(m => ({ ...m, ...patch }))
@@ -2723,7 +2736,11 @@ export default function AdminSocialPost() {
     if (!settings?.id) return
     localStorage.setItem('bs_social_roles', JSON.stringify({ org: settings.id, roles: roleTweaks }))
   }, [roleTweaks, settings?.id])
-  useEffect(() => { localStorage.setItem('bs_social_parts', JSON.stringify(layoutParts)) }, [layoutParts])
+  useEffect(() => {
+    // Not before the club is known, for the same reason as the roles copy above.
+    if (!settings?.id) return
+    try { localStorage.setItem('bs_social_parts', JSON.stringify({ org: settings.id, parts: layoutParts })) } catch { /* private window */ }
+  }, [layoutParts, settings?.id])
   useEffect(() => { localStorage.setItem('bs_social_bg_colors', JSON.stringify(bgColors)) }, [bgColors])
   useEffect(() => { localStorage.setItem('bs_social_bg_text', bgBigText) }, [bgBigText])
   useEffect(() => { localStorage.setItem('bs_social_bg_text_op', String(bgBigTextOpacity)) }, [bgBigTextOpacity])
@@ -2757,6 +2774,7 @@ export default function AdminSocialPost() {
     favourite_layouts: favLayouts,
     round_chips: roundChips,
     roles: roleTweaks,
+    parts: layoutParts,
   })
   useEffect(() => {
     if (!settings) return undefined
@@ -2789,6 +2807,13 @@ export default function AdminSocialPost() {
           ? cleanRoles(st.roles)
           : (storedRoles.org && storedRoles.org === s?.id ? storedRoles.roles : {})
         setRoleTweaks(clubRoles)
+        // The layout parts the same way: the club's copy, else this browser's if it
+        // was set for this club, or the untagged copy from before parts were saved.
+        const storedParts = readStoredParts()
+        const clubParts = st && typeof st === 'object' && 'parts' in st
+          ? cleanPartsMap(st.parts)
+          : ((storedParts.tagged ? storedParts.org === s?.id : true) ? storedParts.parts : {})
+        setLayoutParts(clubParts)
         if (st && typeof st === 'object') {
           const applied = {
             palette: typeof st.palette === 'string' ? st.palette : 'club',
@@ -2814,6 +2839,10 @@ export default function AdminSocialPost() {
             // Absent on a style stored before the chips choice: keep this browser's.
             round_chips: 'round_chips' in st ? cleanRoundChips(st.round_chips) : roundChips,
             roles: clubRoles,
+            // What the server holds. A style saved before parts were has none, so
+            // picks adopted from this browser differ from it and are saved, which
+            // is how they reach the club's other admins.
+            parts: 'parts' in st ? clubParts : {},
           }
           setPaletteKey(applied.palette)
           setDarkMode(applied.dark)

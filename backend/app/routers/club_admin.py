@@ -1020,6 +1020,10 @@ _SOCIALS_STYLE_KEYS = {
     # the open palette. Per club: kept only in the browser, one club's accent
     # rode over the next club's Club palette.
     "roles",
+    # Each layout's own colours, strengths and words (layoutParts.js), keyed by
+    # post type. Per club for the same reason as roles: kept only in the browser,
+    # one club's picks drew on the next club's posts.
+    "parts",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
