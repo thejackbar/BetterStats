@@ -53,7 +53,7 @@ from app.models.db import (
     CommsSequenceEvent, CommsTemplate, MarketingClub, Organisation, OrgModuleSubscription, User,
     async_session_maker,
 )
-from app.services import club_page_images, club_trial_window, comms_limits, comms_segments
+from app.services import club_page_images, club_trial_signup, club_trial_window, comms_limits, comms_segments
 from app.services.marketing_org import org_is_outreach
 from app.services.send_rate_limiter import send_limiter
 
@@ -920,7 +920,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                 to_send.append((e, w, idx, step, variant, tpl, seg_name, crit, r.contacts))
 
             if to_send:
-                trial_by_club, teaser_by_club, page_by_club, mcs = {}, {}, {}, {}
+                trial_by_club, teaser_by_club, page_by_club, signup_by_club, mcs = {}, {}, {}, {}, {}
                 club_ids = [e.marketing_club_id for e, *_ in to_send if e.marketing_club_id]
                 if club_ids:
                     mcs = {m.id: m for m in (await s.execute(
@@ -929,6 +929,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                     trial_by_club = await club_trial_window.vars_by_marketing_club(s, list(mcs.values()), now=now)
                     teaser_by_club = await club_teaser_images.vars_by_marketing_club(s, list(mcs.values()))
                     page_by_club = await club_page_images.vars_by_club_ids(s, list(mcs.keys()))
+                    signup_by_club = await club_trial_signup.vars_by_club_ids(s, list(mcs.keys()))
                 _, _, _, footer = C._sender(org)
                 for e, w, idx, step, variant, tpl, seg_name, crit, contacts in to_send:
                     camp = await _ledger(s, org, seq, idx, step, variant, tpl, e.cycle or "", now)
@@ -942,7 +943,8 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                             mc, c.merge_vars,
                             {**trial_by_club.get(mc.id, club_trial_window.BLANK_TRIAL_VARS),
                              **teaser_by_club.get(mc.id, {}),
-                             **page_by_club.get(mc.id, club_page_images.BLANK_VARS)}
+                             **page_by_club.get(mc.id, club_page_images.BLANK_VARS),
+                             **signup_by_club.get(mc.id, club_trial_signup.BLANK_VARS)}
                             if mc is not None else None)
                         unsub = C._unsub_url(C._unsub_token(org.id, c.id, camp.id))
                         msg = C._render(org, camp, email=c.email, name=c.name, unsub_url=unsub,

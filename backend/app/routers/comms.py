@@ -55,7 +55,7 @@ from app.routers.auth import get_current_user, get_current_club, require_super_a
 from app.services.marketing_org import get_outreach_org, org_is_outreach
 from app.services import email_suppression as suppress
 from app.services import comms_segments
-from app.services import club_page_images, club_teaser_images, club_trial_window
+from app.services import club_page_images, club_teaser_images, club_trial_signup, club_trial_window
 from app.services import comms_contacts
 from app.services import comms_lists
 from app.services import directory
@@ -531,6 +531,8 @@ MERGE_VARIABLES = [
     {"name": "trial_days_left", "desc": "Days until the recipient club's trial ends (blank if it isn't on a trial)", "marketing_only": True},
     {"name": "trial_days_since_expiry", "desc": "Days since the recipient club's trial expired (blank if it hasn't)", "marketing_only": True},
     {"name": "trial_end_date", "desc": "The date the recipient club's trial ends or ended, e.g. 14 September 2026", "marketing_only": True},
+    {"name": "trial_signup_name", "desc": "First and last name of the person who signed the club up for its trial (the Primary Club Admin for a club a super admin set up). Blank if the club has no BetterCricket account", "marketing_only": True},
+    {"name": "trial_signup_email", "desc": "Email address of the person who signed the club up for its trial. Not the recipient's own address, which is {{email}}", "marketing_only": True},
     {"name": "teaser_url", "desc": "Link to the recipient club's own season page (blank if the club has no snapshot yet). Opens a page where tapping anything invites them to claim the club", "marketing_only": True},
     {"name": "teaser_image_url", "desc": "Address of the recipient club's season picture, for an image in the email (blank until the picture has been drawn). Put it inside a link to {{teaser_url}}", "marketing_only": True},
     {"name": "club_page_url", "desc": "Link to the recipient club's live BetterCricket home page (blank if the club has no public page). Typed as text in the body it becomes a live link showing the address", "marketing_only": True},
@@ -570,7 +572,8 @@ async def _trial_vars(db: AsyncSession, mc: "Optional[MarketingClub]") -> dict:
     # preview, the test send and the real send, and neither is overridable.
     return {**await club_trial_window.vars_for_marketing_club(db, mc),
             **await club_teaser_images.vars_for_marketing_club(db, mc),
-            **await club_page_images.vars_for_marketing_club(db, mc)}
+            **await club_page_images.vars_for_marketing_club(db, mc),
+            **await club_trial_signup.vars_for_marketing_club(db, mc)}
 
 
 def _contact_vars(mc: "Optional[MarketingClub]", overrides: "Optional[dict]",
@@ -616,7 +619,10 @@ async def _sample_dir_vars(db: AsyncSession, org: Organisation) -> Optional[dict
     return {"club": "Sample Cricket Club", "association": "Sample Association",
             "utm_code": "sample-cricket-club", "state": "WA", "website": "https://example.com",
             **club_trial_window.BLANK_TRIAL_VARS, **club_teaser_images.BLANK_TEASER_VARS,
-            **club_page_images.BLANK_VARS}
+            **club_page_images.BLANK_VARS,
+            # A made-up club has no sign-up, so the sample shows a made-up person: it keeps the layout honest
+            # without implying a trial the way a day count would.
+            "trial_signup_name": "Alex Sample", "trial_signup_email": "alex.sample@example.com"}
 
 
 def _context_var_keys(org: Organisation) -> list:
@@ -627,6 +633,7 @@ def _context_var_keys(org: Organisation) -> list:
     if org_is_outreach(org):
         keys += ["association", "utm_code", "state", "website",
                  "trial_days_left", "trial_days_since_expiry", "trial_end_date",
+                 "trial_signup_name", "trial_signup_email",
                  "teaser_url", "teaser_image_url", "club_page_url", "club_page_image_url"]
     keys.append("unsubscribe_url")
     return keys
@@ -1816,12 +1823,15 @@ async def _run_send(campaign_id: str, org_id: str) -> None:
                     s, [mc for _, _, mc in rows_v if mc is not None])
                 page_by_club = await club_page_images.vars_by_club_ids(
                     s, [mc.id for _, _, mc in rows_v if mc is not None])
+                signup_by_club = await club_trial_signup.vars_by_club_ids(
+                    s, [mc.id for _, _, mc in rows_v if mc is not None])
                 for cid, ov, mc in rows_v:
                     merged = _contact_vars(
                         mc, ov,
                         {**trial_by_club.get(mc.id, club_trial_window.BLANK_TRIAL_VARS),
                          **teaser_by_club.get(mc.id, club_teaser_images.BLANK_TEASER_VARS),
-                         **page_by_club.get(mc.id, club_page_images.BLANK_VARS)}
+                         **page_by_club.get(mc.id, club_page_images.BLANK_VARS),
+                         **signup_by_club.get(mc.id, club_trial_signup.BLANK_VARS)}
                         if mc is not None else None)
                     if merged:
                         mc_vars[cid] = merged
