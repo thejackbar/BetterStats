@@ -64,7 +64,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
   const sub = [meta.round, meta.date].filter(Boolean).join(' · ')
   return (
     <div data-layer="Masthead" style={{
-      position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px',
+      position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`,
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, width,
       boxSizing: 'border-box',
     }}>

@@ -926,7 +926,7 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
           <div key={i} style={{ width: 5, height: h, background: deco, opacity: 0.6 }} />
         ))}
       </div> : null}
-      <div style={{ position: 'relative', padding: '44px 56px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', zIndex: 2 }}>
+      <div style={{ position: 'relative', padding: `44px ${EDGE}px 0`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', zIndex: 2 }}>
         <div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: Math.max(44, Math.min(96, Math.floor(640 / (Math.max((headline || 'LINEUP').length, 1) * 0.5)))), lineHeight: 0.85, color: pc(parts, 'title1Color', palette.ink), letterSpacing: -1, maxWidth: 640, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{(headline || 'LINEUP').toUpperCase()}</div>
           <div style={{ width: 84, height: 4, background: pc(parts, 't2RuleColor', palette.accent), margin: '10px 0 14px' }} />
@@ -1244,14 +1244,14 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
     }}>
       <Stripes color={palette.ink} opacity={0.04} gap={40} angle={0} />
       <Halftone color={palette.ink} opacity={0.04} size={11} />
-      <div style={{ position: 'relative', flexShrink: 0, padding: '32px 56px 18px', borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ position: 'relative', flexShrink: 0, padding: `32px ${EDGE}px 18px`, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, letterSpacing: 2, color: pc(parts, 't4KickerColor', palette.accent), marginBottom: 4 }}>{pt(parts, 't4Kicker', '// PROBABLE XI')}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: headSize, lineHeight: 0.85, color: pc(parts, 'title1Color', palette.ink), letterSpacing: -1 }}>{pt(parts, 'title1', 'BATTING ORDER')}</div>
         </div>
         <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={116} shape="shield" />
       </div>
-      <div style={{ flexShrink: 0, padding: '16px 56px', background: pc(parts, 't4MetaBg', palette.secondary), borderBottom: `1px solid ${pc(parts, 't4MetaRule', palette.ink)}${partPicked(parts, 't4MetaRule') ? '' : '22'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ flexShrink: 0, padding: `16px ${EDGE}px`, background: pc(parts, 't4MetaBg', palette.secondary), borderBottom: `1px solid ${pc(parts, 't4MetaRule', palette.ink)}${partPicked(parts, 't4MetaRule') ? '' : '22'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={58} shape="shield" />
@@ -1270,7 +1270,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
       </div>
       {/* The rows share whatever is left, so the order fills the post instead of
           stopping short of the footer with a dead strip under it. */}
-      <div style={{ flex: 1, minHeight: 0, padding: `16px 56px ${T4_FOOT_BOTTOM + footH + 12}px`, display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ flex: 1, minHeight: 0, padding: `16px ${EDGE}px ${T4_FOOT_BOTTOM + footH + 12}px`, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {P.map((p, i) => {
           const chip = p.captain ? 'C' : p.viceCaptain ? 'VC' : p.keeper ? 'WK' : null
           const isRole = p.role || 'BAT'
@@ -2451,7 +2451,7 @@ function _c4Geom(width, height) {
   const inset = 10
   const bandTop = height - foot - 18 - bandH
   // Centred in the band's height, `inset` off its right edge.
-  return { foot, bandH, bandTop, inset, slot: { x: width - 48 - inset - w, y: bandTop + Math.round((bandH - h) / 2), w, h, pad: 8, gap: 14, panel: 'light' } }
+  return { foot, bandH, bandTop, inset, slot: { x: width - EDGE - inset - w, y: bandTop + Math.round((bandH - h) / 2), w, h, pad: 8, gap: 14, panel: 'light' } }
 }
 export const SLOT_C4 = (width, height) => _c4Geom(width, height).slot
 
@@ -2818,7 +2818,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
       <Halftone color={palette.ink} opacity={0.06} size={10} />
       <Stripes color={palette.accent} opacity={0.03} gap={28} angle={0} />
       <div style={{ position: 'absolute', inset: 0, paddingBottom: foot, display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '32px 48px 18px', display: 'flex', flexDirection: swap ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: 24, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}` }}>
+        <div style={{ padding: `32px ${EDGE}px 18px`, display: 'flex', flexDirection: swap ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: 24, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}` }}>
           <div style={{ minWidth: 0, textAlign: swap ? 'right' : 'left' }}>
             <div style={{ display: 'flex', alignItems: 'stretch', gap: 10, flexWrap: 'wrap', justifyContent: swap ? 'flex-end' : 'flex-start' }}>
               <div style={{ display: 'inline-block', padding: '7px 15px', background: tagBg, color: tagInk, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 20, letterSpacing: 3 }}>{pt(parts, 'c4ChipText', 'RESULT')}</div>
@@ -2829,7 +2829,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
           </div>
           <BrandLockup team={team} palette={palette} size={92} align={swap ? 'left' : 'right'} nameSize={26} nameColor={pc(parts, 'clubColor', undefined)} style={{ maxWidth: 460 }} />
         </div>
-        <div style={{ padding: '18px 48px 12px', display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 20, alignItems: 'center' }}>
+        <div style={{ padding: `18px ${EDGE}px 12px`, display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 20, alignItems: 'center' }}>
           <div style={{ textAlign: 'center', padding: '13px 16px', background: winnerSide === 'team' ? `${winC}22` : 'transparent', border: `2px solid ${winnerSide === 'team' ? winC : otherEdge}`, position: 'relative' }}>
             {winnerSide === 'team' && <div style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', padding: '3px 11px', background: tagBg, color: tagInk, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, letterSpacing: 2 }}>WINNER</div>}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
@@ -2854,13 +2854,13 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
         </div>
         {/* Room for the past-results strip the club put on the post (absent: as it was). */}
         {pastRoom > 0 ? <div data-past-room="" style={{ height: pastRoom, flexShrink: 0 }} /> : null}
-        <div style={{ margin: '6px 48px 18px', flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, minHeight: 0 }}>
+        <div style={{ margin: `6px ${EDGE}px 18px`, flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, minHeight: 0 }}>
           <PerfPanel title={`${pt(parts, 'c4TeamLabel', '').trim() || team.short} · ${pt(parts, 'c4PerfTitle', 'TOP PERFORMERS')}`} titleColor={pc(parts, 'c4TeamTitle', palette.accent)} edge={pc(parts, 'cardBorder', palette.accent)}
             batters={teamBatters} bowlers={teamBowlers} palette={palette} Perf={Perf} tall={A !== 'square'} parts={parts} />
           <PerfPanel title={`${pt(parts, 'c4OppLabel', '').trim() || opponent.short} · ${pt(parts, 'c4PerfTitle', 'TOP PERFORMERS')}`} titleColor={pc(parts, 'c4OppTitle', palette.ink)} titleOpacity={0.85} edge={pc(parts, 'c4OppEdge', `${palette.ink}55`)}
             batters={oppBatters} bowlers={oppBowlers} palette={palette} Perf={Perf} tall={A !== 'square'} parts={parts} />
         </div>
-        <div style={{ margin: '0 48px 18px', height: bandH, flexShrink: 0, boxSizing: 'border-box', padding: `${inset}px ${inset}px ${inset}px 24px`, background: bandBg, borderLeft: `4px solid ${pc(parts, 'c4BandRule', palette.accent)}`, display: 'flex', alignItems: 'stretch', gap: 20 }}>
+        <div style={{ margin: `0 ${EDGE}px 18px`, height: bandH, flexShrink: 0, boxSizing: 'border-box', padding: `${inset}px ${inset}px ${inset}px 24px`, background: bandBg, borderLeft: `4px solid ${pc(parts, 'c4BandRule', palette.accent)}`, display: 'flex', alignItems: 'stretch', gap: 20 }}>
           {/* Result left-aligned and stacked: who won small, the margin big, and the
               player of the match as a full-width chip under it. Stacking (not one
               wrapped line) is what lets the margin and the chip both be large. */}
@@ -2887,7 +2887,7 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
           <div style={{ width: slot.w, height: slot.h, flexShrink: 0, alignSelf: 'center', borderRadius: 18, background: `${palette.ink}0d` }} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: foot, boxSizing: 'border-box', padding: '0 48px', background: pc(parts, 'footerBg', palette.primary), borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: foot, boxSizing: 'border-box', padding: `0 ${EDGE}px`, background: pc(parts, 'footerBg', palette.primary), borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.3} id="ca4" />

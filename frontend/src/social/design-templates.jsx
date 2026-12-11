@@ -33,7 +33,7 @@ import { FitLine, FitLines } from './kit'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
 import { realComp } from './postText'
-import { EDGE, creditSize } from './postTokens'
+import { EDGE, creditSize, designCrest } from './postTokens'
 
 export const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 export const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -552,8 +552,8 @@ export function FinalScoreV({ width = 1080, height = 1080, palette = {}, result:
           style={{ textAlign: 'center', lineHeight: 1, color: pc(parts, 'dl3TitleColor', ink) }} />
       </div>
       <div data-layer="Result line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: lineY, textAlign: 'center', fontSize: Math.round(44 * f), color: accent, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>
-      {side(us, tied || won ? winFill : loseFill, 48, 'Our side')}
-      {side(them, tied || !won ? winFill : loseFill, 48 + fw + gap, 'Opposition side')}
+      {side(us, tied || won ? winFill : loseFill, EDGE, 'Our side')}
+      {side(them, tied || !won ? winFill : loseFill, EDGE + fw + gap, 'Opposition side')}
       {potmName && (
         <div data-layer="Player of the match" style={{ position: 'absolute', left: EDGE, right: EDGE, top: potmY, height: potmH, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, background: '#ffffff', color: '#0a0a0a', transform: 'rotate(-1.5deg)' }}>
           <span style={{ fontFamily: MONO, fontSize: Math.round(16 * f), letterSpacing: 2 }}>PLAYER OF THE MATCH</span>
@@ -709,8 +709,8 @@ function ColourPopPoster({ width, height, team = {}, palette, parts, player, chi
           </div>
         )}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 40, top: g.top }}>
-        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(88 * f)} shape="shield" />
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
+        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" />
       </div>
       <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>

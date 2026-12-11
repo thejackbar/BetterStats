@@ -110,7 +110,7 @@ const TW_PANEL_W = [0, 380, 600, 882]
 const twPadV = (height) => grow(height, 12, 0.02)
 function slotTW(width = 1080, height = 1080, count = 3) {
   const h = grow(height, 96, 0.06)
-  const room = width - 56 * 2 - FOOT_BUG_W - 22
+  const room = width - EDGE * 2 - FOOT_BUG_W - 22
   return {
     x: EDGE, y: height - twPadV(height) - h, w: Math.min(room, TW_PANEL_W[Math.max(1, Math.min(3, count))]), h,
     pad: 8, gap: 20, panel: 'light',
@@ -196,7 +196,7 @@ function masthead({ pal, team, meta, width, big, parts }) {
   const title2 = meta.basis === 'round' ? 'THE ROUND' : 'THE WEEK'
   return (
     <div data-layer="Masthead" style={{
-      position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px',
+      position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`,
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, width,
       boxSizing: 'border-box',
     }}>
@@ -225,7 +225,7 @@ function footer({ pal, width, height, parts }) {
   return (
     <div data-layer="Sponsors" style={{
       position: 'absolute', left: 0, right: 0, bottom: 0, height: frame(width, height).strip, boxSizing: 'border-box',
-      padding: '0 56px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+      padding: `0 ${EDGE}px`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
       background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`,
     }}>
       <CreditMark ink={pal.ink} h={CREDIT_H} />

@@ -29,7 +29,7 @@ import FramedImage from './FramedImage'
 import { geo, slotOf, joinDot, upper, resolver, hasText, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FitLine, FitLines } from './kit'
-import { EDGE, creditSize } from './postTokens'
+import { EDGE, creditSize, designCrest } from './postTokens'
 
 const BODY = "'Hanken Grotesk', 'Inter', sans-serif"
 
@@ -95,13 +95,13 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
   const ghostH = Math.round(pick(A, { square: 300, portrait: 380, story: 440 }) * f)
   const heroTop = g.top + Math.round(40 * f)
   const heroH = footY + Math.round(30 * f) - heroTop
-  const crest = Math.round(74 * f)
+  const crest = designCrest(f)
   const list = players.length > 1 ? players.slice(0, 12) : []
   // With the team list down the left, the photo takes the room beside it, so a
   // photo that is not a cut-out never sits on top of the names.
   const listW = Math.round(width * 0.3)
-  const heroX = list.length ? 48 + listW + Math.round(24 * f) : Math.round(width * 0.1)
-  const heroW = list.length ? width - 48 - heroX : Math.round(width * 0.8)
+  const heroX = list.length ? EDGE + listW + Math.round(24 * f) : Math.round(width * 0.1)
+  const heroW = list.length ? width - EDGE - heroX : Math.round(width * 0.8)
   // The names take the height between the crest and the opponent line: as large
   // as that room allows for this many names, up to 28 at a square post.
   const listRoom = footY - Math.round(24 * f) - (g.top + crest + Math.round(36 * f))
@@ -183,8 +183,8 @@ export function CleanFinal({ width = 1080, height = 1080, palette = {}, result: 
   return (
     <Root width={width} height={height} bg={base} ink={ink}>
       <GhostWord text={word} x={40} y={ghostY} w={width - 80} h={ghostH} color={ink} opacity={0.12} />
-      {side(us, 48, tied || won || !r.winner, 'Our side')}
-      {side(them, 48 + colW, tied || !won || !r.winner, 'Opposition side')}
+      {side(us, EDGE, tied || won || !r.winner, 'Our side')}
+      {side(them, EDGE + colW, tied || !won || !r.winner, 'Opposition side')}
       <div data-layer="Divider" style={{ position: 'absolute', left: width / 2 - 1, top: midY + Math.round(crest * 0.1), height: Math.round(crest * 1.6), width: 2, background: ink, opacity: 0.3 }} />
       {line && <div data-layer="Result line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: lineY, textAlign: 'center', fontSize: Math.round(40 * f), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>}
       {potmName && (
@@ -230,7 +230,7 @@ function CleanPlayerPoster({ width, height, team = {}, palette, parts, player, t
       <GhostWord text={ghost} x={20} y={g.top + Math.round(pick(A, { square: 60, portrait: 110, story: 200 }) * f)} w={width - 40} h={ghostH} color={ink} opacity={0.12} />
       <Photo src={heroSrcOf(player)} x={width - heroW + Math.round(width * 0.04)} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
       <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
-        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(74 * f)} shape="shield" />
+        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" />
       </div>
       {tag && <div data-layer="Tag" style={{ position: 'absolute', left: EDGE, top: tagY, ...small(f, 20), color: hi, maxWidth: textW, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(tag)}</div>}
       <div data-layer="Name" style={{ position: 'absolute', left: EDGE, top: nameY, width: textW, height: nameH, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
@@ -293,7 +293,7 @@ function CleanRound({ width, height, palette, meta = {}, rows = [], club = {}, p
       </div>
       <div data-layer="Round and date" style={{ position: 'absolute', left: EDGE, right: 200, top: g.top + titleH + Math.round(10 * f), ...small(f, 19), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85 }}>{upper(joinDot(meta.round, meta.date))}</div>
       <div data-layer="Club logo" style={{ position: 'absolute', right: EDGE, top: g.top + Math.round(10 * f) }}>
-        <ClubLogo src={club.logo} monogram={club.mono} color={ink} size={Math.round(96 * f)} shape="shield" />
+        <ClubLogo src={club.logo} monogram={club.mono} color={ink} size={designCrest(f)} shape="shield" />
       </div>
       <div data-layer="Rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top }}>
         {rows.map((r, i) => {

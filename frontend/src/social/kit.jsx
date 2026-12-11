@@ -7,7 +7,7 @@
 // it fits, steps down to `min` (default 70% of the size) when it does not, and
 // only past that is it shortened with an ellipsis. A label may wrap to `lines`
 // lines and shrinks until it does; it never runs to a third line.
-import { Children, isValidElement } from 'react'
+import { Children, Fragment, isValidElement } from 'react'
 import { AutoFitText } from './cricket-templates'
 
 // The words inside children, nested elements included, so a change to what the
@@ -21,6 +21,23 @@ function wordsOf(node) {
     return wordsOf(p.children) + (p.past ? JSON.stringify(p.past) : '') + (p.text ? String(p.text) : '')
   }
   return Children.toArray(node).map(wordsOf).join('')
+}
+
+// A meta line ("1ST GRADE · ROUND 5 · SAT 26 SEP · HEATHCOTE RESERVE") that wraps
+// should start its next line with the dot, never leave it hanging at the end of
+// the first. Each dot is kept with the word after it in a no-wrap span; the spaces
+// stay ordinary, so the text reads exactly as before (innerText is unchanged).
+// A short part (a date, "ROUND 5") stays whole; a long one (a ground) may still
+// wrap after its first word.
+const WHOLE = 16
+export function bindDots(children) {
+  if (typeof children !== 'string' || !children.includes(' · ')) return children
+  return children.split(' · ').map((seg, i) => {
+    const keep = { whiteSpace: 'nowrap' }
+    if (i === 0) return <Fragment key={i}>{seg.length <= WHOLE ? <span style={keep}>{seg}</span> : seg}</Fragment>
+    const first = seg.length <= WHOLE ? seg : seg.split(' ')[0]
+    return <Fragment key={i}>{' '}<span style={keep}>{`· ${first}`}</span>{seg.slice(first.length)}</Fragment>
+  })
 }
 
 const FLOOR = 0.7
@@ -60,7 +77,7 @@ export function FitLines({ size, min, lines = 2, group, children, text, style = 
       style={{ minWidth: 0, ...style }}
       {...rest}
     >
-      {children}
+      {bindDots(children)}
     </AutoFitText>
   )
 }

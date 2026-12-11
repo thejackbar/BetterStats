@@ -1,3 +1,4 @@
+import { aspectOf } from './postAspect'
 // The shared measures every BetterPosts layout is drawn to. Change one here and
 // every layout that uses it moves with it.
 //
@@ -17,3 +18,11 @@ export const creditSize = (f = 1) => Math.round(CREDIT_H * f)
 // the section label above a block ("// MATCH RESULT"). One size each, and one gap
 // between a heading and its round line.
 export const KICKER = { size: 14, label: 12, gap: 12 }
+
+// The club crest in a layout's header corner. The classic round layouts use
+// headCrest(width, height) (it grows a little at portrait and story); the Design
+// and Clean layouts, which scale by their `f` factor, use designCrest(f).
+export const HEAD_CREST = { square: 100, portrait: 108, story: 120 }
+export const headCrest = (width = 1080, height = 1080) => HEAD_CREST[aspectOf(width, height)] || HEAD_CREST.square
+export const DESIGN_CREST = 80
+export const designCrest = (f = 1) => Math.round(DESIGN_CREST * f)

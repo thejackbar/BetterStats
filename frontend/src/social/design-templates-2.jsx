@@ -27,7 +27,7 @@ import { halftoneDots, grungePaths, burstPaths, rng } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, keptLook, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast } from './pastMeetings'
 import { FitLine } from './kit'
-import { EDGE, creditSize } from './postTokens'
+import { EDGE, creditSize, designCrest } from './postTokens'
 
 const Credit = ({ g, ink }) => (
   <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
@@ -91,7 +91,7 @@ export function SignedStamp({ width = 1080, height = 1080, team = {}, palette = 
         <AutoFitText text={last || '—'} max={Math.round(140 * f)} min={40} lines={1} measureDeps={[last, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, color: stampC, marginTop: 10 }}>{upper([a.headline, a.subheadline].filter(Boolean).join(' · '))}</div>
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(90 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -238,7 +238,7 @@ export function Countdown({ width = 1080, height = 1080, team = {}, palette = {}
       }}>{num}</div>
       <div data-layer="Unit" style={{ position: 'absolute', left: EDGE, right: EDGE, top: numTop + numFs * 0.92, textAlign: 'center', fontSize: Math.round(70 * f), letterSpacing: 8, lineHeight: 1 }}>{upper(a.kind || 'DAYS TO GO')}</div>
       <div data-layer="Event" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(110 * f), textAlign: 'center', fontFamily: MONO, fontSize: Math.round(24 * f), letterSpacing: 3, color: numC }}>{upper(a.subheadline || team.name)}</div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -273,7 +273,7 @@ export function StatHero({ width = 1080, height = 1080, team = {}, palette = {},
           {stats.slice(1, 4).map((s, i) => <span key={i}><span style={{ color: big }}>{upper(s.value)}</span> {upper(s.label)}</span>)}
         </div>
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -353,7 +353,7 @@ export function BigNumber({ width = 1080, height = 1080, team = {}, palette = {}
           </div>
         ))}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top - 8 }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top - 8 }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -501,7 +501,7 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
         ))}
         {!players.length && <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 2, opacity: 0.8 }}>PICK THE TEAM IN PLAYERS</div>}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', right: 40, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', right: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" /></div>
       <PastStrip past={past} x={EDGE} y={g.slotY - pastH} w={Math.round(width * 0.62)} f={f * 0.85} color={ink} align="left" />
       <Credit g={g} ink={ink} />
     </Root>
