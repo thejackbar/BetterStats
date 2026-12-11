@@ -102,7 +102,7 @@ import { EVENT_TEMPLATES, EVENT_PRESETS, DEFAULT_EVENT, resolveMotif, eventPalet
 import EventPostEditor from '../../components/admin/EventPostEditor'
 import { BlankCanvas, newBlankItem, defaultBlankItems, withDesign, itemBBox, headshotUrl, resolveBlankColor } from '../../social/blank-template'
 import { resolveBind } from '../../social/boundResolve'
-import { useFxUrls, collectPhotos, mapPhotos, resolveFx, needsPixels } from '../../social/designFx'
+import { useFxUrls, collectPhotos, mapPhotos, resolveFx, needsPixels, cleanPhotoFx } from '../../social/designFx'
 import { parseTemplateFile, itemsFromTemplate, templateWarnings, boundSlotCount } from '../../social/boundFields'
 import { CustomLayout, CUSTOM_LAYOUT_ID, CUSTOM_LAYOUTS, CUSTOM_LAYOUT_IDS, CUSTOM_PANEL_ALIAS, isCustomLayout } from '../../social/custom-layout'
 import { fixtureRows, resultRows, finalBundle, motmBundle, announceBundle, tossBundle, totwBundle, milestoneBundle, eventBundle } from '../../social/postBundle'
@@ -1790,6 +1790,8 @@ const DEFAULT_STYLE_JSON = JSON.stringify({
   roles: {},
   // Each layout's own colours, strengths and words, keyed by post type (layoutParts.js).
   parts: {},
+  // The photo look on a built-in layout's own photos (Effects with nothing selected).
+  photo_fx: null,
 })
 // Keys in the same order as styleSnapshot below: the two are compared as JSON
 // strings, so a different order reads as a change and saves the defaults back.
@@ -1819,6 +1821,15 @@ const readStoredParts = () => {
     if (v && typeof v === 'object' && 'parts' in v && ('org' in v)) return { org: typeof v.org === 'string' ? v.org : null, tagged: true, parts: cleanPartsMap(v.parts) }
     return { org: null, tagged: false, parts: cleanPartsMap(v) }
   } catch { return { org: null, tagged: false, parts: {} } }
+}
+// This browser's copy of the photo look, with the club it was set for. The copy
+// from before the tag is adopted by the first club to open the editor, as parts are.
+const readStoredPhotoFx = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_photo_fx') || 'null')
+    if (v && typeof v === 'object' && 'org' in v && 'fx' in v) return { org: typeof v.org === 'string' ? v.org : null, tagged: true, fx: cleanPhotoFx(v.fx) }
+    return { org: null, tagged: false, fx: cleanPhotoFx(v) }
+  } catch { return { org: null, tagged: false, fx: null } }
 }
 const cleanFavourites = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x.length <= 16))] : [])
 
@@ -2086,10 +2097,8 @@ export default function AdminSocialPost() {
   // A photo look for the pictures a built-in layout draws (its cut-outs, the
   // Hero Image upload, the player of the match). Set in Effects with nothing
   // selected; saved with a template. null means the photos are left alone.
-  const [photoFx, setPhotoFx] = useState(() => {
-    try { const v = JSON.parse(localStorage.getItem('bs_social_photo_fx') || 'null'); return v && typeof v === 'object' ? v : null } catch { return null }
-  })
-  useEffect(() => { try { localStorage.setItem('bs_social_photo_fx', JSON.stringify(photoFx)) } catch { /* private window */ } }, [photoFx])
+  // It belongs to the club (socials_style.photo_fx), like the layout parts.
+  const [photoFx, setPhotoFx] = useState(() => readStoredPhotoFx().fx)
   // They belong to the club (socials_style.parts), like the Colours overrides.
   const [layoutParts, setLayoutParts] = useState(() => readStoredParts().parts)
 
@@ -2741,6 +2750,10 @@ export default function AdminSocialPost() {
     if (!settings?.id) return
     try { localStorage.setItem('bs_social_parts', JSON.stringify({ org: settings.id, parts: layoutParts })) } catch { /* private window */ }
   }, [layoutParts, settings?.id])
+  useEffect(() => {
+    if (!settings?.id) return
+    try { localStorage.setItem('bs_social_photo_fx', JSON.stringify({ org: settings.id, fx: photoFx })) } catch { /* private window */ }
+  }, [photoFx, settings?.id])
   useEffect(() => { localStorage.setItem('bs_social_bg_colors', JSON.stringify(bgColors)) }, [bgColors])
   useEffect(() => { localStorage.setItem('bs_social_bg_text', bgBigText) }, [bgBigText])
   useEffect(() => { localStorage.setItem('bs_social_bg_text_op', String(bgBigTextOpacity)) }, [bgBigTextOpacity])
@@ -2775,6 +2788,7 @@ export default function AdminSocialPost() {
     round_chips: roundChips,
     roles: roleTweaks,
     parts: layoutParts,
+    photo_fx: photoFx,
   })
   useEffect(() => {
     if (!settings) return undefined
@@ -2814,6 +2828,12 @@ export default function AdminSocialPost() {
           ? cleanPartsMap(st.parts)
           : ((storedParts.tagged ? storedParts.org === s?.id : true) ? storedParts.parts : {})
         setLayoutParts(clubParts)
+        // The photo look the same way.
+        const storedFx = readStoredPhotoFx()
+        const clubFx = st && typeof st === 'object' && 'photo_fx' in st
+          ? cleanPhotoFx(st.photo_fx)
+          : ((storedFx.tagged ? storedFx.org === s?.id : true) ? storedFx.fx : null)
+        setPhotoFx(clubFx)
         if (st && typeof st === 'object') {
           const applied = {
             palette: typeof st.palette === 'string' ? st.palette : 'club',
@@ -2843,6 +2863,8 @@ export default function AdminSocialPost() {
             // picks adopted from this browser differ from it and are saved, which
             // is how they reach the club's other admins.
             parts: 'parts' in st ? clubParts : {},
+            // As parts: a look adopted from this browser differs from the server's none and is saved.
+            photo_fx: 'photo_fx' in st ? clubFx : null,
           }
           setPaletteKey(applied.palette)
           setDarkMode(applied.dark)

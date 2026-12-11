@@ -1024,6 +1024,9 @@ _SOCIALS_STYLE_KEYS = {
     # post type. Per club for the same reason as roles: kept only in the browser,
     # one club's picks drew on the next club's posts.
     "parts",
+    # The photo look on a built-in layout's own photos (Effects with nothing
+    # selected): colour pop, noir, duotone and the like. Per club, as parts.
+    "photo_fx",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
