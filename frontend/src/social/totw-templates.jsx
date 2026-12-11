@@ -17,6 +17,7 @@ import { usePostLook } from './postLook'
 import { pc, pt, inkOn, registerParts, colorPart as C, textPart as T } from './layoutParts'
 import { realComp } from './postText'
 import { FitLine } from './kit'
+import { EDGE } from './postTokens'
 
 // What the club can set on each layout (Brand, "Team Sheet elements"). Same keys
 // across the two, so a heading or a name colour carries from one to the other.
@@ -111,7 +112,7 @@ function slotTW(width = 1080, height = 1080, count = 3) {
   const h = grow(height, 96, 0.06)
   const room = width - 56 * 2 - FOOT_BUG_W - 22
   return {
-    x: 56, y: height - twPadV(height) - h, w: Math.min(room, TW_PANEL_W[Math.max(1, Math.min(3, count))]), h,
+    x: EDGE, y: height - twPadV(height) - h, w: Math.min(room, TW_PANEL_W[Math.max(1, Math.min(3, count))]), h,
     pad: 8, gap: 20, panel: 'light',
   }
 }
@@ -243,7 +244,7 @@ export function TeamOfWeekGrid({ palette: pal, width = 1080, height = 1080, team
   const cols = totwColumns(n)
   const rows = Math.max(1, Math.ceil(n / cols))
   const gap = 14
-  const gridW = width - 112
+  const gridW = width - EDGE * 2
   const gridH = height - F.top - F.bottom
   const cardW = Math.floor((gridW - gap * (cols - 1)) / cols)
   const cardH = Math.floor((gridH - gap * (rows - 1)) / rows)
@@ -271,7 +272,7 @@ export function TeamOfWeekGrid({ palette: pal, width = 1080, height = 1080, team
       {texture ? <div style={{ position: 'absolute', left: -50, bottom: F.strip + 64, fontFamily: DISPLAY, fontSize: 300, lineHeight: 0.8, color: pal.ink, opacity: 0.04, letterSpacing: -6, transform: 'rotate(-8deg)', userSelect: 'none', whiteSpace: 'nowrap' }}>TOTW</div> : null}
       {masthead({ pal, team, meta: totw, width, big, parts })}
       <div data-layer="Players" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'flex-start', gap,
       }}>
         {n === 0 ? emptyState(pal) : null}
@@ -334,7 +335,7 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
       {texture ? <div style={{ position: 'absolute', left: -120, top: -80, width: 640, height: Math.round(height * 1.3), background: pal.secondary, transform: 'rotate(8deg)', transformOrigin: 'top left', opacity: 0.55 }} /> : null}
       {masthead({ pal, team, meta: totw, width, big, parts })}
       <div data-layer="Players" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexDirection: 'column', borderTop: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`,
       }}>
         {n === 0 ? emptyState(pal) : null}

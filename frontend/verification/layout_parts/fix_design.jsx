@@ -65,6 +65,13 @@ export const FIXTURES = {
   DL2: [GamedayEcho, lineup],
   DL8: [GameDayCard, lineup],
   DL9: [SquadCollage, { ...lineup, heroes }],
+  // The collage rearranges for one to seven players: one fixture for each count.
+  DL9n1: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 1) }],
+  DL9n2: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 2) }],
+  DL9n3: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 3) }],
+  DL9n4: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 4) }],
+  DL9n5: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 5) }],
+  DL9n6: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 6) }],
   DL20: [NumberedList, lineup],
   DL24: [CleanMatchDay, lineup],
   DL6: [ColourPopSpotlight, motm],

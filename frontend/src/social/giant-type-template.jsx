@@ -21,6 +21,7 @@ import { LayerRoot } from './postLayers'
 import { cornerLine, glowDisc, hatch, niceName, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { EDGE } from './postTokens'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -115,16 +116,16 @@ export function GiantType({
 
       {kind && (
         <div data-layer="Kind chip" style={{
-          position: 'absolute', left: 48, top: pick(g.A, { square: 44, portrait: 60, story: 170 }), padding: `${Math.round(8 * f)}px ${Math.round(16 * f)}px`,
+          position: 'absolute', left: EDGE, top: pick(g.A, { square: 44, portrait: 60, story: 170 }), padding: `${Math.round(8 * f)}px ${Math.round(16 * f)}px`,
           background: pc(parts, 'badgeBg', accent), color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(pc(parts, 'badgeBg', accent)) : base), fontSize: Math.round(24 * f), letterSpacing: 4, lineHeight: 1,
         }}>{kind}</div>
       )}
-      <div data-layer="Club logo" style={{ position: 'absolute', right: 48, top: pick(g.A, { square: 36, portrait: 50, story: 160 }), width: Math.round(76 * f), height: Math.round(76 * f) }}>
+      <div data-layer="Club logo" style={{ position: 'absolute', right: EDGE, top: pick(g.A, { square: 36, portrait: 50, story: 160 }), width: Math.round(76 * f), height: Math.round(76 * f) }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(76 * f)} shape="shield" />
       </div>
 
       <div data-layer="Name and line" style={{
-        position: 'absolute', left: 48, right: 48, bottom: g.stackBottom, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
+        position: 'absolute', left: EDGE, right: EDGE, bottom: g.stackBottom, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
       }}>
         {first && <div style={{ fontSize: Math.round(46 * f), letterSpacing: 2, lineHeight: 1, opacity: 0.85, color: pc(parts, 'firstColor', undefined) }}>{first.toUpperCase()}</div>}
         <div style={{ width: '100%' }}>

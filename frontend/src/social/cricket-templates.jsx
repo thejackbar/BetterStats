@@ -19,6 +19,7 @@ import { clubOfTeamName } from './clubNames'
 import { pickHero } from '../lib/playerShots'
 import { realComp as realCompOf } from './postText'
 import { FitLine } from './kit'
+import { EDGE } from './postTokens'
 
 // The BetterCricket credit mark used in every template's footer — the real
 // brand logo (black on a light footer, white on a dark one), no wordmark text.
@@ -852,7 +853,7 @@ registerParts({
 // the card grid (the spot the club picked by hand). The crest sits to its right,
 // so the slot stops well short of it. The grid opens under the slot on every
 // canvas shape.
-const SLOT_T2 = (width, height) => ({ x: 56, y: 268, w: 500, h: 100, pad: 8, gap: 14, panel: 'light' })
+const SLOT_T2 = (width, height) => ({ x: EDGE, y: 268, w: 500, h: 100, pad: 8, gap: 14, panel: 'light' })
 export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match, players, palette, headline, watch, parts }) {
   const texture = usePostLook().texture !== false
   const P = players.slice(0, LINEUP_MAX)
@@ -950,7 +951,7 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
         <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 26, letterSpacing: 1, color: pc(parts, 'clubColor', palette.ink), lineHeight: 0.95, textAlign: 'center', marginTop: 8 }}>{(team.fullName || team.name).toUpperCase()}</div>
       </div>
       <div style={{
-        position: 'absolute', left: 56, right: 56, top: gridTop, bottom: gridFoot,
+        position: 'absolute', left: EDGE, right: EDGE, top: gridTop, bottom: gridFoot,
         display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)`,
         gap: 14,
       }}>
@@ -989,8 +990,8 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
           )
         })}
       </div>
-      {watchStrip({ items: watch, A, ink: palette.ink, style: { position: 'absolute', left: 56, right: 56, bottom: 88, zIndex: 2 } })}
-      <div style={{ position: 'absolute', left: 56, right: 56, bottom: 32, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+      {watchStrip({ items: watch, A, ink: palette.ink, style: { position: 'absolute', left: EDGE, right: EDGE, bottom: 88, zIndex: 2 } })}
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: 32, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         <CreditMark ink={palette.ink} h={44} />
       </div>
       <GrainSVG opacity={0.4} id="g2" />
@@ -1302,7 +1303,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
           )
         })}
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, bottom: T4_FOOT_BOTTOM, boxSizing: 'border-box', height: footH, display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: `1px solid ${pc(parts, 'footerRule', palette.ink)}${partPicked(parts, 'footerRule') ? '' : '22'}` }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: T4_FOOT_BOTTOM, boxSizing: 'border-box', height: footH, display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: `1px solid ${pc(parts, 'footerRule', palette.ink)}${partPicked(parts, 'footerRule') ? '' : '22'}` }}>
         <div style={{ width: slot.x - 56 - 24, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 16, letterSpacing: 1.5, lineHeight: 1.25, color: pc(parts, 'clubColor', palette.ink), opacity: 0.9 }}>
           {(team.fullName || team.name).toUpperCase()}
           <div style={{ opacity: 0.65, fontSize: 13, letterSpacing: 2, marginTop: 3, color: pc(parts, 't4SeasonColor', undefined) }}>{match.season}</div>
@@ -1486,7 +1487,7 @@ const T6_FOOT_BOTTOM = -34
 export const SLOT_T6 = (width = 1080, height = 1080, count = 3) => {
   const A = aspectOf(width, height)
   const h = pick(A, { square: 100, portrait: 112, story: 128 })
-  const w = count <= 1 ? 460 : count === 2 ? 720 : width - 112
+  const w = count <= 1 ? 460 : count === 2 ? 720 : width - EDGE * 2
   return { x: Math.round((width - w) / 2), y: height - 164 - h, w, h, pad: 8, gap: 24, panel: 'light' }
 }
 
@@ -1536,7 +1537,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           </span>
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, top: heroTop, right: 56, height: heroH, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24 }}>
+      <div style={{ position: 'absolute', left: EDGE, top: heroTop, right: EDGE, height: heroH, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24 }}>
         <div style={{ flexShrink: 0, maxWidth: 320, paddingBottom: A === 'square' ? 6 : 24 }}>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 't6TagColor', palette.accent), marginBottom: A === 'square' ? 8 : 14 }}>{pt(parts, 't6Tag', '// 1ST XI')}</div>
           <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={crestSize} shape="shield" />
@@ -1567,7 +1568,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           the pairs share whatever room the post has (and never run under the
           slot). */}
       <div style={{
-        position: 'absolute', left: 56, right: 56, top: heroTop + heroH + (A === 'square' ? 12 : 20),
+        position: 'absolute', left: EDGE, right: EDGE, top: heroTop + heroH + (A === 'square' ? 12 : 20),
         bottom: height - slot.y + 12, gridTemplateRows: `repeat(${Math.ceil(P.length / 2) || 1}, 1fr)`,
         // The column gap keeps a chip or milestone badge at the end of a left row off the number starting the right one.
         display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: A === 'square' ? 2 : 8, columnGap: 28,

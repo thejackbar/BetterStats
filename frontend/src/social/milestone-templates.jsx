@@ -16,6 +16,7 @@ import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked
 import { usePostLook } from './postLook'
 import { realComp } from './postText'
 import { FitLine } from './kit'
+import { EDGE } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
@@ -96,7 +97,7 @@ export function MilestoneCards({ palette: pal, width = 1080, height = 1080, team
   const cols = milestoneColumns(n, F.A)
   const rows = Math.max(1, Math.ceil(n / cols))
   const gap = 14
-  const gridW = width - 112
+  const gridW = width - EDGE * 2
   const gridH = height - F.top - F.bottom
   const cardW = Math.floor((gridW - gap * (cols - 1)) / cols)
   const cardH = Math.floor((gridH - gap * (rows - 1)) / rows)
@@ -132,7 +133,7 @@ export function MilestoneCards({ palette: pal, width = 1080, height = 1080, team
       <Stripes color={pal.accent} opacity={0.035} gap={28} angle={45} />
       {masthead({ pal, team, meta: milestoneMeta, width, big, parts })}
       <div data-layer="Milestones" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'flex-start', gap,
       }}>
         {n === 0 ? emptyState(pal) : null}
@@ -244,7 +245,7 @@ export function MilestoneBoard({ palette: pal, width = 1080, height = 1080, team
       {texture ? <div style={{ position: 'absolute', left: -120, top: -80, width: 640, height: Math.round(height * 1.3), background: pal.secondary, transform: 'rotate(8deg)', transformOrigin: 'top left', opacity: 0.55 }} /> : null}
       {masthead({ pal, team, meta: milestoneMeta, width, big, parts })}
       <div data-layer="Milestones" style={{
-        position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom,
+        position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom,
         display: 'flex', flexDirection: 'column', borderTop: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`,
       }}>
         {n === 0 ? emptyState(pal) : null}

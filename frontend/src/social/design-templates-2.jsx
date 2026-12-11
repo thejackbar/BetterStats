@@ -27,6 +27,7 @@ import { halftoneDots, grungePaths, burstPaths, rng } from './designFx'
 import { geo, slotOf, joinDot, upper, readable, Paths, resolver, keptLook, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast } from './pastMeetings'
 import { FitLine } from './kit'
+import { EDGE } from './postTokens'
 
 const Credit = ({ g, ink }) => (
   <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * g.f)} /></div>
@@ -85,12 +86,12 @@ export function SignedStamp({ width = 1080, height = 1080, team = {}, palette = 
         <AutoFitText text={word} max={Math.round(170 * f)} min={40} lines={1} measureDeps={[word, width]} style={{ lineHeight: 1, letterSpacing: 6 }} />
         {texture && <Paths layer="Stamp wear" paths={grungePaths(Math.round(640 * f), Math.round(190 * f), 3)} color={tone} width={Math.round(640 * f)} height={Math.round(190 * f)} opacity={0.9} />}
       </div>
-      <div data-layer="Name" style={{ position: 'absolute', left: 56, right: 56, top: nameY }}>
+      <div data-layer="Name" style={{ position: 'absolute', left: EDGE, right: EDGE, top: nameY }}>
         {first && <div style={{ fontSize: Math.round(44 * f), letterSpacing: 6, lineHeight: 1 }}>{first}</div>}
         <AutoFitText text={last || '—'} max={Math.round(140 * f)} min={40} lines={1} measureDeps={[last, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, color: stampC, marginTop: 10 }}>{upper([a.headline, a.subheadline].filter(Boolean).join(' · '))}</div>
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(90 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(90 * f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -119,15 +120,15 @@ export function QuoteCard({ width = 1080, height = 1080, team = {}, palette = {}
         fx={{ tone: 'mono', contrast: 30, grain: 12 }} />
       <Halftone layer="Photo dots" x={width - photoW} y={photoTop} w={photoW} h={photoH} color={ground} size={Math.round(10 * f)} opacity={0.35} />
       <div data-layer="Quote marks" style={{ position: 'absolute', left: 40, top: g.top - Math.round(30 * f), fontSize: Math.round(340 * f), lineHeight: 1, color: markC, fontFamily: "'Abril Fatface', serif", fontWeight: 400 }}>“</div>
-      <div data-layer="Quote" style={{ position: 'absolute', left: 56, width: textW - 20, top: g.top + Math.round(230 * f), height: Math.round(g.slotY - g.top - 470 * f) }}>
+      <div data-layer="Quote" style={{ position: 'absolute', left: EDGE, width: textW - 20, top: g.top + Math.round(230 * f), height: Math.round(g.slotY - g.top - 470 * f) }}>
         <AutoFitText text={quote} max={Math.round(pick(g.A, { square: 70, portrait: 80, story: 92 }) * f)} min={24} lines={pick(g.A, { square: 7, portrait: 8, story: 10 })} measureDeps={[quote, width, height]} style={{ lineHeight: 1.08, textTransform: 'none' }} />
       </div>
-      <div data-layer="Who said it" style={{ position: 'absolute', left: 56, width: textW - 20, top: g.slotY - Math.round(200 * f) }}>
+      <div data-layer="Who said it" style={{ position: 'absolute', left: EDGE, width: textW - 20, top: g.slotY - Math.round(200 * f) }}>
         <div style={{ width: Math.round(70 * f), height: 6, background: markC, marginBottom: 14 }} />
         <div style={{ fontSize: Math.round(46 * f), lineHeight: 1 }}>{[first, last].filter(Boolean).join(' ') || upper(team.name)}</div>
         {a.subheadline && <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, opacity: 0.8, marginTop: 8 }}>{upper(a.subheadline)}</div>}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 56, top: g.slotY - Math.round(310 * f) }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.slotY - Math.round(310 * f) }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -166,7 +167,7 @@ export function Birthday({ width = 1080, height = 1080, team = {}, palette = {},
       <div data-layer="Greeting" style={{ position: 'absolute', left: 40, right: 40, top: g.top + Math.round(20 * f), textAlign: 'center', fontFamily: "'Permanent Marker', cursive", fontWeight: 400, fontSize: Math.round(110 * f), lineHeight: 1, color: readable(accent, ground, '#ffffff'), transform: 'rotate(-4deg)' }}>{greet}</div>
       <Picture src={heroSrcOf(a.player)} x={width * 0.18} y={heroTop} w={width * 0.64} h={heroH} resolve={resolve} team={team} ink={ink}
         fx={{ outline: { width: Math.round(10 * f), color: 'white' }, shadow: { x: 0, y: 18, blur: 30, opacity: 50 } }} />
-      <div data-layer="Name" style={{ position: 'absolute', left: 48, right: 48, top: g.slotY - Math.round(210 * f), textAlign: 'center' }}>
+      <div data-layer="Name" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(210 * f), textAlign: 'center' }}>
         <AutoFitText text={[first, last].filter(Boolean).join(' ') || '—'} max={Math.round(110 * f)} min={36} lines={1} measureDeps={[first, last, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontFamily: MONO, fontSize: Math.round(22 * f), letterSpacing: 3, color: readable(accent, ground, '#ffffff'), marginTop: 10 }}>{upper([a.headline, a.subheadline].filter(Boolean).join(' · ')) || upper(team.name)}</div>
       </div>
@@ -193,14 +194,14 @@ export function SquadUpdate({ width = 1080, height = 1080, team = {}, palette = 
       <Picture layer="Photo" src={heroSrcOf(a.player)} x={0} y={0} w={width} h={g.top + photoH} fit="cover" pos="center top" resolve={resolve} team={team} ink={ink}
         fx={{ saturation: -70, contrast: -6, brightness: -12 }} />
       <div data-layer="Shade" style={{ position: 'absolute', left: 0, right: 0, top: g.top + photoH - Math.round(260 * f), height: Math.round(262 * f), background: `linear-gradient(180deg, ${ground}00, ${ground})` }} />
-      <div data-layer="Header" style={{ position: 'absolute', left: 48, right: 48, top: g.top, display: 'flex', alignItems: 'center', gap: 14, fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 3 }}>
+      <div data-layer="Header" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, display: 'flex', alignItems: 'center', gap: 14, fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 3 }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(54 * f)} shape="shield" />
         <span>{upper(pt(parts, 'dl13Head', 'SQUAD UPDATE'))}</span>
       </div>
-      <div data-layer="Status" style={{ position: 'absolute', left: 56, top: g.top + photoH - Math.round(40 * f) }}>
+      <div data-layer="Status" style={{ position: 'absolute', left: EDGE, top: g.top + photoH - Math.round(40 * f) }}>
         <span style={{ display: 'inline-block', background: pill, color: inkOn(pill), padding: `${Math.round(8 * f)}px ${Math.round(18 * f)}px`, fontSize: Math.round(30 * f), letterSpacing: 2, borderRadius: 999 }}>{upper(a.kind || 'INJURY UPDATE')}</span>
       </div>
-      <div data-layer="Name and detail" style={{ position: 'absolute', left: 56, right: 56, top: g.top + photoH + Math.round(40 * f) }}>
+      <div data-layer="Name and detail" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top + photoH + Math.round(40 * f) }}>
         <div style={{ fontSize: Math.round(36 * f), opacity: 0.8, lineHeight: 1 }}>{first}</div>
         <AutoFitText text={last || '—'} max={Math.round(110 * f)} min={36} lines={1} measureDeps={[last, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontSize: Math.round(40 * f), color: pill, marginTop: 10, lineHeight: 1.1 }}>{upper(a.headline || '')}</div>
@@ -235,9 +236,9 @@ export function Countdown({ width = 1080, height = 1080, team = {}, palette = {}
         position: 'absolute', left: 40, right: 40, top: numTop, textAlign: 'center', fontSize: numFs, lineHeight: 0.9, letterSpacing: -4, color: numC,
         textShadow: Array.from({ length: depth }, (_, i) => `${i + 1}px ${i + 1}px 0 #00000088`).join(','), WebkitTextStroke: `${Math.round(3 * f)}px #ffffff`, paintOrder: 'stroke fill',
       }}>{num}</div>
-      <div data-layer="Unit" style={{ position: 'absolute', left: 48, right: 48, top: numTop + numFs * 0.92, textAlign: 'center', fontSize: Math.round(70 * f), letterSpacing: 8, lineHeight: 1 }}>{upper(a.kind || 'DAYS TO GO')}</div>
-      <div data-layer="Event" style={{ position: 'absolute', left: 48, right: 48, top: g.slotY - Math.round(110 * f), textAlign: 'center', fontFamily: MONO, fontSize: Math.round(24 * f), letterSpacing: 3, color: numC }}>{upper(a.subheadline || team.name)}</div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
+      <div data-layer="Unit" style={{ position: 'absolute', left: EDGE, right: EDGE, top: numTop + numFs * 0.92, textAlign: 'center', fontSize: Math.round(70 * f), letterSpacing: 8, lineHeight: 1 }}>{upper(a.kind || 'DAYS TO GO')}</div>
+      <div data-layer="Event" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(110 * f), textAlign: 'center', fontFamily: MONO, fontSize: Math.round(24 * f), letterSpacing: 3, color: numC }}>{upper(a.subheadline || team.name)}</div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -265,14 +266,14 @@ export function StatHero({ width = 1080, height = 1080, team = {}, palette = {},
       <Picture src={heroSrcOf(motm.player)} x={width * 0.15} y={g.top + Math.round(120 * f)} w={width * 0.7} h={g.slotY - Math.round(250 * f) - g.top - Math.round(120 * f)} resolve={resolve} team={team} ink={ink}
         fx={{ outline: { width: Math.round(5 * f), color: 'white' }, shadow: { x: 0, y: 20, blur: 40, opacity: 60 } }} />
       <div data-layer="Big figure outline" style={{ position: 'absolute', left: 20, right: 20, top: figTop, textAlign: 'center', fontSize: figFs, lineHeight: 0.85, letterSpacing: -6, color: 'transparent', WebkitTextStroke: `${Math.round(3 * f)}px ${big}`, pointerEvents: 'none' }}>{upper(lead.value)}</div>
-      <div data-layer="Name and figures" style={{ position: 'absolute', left: 48, right: 48, top: g.slotY - Math.round(230 * f), textAlign: 'center' }}>
+      <div data-layer="Name and figures" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(230 * f), textAlign: 'center' }}>
         <div style={{ fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 4, color: big }}>{upper(pt(parts, 'dlChip', 'PLAYER OF THE MATCH'))}{lead.label ? ` · ${upper(lead.label)}` : ''}</div>
         <AutoFitText text={[first, last].filter(Boolean).join(' ') || '—'} max={Math.round(96 * f)} min={32} lines={1} measureDeps={[first, last, width]} style={{ lineHeight: 1.05 }} />
         <div style={{ display: 'flex', gap: Math.round(26 * f), justifyContent: 'center', fontSize: Math.round(28 * f), marginTop: 4 }}>
           {stats.slice(1, 4).map((s, i) => <span key={i}><span style={{ color: big }}>{upper(s.value)}</span> {upper(s.label)}</span>)}
         </div>
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -297,7 +298,7 @@ export function CoinToss({ width = 1080, height = 1080, team = {}, opponent = {}
     <Root width={width} height={height} bg={themC} ink={ink}>
       <div data-layer="Our half" style={{ position: 'absolute', inset: 0, background: usC, clipPath: 'polygon(0 0, 62% 0, 38% 100%, 0 100%)' }} />
       {texture && <Paths layer="Grain" paths={grungePaths(width, height, 6)} color="#000000" width={width} height={height} opacity={0.25} />}
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, textAlign: 'center', fontSize: Math.round(64 * f), letterSpacing: 6 }}>{upper(pt(parts, 'dl16Title', 'THE TOSS'))}</div>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, textAlign: 'center', fontSize: Math.round(64 * f), letterSpacing: 6 }}>{upper(pt(parts, 'dl16Title', 'THE TOSS'))}</div>
       <div data-layer="Coin" style={{
         position: 'absolute', left: width / 2 - coin / 2, top: cy - coin / 2, width: coin, height: coin, borderRadius: '50%',
         background: `radial-gradient(circle at 35% 30%, #fff6cf 0%, ${coinC} 45%, #8a6a1c 100%)`, boxShadow: `0 ${Math.round(18 * f)}px ${Math.round(40 * f)}px #00000080, inset 0 0 0 ${Math.round(14 * f)}px #00000022`,
@@ -305,12 +306,12 @@ export function CoinToss({ width = 1080, height = 1080, team = {}, opponent = {}
       }}>
         <ClubLogo src={winner.logo} monogram={winner.monogram || ''} color="#3a2a05" size={Math.round(coin * 0.58)} shape="shield" />
       </div>
-      <div data-layer="Result" style={{ position: 'absolute', left: 48, right: 48, top: cy + coin / 2 + Math.round(36 * f), textAlign: 'center' }}>
+      <div data-layer="Result" style={{ position: 'absolute', left: EDGE, right: EDGE, top: cy + coin / 2 + Math.round(36 * f), textAlign: 'center' }}>
         <AutoFitText text={upper(winner.name || 'OPPONENT')} max={Math.round(84 * f)} min={30} lines={1} measureDeps={[winner.name, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontSize: Math.round(44 * f), marginTop: 10, color: coinC }}>WON THE TOSS AND WILL {decision}</div>
         <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, marginTop: 12, opacity: 0.8 }}>{upper(joinDot(match.competition, match.round, match.venue))}</div>
       </div>
-      <PastStrip past={past} x={48} y={g.slotY - Math.round(48 * f)} w={width - 96} f={f * 0.85} color={ink} />
+      <PastStrip past={past} x={EDGE} y={g.slotY - Math.round(48 * f)} w={width - EDGE * 2} f={f * 0.85} color={ink} />
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -335,11 +336,11 @@ export function BigNumber({ width = 1080, height = 1080, team = {}, palette = {}
   const numFs = Math.round(Math.min(600 * f, (width * 0.95) / Math.max(1, value.length) * 1.5, (nameY - g.top) * 0.95))
   return (
     <Root width={width} height={height} bg={ground} ink={ink}>
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 4, textAlign: 'center' }}>{upper(milestoneMeta.title || 'MILESTONE')}</div>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 4, textAlign: 'center' }}>{upper(milestoneMeta.title || 'MILESTONE')}</div>
       <div data-layer="Number" style={{ position: 'absolute', left: 20, right: 20, top: g.top + Math.round(30 * f), textAlign: 'center', fontSize: numFs, lineHeight: 0.9, letterSpacing: -8, color: numC }}>{value}</div>
       {lead && <Picture src={lead.headshot} x={width * 0.2} y={g.top + Math.round(120 * f)} w={width * 0.6} h={nameY - g.top - Math.round(100 * f)} resolve={resolve} team={team} ink={ink}
         fx={{ outline: { width: Math.round(5 * f), color: 'white' } }} />}
-      <div data-layer="Lead milestone" style={{ position: 'absolute', left: 48, right: 48, top: nameY, textAlign: 'center' }}>
+      <div data-layer="Lead milestone" style={{ position: 'absolute', left: EDGE, right: EDGE, top: nameY, textAlign: 'center' }}>
         <AutoFitText text={lead ? [lead.first, lead.last].filter(Boolean).join(' ').toUpperCase() : 'PICK A MILESTONE IN CONTENT'} max={Math.round(84 * f)} min={28} lines={1} measureDeps={[lead?.key, width]} style={{ lineHeight: 1 }} />
         <div style={{ fontSize: Math.round(36 * f), color: numC, marginTop: 6 }}>{upper([lead?.value, lead?.unit].filter(Boolean).join(' '))}</div>
       </div>
@@ -352,7 +353,7 @@ export function BigNumber({ width = 1080, height = 1080, team = {}, palette = {}
           </div>
         ))}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top - 8 }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top - 8 }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -384,7 +385,7 @@ export function TheOval({ width = 1080, height = 1080, team = {}, palette = {}, 
   const spots = ovalSpots(P.length)
   return (
     <Root width={width} height={height} bg={ground} ink={ink}>
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, textAlign: 'center' }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, textAlign: 'center' }}>
         <div style={{ fontSize: Math.round(64 * f), lineHeight: 1 }}>{upper(pt(parts, 'dl18Title', 'TEAM OF THE WEEK'))}</div>
         <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 3, color: accent, marginTop: 6 }}>{upper(joinDot(totw.heading, totw.round, totw.date, totw.comp))}</div>
       </div>
@@ -432,7 +433,7 @@ export function SplitFinal({ width = 1080, height = 1080, palette = {}, result: 
   const mid = g.top + Math.round((g.slotY - g.top) * 0.5)
   const scoreFs = Math.round(Math.min(220 * f, width * 0.2))
   const side = (t, isWin, top, align) => (
-    <div style={{ position: 'absolute', left: 56, right: 56, top, textAlign: align }}>
+    <div style={{ position: 'absolute', left: EDGE, right: EDGE, top, textAlign: align }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, justifyContent: align === 'left' ? 'flex-start' : 'flex-end' }}>
         {align === 'left' && <ClubLogo src={t.logo} monogram={t.mono} color={ink} size={Math.round(70 * f)} shape="shield" />}
         <FitLine size={Math.round(40 * f)} style={{ maxWidth: width * 0.6 }}>{upper(t.name)}{isWin && !tied ? ' ✓' : ''}</FitLine>
@@ -451,8 +452,8 @@ export function SplitFinal({ width = 1080, height = 1080, palette = {}, result: 
       <div data-layer="Ribbon" style={{ position: 'absolute', left: -40, right: -40, top: mid - Math.round(42 * f), height: Math.round(84 * f), background: ribbon, color: inkOn(ribbon), transform: 'rotate(-8.5deg)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 30, fontSize: Math.round(46 * f), letterSpacing: 3 }}>
         <span>{upper(pt(parts, 'dl19Word', 'FULL TIME'))}</span><span style={{ opacity: 0.6 }}>·</span><span style={{ whiteSpace: 'nowrap' }}>{line}</span>
       </div>
-      <PastStrip past={past} x={56} y={g.slotY - Math.round(92 * f)} w={width - 112} f={f * 0.85} color={ink} />
-      <div data-layer="Match details" style={{ position: 'absolute', left: 56, right: 56, top: g.slotY - Math.round(48 * f), fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, textAlign: 'center', opacity: 0.85 }}>
+      <PastStrip past={past} x={EDGE} y={g.slotY - Math.round(92 * f)} w={width - EDGE * 2} f={f * 0.85} color={ink} />
+      <div data-layer="Match details" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(48 * f), fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, textAlign: 'center', opacity: 0.85 }}>
         {upper(joinDot(r.grade || r.comp, r.round, r.date, r.potm && (r.potm.first || r.potm.last) ? `POTM ${[r.potm.first, r.potm.last].filter(Boolean).join(' ')}` : ''))}
       </div>
       <Credit g={g} ink={ink} />
@@ -484,11 +485,11 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
       {/* The photo fades into the ground where the names run over it, so no hard
           photo edge cuts through a name. */}
       <div data-layer="Photo fade" style={{ position: 'absolute', left: Math.round(width * 0.42) - 1, top: g.top, width: Math.round(width * 0.26), height: g.slotY - g.top, background: `linear-gradient(90deg, ${ground} 0%, ${ground}cc 45%, ${ground}00 100%)`, pointerEvents: 'none' }} />
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, top: g.top, width: width * 0.6 }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, top: g.top, width: width * 0.6 }}>
         <div style={{ fontSize: Math.round(84 * f), lineHeight: 0.95 }}>{upper(pt(parts, 'dl20Title', 'THE TEAM'))}</div>
         <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, color: accent, marginTop: 6 }}>{upper(`V ${opponent.name || 'OPPONENT'} · ${joinDot(match.date, match.time)}`)}</div>
       </div>
-      <div data-layer="Team list" style={{ position: 'absolute', left: 48, top, width: width * 0.62 }}>
+      <div data-layer="Team list" style={{ position: 'absolute', left: EDGE, top, width: width * 0.62 }}>
         {players.map((p, i) => (
           <div key={p._id || i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(16 * f), ...heroRowMark(isHeroRow(p, hero, markHero), accent, { bleed: 10 }) }}>
             <span style={{ width: Math.round(rowH * 1.1), fontSize: Math.round(rowH * 0.95), lineHeight: 1, color: 'transparent', WebkitTextStroke: `${Math.max(1.5, Math.round(2 * f))}px ${accent}`, textAlign: 'right' }}>{String(i + 1).padStart(2, '0')}</span>
@@ -501,7 +502,7 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
         {!players.length && <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 2, opacity: 0.8 }}>PICK THE TEAM IN PLAYERS</div>}
       </div>
       <div data-layer="Club logo" style={{ position: 'absolute', right: 40, top: g.top }}><ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(80 * f)} shape="shield" /></div>
-      <PastStrip past={past} x={48} y={g.slotY - pastH} w={Math.round(width * 0.62)} f={f * 0.85} color={ink} align="left" />
+      <PastStrip past={past} x={EDGE} y={g.slotY - pastH} w={Math.round(width * 0.62)} f={f * 0.85} color={ink} align="left" />
       <Credit g={g} ink={ink} />
     </Root>
   )

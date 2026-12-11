@@ -29,6 +29,7 @@ import FramedImage from './FramedImage'
 import { geo, slotOf, joinDot, upper, resolver, hasText, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FitLine, FitLines } from './kit'
+import { EDGE } from './postTokens'
 
 const BODY = "'Hanken Grotesk', 'Inter', sans-serif"
 
@@ -109,14 +110,14 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
     <Root width={width} height={height} bg={base} ink={ink}>
       <GhostWord text={word} x={40} y={ghostTop} w={width - 80} h={ghostH} color={ink} opacity={0.14} />
       <Photo src={photo} x={heroX} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={crest} shape="shield" />
       </div>
-      <div data-layer="Round" style={{ position: 'absolute', right: 48, top: g.top + Math.round(10 * f), textAlign: 'right', ...small(f, 18), opacity: 0.85 }}>
+      <div data-layer="Round" style={{ position: 'absolute', right: EDGE, top: g.top + Math.round(10 * f), textAlign: 'right', ...small(f, 18), opacity: 0.85 }}>
         {upper(joinDot(match.round, match.competition))}
       </div>
       {list.length > 0 && (
-        <div data-layer="Team list" style={{ position: 'absolute', left: 48, top: g.top + crest + Math.round(36 * f), fontFamily: BODY, fontWeight: 600, fontSize: listF, lineHeight: 1.45, letterSpacing: 1, opacity: 0.9, width: listW }}>
+        <div data-layer="Team list" style={{ position: 'absolute', left: EDGE, top: g.top + crest + Math.round(36 * f), fontFamily: BODY, fontWeight: 600, fontSize: listF, lineHeight: 1.45, letterSpacing: 1, opacity: 0.9, width: listW }}>
           {list.map((p, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.3em', ...heroRowMark(isHeroRow(p, hero, markHero), hi, { bleed: 8 }) }}>
               <FitLine group="name" size={listF} style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>{upper([p.first, p.last].filter(Boolean).join(' '))}</FitLine>
@@ -125,19 +126,19 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
           ))}
         </div>
       )}
-      <div data-layer="Opponent" style={{ position: 'absolute', left: 48, right: 48, top: footY, height: Math.round(96 * f), display: 'flex', alignItems: 'flex-end', gap: Math.round(20 * f) }}>
+      <div data-layer="Opponent" style={{ position: 'absolute', left: EDGE, right: EDGE, top: footY, height: Math.round(96 * f), display: 'flex', alignItems: 'flex-end', gap: Math.round(20 * f) }}>
         <span style={{ ...small(f, 22), paddingBottom: Math.round(12 * f), color: hi, flexShrink: 0, whiteSpace: 'nowrap' }}>VS</span>
         <div style={{ flex: 1, minWidth: 0, height: Math.round(96 * f) }}>
           <AutoFitText text={opp || 'OPPONENT'} max={Math.round(96 * f)} min={30} lines={1} measureDeps={[opp, width]} style={{ lineHeight: 1, textAlign: 'left' }} />
         </div>
         {opponent.logo && <ClubLogo src={opponent.logo} monogram={opponent.monogram || ''} color={ink} size={Math.round(70 * f)} shape="shield" />}
       </div>
-      <div data-layer="Rule" style={{ position: 'absolute', left: 48, right: 48, top: footY + Math.round(108 * f), height: 2, background: hi, opacity: 0.6 }} />
-      <div data-layer="Match details" style={{ position: 'absolute', left: 48, right: 48, top: footY + Math.round(122 * f), display: 'flex', justifyContent: 'space-between', gap: 20, ...small(f, 20) }}>
+      <div data-layer="Rule" style={{ position: 'absolute', left: EDGE, right: EDGE, top: footY + Math.round(108 * f), height: 2, background: hi, opacity: 0.6 }} />
+      <div data-layer="Match details" style={{ position: 'absolute', left: EDGE, right: EDGE, top: footY + Math.round(122 * f), display: 'flex', justifyContent: 'space-between', gap: 20, ...small(f, 20) }}>
         <span style={{ whiteSpace: 'nowrap' }}>{upper(joinDot(match.date, match.time))}</span>
         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85 }}>{upper(hasText(match.venue) ? match.venue : '')}</span>
       </div>
-      <PastStrip past={past} x={48} y={footY + footH + Math.round(4 * f)} w={width - 96} f={f * 0.85} color={ink} />
+      <PastStrip past={past} x={EDGE} y={footY + footH + Math.round(4 * f)} w={width - EDGE * 2} f={f * 0.85} color={ink} />
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -165,7 +166,7 @@ export function CleanFinal({ width = 1080, height = 1080, palette = {}, result: 
   const ghostY = g.top + Math.round(pick(A, { square: 40, portrait: 120, story: 330 }) * f)
   const midY = ghostY + Math.round(ghostH * 0.38)
   const crest = Math.round(pick(A, { square: 170, portrait: 200, story: 240 }) * f)
-  const colW = Math.round((width - 96) / 2)
+  const colW = Math.round((width - EDGE * 2) / 2)
   // The result line and the player of the match follow the scores, not the foot.
   const colBottom = midY + crest + Math.round(170 * f) + (us.overs || them.overs ? Math.round(24 * f) : 0)
   const lineY = Math.min(colBottom + Math.round(34 * f), metaY - Math.round((potmName ? 104 : 54) * f))
@@ -185,17 +186,17 @@ export function CleanFinal({ width = 1080, height = 1080, palette = {}, result: 
       {side(us, 48, tied || won || !r.winner, 'Our side')}
       {side(them, 48 + colW, tied || !won || !r.winner, 'Opposition side')}
       <div data-layer="Divider" style={{ position: 'absolute', left: width / 2 - 1, top: midY + Math.round(crest * 0.1), height: Math.round(crest * 1.6), width: 2, background: ink, opacity: 0.3 }} />
-      {line && <div data-layer="Result line" style={{ position: 'absolute', left: 48, right: 48, top: lineY, textAlign: 'center', fontSize: Math.round(40 * f), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>}
+      {line && <div data-layer="Result line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: lineY, textAlign: 'center', fontSize: Math.round(40 * f), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>}
       {potmName && (
-        <div data-layer="Player of the match" style={{ position: 'absolute', left: 48, right: 48, top: lineY + Math.round(54 * f), textAlign: 'center', ...small(f, 19), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div data-layer="Player of the match" style={{ position: 'absolute', left: EDGE, right: EDGE, top: lineY + Math.round(54 * f), textAlign: 'center', ...small(f, 19), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           PLAYER OF THE MATCH <span style={{ color: hi, fontWeight: 700 }}>{potmName}</span>{potm.line ? ` · ${upper(potm.line)}` : ''}
         </div>
       )}
       <div data-layer="Rule" style={{ position: 'absolute', left: width / 2 - Math.round(60 * f), width: Math.round(120 * f), top: metaY - Math.round(8 * f), height: 2, background: hi, opacity: 0.6 }} />
-      <div data-layer="Match details" style={{ position: 'absolute', left: 48, right: 48, top: metaY + Math.round(6 * f), textAlign: 'center', ...small(f, 18), opacity: 0.85 }}>
+      <div data-layer="Match details" style={{ position: 'absolute', left: EDGE, right: EDGE, top: metaY + Math.round(6 * f), textAlign: 'center', ...small(f, 18), opacity: 0.85 }}>
         {upper(joinDot(r.grade || r.comp, r.round, r.date))}
       </div>
-      <PastStrip past={past} x={48} y={metaY + Math.round(40 * f)} w={width - 96} f={f * 0.85} color={ink} />
+      <PastStrip past={past} x={EDGE} y={metaY + Math.round(40 * f)} w={width - EDGE * 2} f={f * 0.85} color={ink} />
       <Credit g={g} ink={ink} />
     </Root>
   )
@@ -228,23 +229,23 @@ function CleanPlayerPoster({ width, height, team = {}, palette, parts, player, t
     <Root width={width} height={height} bg={base} ink={ink}>
       <GhostWord text={ghost} x={20} y={g.top + Math.round(pick(A, { square: 60, portrait: 110, story: 200 }) * f)} w={width - 40} h={ghostH} color={ink} opacity={0.12} />
       <Photo src={heroSrcOf(player)} x={width - heroW + Math.round(width * 0.04)} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}>
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(74 * f)} shape="shield" />
       </div>
-      {tag && <div data-layer="Tag" style={{ position: 'absolute', left: 48, top: tagY, ...small(f, 20), color: hi, maxWidth: textW, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(tag)}</div>}
-      <div data-layer="Name" style={{ position: 'absolute', left: 48, top: nameY, width: textW, height: nameH, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+      {tag && <div data-layer="Tag" style={{ position: 'absolute', left: EDGE, top: tagY, ...small(f, 20), color: hi, maxWidth: textW, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(tag)}</div>}
+      <div data-layer="Name" style={{ position: 'absolute', left: EDGE, top: nameY, width: textW, height: nameH, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
         {first && last && <div style={{ fontFamily: BODY, fontWeight: 500, fontSize: Math.round(44 * f), lineHeight: 1.05, letterSpacing: 1 }}>{first}</div>}
         <div style={{ height: Math.round(nameH * 0.62) }}>
           <AutoFitText text={last || first || '—'} max={Math.round(nameH * 0.62)} min={36} lines={1} measureDeps={[last, first, width, height]} style={{ lineHeight: 0.95, textAlign: 'left' }} />
         </div>
       </div>
       {lines.length > 0 && (
-        <div data-layer="Words" style={{ position: 'absolute', left: 48, top: linesY + Math.round(14 * f), width: textW, fontFamily: BODY, fontWeight: 500, fontSize: Math.round(24 * f), lineHeight: 1.4 }}>
+        <div data-layer="Words" style={{ position: 'absolute', left: EDGE, top: linesY + Math.round(14 * f), width: textW, fontFamily: BODY, fontWeight: 500, fontSize: Math.round(24 * f), lineHeight: 1.4 }}>
           {lines.map((t, i) => <div key={i} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: i === 0 ? 1 : 0.8 }}>{t}</div>)}
         </div>
       )}
       {stats.length > 0 && (
-        <div data-layer="Figures" style={{ position: 'absolute', left: 48, top: blockBottom - statsH + Math.round(10 * f), width: textW, display: 'flex', gap: Math.round(30 * f), borderTop: `2px solid ${hi}`, paddingTop: Math.round(14 * f) }}>
+        <div data-layer="Figures" style={{ position: 'absolute', left: EDGE, top: blockBottom - statsH + Math.round(10 * f), width: textW, display: 'flex', gap: Math.round(30 * f), borderTop: `2px solid ${hi}`, paddingTop: Math.round(14 * f) }}>
           {stats.slice(0, 3).map((s, i) => (
             <div key={i} style={{ minWidth: 0 }}>
               <div style={{ fontSize: Math.round(54 * f), lineHeight: 1, whiteSpace: 'nowrap' }}>{s.value}</div>
@@ -287,14 +288,14 @@ function CleanRound({ width, height, palette, meta = {}, rows = [], club = {}, p
   const t = (k) => Math.round(Math.min(k * f * 1.25, rowH * (k / 112)))
   return (
     <Root width={width} height={height} bg={base} ink={ink}>
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 200, top: g.top, height: titleH }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: 200, top: g.top, height: titleH }}>
         <AutoFitText text={word} max={titleH} min={48} lines={1} measureDeps={[word, width]} style={{ lineHeight: 1, textAlign: 'left' }} />
       </div>
-      <div data-layer="Round and date" style={{ position: 'absolute', left: 48, right: 200, top: g.top + titleH + Math.round(10 * f), ...small(f, 19), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85 }}>{upper(joinDot(meta.round, meta.date))}</div>
-      <div data-layer="Club logo" style={{ position: 'absolute', right: 48, top: g.top + Math.round(10 * f) }}>
+      <div data-layer="Round and date" style={{ position: 'absolute', left: EDGE, right: 200, top: g.top + titleH + Math.round(10 * f), ...small(f, 19), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85 }}>{upper(joinDot(meta.round, meta.date))}</div>
+      <div data-layer="Club logo" style={{ position: 'absolute', right: EDGE, top: g.top + Math.round(10 * f) }}>
         <ClubLogo src={club.logo} monogram={club.mono} color={ink} size={Math.round(96 * f)} shape="shield" />
       </div>
-      <div data-layer="Rows" style={{ position: 'absolute', left: 48, right: 48, top }}>
+      <div data-layer="Rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top }}>
         {rows.map((r, i) => {
           const o = upper(r.outcome || '').slice(0, 1)
           return (
