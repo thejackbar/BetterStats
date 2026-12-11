@@ -2232,7 +2232,9 @@ export default function AdminSocialPost() {
     let dead = false
     setWatchState({ status: 'loading' })
     api.getSocialMilestoneWatch(watchKey.split(','), watchDate)
-      .then((d) => { if (!dead) setWatchState({ status: 'ok', data: d }) })
+      // Normalised once here: a reply short of a field (an older server, a proxy's
+      // empty body) leaves the panel quiet instead of taking the whole editor down.
+      .then((d) => { if (!dead) setWatchState({ status: 'ok', data: { ...(d || {}), known: Array.isArray(d?.known) ? d.known : [], badges: d?.badges || {} } }) })
       .catch((e) => { if (!dead) setWatchState({ status: 'err', message: e?.message || 'Could not read milestones' }) })
     return () => { dead = true }
   }, [watchKey, watchDate, watchOn, templateId, watchNonce])
