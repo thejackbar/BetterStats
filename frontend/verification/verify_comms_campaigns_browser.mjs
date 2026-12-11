@@ -13,8 +13,8 @@
 //   * a segment row with no segment chosen is refused client-side with a readable message and
 //     nothing is sent;
 //   * Preview and activate saves, POSTs /preview, shows the three figures (clubs qualify, would be
-//     enrolled, contacts get the first email), and the "only clubs that qualify from now on" choice
-//     reaches the wire as {include_existing:false}; the default choice sends true;
+//     enrolled, contacts get the first email); "Only new clubs meeting the criteria" is pre-selected and
+//     reaches the wire as {include_existing:false}; "Any club which has ever met the criteria" is the other choice;
 //   * Overview reports "People emailed" and "Emails sent" as SEPARATE figures with different values;
 //   * Recipients: typing in search sends q=, a filter pill sends state=, and the row opens the
 //     individual history drawer, which lists events in order with the skip reason, the template and
@@ -324,10 +324,16 @@ const run = async () => {
     // ── Preview and activate ────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Preview and activate")', 1200)
     t = await text(page)
+    check('the safe choice is pre-selected: only new clubs meeting the criteria, and nobody is enrolled now',
+      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked())
+        && /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 300))
+    await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
+    await page.waitForTimeout(300)
+    t = await text(page)
     check('Preview POSTs /preview and shows the three figures',
       sent.preview === 1 && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
     check('the preview names the club, recipient, template and send date', /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Trial welcome/.test(t))
-    check('the preview offers both enrolment choices', /Include them/.test(t) && /Only clubs that qualify from now on/.test(t))
+    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on/.test(t))
     check('the preview warns that clubs with a finished trial would be emailed',
       /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
     check('the preview shows, per email step, how many clubs and contacts get it and the dates',

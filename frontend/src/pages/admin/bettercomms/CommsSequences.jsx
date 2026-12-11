@@ -573,7 +573,7 @@ const PREVIEW_MIN = 760
 function PreviewModal({ seq, onClose, onActivated }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [includeExisting, setIncludeExisting] = useState(true)
+  const [includeExisting, setIncludeExisting] = useState(false) // the default: only new clubs meeting the criteria
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
@@ -594,7 +594,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
-  // "Only clubs that qualify from now on" leaves today's qualifying clubs alone, so nothing is enrolled now.
+  // "Only new clubs meeting the criteria" leaves today's qualifying clubs alone, so nothing is enrolled now.
   const enrolNow = !rolling || includeExisting
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
@@ -635,11 +635,11 @@ function PreviewModal({ seq, onClose, onActivated }) {
               <Caption>Clubs that already qualify</Caption>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Include them.</strong> The {data.clubs_to_enrol} clubs that qualify now start the sequence, then newly qualifying clubs are added.</span>
+                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {data.clubs_to_enrol} {data.clubs_to_enrol === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
               </label>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Only clubs that qualify from now on.</strong> The clubs that qualify today are left alone.</span>
+                <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
               </label>
             </div>
           )}

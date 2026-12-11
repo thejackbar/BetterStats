@@ -9,5 +9,6 @@ export default {
     'Each line shows the club, the contact and their email address, the step, the template that was used, the segment that chose that template (or "Default template"), the segment the club entered the campaign through, and the result, with delivery status for sent emails.',
     'Search by date range, club, contact (name or email), template, segment, step and result, in any combination. "Today", "Last 7 days" and "Last 30 days" are one tap. Every line shows its date and the time as hh:mm, and everything in the log (dates, times, the date filters and the CSV) is Perth, Western Australia time.',
     'Export CSV downloads whatever the filters are showing, so you can open it in a spreadsheet. Click a line to open that club\'s full history.',
+    'In Preview and activate, the two choices are now "Any club which has ever met the criteria" and "Only new clubs meeting the criteria", and the second one is pre-selected so a campaign does not email today\'s clubs unless you pick the first. A single club now reads "The 1 club that qualifies now".',
   ],
 }
