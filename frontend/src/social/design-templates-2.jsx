@@ -481,6 +481,9 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
       <Halftone w={width} h={height} color={ink} size={Math.round(16 * f)} opacity={0.05} />
       <Picture src={photo} x={width * 0.42} y={g.top} w={width * 0.6} h={g.slotY - g.top} resolve={resolve} team={team} ink={ink}
         fx={{ tone: 'duotone', duoDark: '#050608', duoLight: accent, contrast: 14 }} style={{ opacity: 0.9 }} />
+      {/* The photo fades into the ground where the names run over it, so no hard
+          photo edge cuts through a name. */}
+      <div data-layer="Photo fade" style={{ position: 'absolute', left: Math.round(width * 0.42) - 1, top: g.top, width: Math.round(width * 0.26), height: g.slotY - g.top, background: `linear-gradient(90deg, ${ground} 0%, ${ground}cc 45%, ${ground}00 100%)`, pointerEvents: 'none' }} />
       <div data-layer="Title" style={{ position: 'absolute', left: 48, top: g.top, width: width * 0.6 }}>
         <div style={{ fontSize: Math.round(84 * f), lineHeight: 0.95 }}>{upper(pt(parts, 'dl20Title', 'THE TEAM'))}</div>
         <div style={{ fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 2, color: accent, marginTop: 6 }}>{upper(`V ${opponent.name || 'OPPONENT'} · ${joinDot(match.date, match.time)}`)}</div>
@@ -489,9 +492,9 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
         {players.map((p, i) => (
           <div key={p._id || i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(16 * f), ...heroRowMark(isHeroRow(p, hero, markHero), accent, { bleed: 10 }) }}>
             <span style={{ width: Math.round(rowH * 1.1), fontSize: Math.round(rowH * 0.95), lineHeight: 1, color: 'transparent', WebkitTextStroke: `${Math.max(1.5, Math.round(2 * f))}px ${accent}`, textAlign: 'right' }}>{String(i + 1).padStart(2, '0')}</span>
-            <span style={{ minWidth: 0, fontSize: Math.round(rowH * 0.58), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <FitLine group="name" size={Math.round(rowH * 0.58)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
               {upper(p.first)} <span style={{ color: accent }}>{upper(p.last)}</span>{p.captain ? ' (C)' : ''}{p.keeper ? ' (WK)' : ''}
-            </span>
+            </FitLine>
             {p.milestone && <span style={{ flexShrink: 0, fontSize: Math.round(rowH * 0.58), lineHeight: 1 }}><MilestoneBadge m={p.milestone} em compact /></span>}
           </div>
         ))}

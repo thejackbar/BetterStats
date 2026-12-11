@@ -28,7 +28,7 @@ import { pc, pt, registerParts, colorPart, textPart } from './layoutParts'
 import FramedImage from './FramedImage'
 import { geo, slotOf, joinDot, upper, resolver, hasText, FONT, WEIGHT, MONO } from './design-templates'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
-import { FitLine } from './kit'
+import { FitLine, FitLines } from './kit'
 
 const BODY = "'Hanken Grotesk', 'Inter', sans-serif"
 
@@ -40,6 +40,8 @@ const Credit = ({ g, ink }) => (
 )
 // Small spaced capitals: the one secondary type style these layouts use.
 const small = (f, size = 20) => ({ fontFamily: MONO, fontWeight: 500, fontSize: Math.round(size * f), letterSpacing: Math.round(3 * f), lineHeight: 1.3 })
+// The same small print for a kit FitLine / FitLines, which set the size themselves.
+const smallFit = (f, size = 20) => { const { fontSize: _s, ...rest } = small(f, size); return rest }
 // A 6-digit hex at a strength (other colour forms come back as they are).
 const soft = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex || '') ? hex + Math.round(a * 255).toString(16).padStart(2, '0') : hex)
 const nameOf = (p) => ({ first: upper(niceName(p?.first || '')), last: upper(niceName(p?.last || '')) })
@@ -92,13 +94,21 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
   const ghostH = Math.round(pick(A, { square: 300, portrait: 380, story: 440 }) * f)
   const heroTop = g.top + Math.round(40 * f)
   const heroH = footY + Math.round(30 * f) - heroTop
-  const heroW = Math.round(width * 0.8)
   const crest = Math.round(74 * f)
   const list = players.length > 1 ? players.slice(0, 12) : []
+  // With the team list down the left, the photo takes the room beside it, so a
+  // photo that is not a cut-out never sits on top of the names.
+  const listW = Math.round(width * 0.3)
+  const heroX = list.length ? 48 + listW + Math.round(24 * f) : Math.round(width * 0.1)
+  const heroW = list.length ? width - 48 - heroX : Math.round(width * 0.8)
+  // The names take the height between the crest and the opponent line: as large
+  // as that room allows for this many names, up to 28 at a square post.
+  const listRoom = footY - Math.round(24 * f) - (g.top + crest + Math.round(36 * f))
+  const listF = list.length ? Math.max(14, Math.min(Math.round(28 * f), Math.floor(listRoom / (list.length * 1.45)))) : Math.round(19 * f)
   return (
     <Root width={width} height={height} bg={base} ink={ink}>
       <GhostWord text={word} x={40} y={ghostTop} w={width - 80} h={ghostH} color={ink} opacity={0.14} />
-      <Photo src={photo} x={Math.round((width - heroW) / 2)} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
+      <Photo src={photo} x={heroX} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
       <div data-layer="Club logo" style={{ position: 'absolute', left: 48, top: g.top }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={crest} shape="shield" />
       </div>
@@ -106,10 +116,10 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
         {upper(joinDot(match.round, match.competition))}
       </div>
       {list.length > 0 && (
-        <div data-layer="Team list" style={{ position: 'absolute', left: 48, top: g.top + crest + Math.round(36 * f), fontFamily: BODY, fontWeight: 600, fontSize: Math.round(19 * f), lineHeight: 1.45, letterSpacing: 1, opacity: 0.9, maxWidth: Math.round(width * 0.3) }}>
+        <div data-layer="Team list" style={{ position: 'absolute', left: 48, top: g.top + crest + Math.round(36 * f), fontFamily: BODY, fontWeight: 600, fontSize: listF, lineHeight: 1.45, letterSpacing: 1, opacity: 0.9, width: listW }}>
           {list.map((p, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.3em', ...heroRowMark(isHeroRow(p, hero, markHero), hi, { bleed: 8 }) }}>
-              <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper([p.first, p.last].filter(Boolean).join(' '))}</span>
+              <FitLine group="name" size={listF} style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>{upper([p.first, p.last].filter(Boolean).join(' '))}</FitLine>
               {p.milestone && <MilestoneBadge m={p.milestone} em compact />}
             </div>
           ))}
@@ -289,13 +299,13 @@ function CleanRound({ width, height, palette, meta = {}, rows = [], club = {}, p
           const o = upper(r.outcome || '').slice(0, 1)
           return (
             <div key={i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(18 * f), borderTop: i === 0 ? `2px solid ${hi}` : `1px solid ${soft(ink, 0.35)}` }}>
-              <span style={{ ...small(f, Math.min(17, t(17))), width: Math.round(150 * f), flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.8 }}>{upper(r.grade)}</span>
-              <FitLine size={t(40)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
+              <FitLines group="grade" size={Math.round(Math.min(17, t(17)) * f)} style={{ ...smallFit(f), lineHeight: 1.15, width: Math.round(150 * f), flexShrink: 0, opacity: 0.8 }}>{upper(r.grade)}</FitLines>
+              <FitLine group="opp" size={t(40)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
                 {kind === 'fixtures' ? `${r.ha === 'A' ? '@ ' : 'V '}${upper(r.opp)}` : upper(r.opp)}
               </FitLine>
               <RowForm past={r.past} size={t(22)} />
               {kind === 'fixtures' ? (
-                <span style={{ ...small(f, Math.min(19, t(19))), whiteSpace: 'nowrap', textAlign: 'right' }}>{upper(joinDot(r.time, r.venue))}</span>
+                <FitLine group="venue" size={Math.round(Math.min(19, t(19)) * f)} style={{ ...smallFit(f), textAlign: 'right', flexShrink: 1, maxWidth: Math.round(width * 0.36) }}>{upper(joinDot(r.time, r.venue))}</FitLine>
               ) : (
                 <>
                   <span style={{ fontSize: t(30), whiteSpace: 'nowrap', opacity: 0.9 }}>{[r.us, r.them].filter(Boolean).join(' – ')}</span>

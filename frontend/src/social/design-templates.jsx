@@ -29,6 +29,7 @@ import { pc, pt, inkOn, registerParts, colorPart, textPart } from './layoutParts
 import { usePostLook } from './postLook'
 import FramedImage from './FramedImage'
 import { mixHex } from './crestColour'
+import { FitLine, FitLines } from './kit'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
 import { realComp } from './postText'
@@ -468,14 +469,16 @@ export function SquadCollage({ width = 1080, height = 1080, team = {}, opponent 
         <div data-layer="Tagline block" style={{ position: 'absolute', left: Math.round(pw * 0.03), top: Math.round(ph * 0.8), width: Math.round(pw * 0.36), height: Math.round(ph * 0.17), background: keep, display: 'flex', alignItems: 'center', padding: `0 ${Math.round(18 * f)}px`, boxSizing: 'border-box' }}>
           <span style={{ fontFamily: "'Permanent Marker', cursive", fontWeight: 400, fontSize: Math.round(36 * f), lineHeight: 1.05, color: inkOn(keep), transform: 'rotate(-3deg)' }}>{tag}</span>
         </div>
-        <div data-layer="Match" style={{ position: 'absolute', right: Math.round(pw * 0.04), top: Math.round(ph * 0.83), textAlign: 'right', color: '#111' }}>
+        {/* Anchored to the poster's foot, never its top, so a long ground grows up into
+            the free paper instead of off the bottom; the ground fits its own width. */}
+        <div data-layer="Match" style={{ position: 'absolute', right: Math.round(pw * 0.04), bottom: Math.round(ph * 0.09), width: Math.round(pw * 0.5), textAlign: 'right', color: '#111' }}>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', alignItems: 'center' }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color="#111" size={crest} shape="shield" />
             <span style={{ fontSize: Math.round(26 * f) }}>V</span>
             <ClubLogo src={opponent.logo} monogram={opponent.monogram || ''} color="#111" size={crest} shape="shield" />
           </div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(15 * f), letterSpacing: 2, marginTop: 8 }}>{upper(joinDot(match.date, match.time))}</div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.7 }}>{upper(match.venue)}</div>
+          <FitLine size={Math.round(15 * f)} style={{ fontFamily: MONO, letterSpacing: 2, marginTop: 8 }}>{upper(joinDot(match.date, match.time))}</FitLine>
+          <FitLine size={Math.round(13 * f)} style={{ fontFamily: MONO, letterSpacing: 2, opacity: 0.7 }}>{upper(match.venue)}</FitLine>
         </div>
         <PastStrip past={past} x={Math.round(pw * 0.03)} y={Math.round(ph * 0.8 - 44 * f)} w={Math.round(pw * 0.7)} f={f * 0.8} color="#111111" align="left" bg={paper} />
       </div>
@@ -593,14 +596,14 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
                 {paths.map((p, k) => <path key={k} d={p.d} fill={strip} />)}
               </svg>
               <div style={{ position: 'absolute', left: 28, right: 28, top: 0, height: h, display: 'flex', alignItems: 'center', gap: 18, color: stripInk }}>
-                <span style={{ fontFamily: MONO, fontSize: Math.round(Math.min(18, h * 0.2) * f), letterSpacing: 1.5, width: Math.round(150 * f), flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(r.grade)}</span>
+                <FitLines group="grade" size={Math.round(Math.min(18, h * 0.2) * f)} style={{ fontFamily: MONO, letterSpacing: 1.5, lineHeight: 1.15, width: Math.round(150 * f), flexShrink: 0 }}>{upper(r.grade)}</FitLines>
                 <ClubLogo src={r.oppLogo} monogram={r.oppMono || ''} color={stripInk} size={Math.round(Math.min(56, h * 0.62))} shape="shield" />
-                <span style={{ flex: 1, minWidth: 0, fontSize: Math.round(Math.min(40, h * 0.42) * f), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <FitLine group="opp" size={Math.round(Math.min(40, h * 0.42) * f)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
                   {kind === 'fixtures' ? `${r.ha === 'A' ? '@ ' : 'V '}${upper(r.opp)}` : upper(r.opp)}
-                </span>
+                </FitLine>
                 <RowForm past={r.past} size={Math.round(Math.min(24, h * 0.3) * f)} />
                 {kind === 'fixtures' ? (
-                  <span style={{ fontSize: Math.round(Math.min(30, h * 0.34) * f), whiteSpace: 'nowrap', color: base }}>{upper(joinDot(r.time, r.venue))}</span>
+                  <FitLine group="venue" size={Math.round(Math.min(30, h * 0.34) * f)} style={{ color: base, textAlign: 'right', flexShrink: 1, maxWidth: Math.round(width * 0.4) }}>{upper(joinDot(r.time, r.venue))}</FitLine>
                 ) : (
                   <>
                     <span style={{ fontSize: Math.round(Math.min(30, h * 0.34) * f), whiteSpace: 'nowrap' }}>{[r.us, r.them].filter(Boolean).join(' – ')}</span>
