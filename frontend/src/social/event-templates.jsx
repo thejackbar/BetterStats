@@ -828,7 +828,7 @@ export function EVT_Kinetic({ team, event = {}, width = 1080, height = 1080, pal
           <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 6, textTransform: 'uppercase', color: pc(parts, 'kickerColor', P.accent), marginBottom: 12, ...unskew }}>{event.kicker}</div>
           <div style={{ height: twoLineBox(tight ? 120 : 138, 0.84), display: 'flex', alignItems: 'flex-end' }}>
             <AutoFitText text={(event.title || '').toUpperCase()} max={tight ? 120 : 138} min={52} lines={2} measureDeps={[event.title]}
-              style={{ fontFamily: SPORT, fontStyle: 'italic', fontWeight: 800, lineHeight: 0.84, textTransform: 'uppercase', color: pc(parts, 'title1Color', '#fff') }} />
+              style={{ fontFamily: SPORT, fontStyle: 'italic', fontWeight: 800, lineHeight: 0.84, paddingRight: '0.1em', boxSizing: 'border-box', textTransform: 'uppercase', color: pc(parts, 'title1Color', '#fff') }} />
           </div>
           {event.subtitle ? <div style={{ fontFamily: "'Inter', sans-serif", fontSize: tight ? 24 : 27, color: pc(parts, 'subtitleColor', 'rgba(255,255,255,0.74)'), marginTop: tight ? 10 : 18, maxWidth: 760, lineHeight: 1.3, ...unskew }}>{event.subtitle}</div> : null}
         </div>

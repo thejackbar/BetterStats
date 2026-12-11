@@ -81,7 +81,7 @@ export function SignedStamp({ width = 1080, height = 1080, team = {}, palette = 
       <div data-layer="Stamp" style={{
         position: 'absolute', left: width * 0.5 - Math.round(330 * f), top: Math.round(height * pick(A, { square: 0.3, portrait: 0.32, story: 0.34 })), width: Math.round(660 * f),
         border: `${Math.round(12 * f)}px solid ${stampC}`, outline: `${Math.round(4 * f)}px solid ${stampC}`, outlineOffset: Math.round(8 * f),
-        transform: 'rotate(-12deg)', textAlign: 'center', color: stampC, padding: `${Math.round(10 * f)}px 0`, mixBlendMode: 'screen',
+        transform: 'rotate(-12deg)', textAlign: 'center', color: stampC, padding: `${Math.round(10 * f)}px ${Math.round(22 * f)}px`, boxSizing: 'border-box', mixBlendMode: 'screen',
       }}>
         <AutoFitText text={word} max={Math.round(170 * f)} min={40} lines={1} measureDeps={[word, width]} style={{ lineHeight: 1, letterSpacing: 6 }} />
         {texture && <Paths layer="Stamp wear" paths={grungePaths(Math.round(640 * f), Math.round(190 * f), 3)} color={tone} width={Math.round(640 * f)} height={Math.round(190 * f)} opacity={0.9} />}

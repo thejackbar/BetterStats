@@ -63,3 +63,13 @@ export function dropGradeAfterDash(name) {
   const head = s.slice(0, i).trim()
   return head || s
 }
+
+// The letters for a small square tile (a team's initials). A short code of four
+// characters or fewer stands as it is; anything longer ("HOME CRICKET CLUB", or a
+// name typed into the short-name field) becomes up to three initials, so it never
+// wraps out of the tile.
+export function tileCode(v) {
+  const s = String(v ?? '').trim()
+  if (s.length <= 4) return s.toUpperCase()
+  return s.split(/[\s.\-]+/).filter(Boolean).slice(0, 3).map((w) => w[0]).join('').toUpperCase()
+}

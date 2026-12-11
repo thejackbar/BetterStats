@@ -17,7 +17,7 @@ import { pc, pt, pcAlpha, inkOn, registerParts, colorPart, textPart, alphaPart, 
 import { usePostLook, finishOpacity } from './postLook'
 import { clubOfTeamName } from './clubNames'
 import { pickHero } from '../lib/playerShots'
-import { realComp as realCompOf } from './postText'
+import { realComp as realCompOf, tileCode } from './postText'
 import { FitLine } from './kit'
 import { EDGE, CREDIT_H } from './postTokens'
 
@@ -3604,7 +3604,7 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
       <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 16, padding: '18px 20px', borderBottom: `1px solid ${divider}` }}>
         {team.logo
           ? <img src={team.logo} alt={team.short} style={{ width: 68, height: 68, objectFit: 'contain', borderRadius: 8 }} />
-          : <div style={{ width: 68, height: 68, borderRadius: 12, background: pc(parts, 'sc3TileBg', `${tileInk}22`), color: tileInk, display: 'grid', placeItems: 'center', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: 26, letterSpacing: 1 }}>{team.short}</div>
+          : <div style={{ width: 68, height: 68, borderRadius: 12, background: pc(parts, 'sc3TileBg', `${tileInk}22`), color: tileInk, display: 'grid', placeItems: 'center', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: 26, letterSpacing: 1, whiteSpace: 'nowrap' }}>{tileCode(team.short || team.name)}</div>
         }
         <div style={{ minWidth: 0 }}>
           <div style={{ fontFamily: SC_BODY, fontSize: 12, letterSpacing: 1.5, color: dim, fontWeight: 500 }}>{side === 'home' ? '1ST INNINGS' : '2ND INNINGS'} · {team.overs} ov{rr ? ` · RR ${rr}` : ''}</div>

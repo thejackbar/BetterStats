@@ -50,11 +50,13 @@ const nameOf = (p) => ({ first: upper(niceName(p?.first || '')), last: upper(nic
 // The big word behind the photo: the ink at low strength, tone on tone.
 // Sized from the word's length (a condensed display face runs about 0.6 em
 // a letter), so a long word shrinks to the width instead of running off it.
+// A big faint word behind the content: data-fit-backdrop tells the text-fit audit
+// that text sitting over it is meant to.
 function GhostWord({ layer = 'Big word', text, x, y, w, h, color, opacity }) {
   if (!text) return null
   const fs = Math.max(40, Math.round(Math.min(h / 0.86, w / (Math.max(3, text.length) * 0.62))))
   return (
-    <div data-layer={layer} style={{ position: 'absolute', left: x, top: y, width: w, height: h, opacity, color, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <div data-layer={layer} data-fit-backdrop="" style={{ position: 'absolute', left: x, top: y, width: w, height: h, opacity, color, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       <span style={{ fontSize: fs, lineHeight: 0.86, letterSpacing: -2, whiteSpace: 'nowrap' }}>{text}</span>
     </div>
   )
@@ -108,7 +110,7 @@ export function CleanMatchDay({ width = 1080, height = 1080, team = {}, opponent
   const listF = list.length ? Math.max(14, Math.min(Math.round(28 * f), Math.floor(listRoom / (list.length * 1.45)))) : Math.round(19 * f)
   return (
     <Root width={width} height={height} bg={base} ink={ink}>
-      <GhostWord text={word} x={40} y={ghostTop} w={width - 80} h={ghostH} color={ink} opacity={0.14} />
+      <GhostWord text={word} x={EDGE} y={ghostTop} w={width - EDGE * 2} h={ghostH} color={ink} opacity={0.14} />
       <Photo src={photo} x={heroX} y={heroTop} w={heroW} h={heroH} resolve={resolve} team={team} ink={ink} />
       <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={crest} shape="shield" />
@@ -182,7 +184,7 @@ export function CleanFinal({ width = 1080, height = 1080, palette = {}, result: 
   )
   return (
     <Root width={width} height={height} bg={base} ink={ink}>
-      <GhostWord text={word} x={40} y={ghostY} w={width - 80} h={ghostH} color={ink} opacity={0.12} />
+      <GhostWord text={word} x={EDGE} y={ghostY} w={width - EDGE * 2} h={ghostH} color={ink} opacity={0.12} />
       {side(us, EDGE, tied || won || !r.winner, 'Our side')}
       {side(them, EDGE + colW, tied || !won || !r.winner, 'Opposition side')}
       <div data-layer="Divider" style={{ position: 'absolute', left: width / 2 - 1, top: midY + Math.round(crest * 0.1), height: Math.round(crest * 1.6), width: 2, background: ink, opacity: 0.3 }} />
