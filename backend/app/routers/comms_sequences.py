@@ -14,16 +14,17 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import (
-    CommsContact, CommsSegment, CommsSequence, CommsSequenceBaseline, CommsSequenceEnrolment,
+    CommsContact, CommsSegment, CommsSequence, CommsSequenceBaseline, CommsSequenceEnrolment, CommsSequenceEvent,
     CommsTemplate, Organisation, User, get_db,
 )
 from app.routers.auth import get_current_club, require_super_admin
@@ -65,11 +66,15 @@ class SequenceIn(BaseModel):
     send_time: str = "09:00"
     timezone: Optional[str] = None
     steps: List[dict] = Field(default_factory=list)
+    # Only read when a running campaign's entry segment (or its move back to rolling) changes: whether the clubs
+    # that already qualify now are enrolled (True) or left alone (False, the default).
+    include_existing: Optional[bool] = None
 
 
 class ActivateIn(BaseModel):
-    # False = enrol only clubs that qualify from now on; True = include those that already qualify.
-    include_existing: bool = True
+    # False (the default, and what the screen pre-selects) = enrol only new clubs meeting the criteria;
+    # True = also enrol the clubs that already qualify now.
+    include_existing: bool = False
 
 
 def _out(q: CommsSequence, *, detail: bool = True) -> dict:
@@ -80,7 +85,7 @@ def _out(q: CommsSequence, *, detail: bool = True) -> dict:
         "entry_segment_id": str(q.entry_segment_id) if q.entry_segment_id else None,
         "recipient_mode": q.recipient_mode, "recipient_roles": q.recipient_roles or [],
         "schedule_mode": q.schedule_mode, "recurrence": q.recurrence or {},
-        "send_time": q.send_time, "timezone": q.timezone, "steps": q.steps or [],
+        "send_time": q.send_time, "timezone": q.timezone, "steps": eng.with_step_ids(q.steps),
         "include_existing": q.include_existing,
         "activated_at": q.activated_at.isoformat() if q.activated_at else None,
         "ended_at": q.ended_at.isoformat() if q.ended_at else None,
@@ -236,27 +241,96 @@ async def get_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depend
 
 @router.put("/{sequence_id}")
 async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: AsyncSession = Depends(get_db)):
-    """Replace the definition. Only a draft or paused campaign: changing the steps under clubs that
-    are part-way through would move them. Pause, edit, resume."""
+    """Replace the definition. A draft saves freely. A running or paused campaign can be changed too:
+    the whole definition has to be sound (as it does to activate), the clubs already in it keep their place
+    by step (see ``eng.remap_next_step``), and nothing a save does sends an email on its own. Only an ended
+    campaign is closed."""
     _, org = ctx
     q = await _get(db, org, sequence_id)
-    if q.status in ("active", "ended"):
-        raise HTTPException(status_code=409, detail=("This campaign has ended." if q.status == "ended"
-                                                      else "Pause the campaign before editing it."))
+    if q.status == "ended":
+        raise HTTPException(status_code=409, detail="This campaign has ended.")
+    live = q.status in ("active", "paused")
+    if live:
+        # Wait out a pass that is planning right now, and read the definition it left.
+        await db.refresh(q, with_for_update=True)
     d = _definition(body)
     errs = _save_errors(d)
     if errs:
         raise HTTPException(status_code=422, detail=" ".join(errs))
+    if not live:
+        for k, v in d.items():
+            setattr(q, k, v)
+        q.updated_at = datetime.now(timezone.utc)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
+        await db.refresh(q)
+        return _out(q)
+
+    old = {"entry": q.entry_segment_id, "mode": q.schedule_mode,
+           "sched": (q.schedule_mode, q.recurrence or {}, q.send_time, q.timezone), "ids": [x["id"] for x in eng.with_step_ids(q.steps)]}
+    # A running campaign has to stay sendable: the same checks as activation, before anything is changed.
+    probe = SimpleNamespace(**{**d, "id": q.id, "status": q.status})
+    problems = eng.validate_definition({**d, "id": str(q.id)}) + await _check_references(db, org, probe)
+    if problems:
+        raise HTTPException(status_code=422, detail=" ".join(problems))
     for k, v in d.items():
         setattr(q, k, v)
-    q.updated_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    q.updated_at = now
+    impact: dict = {"clubs_in_campaign": 0, "clubs_moved": 0, "clubs_finishing": 0, "enrolled_now": 0, "notes": []}
+
+    # 1. Clubs already part-way through follow their step, not its position.
+    new_ids = [x["id"] for x in q.steps]
+    active = (await db.execute(select(CommsSequenceEnrolment).where(
+        CommsSequenceEnrolment.sequence_id == q.id, CommsSequenceEnrolment.status == "active"))).scalars().all()
+    impact["clubs_in_campaign"] = len(active)
+    had: dict = {}
+    for eid, step_id in (await db.execute(select(CommsSequenceEvent.enrolment_id, CommsSequenceEvent.criteria["step_id"].astext).where(
+            CommsSequenceEvent.sequence_id == q.id, CommsSequenceEvent.event_type.in_(("sent", "queued", "failed", "skipped")),
+            CommsSequenceEvent.criteria["step_id"].astext.isnot(None)).distinct())).all():
+        had.setdefault(eid, set()).add(step_id)
+    for e in active:
+        to = eng.remap_next_step(old["ids"], new_ids, e.next_step, frozenset(had.get(e.id, ())))
+        if to != e.next_step:
+            e.next_step = to
+            e.next_due_at = None          # worked out afresh by the next pass against the new step
+            impact["clubs_moved"] += 1
+        if to >= len(new_ids):
+            impact["clubs_finishing"] += 1
+    if impact["clubs_finishing"]:
+        impact["notes"].append(f"{impact['clubs_finishing']} club{'s' if impact['clubs_finishing'] != 1 else ''} had nothing left to receive and will be marked finished.")
+
+    # 2. A new entry segment, or a return to rolling, must not enrol everyone who qualifies by surprise.
+    rolling = q.schedule_mode == "rolling"
+    if rolling and (q.entry_segment_id != old["entry"] or old["mode"] != "rolling"):
+        include = bool(body.include_existing)
+        await db.execute(delete(CommsSequenceBaseline).where(CommsSequenceBaseline.sequence_id == q.id))
+        q.include_existing = include
+        q.last_scan_at = None if include else q.last_scan_at
+        if not include:
+            units = await eng.segment_units(db, org, q.entry_segment_id, {})
+            for k in (units or {}):
+                db.add(CommsSequenceBaseline(sequence_id=q.id, unit_key=k))
+            impact["notes"].append("Clubs that already qualify under the new settings were left alone; only clubs that qualify from now on are enrolled.")
+        else:
+            impact["notes"].append("Clubs that already qualify under the new settings are enrolled on the next pass.")
+
+    # 3. A new schedule must not make a past run due now.
+    if q.schedule_mode == "recurring" and (q.schedule_mode, q.recurrence or {}, q.send_time, q.timezone) != old["sched"]:
+        due = eng.due_cycle(q, now)
+        if due is not None:
+            q.last_cycle = due[0]
+            impact["notes"].append("The run that would have been due under the new schedule was skipped. The next scheduled run goes ahead as normal.")
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
     await db.refresh(q)
-    return _out(q)
+    return {**_out(q), "impact": impact}
 
 
 @router.delete("/{sequence_id}")
@@ -383,6 +457,48 @@ async def recipients(sequence_id: str, q: str = "", state: str = "", limit: int 
     if state and state not in reports.STATE_FILTERS:
         raise HTTPException(status_code=422, detail=f"state must be one of: {', '.join(reports.STATE_FILTERS)}")
     return await reports.recipients(db, seq, q=q, state=state, limit=max(1, min(limit, 200)), offset=max(0, offset))
+
+
+def _log_filters(date_from: str, date_to: str, club: str, contact: str, template: str, segment: str, step: str, result: str) -> dict:
+    if result and result not in reports.LOG_RESULTS:
+        raise HTTPException(status_code=422, detail=f"result must be one of: {', '.join(reports.LOG_RESULTS)}")
+    for label, v in (("from", date_from), ("to", date_to)):
+        if v:
+            try:
+                datetime.strptime(v, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"The {label} date must look like 2026-12-09.")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="The from date is after the to date.")
+    return dict(date_from=date_from, date_to=date_to, club=club, contact=contact, template=template,
+                segment=segment, step=step, result=result)
+
+
+@router.get("/{sequence_id}/log")
+async def campaign_log(sequence_id: str, date_from: str = "", date_to: str = "", club: str = "", contact: str = "",
+                       template: str = "", segment: str = "", step: str = "", result: str = "",
+                       limit: int = 50, offset: int = 0, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Every email this campaign has sent, failed or skipped, newest first, searchable by date range, club,
+    contact, template, segment, step and result."""
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    f = _log_filters(date_from, date_to, club, contact, template, segment, step, result)
+    return await reports.campaign_log(db, seq, limit=max(1, min(limit, 200)), offset=max(0, offset), **f)
+
+
+@router.get("/{sequence_id}/log.csv")
+async def campaign_log_csv(sequence_id: str, date_from: str = "", date_to: str = "", club: str = "", contact: str = "",
+                           template: str = "", segment: str = "", step: str = "", result: str = "",
+                           ctx=_require, db: AsyncSession = Depends(get_db)):
+    """The same filtered log as a CSV download."""
+    from fastapi.responses import Response
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    f = _log_filters(date_from, date_to, club, contact, template, segment, step, result)
+    body = await reports.campaign_log_csv(db, seq, **f)
+    name = "".join(c if c.isalnum() or c in "-_" else "-" for c in (seq.name or "campaign").lower()).strip("-") or "campaign"
+    return Response(content=body, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-log.csv"'})
 
 
 @router.get("/{sequence_id}/enrolments/{enrolment_id}")

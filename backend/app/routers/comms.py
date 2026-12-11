@@ -545,7 +545,10 @@ MERGE_VARIABLES = [
 # Merge-variable keys a user can override per contact (stored in
 # comms_contacts.merge_vars). name/email live in their own columns and are edited
 # directly; unsubscribe_url is per-recipient and never editable.
-EDITABLE_MERGE_KEYS = ("first_name", "club", "association", "utm_code", "state", "website")
+EDITABLE_MERGE_KEYS = ("first_name", "club", "association", "utm_code", "state", "website",
+                       # The sign-up person is derived from the club's admin accounts, which can be wrong or out of
+                       # date (the form was filled in by a colleague), so a super admin can set it per contact.
+                       "trial_signup_name", "trial_signup_email")
 
 
 def _apply_overrides(base: dict, overrides: "Optional[dict]") -> dict:
@@ -553,7 +556,8 @@ def _apply_overrides(base: dict, overrides: "Optional[dict]") -> dict:
     place that rule lives, so the preview, the test send and the real send can't
     drift apart. Only EDITABLE_MERGE_KEYS may be overridden — the trial figures are
     computed facts about the club's subscription, and a hand-typed "days left"
-    would print a number the segment behind the audience disagrees with."""
+    would print a number the segment behind the audience disagrees with. (The sign-up
+    person has no segment behind it, so it can be overridden.)"""
     merged = dict(base)
     for k, v in (overrides or {}).items():
         if k in EDITABLE_MERGE_KEYS and v is not None and str(v).strip() != "":
@@ -668,8 +672,11 @@ def _resolved_vars(c: CommsContact, mc: Optional[MarketingClub], org: Organisati
         "state": pick("state", mv.get("state", "")),
         "website": pick("website", mv.get("website", "")),
         # Computed from the club's subscription rows, never overridable per
-        # contact — see _apply_overrides.
+        # contact — see _apply_overrides. The sign-up person is the exception: a
+        # per-contact value wins over the derived one.
         **(trial_vars if mc is not None else {}),
+        **{k: ov[k] for k in ("trial_signup_name", "trial_signup_email")
+           if mc is not None and ov.get(k) is not None and str(ov.get(k)).strip() != ""},
     }
 
 
@@ -1025,9 +1032,8 @@ class ContactUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     subscribed: Optional[bool] = None
-    # Per-contact merge-variable overrides (first_name / club / association /
-    # utm_code / state / website). Keys present are applied; a blank value reverts
-    # that variable to its derived default.
+    # Per-contact merge-variable overrides (EDITABLE_MERGE_KEYS). Keys present are
+    # applied; a blank value reverts that variable to its derived default.
     merge_vars: Optional[dict] = None
 
 
@@ -2455,7 +2461,9 @@ async def get_contact(
         "variables": variables,
         # Which variables can be edited, and the raw per-contact override stored for
         # each (so the editor shows the override, not the resolved/derived value).
-        "editable": [k for k in keys if k != "unsubscribe_url"],
+        # Only the keys the save actually keeps: the trial figures, teaser and club page links are computed and
+        # show as read-only (auto), instead of offering a box whose value is silently thrown away.
+        "editable": [k for k in keys if k in EDITABLE_MERGE_KEYS],
         "overrides": {k: (c.merge_vars or {}).get(k, "") for k in EDITABLE_MERGE_KEYS},
     }
 

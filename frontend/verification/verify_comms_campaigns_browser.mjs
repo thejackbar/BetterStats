@@ -13,14 +13,17 @@
 //   * a segment row with no segment chosen is refused client-side with a readable message and
 //     nothing is sent;
 //   * Preview and activate saves, POSTs /preview, shows the three figures (clubs qualify, would be
-//     enrolled, contacts get the first email), and the "only clubs that qualify from now on" choice
-//     reaches the wire as {include_existing:false}; the default choice sends true;
+//     enrolled, contacts get the first email); "Only new clubs meeting the criteria" is pre-selected and
+//     reaches the wire as {include_existing:false}; "Any club which has ever met the criteria" is the other choice;
 //   * Overview reports "People emailed" and "Emails sent" as SEPARATE figures with different values;
 //   * Recipients: typing in search sends q=, a filter pill sends state=, and the row opens the
 //     individual history drawer, which lists events in order with the skip reason, the template and
 //     why it was chosen, and what is due next with its recipients;
+//   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
+//     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
-//   * Pause POSTs /pause and the Setup tab then says it is read only (no Save button);
+//   * A running campaign's Setup is editable: Save changes asks first and explains what happens to clubs in it, the entry
+//     segment choice reaches the wire, steps keep their ids; Pause POSTs /pause and the campaign stays editable;
 //   * End campaign asks first, then POSTs /end;
 //   * no page errors, and no horizontal overflow at 390px on any tab.
 //
@@ -54,7 +57,7 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0 }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [] }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -116,6 +119,20 @@ const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clu
   rows: [{ unit_key: 'club:1', club: 'Alpha CC', already_enrolled: false, recipients: [{ name: 'Ann Admin', email: 'ann@alpha.test' }],
     not_emailable: [], note: null, send_at: '2026-12-08T22:00:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
+const LOG = {
+  total: 3, limit: 50, offset: 0, timezone: 'Australia/Perth',
+  totals: { sent: 2, failed: 0, skipped: 1, clubs: 2, contacts: 2 },
+  facets: { templates: ['Trial welcome', 'Next steps'], steps: ['Welcome', 'One week left'], segments: ['Onboarding complete', 'Trialling now'] },
+  rows: [
+    { id: 'ev3', at: '2026-12-10T01:00:00+00:00', enrolment_id: 'enr-1', club: 'Alpha CC', contact_name: 'Ann Admin', email: 'ann@alpha.test', step: 1, step_name: 'One week left',
+      template: 'Next steps', segment: 'Onboarding complete', entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'delivered' },
+    { id: 'ev2', at: '2026-12-09T01:00:00+00:00', enrolment_id: 'enr-2', club: 'Bravo CC', contact_name: null, email: 'bob@bravo.test', step: 0, step_name: 'Welcome',
+      template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'skipped', reason: 'The club has no Primary Club Admin', delivery: null },
+    { id: 'ev1', at: '2026-12-09T01:00:00+00:00', enrolment_id: 'enr-1', club: 'Alpha CC', contact_name: 'Ann Admin', email: 'ann@alpha.test', step: 0, step_name: 'Welcome',
+      template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'sent' },
+  ],
+}
+
 const routes = (page) => page.route('**/api/**', async (route) => {
   const req = route.request()
   const url = req.url()
@@ -149,8 +166,10 @@ const routes = (page) => page.route('**/api/**', async (route) => {
       if (method === 'GET') return json(SEQS.find(x => x.id === m[1]) || SEQS[0])
       if (method === 'PUT') {
         sent.update = JSON.parse(body)
-        SEQS[0] = { ...SEQS[0], ...sent.update, updated_at: new Date().toISOString() }
-        return json(SEQS[0])
+        sent.updates.push(sent.update)
+        SEQS[0] = { ...SEQS[0], ...sent.update, steps: sent.update.steps.map((x, i) => ({ ...x, id: x.id || `new-${i}` })), updated_at: new Date().toISOString() }
+        const live = ['active', 'paused'].includes(SEQS[0].status)
+        return json(live ? { ...SEQS[0], impact: { clubs_in_campaign: 3, clubs_moved: 1, clubs_finishing: 0, enrolled_now: 0, notes: [] } } : SEQS[0])
       }
     }
     if (/\/preview$/.test(path)) { sent.preview++; return json(PREVIEW) }
@@ -162,6 +181,16 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     if (/\/pause$/.test(path)) { sent.pause++; SEQS[0] = { ...SEQS[0], status: 'paused' }; return json({ status: 'paused' }) }
     if (/\/end$/.test(path)) { sent.end++; SEQS[0] = { ...SEQS[0], status: 'ended' }; return json({ status: 'ended' }) }
     if (/\/overview$/.test(path)) return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft' })
+    if (/\/log\.csv$/.test(path)) {
+      sent.csv.push(Object.fromEntries(new URL(url).searchParams))
+      return route.fulfill({ status: 200, contentType: 'text/csv', headers: { 'content-disposition': 'attachment; filename="trial-onboarding-log.csv"' }, body: 'Date,Time\n2026-12-09,09:00\n' })
+    }
+    if (/\/log$/.test(path)) {
+      const q = Object.fromEntries(new URL(url).searchParams)
+      sent.log.push(q)
+      const none = q.club === 'zzz'
+      return json({ ...LOG, total: none ? 0 : LOG.total, rows: none ? [] : LOG.rows })
+    }
     if (/\/recipients$/.test(path)) {
       const u = new URL(url)
       sent.recipients.push({ q: u.searchParams.get('q') || '', state: u.searchParams.get('state') || '' })
@@ -298,10 +327,16 @@ const run = async () => {
     // ── Preview and activate ────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Preview and activate")', 1200)
     t = await text(page)
+    check('the safe choice is pre-selected: only new clubs meeting the criteria, and nobody is enrolled now',
+      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked())
+        && /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 300))
+    await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
+    await page.waitForTimeout(300)
+    t = await text(page)
     check('Preview POSTs /preview and shows the three figures',
       sent.preview === 1 && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
     check('the preview names the club, recipient, template and send date', /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Trial welcome/.test(t))
-    check('the preview offers both enrolment choices', /Include them/.test(t) && /Only clubs that qualify from now on/.test(t))
+    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on/.test(t))
     check('the preview warns that clubs with a finished trial would be emailed',
       /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
     check('the preview shows, per email step, how many clubs and contacts get it and the dates',
@@ -366,6 +401,61 @@ const run = async () => {
     check('the history shows what is due next with its recipients', /Expiry reminder/.test(t) && /Template: Trial ending/.test(t) && /To ann@alpha\.test/.test(t))
     await clickIf(page, 'button[aria-label="Close"]', 300)
 
+    // ── Log ─────────────────────────────────────────────────────────────────
+    await clickIf(page, 'button:has-text("Log")', 900)
+    t = await text(page)
+    const days = await page.locator('[data-testid="log-day"]').count()
+    const rowsN = await page.locator('[data-testid="log-row"]').count()
+    check('the Log groups emails under one heading per day (Perth time)', days === 2 && /Thursday,? 10 December 2026/i.test(t) && /Wednesday,? 9 December 2026/i.test(t), `${days} ${t.slice(0, 300)}`)
+    check('every row names club, contact, template, step, segment and result',
+      rowsN === 3 && /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Next steps/.test(t) && /Segment: Onboarding complete/.test(t)
+      && /Default template/.test(t) && /Entered via Trialling now/.test(t) && /The club has no Primary Club Admin/.test(t), t.slice(0, 500))
+    const whens = await page.locator('[data-testid="log-when"]').allInnerTexts()
+    check('every row shows its own date and the time as hh:mm (24 hour, Perth time even though the campaign was saved as Adelaide)',
+      whens.length === 3 && whens.every(w => /^\d{2}:\d{2}\s+\d{1,2} Dec 2026$/.test(w.replace(/\n+/g, ' ').trim())) && whens[0].startsWith('09:00') && /10 Dec 2026/.test(whens[0]), JSON.stringify(whens))
+    check('the log says all times are Perth time', /all times are Perth time/.test(t))
+    check('the summary counts emails, contacts and clubs', /3\s*emails\s*to\s*2\s*contacts\s*at\s*2\s*clubs/.test(t.replace(/\n/g, ' ')) && /1 skipped/.test(t), t.slice(0, 300))
+    check('the first request sends no filters', sent.log.length > 0 && Object.keys(sent.log[0]).every(k => ['limit', 'offset'].includes(k)), JSON.stringify(sent.log[0]))
+    await page.fill('input[aria-label="Log club"]', 'alp').catch(() => {})
+    await page.waitForTimeout(700)
+    check('typing a club sends club=', sent.log.some(r => r.club === 'alp'), JSON.stringify(sent.log.slice(-2)))
+    await page.fill('input[aria-label="Log contact"]', 'ann@').catch(() => {})
+    await page.waitForTimeout(700)
+    check('typing a contact sends contact= and keeps club=', sent.log.some(r => r.contact === 'ann@' && r.club === 'alp'), JSON.stringify(sent.log.slice(-2)))
+    await page.selectOption('select[aria-label="Log template"]', 'Next steps').catch(() => {})
+    await page.selectOption('select[aria-label="Log segment"]', 'Onboarding complete').catch(() => {})
+    await page.selectOption('select[aria-label="Log step"]', 'Welcome').catch(() => {})
+    await page.selectOption('select[aria-label="Log result"]', 'sent').catch(() => {})
+    await page.fill('input[aria-label="Log from date"]', '2026-12-09').catch(() => {})
+    await page.fill('input[aria-label="Log to date"]', '2026-12-10').catch(() => {})
+    await page.waitForTimeout(700)
+    const last = sent.log[sent.log.length - 1] || {}
+    check('template, segment, step, result and the date range all reach the wire together',
+      last.template === 'Next steps' && last.segment === 'Onboarding complete' && last.step === 'Welcome' && last.result === 'sent'
+      && last.date_from === '2026-12-09' && last.date_to === '2026-12-10' && last.club === 'alp' && last.contact === 'ann@', JSON.stringify(last))
+    check('the dropdowns offer what the campaign has actually used',
+      await page.locator('select[aria-label="Log template"] option').allTextContents().then(o => o.join('|') === 'Any template|Trial welcome|Next steps'), '')
+    const dl = page.waitForEvent('download', { timeout: 4000 }).catch(() => null)
+    await page.click('button:has-text("Export CSV")').catch(() => {})
+    const dlr = await dl
+    const lastCsv = sent.csv[sent.csv.length - 1] || {}
+    check('Export CSV asks for the same filters and downloads the named file',
+      !!dlr && dlr.suggestedFilename() === 'trial-onboarding-log.csv' && lastCsv.template === 'Next steps' && lastCsv.date_from === '2026-12-09' && lastCsv.limit === undefined,
+      JSON.stringify([dlr && dlr.suggestedFilename(), lastCsv]))
+    await page.fill('input[aria-label="Log club"]', 'zzz').catch(() => {})
+    await page.waitForTimeout(700)
+    t = await text(page)
+    check('no match says so, with the filters still there to clear', /No email matches those filters/.test(t) && /Clear filters/.test(t))
+    await clickIf(page, 'button:has-text("Clear filters")', 700)
+    const cleared = sent.log[sent.log.length - 1] || {}
+    check('Clear filters sends a request with no filters', Object.keys(cleared).every(k => ['limit', 'offset'].includes(k)), JSON.stringify(cleared))
+    sent.enrolment = 0
+    await page.locator('[data-testid="log-row"]').first().click().catch(() => {})
+    await page.waitForTimeout(800)
+    t = await text(page)
+    check('a log row opens the individual history drawer', sent.enrolment === 1 && /Individual history/i.test(t), String(sent.enrolment))
+    await clickIf(page, 'button[aria-label="Close"]', 300)
+
     // ── Steps and templates ─────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Steps and templates")', 800)
     t = await text(page)
@@ -420,19 +510,52 @@ const run = async () => {
     await ctx.close()
   }
 
-  // ── Pause makes Setup read only; End asks first ───────────────────────────
+  // ── A running campaign can be edited; End asks first ───────────────────────────
   {
     SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
-      steps: [{ name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
     sent.pause = 0; sent.end = 0
     const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
     await clickIf(page, 'button:has-text("Setup")', 600)
     let t = await text(page)
-    check('a running campaign cannot be edited: Setup is read only with no Save', /cannot be edited/.test(t) && !/Save draft/.test(t), t.slice(0, 200))
+    check('a running campaign can be edited: Setup says so and offers Save changes (no Preview and activate)',
+      /you can change any part of it/i.test(t) && /Save changes/.test(t) && !/Preview and activate/.test(t) && !/cannot be edited/.test(t), t.slice(0, 300))
+    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]').isEnabled().catch(() => false))
+    // Rename, add an email, remove the existing one's template row: the confirm says what will happen.
+    sent.updates = []
+    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v2').catch(() => {})
+    check('Save changes waits until something changed', !(await page.locator('button:has-text("Save changes")').first().isDisabled()))
+    await clickIf(page, 'button:has-text("Add an email")', 300)
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    t = await text(page)
+    check('saving asks first and explains, in plain words, what happens to clubs already in the campaign',
+      /Save changes to a running campaign\?/.test(t) && /nobody is sent an email twice/i.test(t) && /1 new email added/.test(t) && sent.updates.length === 0, t.slice(0, 400))
+    check('nothing is sent to the server until it is confirmed', sent.updates.length === 0)
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    const up = sent.updates[0] || {}
+    check('confirming sends the whole definition with every existing step keeping its id and no enrol choice',
+      sent.updates.length === 1 && up.name === 'Trial onboarding v2' && up.steps.length === 2 && up.steps[0].id === 'step-welcome' && !up.steps[1].id
+        && !('include_existing' in up), JSON.stringify(up.steps && up.steps.map(x => x.id)))
+    t = await text(page)
+    check('the toast says how many clubs are in the campaign and how many moved', /3 clubs are in the campaign, 1 moved to follow their email/.test(t), t.slice(0, 300))
+    // Changing the entry segment asks who to enrol, defaulting to the safe choice.
+    sent.updates = []
+    await clickIf(page, 'button:has-text("Setup")', 400)
+    const entrySel = page.locator('select').filter({ has: page.locator('option:has-text("Onboarding complete")') }).first()
+    await entrySel.selectOption('seg-onboarded').catch(() => {})
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    t = await text(page)
+    check('changing the entry segment asks whether clubs that already qualify are enrolled, defaulting to only new clubs',
+      /Clubs that already qualify/i.test(t) && /Only new clubs meeting the criteria/.test(t) && (await page.locator('input[name="live-existing"]').first().isChecked()), t.slice(0, 400))
+    await page.locator('input[name="live-existing"]').nth(1).check().catch(() => {})
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    check('the choice reaches the wire as include_existing', sent.updates.length === 1 && sent.updates[0].include_existing === true && sent.updates[0].entry_segment_id === 'seg-onboarded', JSON.stringify(sent.updates[0] && [sent.updates[0].include_existing, sent.updates[0].entry_segment_id]))
     await clickIf(page, 'button:has-text("Pause")', 900)
     t = await text(page)
     check('Pause POSTs /pause', sent.pause === 1)
-    check('a paused campaign can be edited again', /Save draft/.test(t) && /Paused/.test(t), t.slice(0, 200))
+    check('a paused campaign is still editable', /Save changes/.test(t) && /Paused/.test(t), t.slice(0, 200))
     await clickIf(page, 'button:has-text("End campaign")', 500)
     t = await text(page)
     check('End asks before doing anything', /End this campaign\?/.test(t) && sent.end === 0)
@@ -446,16 +569,27 @@ const run = async () => {
   // ── 390px: nothing may push the page sideways ─────────────────────────────
   {
     SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
-      steps: [{ name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-next', segment_id: 'seg-onboarded' }, { template_id: 'tpl-welcome', segment_id: null }] }] })]
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-next', segment_id: 'seg-onboarded' }, { template_id: 'tpl-welcome', segment_id: null }] }] })]
     const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns', 390)
     check('the list has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
     await page.goto(BASE + '/admin/comms/campaigns/seq-1', { waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(1200)
     check('Overview has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
-    for (const tab of ['Recipients', 'Steps and templates', 'Setup']) {
+    for (const tab of ['Recipients', 'Log', 'Steps and templates', 'Setup']) {
       await clickIf(page, `button:has-text("${tab}")`, 900)
       check(`${tab} has no horizontal page overflow at 390px`, (await overflow(page)) <= 1, String(await overflow(page)))
     }
+    await clickIf(page, 'button:has-text("Setup")', 600)
+    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v3').catch(() => {})
+    await clickIf(page, 'button:has-text("Add an email")', 300)
+    await clickIf(page, 'button:has-text("Save changes")', 600)
+    check('the running-campaign save confirmation shows at 390px', (await page.locator('[data-testid="live-save-confirm"]').count()) === 1)
+    check('the save confirmation has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-live-save-390.png` })
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+    await clickIf(page, 'button:has-text("Log")', 800)
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-log-390.png`, fullPage: true })
     await clickIf(page, 'button:has-text("Recipients")', 800)
     await page.locator('[role="button"]:has-text("Alpha CC")').first().click().catch(() => {})
     await page.waitForTimeout(800)

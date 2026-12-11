@@ -122,6 +122,7 @@ function formFrom(seq) {
     send_time: seq.send_time || '09:00',
     timezone: seq.timezone || DEFAULT_TZ,
     steps: (seq.steps || []).map(s => ({
+      id: s.id, // a step keeps its id, so a running campaign knows which step is which
       name: s.name || '',
       anchor: s.anchor || 'enrolment',
       offset_days: s.offset_days ?? 0,
@@ -332,9 +333,11 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
   )
 }
 
-function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
+function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }) {
   const [form, setForm] = useState(() => formFrom(seq))
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [includeExisting, setIncludeExisting] = useState(false) // the safe default, same as activating
   const [err, setErr] = useState('')
   const base = useRef(JSON.stringify(formFrom(seq)))
   const dirty = JSON.stringify(form) !== base.current
@@ -364,6 +367,29 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   })
   const setRec = patch => set({ recurrence: { ...form.recurrence, ...patch } })
 
+  // A running campaign: what this save changes, in plain words, so nothing is done blind.
+  const liveChanges = (() => {
+    if (!live) return null
+    const was = formFrom(seq)
+    const oldIds = was.steps.map(x => x.id)
+    const newIds = form.steps.map(x => x.id).filter(Boolean)
+    const added = form.steps.filter(x => !x.id).length
+    const removed = oldIds.filter(id => !newIds.includes(id)).length
+    const kept = oldIds.filter(id => newIds.includes(id))
+    const reordered = JSON.stringify(kept) !== JSON.stringify(newIds.filter(id => oldIds.includes(id)))
+    const entryChanged = form.entry_segment_id !== was.entry_segment_id
+    const toRolling = was.schedule_mode !== 'rolling' && form.schedule_mode === 'rolling'
+    const lines = []
+    if (added) lines.push(`${added} new email${added === 1 ? '' : 's'} added. Clubs already past that point are not sent it.`)
+    if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
+    if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
+    if (form.goal_kind !== was.goal_kind || form.goal_segment_id !== was.goal_segment_id) lines.push('The goal changed. Clubs that already meet it leave the campaign at the next pass.')
+    if (form.schedule_mode !== was.schedule_mode) lines.push(form.schedule_mode === 'recurring'
+      ? 'The campaign now picks its audience on a schedule. Clubs already in it finish their sequence. A run that was already due is skipped.'
+      : 'The campaign now enrols clubs as they qualify. Clubs from earlier scheduled runs finish their sequence.')
+    return { lines, enrolChoice: (entryChanged || toRolling) && form.schedule_mode === 'rolling', entryChanged }
+  })()
+
   const save = async () => {
     const problems = formProblems(form)
     if (problems.length) {
@@ -373,18 +399,33 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
     setBusy(true)
     setErr('')
     try {
-      const saved = await api.commsSeqUpdate(seq.id, bodyFrom(form))
+      const payload = bodyFrom(form)
+      if (live && liveChanges?.enrolChoice) payload.include_existing = includeExisting
+      const saved = await api.commsSeqUpdate(seq.id, payload)
       base.current = JSON.stringify(formFrom(saved))
       setForm(formFrom(saved))
       onSaved(saved)
-      onToast({ title: 'Saved', body: 'The campaign has been updated.' })
+      const im = saved.impact
+      onToast({
+        title: 'Saved',
+        body: im
+          ? [`${im.clubs_in_campaign} club${im.clubs_in_campaign === 1 ? ' is' : 's are'} in the campaign${im.clubs_moved ? `, ${im.clubs_moved} moved to follow their email.` : '. None needed moving.'}`, ...(im.notes || [])].join(' ')
+          : 'The campaign has been updated.',
+      })
       return saved
     } catch (e) {
       setErr(e.message)
       return null
     } finally {
       setBusy(false)
+      setConfirming(false)
     }
+  }
+  const askToSave = () => {
+    const problems = formProblems(form)
+    if (problems.length) { setErr(problems.join(' ')); return }
+    setErr('')
+    setConfirming(true)
   }
   const saveAndPreview = async () => {
     if (dirty) {
@@ -398,9 +439,13 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   return (
     <div className="max-w-3xl space-y-6">
       {!editable && (
-        <Note toneKey="warn">
-          A {seq.status === 'active' ? 'running' : 'ended'} campaign cannot be edited. Pause it first to change the setup.
-          {seq.status === 'ended' ? ' An ended campaign stays as a record of what it did.' : ''}
+        <Note toneKey="warn">An ended campaign cannot be edited. It stays as a record of what it did.</Note>
+      )}
+      {live && (
+        <Note toneKey="calm">
+          This campaign has clubs in it, and you can change any part of it. Clubs carry on from where they are: nobody is sent an
+          email twice, and nothing here sends an email by itself. Timing, templates, who receives each email and the goal apply from each
+          club's next email.
         </Note>
       )}
 
@@ -556,10 +601,44 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
       {err && <div className="text-[13px] text-pb-red">{err}</div>}
       {editable && (
         <div className="flex flex-wrap items-center gap-2 pt-1 pb-6">
-          <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
-          <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+          {live ? (
+            <Button variant="primary" disabled={!dirty || busy} onClick={askToSave}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          ) : (
+            <>
+              <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
+              <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+            </>
+          )}
           {dirty && <span className="text-[12px] text-pb-faint">Unsaved changes</span>}
         </div>
+      )}
+      {confirming && (
+        <Modal onClose={() => setConfirming(false)} title="Save changes to a running campaign?"
+          subtitle="Clubs already in the campaign carry on from where they are. Nobody is sent an email twice, and saving sends nothing by itself."
+          footer={<>
+            <Button onClick={() => setConfirming(false)}>Keep editing</Button>
+            <Button variant="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          </>}>
+          <div className="space-y-3 text-[13px] text-pb-dim" data-testid="live-save-confirm">
+            {liveChanges.lines.length > 0 && (
+              <ul className="list-disc pl-5 space-y-1">{liveChanges.lines.map(l => <li key={l}>{l}</li>)}</ul>
+            )}
+            {liveChanges.enrolChoice && (
+              <div className="space-y-2" role="radiogroup" aria-label="Who to enrol">
+                <Caption>Clubs that already qualify</Caption>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                </label>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> Clubs that qualify now are enrolled at the next pass.</span>
+                </label>
+              </div>
+            )}
+            {liveChanges.lines.length === 0 && !liveChanges.enrolChoice && <p>Timing, wording, templates and recipients change from each club's next email.</p>}
+          </div>
+        </Modal>
       )}
     </div>
   )
@@ -573,7 +652,7 @@ const PREVIEW_MIN = 760
 function PreviewModal({ seq, onClose, onActivated }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [includeExisting, setIncludeExisting] = useState(true)
+  const [includeExisting, setIncludeExisting] = useState(false) // the default: only new clubs meeting the criteria
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
@@ -594,7 +673,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
-  // "Only clubs that qualify from now on" leaves today's qualifying clubs alone, so nothing is enrolled now.
+  // "Only new clubs meeting the criteria" leaves today's qualifying clubs alone, so nothing is enrolled now.
   const enrolNow = !rolling || includeExisting
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
@@ -635,11 +714,11 @@ function PreviewModal({ seq, onClose, onActivated }) {
               <Caption>Clubs that already qualify</Caption>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Include them.</strong> The {data.clubs_to_enrol} clubs that qualify now start the sequence, then newly qualifying clubs are added.</span>
+                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {data.clubs_to_enrol} {data.clubs_to_enrol === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
               </label>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Only clubs that qualify from now on.</strong> The clubs that qualify today are left alone.</span>
+                <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
               </label>
             </div>
           )}
@@ -889,6 +968,187 @@ function Recipients({ seq, onOpen }) {
   )
 }
 
+/* ── The campaign log ────────────────────────────────────────────────── */
+
+const LOG_TZ = 'Australia/Perth'
+const LOG_PAGE = 50
+const LOG_RESULT_TONE = { sent: 'ok', sending: 'calm', failed: 'block', skipped: 'warn' }
+const LOG_RESULT_LABEL = { sent: 'Sent', sending: 'Sending', failed: 'Failed', skipped: 'Skipped' }
+const NO_FILTERS = { date_from: '', date_to: '', club: '', contact: '', template: '', segment: '', step: '', result: '' }
+
+// A calendar day (yyyy-mm-dd) in Perth time, so "today", the filters and the day headings all agree.
+function dayKey(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: tz }) } catch { return new Date(iso).toISOString().slice(0, 10) }
+}
+
+function dayHeading(key) {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+// hh:mm on a 24 hour clock, Perth time.
+function timeOf(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }) } catch { return '' }
+}
+
+// "9 Dec 2026" in Perth time, shown on every row so a line read on its own still carries its date.
+function shortDate(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-AU', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }) } catch { return '' }
+}
+
+function CampaignLog({ seq, onOpen }) {
+  const tz = LOG_TZ // the log is always Perth, WA time, whatever the campaign's send time zone is
+  const [f, setF] = useState(NO_FILTERS)
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const seqRef = useRef(0)
+  const set = patch => { setF(prev => ({ ...prev, ...patch })); setOffset(0) }
+
+  const load = useCallback(() => {
+    const n = ++seqRef.current
+    api.commsSeqLog(seq.id, f, { limit: LOG_PAGE, offset })
+      .then(r => { if (n === seqRef.current) { setData(r); setError('') } })
+      .catch(e => { if (n === seqRef.current) setError(e.message) })
+  }, [seq.id, f, offset])
+
+  // Typing waits a beat so every keystroke is not a request.
+  useEffect(() => {
+    const t = setTimeout(load, f.club || f.contact ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [load, f.club, f.contact])
+
+  const preset = days => {
+    const today = dayKey(new Date().toISOString(), tz)
+    if (days == null) return set({ date_from: '', date_to: '' })
+    const [y, m, d] = today.split('-').map(Number)
+    const from = new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10)
+    set({ date_from: from, date_to: today })
+  }
+  const filtered = Object.values(f).some(Boolean)
+  const facets = data?.facets || { templates: [], steps: [], segments: [] }
+  const rows = data?.rows || []
+  const groups = []
+  for (const r of rows) {
+    const k = dayKey(r.at, tz)
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, rows: [] })
+    groups[groups.length - 1].rows.push(r)
+  }
+
+  return (
+    <div data-testid="campaign-log">
+      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        <span className="text-[12.5px] text-pb-faint mr-1">Dates</span>
+        <FilterPill active={!f.date_from && !f.date_to} onClick={() => preset(null)}>All time</FilterPill>
+        <FilterPill active={false} onClick={() => preset(0)}>Today</FilterPill>
+        <FilterPill active={false} onClick={() => preset(6)}>Last 7 days</FilterPill>
+        <FilterPill active={false} onClick={() => preset(29)}>Last 30 days</FilterPill>
+      </div>
+      <div className="grid gap-3 mb-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+        <Field label="From date"><TextInput type="date" value={f.date_from} max={f.date_to || undefined} onChange={e => set({ date_from: e.target.value })} aria-label="Log from date" /></Field>
+        <Field label="To date"><TextInput type="date" value={f.date_to} min={f.date_from || undefined} onChange={e => set({ date_to: e.target.value })} aria-label="Log to date" /></Field>
+        <Field label="Club"><SearchInput value={f.club} onChange={v => set({ club: v })} placeholder="Club name" aria-label="Log club" /></Field>
+        <Field label="Contact"><SearchInput value={f.contact} onChange={v => set({ contact: v })} placeholder="Name or email" aria-label="Log contact" /></Field>
+        <Field label="Template">
+          <Select value={f.template} onChange={e => set({ template: e.target.value })} aria-label="Log template">
+            <option value="">Any template</option>
+            {facets.templates.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Segment">
+          <Select value={f.segment} onChange={e => set({ segment: e.target.value })} aria-label="Log segment">
+            <option value="">Any segment</option>
+            {facets.segments.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Step">
+          <Select value={f.step} onChange={e => set({ step: e.target.value })} aria-label="Log step">
+            <option value="">Any step</option>
+            {facets.steps.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Result">
+          <Select value={f.result} onChange={e => set({ result: e.target.value })} aria-label="Log result">
+            <option value="">Any result</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+          </Select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="text-[12.5px] text-pb-dim" data-testid="log-summary">
+          {data
+            ? <>
+                <b className="text-pb-text">{data.total}</b> email{data.total === 1 ? '' : 's'}
+                {' '}to <b className="text-pb-text">{data.totals.contacts}</b> contact{data.totals.contacts === 1 ? '' : 's'}
+                {' '}at <b className="text-pb-text">{data.totals.clubs}</b> club{data.totals.clubs === 1 ? '' : 's'}
+                {data.totals.failed > 0 && <> · {data.totals.failed} failed</>}
+                {data.totals.skipped > 0 && <> · {data.totals.skipped} skipped</>}
+                <span className="text-pb-faint"> · all times are Perth time</span>
+              </>
+            : ' '}
+        </div>
+        <span className="flex gap-2">
+          {filtered && <Button size="sm" onClick={() => { setF(NO_FILTERS); setOffset(0) }}>Clear filters</Button>}
+          <Button size="sm" disabled={busy || !data || data.total === 0} onClick={async () => {
+            setBusy(true)
+            try { await api.commsSeqLogCsv(seq.id, f) } catch (e) { setError(e.message) } finally { setBusy(false) }
+          }}>{busy ? 'Preparing…' : 'Export CSV'}</Button>
+        </span>
+      </div>
+      {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
+      {!data && !error && <Empty>Loading…</Empty>}
+      {data && rows.length === 0 && <Empty>{filtered ? 'No email matches those filters.' : 'This campaign has not sent or skipped any email yet.'}</Empty>}
+      {groups.map(g => (
+        <div key={g.key} className="mb-4" data-testid="log-day">
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-pb-faint mb-1.5">{dayHeading(g.key)}</div>
+          <div className="rounded-xl border border-pb-hairline divide-y divide-pb-hairline">
+            {g.rows.map(r => (
+              <button type="button" key={r.id} data-testid="log-row" onClick={() => onOpen(r.enrolment_id)}
+                className="w-full text-left px-3 py-2.5 flex flex-wrap items-start gap-x-4 gap-y-1 hover:bg-white/[0.03]">
+                <div className="w-[92px] shrink-0 text-[12.5px] pt-0.5" data-testid="log-when">
+                  <div className="text-pb-text font-semibold tabular-nums">{timeOf(r.at, tz)}</div>
+                  <div className="text-pb-faint">{shortDate(r.at, tz)}</div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <div className="font-semibold text-pb-text break-words">{r.club}</div>
+                  <div className="text-[12.5px] text-pb-dim break-words">
+                    {r.contact_name ? `${r.contact_name} · ` : ''}{r.email || 'No contact'}
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[220px] text-[12.5px]">
+                  <div className="text-pb-text break-words">{r.template || <span className="text-pb-faint">No template</span>}</div>
+                  <div className="text-pb-faint break-words">
+                    {r.step_name}
+                    {' · '}{r.segment ? `Segment: ${r.segment}` : 'Default template'}
+                    {r.entry_segment ? ` · Entered via ${r.entry_segment}` : ''}
+                  </div>
+                  {r.reason && r.result !== 'sent' && <div className="text-pb-faint break-words">{r.reason}</div>}
+                </div>
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <Badge toneKey={LOG_RESULT_TONE[r.result] || 'calm'}>{LOG_RESULT_LABEL[r.result] || r.result}</Badge>
+                  {r.delivery && r.delivery !== 'sent' && <DeliveryBadge value={r.delivery} />}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {data && data.total > LOG_PAGE && (
+        <div className="flex items-center justify-between mt-3 text-[12.5px] text-pb-faint">
+          <span>{offset + 1} to {Math.min(offset + LOG_PAGE, data.total)} of {data.total}</span>
+          <span className="flex gap-2">
+            <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LOG_PAGE))}>Previous</Button>
+            <Button size="sm" disabled={offset + LOG_PAGE >= data.total} onClick={() => setOffset(offset + LOG_PAGE)}>Next</Button>
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function HistoryDrawer({ seq, enrolmentId, onClose }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -1006,7 +1266,7 @@ function StepResults({ seq }) {
             <TableRow cols={STEP_COLS} minWidth={STEP_MIN} selected>
               <Cell first>
                 <div className="font-semibold text-pb-text truncate">{st.step + 1}. {st.name}</div>
-                <div className="text-[11.5px] text-pb-faint truncate">{describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
+                <div className="text-[11.5px] text-pb-faint truncate">{st.removed ? 'No longer in the campaign' : describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
               </Cell>
               <Cell num>{st.clubs_reached}</Cell>
               <Cell num>{st.sent}</Cell>
@@ -1086,7 +1346,8 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   if (!seq || !options) return <Empty>Loading…</Empty>
 
   const status = seq.status
-  const editable = status === 'draft' || status === 'paused'
+  const editable = status !== 'ended'
+  const live = status === 'active' || status === 'paused'
   const everRan = !!seq.activated_at
   const actions = (
     <>
@@ -1106,6 +1367,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   const tabs = [
     { key: 'overview', label: 'Overview' },
     { key: 'recipients', label: 'Recipients' },
+    { key: 'log', label: 'Log' },
     { key: 'steps', label: 'Steps and templates' },
     { key: 'setup', label: editable ? 'Setup' : 'Setup (read only)' },
   ]
@@ -1121,9 +1383,10 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       </div>
       {tab === 'overview' && <Overview seq={seq} ov={ov} />}
       {tab === 'recipients' && <Recipients seq={seq} onOpen={setOpenEnrolment} />}
+      {tab === 'log' && <CampaignLog seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
-        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}
+        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable} live={live}
           onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 

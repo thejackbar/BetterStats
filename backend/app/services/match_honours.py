@@ -142,6 +142,24 @@ async def hat_trick_players(db: AsyncSession, org_id, game_id) -> set[str]:
     return {r[0] for r in rows}
 
 
+async def hat_tricks_on_card(db: AsyncSession, game_id, player_ids) -> set[str]:
+    """Of the players shown on a scorecard, those whose own club recorded a hat-trick against this
+    match. A fixture between two BetterCricket clubs is read from either side, and each side's players
+    carry their own club's ids, so the honour is read from the player's club (``pa.org_id`` is the
+    club the player belongs to), not from the club the card happens to be read from. Only ids already
+    on the card are asked about, so a player the card leaves unlinked (hidden) is never named."""
+    ids = sorted({str(p) for p in player_ids if p})
+    if not ids:
+        return set()
+    rows = (await db.execute(text(f"""
+        SELECT DISTINCT pa.player_id::text FROM player_achievements pa
+          JOIN players p ON p.id = pa.player_id AND p.organisation_id = pa.org_id
+         WHERE pa.linked_game_id = CAST(:g AS UUID)
+           AND pa.player_id = ANY(CAST(:ids AS uuid[])) AND {HAT_TRICK_SQL}
+    """), {"g": str(game_id), "ids": ids})).all()
+    return {r[0] for r in rows}
+
+
 async def set_hat_trick(db: AsyncSession, org_id, game_id, player_id, on: bool) -> dict:
     """Tick or untick a hat-trick for one of the club's bowlers in one of its matches. Commits.
     Returns ``{"hat_trick": bool, "action": created|linked|deleted|unlinked|unchanged}``."""

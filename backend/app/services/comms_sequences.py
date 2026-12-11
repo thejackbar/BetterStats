@@ -104,10 +104,56 @@ def _tz(name: Optional[str]) -> ZoneInfo:
         return ZoneInfo(DEFAULT_TZ)
 
 
+_STEP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def with_step_ids(steps) -> list[dict]:
+    """The steps with a stable ``id`` on every one. A campaign saved before steps had ids reads as
+    ``legacy-0``, ``legacy-1`` ...: deterministic, so the first save that stores them keeps every
+    club's place. The engine moves clubs by id, never by position, so a step can be added, removed or
+    reordered under a running campaign without anybody being resent or skipped."""
+    return [{**st, "id": st.get("id") or f"legacy-{i}"} for i, st in enumerate(steps or []) if isinstance(st, dict)]
+
+
+def step_id_at(steps, index) -> Optional[str]:
+    """The id of the step at ``index`` (``legacy-N`` when it has none yet), or None out of range."""
+    if index is None or not isinstance(index, int) or index < 0 or index >= len(steps or []):
+        return None
+    return (steps[index] or {}).get("id") or f"legacy-{index}"
+
+
+def remap_next_step(old_ids: list, new_ids: list, i: int, had: frozenset = frozenset()) -> int:
+    """Where a club that was waiting for step ``i`` of ``old_ids`` waits after the steps become ``new_ids``.
+
+    ``had`` is every step id the club has already had an attempt at (sent, failed or skipped), read from its
+    history, because reordering can put a step it has had after one it has not. A club is never sent a step
+    twice and never goes backwards.
+
+    * Its waiting step still exists: it follows that step, wherever it moved. Steps inserted before it
+      are NOT sent to this club.
+    * Its waiting step was removed: it takes the next step that was after it and still exists.
+    * Nothing after it survives: the first brand new step that sits after the steps it has already had,
+      else the end of the sequence, where it is completed on the next run.
+    """
+    if i >= len(old_ids):
+        return len(new_ids)
+    gone = set(old_ids[:i]) | set(had)
+    if old_ids[i] in new_ids and old_ids[i] not in had:
+        return new_ids.index(old_ids[i])
+    for later in old_ids[i + 1:]:
+        if later in new_ids and later not in gone:
+            return new_ids.index(later)
+    done = [new_ids.index(x) for x in gone if x in new_ids]
+    last_done = max(done) if done else -1
+    fresh = [j for j, x in enumerate(new_ids) if x not in old_ids and j > last_done]
+    return min(fresh) if fresh else len(new_ids)
+
+
 def clean_steps(raw) -> list[dict]:
-    """The steps as stored: only known keys, junk dropped, ids as strings. Pure, so the router,
-    the preview and the tests all normalise the same way."""
+    """The steps as stored: only known keys, junk dropped, ids as strings. Every step keeps the
+    ``id`` it came with (a new step is given one), so a saved campaign's steps stay the same steps."""
     out = []
+    seen_ids: set = set()
     for i, st in enumerate(raw or []):
         if not isinstance(st, dict):
             continue
@@ -130,7 +176,12 @@ def clean_steps(raw) -> list[dict]:
         # campaign saved before steps had their own rule keeps doing.
         mode = st.get("recipient_mode") if st.get("recipient_mode") in RECIPIENT_MODES else None
         roles = sorted({str(r).strip() for r in (st.get("recipient_roles") or []) if str(r).strip()}) if mode == "roles" else []
+        sid = st.get("id") if isinstance(st.get("id"), str) and _STEP_ID_RE.match(st.get("id")) else None
+        if not sid or sid in seen_ids:      # a copied step must not share its original's id
+            sid = uuid.uuid4().hex[:12]
+        seen_ids.add(sid)
         out.append({
+            "id": sid,
             "name": (str(st.get("name") or "").strip() or f"Step {i + 1}")[:120],
             "anchor": st.get("anchor") if st.get("anchor") in ANCHORS else "enrolment",
             "offset_days": offset,
@@ -555,6 +606,9 @@ def _event(s: AsyncSession, seq, enrol, etype: str, *, step: Optional[int] = Non
            step_name: Optional[str] = None, contact=None, template=None,
            reason: Optional[str] = None, criteria: Optional[dict] = None,
            recipient_id=None, campaign_id=None, at: Optional[datetime] = None) -> CommsSequenceEvent:
+    sid_ = step_id_at(seq.steps or [], step)
+    if sid_:
+        criteria = {**(criteria or {}), "step_id": sid_}   # reports follow the step, not its position
     ev = CommsSequenceEvent(
         sequence_id=seq.id, enrolment_id=enrol.id, organisation_id=seq.organisation_id,
         step=step, step_name=step_name, event_type=etype,
@@ -707,13 +761,24 @@ async def _ledger(s: AsyncSession, org, seq, step_idx: int, step: dict, variant:
     """The one ``comms_campaigns`` row that stands for "this step, this template, this run". It is
     what lets a sent campaign email use everything the Emails screen already has: recipient rows,
     provider message ids, SES delivery / bounce / open events, unsubscribe attribution."""
-    key = {"type": "sequence", "sequence_id": str(seq.id), "step": step_idx,
+    sid_ = step.get("id") or f"legacy-{step_idx}"
+    key = {"type": "sequence", "sequence_id": str(seq.id), "step_id": sid_,
            "template_id": str(tpl.id), "cycle": cycle}
     camp = (await s.execute(select(CommsCampaign).where(
         CommsCampaign.organisation_id == org.id, CommsCampaign.audience.contains(key)
     ).limit(1))).scalars().first()
     if camp is not None:
         return camp
+    if sid_.startswith("legacy-"):
+        # Written before steps had ids: found by position, then carried forward under the id.
+        old = {"type": "sequence", "sequence_id": str(seq.id), "step": step_idx,
+               "template_id": str(tpl.id), "cycle": cycle}
+        camp = (await s.execute(select(CommsCampaign).where(
+            CommsCampaign.organisation_id == org.id, CommsCampaign.audience.contains(old)
+        ).limit(1))).scalars().first()
+        if camp is not None:
+            camp.audience = {**(camp.audience or {}), "step_id": sid_}
+            return camp
     subject = variant.get("subject") or tpl.subject or ""
     slug = re.sub(r"[^a-z0-9]+", "-", (seq.name or "campaign").lower()).strip("-") or "campaign"
     nm = f"{seq.name} · {step.get('name')} · {tpl.name}" + (f" · {cycle}" if cycle else "")
@@ -764,7 +829,10 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
     plans: list = []
 
     async with async_session_maker() as s:
-        seq = await s.get(CommsSequence, sid)
+        # The row lock is what lets a campaign be edited while it runs: a save waits for this planning
+        # transaction to commit (before anything is sent), and a pass waits for a save, so the steps a
+        # pass plans against and the step numbers it writes onto clubs are always the same list.
+        seq = await s.get(CommsSequence, sid, with_for_update=True)
         if seq is None or seq.status != "active":
             return summary
         org = await s.get(Organisation, seq.organisation_id)
@@ -789,6 +857,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
             org = await s.get(Organisation, seq.organisation_id)
             notes.append(f"Enrolment failed: {e}")
         await s.commit()
+        await s.refresh(seq, with_for_update=True)   # the commit released the lock: take it again for the planning
 
         # Sending guards.
         can_send, block = True, None

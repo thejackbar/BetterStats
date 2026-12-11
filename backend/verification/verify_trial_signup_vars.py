@@ -163,14 +163,31 @@ async def main() -> int:
         print("\n── Preview and test send ──")
         mc = clubs["Selfserve"]
         president = (await db.execute(select(CommsContact).where(CommsContact.email == "president.selfserve@club.test"))).scalar_one()
-        president.merge_vars = {"trial_signup_name": "Hand Typed", "trial_signup_email": "typed@x.test", "first_name": "Prez"}
-        await db.commit()
         sv = await C._send_vars(db, president, mc)
         check("the preview and test send resolve them for the recipient's club", sv.get("trial_signup_name") == "Sam Rivers" and sv.get("trial_signup_email") == "sam.rivers@club.test", sv)
-        check("a hand-typed override on the contact does not replace them (computed facts, like the trial figures)",
-              sv.get("trial_signup_name") == "Sam Rivers" and sv.get("first_name") == "Prez", sv)
         resolved = C._resolved_vars(president, mc, outreach, await C._trial_vars(db, mc))
         check("the contact view agrees", resolved.get("trial_signup_email") == "sam.rivers@club.test", resolved.get("trial_signup_email"))
+
+        print("\n── Editing them on a contact ──")
+        detail = await C.get_contact(str(president.id), _=staff, club=outreach, db=db)
+        check("the contact record offers them as editable, and the computed trial figures and links as read-only",
+              {"trial_signup_name", "trial_signup_email", "first_name"} <= set(detail["editable"])
+              and not ({"trial_days_left", "trial_end_date", "teaser_url", "club_page_url", "unsubscribe_url"} & set(detail["editable"])), detail["editable"])
+        await C.update_contact(str(president.id), C.ContactUpdate(merge_vars={"trial_signup_name": "Hand Typed", "trial_signup_email": "typed@x.test", "trial_days_left": "99"}),
+                               _=staff, club=outreach, db=db)
+        db.expunge_all()
+        president = (await db.execute(select(CommsContact).where(CommsContact.email == "president.selfserve@club.test"))).scalar_one()
+        check("an edit is saved to the contact (the database, not just the screen)",
+              (president.merge_vars or {}).get("trial_signup_name") == "Hand Typed" and (president.merge_vars or {}).get("trial_signup_email") == "typed@x.test", president.merge_vars)
+        check("a computed figure sent in the same request is still not stored", "trial_days_left" not in (president.merge_vars or {}), president.merge_vars)
+        mc = await db.get(MarketingClub, clubs["Selfserve"].id)
+        sv = await C._send_vars(db, president, mc)
+        check("the preview and test send then use the edited values", sv.get("trial_signup_name") == "Hand Typed" and sv.get("trial_signup_email") == "typed@x.test", sv)
+        check("the contact view shows the edited values and the stored override", C._resolved_vars(president, mc, outreach, await C._trial_vars(db, mc)).get("trial_signup_name") == "Hand Typed")
+        detail = await C.get_contact(str(president.id), _=staff, club=outreach, db=db)
+        check("the editor gets the stored override back so it can show it", detail["overrides"].get("trial_signup_name") == "Hand Typed", detail["overrides"])
+        other = (await db.execute(select(CommsContact).where(CommsContact.email == "president.superadmin@club.test"))).scalar_one()
+        check("another contact at another club is unaffected", (await C._send_vars(db, other, await db.get(MarketingClub, clubs["Superadmin"].id))).get("trial_signup_name") == "Jo Bloggs")
         sample = await C._sample_dir_vars(db, outreach)
         check("the sample club in the editor shows a made-up person, so the layout can be checked", bool(sample and sample.get("trial_signup_name")), sample)
 
@@ -191,9 +208,14 @@ async def main() -> int:
         await eng.run_sequence(uuid.UUID(created["id"]), provider=prov)
         by_to = {m.to_email: m for m in prov.sent}
         m = by_to.get("president.selfserve@club.test")
-        check("an email to the club's President names the person who signed the club up, and keeps the President as {{name}}/{{email}}",
-              m is not None and "Signed up by Sam Rivers (sam.rivers@club.test)" in m.html and "You are Selfserve President (president.selfserve@club.test)" in m.html,
+        check("an email to the club's President uses the edited sign-up person, and keeps the President as {{name}}/{{email}}",
+              m is not None and "Signed up by Hand Typed (typed@x.test)" in m.html and "You are Selfserve President (president.selfserve@club.test)" in m.html,
               (m.html if m else "no message")[:300])
+        await C.update_contact(str(president.id), C.ContactUpdate(merge_vars={"trial_signup_name": "", "trial_signup_email": "  "}), _=staff, club=outreach, db=db)
+        db.expunge_all()
+        president = (await db.execute(select(CommsContact).where(CommsContact.email == "president.selfserve@club.test"))).scalar_one()
+        check("clearing the boxes reverts to who signed the club up",
+              "trial_signup_name" not in (president.merge_vars or {}) and (await C._send_vars(db, president, await db.get(MarketingClub, clubs["Selfserve"].id))).get("trial_signup_name") == "Sam Rivers", president.merge_vars)
         m2 = by_to.get("president.superadmin@club.test")
         check("a super-admin-created club's email names its Primary Club Admin",
               m2 is not None and "Signed up by Jo Bloggs (jo.bloggs@club.test)" in m2.html, (m2.html if m2 else "no message")[:200])

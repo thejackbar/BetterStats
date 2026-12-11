@@ -589,10 +589,10 @@ async def main() -> int:
             check("a campaign can be edited while paused", False, e.detail)
         await rt.resume_sequence(sid, ctx=ctx, db=db)
         try:
-            await rt.update_sequence(sid, body(), ctx=ctx, db=db)
-            check("an active campaign cannot be edited under the clubs part-way through it", False, "edited")
+            ed = await rt.update_sequence(sid, body(), ctx=ctx, db=db)
+            check("an active campaign can be edited while it runs, and stays running", ed["status"] == "active", ed.get("status"))
         except HTTPException as e:
-            check("an active campaign cannot be edited under the clubs part-way through it", e.status_code == 409)
+            check("an active campaign can be edited while it runs, and stays running", False, e.detail)
         try:
             await rt.delete_sequence(sid, ctx=ctx, db=db)
             check("a campaign that has run cannot be deleted", False, "deleted")
@@ -635,6 +635,16 @@ async def main() -> int:
         await run(nb["id"], provider=nbp, force_scan=True)
         check("a baseline club that left the segment and returned is enrolled as a new qualifier",
               "admin.alpha@club.test" in nbp.to(), nbp.to())
+
+        # Activating without saying who to enrol takes the safe choice: only new clubs (the screen pre-selects the same).
+        check("the request's own default is only new clubs", rt.ActivateIn().include_existing is False, rt.ActivateIn().include_existing)
+        dflt = await rt.create_sequence(body(name="Default choice", goal_kind="none", steps=[
+            {"name": "Hello", "anchor": "enrolment", "offset_days": 0, "variants": [{"template_id": str(welcome.id)}]}]), ctx=ctx, db=db)
+        await rt.activate_sequence(dflt["id"], rt.ActivateIn(), ctx=ctx, db=db)
+        base_d = await db.scalar(select(func.count(CommsSequenceBaseline.unit_key)).where(CommsSequenceBaseline.sequence_id == uuid.UUID(dflt["id"])))
+        dp = FakeProvider()
+        await run(dflt["id"], provider=dp, force_scan=True)
+        check("activating with no choice leaves today's qualifying clubs alone", dp.sent == [] and base_d >= 6, (base_d, dp.to()))
 
         # ── 12. Recurring ────────────────────────────────────────────────────
         print("\n── Recurring (audience selected afresh on a schedule) ──")

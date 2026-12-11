@@ -1068,3 +1068,48 @@ Verification: `verify_club_page_images.py` is 125 checks, with the real `_merge`
 Asked for two template variables for a club: the first and last name, and the email address, of the person who signed up for the trial. `{{trial_signup_name}}` and `{{trial_signup_email}}` resolve in order from the self-serve registering admin (the `marketing_club_contacts` row with source `self_serve_trial`, the same first choice the CRM uses to seed a deal's contact), then the club's Primary Club Admin account, then the longest-standing Club Admin. The name is first plus last name from the account, else its display name, else blank; the email always prints when an account exists. A club with no BetterCricket account resolves both to blank. They are outreach-only (BetterCricket context), shown in the editor's variable list from `/merge-variables`, and resolve through the same four places as the trial figures. The editor's sample club shows a made-up person so the layout can be checked.
 
 Verification: `verify_trial_signup_vars.py` (17 checks against a real Postgres, including an email to the club's President rendered through the Campaign send; the control run with the variables not supplied fails 10), plus `verify_comms_sequences.py` (100) and `verify_comms_step_recipients.py` (13) unchanged.
+
+## Editing the sign-up person on a contact (v9.173.5.1)
+
+Reported: editing a contact's `{{trial_signup_name}}` in Comms did not save. The contact record built its `editable` list from every variable in the context, while `update_contact` only keeps `EDITABLE_MERGE_KEYS`, so the trial figures, teaser and club page links (and, from v9.172.14, the sign-up person) showed an input whose value was silently dropped on Save. Two fixes: `editable` is now limited to the keys the save keeps, so computed variables read "(auto)"; and `trial_signup_name` / `trial_signup_email` joined `EDITABLE_MERGE_KEYS`, with a per-contact value winning over the derived one and a blank reverting to it (they have no segment behind them, unlike the trial figures).
+
+Verification: `verify_trial_signup_vars.py` grew to 24 checks, including a PATCH through the route body read back from the database, the preview, test send and a real Campaign send using the edit, and a blank reverting. The control run on the previous `comms.py` fails 6.
+
+## The campaign log (v9.173.6)
+
+Asked for: "view a campaign log to see which clubs and contacts (and which segment they were in) received emails (and which template it was based on) each date providing a full, searchable log (by date, date range, club, contact, template and segment)".
+
+What was built, all on data the engine already writes (no migration):
+
+- **Source.** `comms_sequence_events` (`V`) joined to `comms_sequence_enrolments` (`E`) on `V.enrolment_id`, scoped to `V.sequence_id` and the attempt event types. The row's template is `V.template_name`; the segment that chose the template row is `V.criteria->>'matched_segment'` (null for the step's default row); the segment the club entered through is `E.entry_criteria->>'segment'`. Delivery comes from `_delivery_by_recipient` for the page's sent rows only.
+- **Filters.** `date_from`, `date_to` (yyyy-mm-dd, Perth time, 422 if malformed or reversed), `club` and `contact` (case-insensitive contains; contact matches name or email), `template` and `step` (exact, from the facet lists), `segment` (row segment or entry segment), `result` (sent, failed, skipped; sent includes in-flight "queued"). Anything else is a 422.
+- **Response.** `{total, limit, offset, totals{sent,failed,skipped,clubs,contacts}, timezone, rows, facets{templates,steps,segments}}`. Totals describe the whole filtered set, not the page. Page size capped at 200. The CSV (`/log.csv`) takes the same filters, is capped at 50,000 rows, and is stamped in Perth time with date and time (hh:mm) in separate columns. Follow-up from the user: every on-screen row carries its own date and a 24 hour hh:mm, and everything is Perth time, not the campaign's zone.
+- **Screen.** A Log tab beside Recipients: date presets, from and to dates, club, contact, template, segment, step and result, a summary line, Export CSV, Clear filters, rows grouped under day headings, a row opens the existing history drawer. Rows are wrapping cards, not a table, so 390px does not overflow.
+
+Proof: `backend/verification/verify_comms_campaign_log.py` (30 checks against real Postgres through the shipped route bodies and the real engine; `VERIFY_CONTROL=no_log` removes the routes and fails on the first check) and 13 new checks in `frontend/verification/verify_comms_campaigns_browser.mjs` (every filter on the wire together, day grouping, CSV request and filename, empty state, drawer, 390px).
+
+Two test notes: the heading text is CSS-uppercased so `innerText` is uppercase, and `en-AU` long weekday dates have no comma ("Thursday 10 December 2026").
+
+Follow-up (same release): the two enrolment choices were renamed ("Any club which has ever met the criteria", "Only new clubs meeting the criteria") and the second made the pre-selected default. Browser control run with the default flipped back fails on exactly the new pre-selection check. Also fixed "The 1 clubs that qualify now".
+
+## Activation defaults to only new clubs on the server too (v9.173.6.1)
+
+`ActivateIn.include_existing` now defaults to false, matching the screen's pre-selected choice. Two checks added to `verify_comms_sequences.py` (the model default, and a default activation writing the baseline and emailing nobody today); the control run against the old default fails exactly those two.
+
+## A running campaign can be edited (v9.173.7)
+
+Asked for: "I want to be able to change any element of the Campaign setup at any time." Until now `PUT /{id}` refused an active campaign ("Pause it first") and the Setup tab read only, because enrolled clubs track their place as a step number and changing the steps under them could skip or resend an email.
+
+What changed, and why each piece was needed:
+
+- **Stable step ids.** No migration: `id` lives in the steps JSON. A campaign saved before this reads as `legacy-N`, so its first save keeps every club where it was (checked).
+- **Remap on save.** `remap_next_step` moves each active club with its step. The rule set (follow the waiting step; a removed step hands over to the next surviving later step; never backwards; never a step already attempted) was tightened mid-build after finding that, from position alone, a reorder could put a step a club had already received ahead of it and resend it. The history-based `had` set closes that. The control run (clubs tracked by position) fails on the move, the report and the resend.
+- **Locking.** `run_sequence` holds a row lock on the campaign for its planning transaction; a save takes the same lock. Test: a pass started while a save holds the row waits, then carries on.
+- **No surprise sends.** A new entry segment or a return to rolling writes a baseline unless the person chooses to enrol the clubs that qualify; a schedule change on a recurring campaign marks the already-due cycle as run. Control run without the cycle guard emails both test clubs on the spot.
+- **Reports.** The Steps and templates report groups by step id and keeps a removed step's results.
+- **Screen.** Setup is editable while running or paused; Save changes opens a confirmation that lists what the save does; the existing "Pause" stays as its own action.
+
+Proof: `backend/verification/verify_comms_live_edit.py` (25 checks, real Postgres, real engine passes; `VERIFY_CONTROL=by_position`), `verify_comms_sequences.py` (the old "an active campaign cannot be edited" check is now "can be edited and stays running"), and browser checks in `verify_comms_campaigns_browser.mjs` (confirm text, no request before confirming, ids on the wire, entry choice on the wire, paused still editable, 390px modal). Browser control: the old read-only gate fails the first new check.
+
+Not changed: an ended campaign is still closed, and a completed club is not reopened when an email is added at the end. Those need a decision about whether finished clubs should get new emails.
+
