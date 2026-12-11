@@ -734,9 +734,9 @@ async def exclude_auto_honour(db: AsyncSession, org_id, achievement_id: int) -> 
         INSERT INTO premiership_auto_exclusions (org_id, game_id, player_id)
         SELECT org_id, linked_game_id, player_id FROM player_achievements
         WHERE id = :id AND org_id = CAST(:org AS UUID) AND auto_created = TRUE
-          AND linked_game_id IS NOT NULL AND player_id IS NOT NULL
+          AND linked_game_id IS NOT NULL AND player_id IS NOT NULL AND category = :cat
         ON CONFLICT DO NOTHING
-    """), {"id": achievement_id, "org": str(org_id)})
+    """), {"id": achievement_id, "org": str(org_id), "cat": CATEGORY})
 
 
 async def game_premiership_info(db: AsyncSession, game_id) -> list[dict]:

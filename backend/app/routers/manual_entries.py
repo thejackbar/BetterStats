@@ -311,6 +311,9 @@ async def _premiership_follow_up(club_id: uuid.UUID, *, was: bool, now: bool) ->
     """
     if was or now:
         await premierships.maybe_reconcile(club_id)
+    # Any change to a hand-entered game can make or unmake 10 wickets in a match (services/match_honours.py).
+    from app.services import match_honours
+    await match_honours.maybe_reconcile(club_id)
 
 
 async def _game_roles(db: AsyncSession, gid: uuid.UUID) -> dict:
@@ -2613,6 +2616,8 @@ async def undo_edit(
         # Any undo of a game can move a grand final (a flag set, a game back, a game gone), and a
         # club with no finals costs this one cheap check.
         await premierships.maybe_reconcile(club.id)
+        from app.services import match_honours
+        await match_honours.maybe_reconcile(club.id)
     return {"undone": True, **({"removed": removed_refs} if removed_refs else {})}
 
 

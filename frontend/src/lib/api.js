@@ -574,6 +574,17 @@ export const api = {
     request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'PUT', body: JSON.stringify({ rows, ...extras }) }),
   resetFow: (gameId, innings) =>
     request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'DELETE' }),
+  // A club types the extras Cricket Australia's card has wrong for one innings of a synced match.
+  getExtrasEditor: (gameId) => request(`/games/${gameId}/extras`),
+  // body: { extras_total?, byes?, leg_byes?, wides?, no_balls?, penalties? }
+  saveExtras: (gameId, innings, body) =>
+    request(`/games/${gameId}/extras/${innings}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetExtras: (gameId, innings) =>
+    request(`/games/${gameId}/extras/${innings}`, { method: 'DELETE' }),
+  // Hat-tricks recorded against a match, ticked per bowler.
+  getHatTricks: (gameId) => request(`/games/${gameId}/hat-tricks`),
+  setHatTrick: (gameId, playerId, on) =>
+    request(`/games/${gameId}/hat-tricks/${playerId}`, { method: 'PUT', body: JSON.stringify({ hat_trick: on }) }),
 
   // Admin / merge tools
   getMergeCandidates: (orgId) => request(`/admin/merge-candidates?org_id=${orgId}`),

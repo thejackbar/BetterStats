@@ -322,6 +322,9 @@ async def delete_achievement(achievement_id: int, org_id: str = Query(...), db: 
     # Deleting an automatic premiership is a decision: remember it so the next sync does not
     # write it back (services/premierships.py).
     await premierships.exclude_auto_honour(db, org_id, achievement_id)
+    # Same for an automatic 10 wickets in a match honour (services/match_honours.py).
+    from app.services import match_honours
+    await match_honours.exclude_auto_honour(db, org_id, achievement_id)
     result = await db.execute(
         text("DELETE FROM player_achievements WHERE id = :id AND org_id = :org_id"),
         {"id": achievement_id, "org_id": org_id},

@@ -171,6 +171,8 @@
 
 54d. `career_bowling` carries `total_balls` (overs converted row by row) and `total_wides` / `total_no_balls`, which are None, never 0, where only hand-typed spells with NULL counts exist. A screen that adds overs uses `total_balls`; `total_overs` is a plain SUM of notation figures and drifts across seasons (the profile still prints it). A new path that returns `career_bowling` returns all three (v9.143.11; `verify_compare_bowling_fields.py`).
 
+54e. "10 Wickets in a Match" is an auto honour (`match_honours.reconcile`, run after each sync and after manual entry changes; backfill `python -m app.scripts.reconcile_ten_wicket_matches <org|all> --apply`). It follows the premierships pattern: `auto_created` + `source = 'ten_wicket_match'`, a person's PUT flips `auto_created` off, a delete leaves a `match_honour_exclusions` row, it deletes only its own rows, and the mass-removal guard holds. `premierships.exclude_auto_honour` is scoped by category so it does not log a 10-wicket delete as a premiership one. Check: `verify_match_corrections.py`.
+
 ## Traps and failure signatures
 
 - Strike rate 320 or 333.33 beside blank balls: rules 1, 6. Overs summing to 20.4: rule 7. Header average differs from StatLab: rule 12. 13 matches where the club counts 10: rules 13, 14.

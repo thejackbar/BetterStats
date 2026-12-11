@@ -234,7 +234,11 @@ async def main() -> None:
             from app.services.stand_breaks_ddl import STATEMENTS as _STAND_BREAKS_DDL
         except ImportError:   # a control run on a commit before it
             _STAND_BREAKS_DDL = []
-        STATEMENTS = list(STATEMENTS) + _STAND_BREAKS_DDL
+        try:   # migration 419: the delete route also logs 10-wicket exclusions
+            from app.services.match_corrections_ddl import STATEMENTS as _MC_DDL
+        except ImportError:
+            _MC_DDL = []
+        STATEMENTS = list(STATEMENTS) + _STAND_BREAKS_DDL + list(_MC_DDL)
         for stmt in STATEMENTS:
             await conn.execute(text(stmt))
         # v_game_roles (lifespan DDL): the honour's Captain detail reads it (v9.170.12).

@@ -13,6 +13,8 @@ import PremiershipBanner from '../components/PremiershipBanner'
 import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
+import ExtrasEditor from '../components/ExtrasEditor'
+import HatTrickPanel from '../components/HatTrickPanel'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
 import HiddenFillInNames from '../components/admin/HiddenFillInNames'
 import { MatchStatsExclusion } from '../components/admin/StatExclusions'
@@ -432,7 +434,7 @@ function ClaimButton({ row, onClaim }) {
 // BetterSocials' SC3 Dashboard share-image template lays it out — the
 // bowling figures of whichever team bowled at them, labelled by that
 // opponent's name. Two of these side by side is the whole scorecard.
-function TeamCard({ label, teamName, opponentName, won = false, batting = [], bowling = [], inningsTotal, fmtName = n => n, canManage = false, onClaim }) {
+function TeamCard({ label, teamName, opponentName, won = false, batting = [], bowling = [], inningsTotal, fmtName = n => n, canManage = false, onClaim, onEditExtras = null, hatTrickIds = [] }) {
   const batted = batting
     .filter(r => !r.did_not_bat)
     .sort((a, b) => (a.batting_position ?? 999) - (b.batting_position ?? 999))
@@ -548,13 +550,22 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
               ))}
             </tbody>
             <tfoot>
-              {extras != null && extras > 0 && (
-                <tr className="pb-hairline-t">
+              {((extras != null && extras > 0) || onEditExtras) && (
+                <tr className="pb-hairline-t" data-testid="extras-row">
                   <td className="py-1.5 pl-5 pr-3 font-mono text-[11px] text-pb-faint" colSpan={2}>
                     Extras
                     {extrasStr && <span className="text-pb-faintest ml-1.5">{extrasStr}</span>}
+                    {inningsTotal?.extras_corrected && (
+                      <span className="text-pb-faintest ml-1.5" title="Entered by the club from its scorebook">(club figure)</span>
+                    )}
+                    {onEditExtras && (
+                      <button type="button" onClick={onEditExtras} data-testid="edit-extras" aria-label="Edit extras"
+                        className="ml-2 font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-accent transition-colors">
+                        EDIT
+                      </button>
+                    )}
                   </td>
-                  <td className="py-1.5 px-3 font-mono text-[13px] text-pb-faint text-right">{extras}</td>
+                  <td className="py-1.5 px-3 font-mono text-[13px] text-pb-faint text-right">{extras ?? 0}</td>
                   <td colSpan={3} />
                 </tr>
               )}
@@ -608,6 +619,10 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                         : <span className="text-pb-text font-semibold">{fmtName(row.player_name) || '—'}</span>
                       }
                       {row.is_fill_in && <FillInBadge />}
+                      {row.player_id && hatTrickIds.includes(row.player_id) && (
+                        <span data-testid="hat-trick-tag" className="ml-1.5 font-mono text-[9px] tracking-wide2 px-1.5 py-0.5 rounded"
+                          style={{ color: 'var(--pb-amber)', border: '1px solid currentColor' }}>HAT-TRICK</span>
+                      )}
                       {canManage && <ClaimButton row={row} onClaim={onClaim} />}
                     </td>
                     <td className="py-2 px-3 font-mono font-semibold text-[13px] text-right" style={{ color: 'var(--pb-text)' }}>{fmtOvers(row.overs)}</td>
@@ -985,6 +1000,7 @@ export default function MatchScorecard() {
   // edited from Manual entries).
   const canEditFow = hasCapability(CAP.MANAGE_MANUAL_ENTRIES)
   const [editingFow, setEditingFow] = useState(false)
+  const [editingExtras, setEditingExtras] = useState(false)
   const [notPlayedKey, setNotPlayedKey] = useState(0)
   const [premiersKey, setPremiersKey] = useState(0)
   const [claimTarget, setClaimTarget] = useState(null)
@@ -1145,12 +1161,18 @@ export default function MatchScorecard() {
                 fmtName={fmtName}
                 canManage={canManage}
                 onClaim={setClaimTarget}
+                onEditExtras={canEditFow && !game.is_manual ? () => setEditingExtras(true) : null}
+                hatTrickIds={game.hat_trick_player_ids || []}
               />
             ))}
           </div>
         )}
 
         <FieldingSection fielding={game.fielding ?? []} fmtName={fmtName} />
+        <HatTrickPanel
+          gameId={gameId}
+          onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+        />
         <FallOfWicketsSection
           fow={game.fall_of_wickets ?? []}
           fmtName={fmtName}
@@ -1171,6 +1193,17 @@ export default function MatchScorecard() {
           onClose={() => setEditingFow(false)}
           onSaved={() => {
             setEditingFow(false)
+            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+          }}
+        />
+      )}
+
+      {editingExtras && (
+        <ExtrasEditor
+          gameId={gameId}
+          onClose={() => setEditingExtras(false)}
+          onSaved={() => {
+            setEditingExtras(false)
             api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
           }}
         />
