@@ -889,6 +889,187 @@ function Recipients({ seq, onOpen }) {
   )
 }
 
+/* ── The campaign log ────────────────────────────────────────────────── */
+
+const LOG_TZ = 'Australia/Perth'
+const LOG_PAGE = 50
+const LOG_RESULT_TONE = { sent: 'ok', sending: 'calm', failed: 'block', skipped: 'warn' }
+const LOG_RESULT_LABEL = { sent: 'Sent', sending: 'Sending', failed: 'Failed', skipped: 'Skipped' }
+const NO_FILTERS = { date_from: '', date_to: '', club: '', contact: '', template: '', segment: '', step: '', result: '' }
+
+// A calendar day (yyyy-mm-dd) in Perth time, so "today", the filters and the day headings all agree.
+function dayKey(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: tz }) } catch { return new Date(iso).toISOString().slice(0, 10) }
+}
+
+function dayHeading(key) {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+// hh:mm on a 24 hour clock, Perth time.
+function timeOf(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }) } catch { return '' }
+}
+
+// "9 Dec 2026" in Perth time, shown on every row so a line read on its own still carries its date.
+function shortDate(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-AU', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }) } catch { return '' }
+}
+
+function CampaignLog({ seq, onOpen }) {
+  const tz = LOG_TZ // the log is always Perth, WA time, whatever the campaign's send time zone is
+  const [f, setF] = useState(NO_FILTERS)
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const seqRef = useRef(0)
+  const set = patch => { setF(prev => ({ ...prev, ...patch })); setOffset(0) }
+
+  const load = useCallback(() => {
+    const n = ++seqRef.current
+    api.commsSeqLog(seq.id, f, { limit: LOG_PAGE, offset })
+      .then(r => { if (n === seqRef.current) { setData(r); setError('') } })
+      .catch(e => { if (n === seqRef.current) setError(e.message) })
+  }, [seq.id, f, offset])
+
+  // Typing waits a beat so every keystroke is not a request.
+  useEffect(() => {
+    const t = setTimeout(load, f.club || f.contact ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [load, f.club, f.contact])
+
+  const preset = days => {
+    const today = dayKey(new Date().toISOString(), tz)
+    if (days == null) return set({ date_from: '', date_to: '' })
+    const [y, m, d] = today.split('-').map(Number)
+    const from = new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10)
+    set({ date_from: from, date_to: today })
+  }
+  const filtered = Object.values(f).some(Boolean)
+  const facets = data?.facets || { templates: [], steps: [], segments: [] }
+  const rows = data?.rows || []
+  const groups = []
+  for (const r of rows) {
+    const k = dayKey(r.at, tz)
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, rows: [] })
+    groups[groups.length - 1].rows.push(r)
+  }
+
+  return (
+    <div data-testid="campaign-log">
+      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        <span className="text-[12.5px] text-pb-faint mr-1">Dates</span>
+        <FilterPill active={!f.date_from && !f.date_to} onClick={() => preset(null)}>All time</FilterPill>
+        <FilterPill active={false} onClick={() => preset(0)}>Today</FilterPill>
+        <FilterPill active={false} onClick={() => preset(6)}>Last 7 days</FilterPill>
+        <FilterPill active={false} onClick={() => preset(29)}>Last 30 days</FilterPill>
+      </div>
+      <div className="grid gap-3 mb-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+        <Field label="From date"><TextInput type="date" value={f.date_from} max={f.date_to || undefined} onChange={e => set({ date_from: e.target.value })} aria-label="Log from date" /></Field>
+        <Field label="To date"><TextInput type="date" value={f.date_to} min={f.date_from || undefined} onChange={e => set({ date_to: e.target.value })} aria-label="Log to date" /></Field>
+        <Field label="Club"><SearchInput value={f.club} onChange={v => set({ club: v })} placeholder="Club name" aria-label="Log club" /></Field>
+        <Field label="Contact"><SearchInput value={f.contact} onChange={v => set({ contact: v })} placeholder="Name or email" aria-label="Log contact" /></Field>
+        <Field label="Template">
+          <Select value={f.template} onChange={e => set({ template: e.target.value })} aria-label="Log template">
+            <option value="">Any template</option>
+            {facets.templates.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Segment">
+          <Select value={f.segment} onChange={e => set({ segment: e.target.value })} aria-label="Log segment">
+            <option value="">Any segment</option>
+            {facets.segments.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Step">
+          <Select value={f.step} onChange={e => set({ step: e.target.value })} aria-label="Log step">
+            <option value="">Any step</option>
+            {facets.steps.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Result">
+          <Select value={f.result} onChange={e => set({ result: e.target.value })} aria-label="Log result">
+            <option value="">Any result</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+          </Select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="text-[12.5px] text-pb-dim" data-testid="log-summary">
+          {data
+            ? <>
+                <b className="text-pb-text">{data.total}</b> email{data.total === 1 ? '' : 's'}
+                {' '}to <b className="text-pb-text">{data.totals.contacts}</b> contact{data.totals.contacts === 1 ? '' : 's'}
+                {' '}at <b className="text-pb-text">{data.totals.clubs}</b> club{data.totals.clubs === 1 ? '' : 's'}
+                {data.totals.failed > 0 && <> · {data.totals.failed} failed</>}
+                {data.totals.skipped > 0 && <> · {data.totals.skipped} skipped</>}
+                <span className="text-pb-faint"> · all times are Perth time</span>
+              </>
+            : ' '}
+        </div>
+        <span className="flex gap-2">
+          {filtered && <Button size="sm" onClick={() => { setF(NO_FILTERS); setOffset(0) }}>Clear filters</Button>}
+          <Button size="sm" disabled={busy || !data || data.total === 0} onClick={async () => {
+            setBusy(true)
+            try { await api.commsSeqLogCsv(seq.id, f) } catch (e) { setError(e.message) } finally { setBusy(false) }
+          }}>{busy ? 'Preparing…' : 'Export CSV'}</Button>
+        </span>
+      </div>
+      {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
+      {!data && !error && <Empty>Loading…</Empty>}
+      {data && rows.length === 0 && <Empty>{filtered ? 'No email matches those filters.' : 'This campaign has not sent or skipped any email yet.'}</Empty>}
+      {groups.map(g => (
+        <div key={g.key} className="mb-4" data-testid="log-day">
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-pb-faint mb-1.5">{dayHeading(g.key)}</div>
+          <div className="rounded-xl border border-pb-hairline divide-y divide-pb-hairline">
+            {g.rows.map(r => (
+              <button type="button" key={r.id} data-testid="log-row" onClick={() => onOpen(r.enrolment_id)}
+                className="w-full text-left px-3 py-2.5 flex flex-wrap items-start gap-x-4 gap-y-1 hover:bg-white/[0.03]">
+                <div className="w-[92px] shrink-0 text-[12.5px] pt-0.5" data-testid="log-when">
+                  <div className="text-pb-text font-semibold tabular-nums">{timeOf(r.at, tz)}</div>
+                  <div className="text-pb-faint">{shortDate(r.at, tz)}</div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <div className="font-semibold text-pb-text break-words">{r.club}</div>
+                  <div className="text-[12.5px] text-pb-dim break-words">
+                    {r.contact_name ? `${r.contact_name} · ` : ''}{r.email || 'No contact'}
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[220px] text-[12.5px]">
+                  <div className="text-pb-text break-words">{r.template || <span className="text-pb-faint">No template</span>}</div>
+                  <div className="text-pb-faint break-words">
+                    {r.step_name}
+                    {' · '}{r.segment ? `Segment: ${r.segment}` : 'Default template'}
+                    {r.entry_segment ? ` · Entered via ${r.entry_segment}` : ''}
+                  </div>
+                  {r.reason && r.result !== 'sent' && <div className="text-pb-faint break-words">{r.reason}</div>}
+                </div>
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <Badge toneKey={LOG_RESULT_TONE[r.result] || 'calm'}>{LOG_RESULT_LABEL[r.result] || r.result}</Badge>
+                  {r.delivery && r.delivery !== 'sent' && <DeliveryBadge value={r.delivery} />}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {data && data.total > LOG_PAGE && (
+        <div className="flex items-center justify-between mt-3 text-[12.5px] text-pb-faint">
+          <span>{offset + 1} to {Math.min(offset + LOG_PAGE, data.total)} of {data.total}</span>
+          <span className="flex gap-2">
+            <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LOG_PAGE))}>Previous</Button>
+            <Button size="sm" disabled={offset + LOG_PAGE >= data.total} onClick={() => setOffset(offset + LOG_PAGE)}>Next</Button>
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function HistoryDrawer({ seq, enrolmentId, onClose }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -1106,6 +1287,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   const tabs = [
     { key: 'overview', label: 'Overview' },
     { key: 'recipients', label: 'Recipients' },
+    { key: 'log', label: 'Log' },
     { key: 'steps', label: 'Steps and templates' },
     { key: 'setup', label: editable ? 'Setup' : 'Setup (read only)' },
   ]
@@ -1121,6 +1303,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       </div>
       {tab === 'overview' && <Overview seq={seq} ov={ov} />}
       {tab === 'recipients' && <Recipients seq={seq} onOpen={setOpenEnrolment} />}
+      {tab === 'log' && <CampaignLog seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
         <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}

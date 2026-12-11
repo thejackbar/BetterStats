@@ -1074,3 +1074,19 @@ Verification: `verify_trial_signup_vars.py` (17 checks against a real Postgres, 
 Reported: editing a contact's `{{trial_signup_name}}` in Comms did not save. The contact record built its `editable` list from every variable in the context, while `update_contact` only keeps `EDITABLE_MERGE_KEYS`, so the trial figures, teaser and club page links (and, from v9.172.14, the sign-up person) showed an input whose value was silently dropped on Save. Two fixes: `editable` is now limited to the keys the save keeps, so computed variables read "(auto)"; and `trial_signup_name` / `trial_signup_email` joined `EDITABLE_MERGE_KEYS`, with a per-contact value winning over the derived one and a blank reverting to it (they have no segment behind them, unlike the trial figures).
 
 Verification: `verify_trial_signup_vars.py` grew to 24 checks, including a PATCH through the route body read back from the database, the preview, test send and a real Campaign send using the edit, and a blank reverting. The control run on the previous `comms.py` fails 6.
+
+## The campaign log (v9.173.6)
+
+Asked for: "view a campaign log to see which clubs and contacts (and which segment they were in) received emails (and which template it was based on) each date providing a full, searchable log (by date, date range, club, contact, template and segment)".
+
+What was built, all on data the engine already writes (no migration):
+
+- **Source.** `comms_sequence_events` (`V`) joined to `comms_sequence_enrolments` (`E`) on `V.enrolment_id`, scoped to `V.sequence_id` and the attempt event types. The row's template is `V.template_name`; the segment that chose the template row is `V.criteria->>'matched_segment'` (null for the step's default row); the segment the club entered through is `E.entry_criteria->>'segment'`. Delivery comes from `_delivery_by_recipient` for the page's sent rows only.
+- **Filters.** `date_from`, `date_to` (yyyy-mm-dd, Perth time, 422 if malformed or reversed), `club` and `contact` (case-insensitive contains; contact matches name or email), `template` and `step` (exact, from the facet lists), `segment` (row segment or entry segment), `result` (sent, failed, skipped; sent includes in-flight "queued"). Anything else is a 422.
+- **Response.** `{total, limit, offset, totals{sent,failed,skipped,clubs,contacts}, timezone, rows, facets{templates,steps,segments}}`. Totals describe the whole filtered set, not the page. Page size capped at 200. The CSV (`/log.csv`) takes the same filters, is capped at 50,000 rows, and is stamped in Perth time with date and time (hh:mm) in separate columns. Follow-up from the user: every on-screen row carries its own date and a 24 hour hh:mm, and everything is Perth time, not the campaign's zone.
+- **Screen.** A Log tab beside Recipients: date presets, from and to dates, club, contact, template, segment, step and result, a summary line, Export CSV, Clear filters, rows grouped under day headings, a row opens the existing history drawer. Rows are wrapping cards, not a table, so 390px does not overflow.
+
+Proof: `backend/verification/verify_comms_campaign_log.py` (30 checks against real Postgres through the shipped route bodies and the real engine; `VERIFY_CONTROL=no_log` removes the routes and fails on the first check) and 13 new checks in `frontend/verification/verify_comms_campaigns_browser.mjs` (every filter on the wire together, day grouping, CSV request and filename, empty state, drawer, 390px).
+
+Two test notes: the heading text is CSS-uppercased so `innerText` is uppercase, and `en-AU` long weekday dates have no comma ("Thursday 10 December 2026").
+

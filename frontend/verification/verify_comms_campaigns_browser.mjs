@@ -19,6 +19,8 @@
 //   * Recipients: typing in search sends q=, a filter pill sends state=, and the row opens the
 //     individual history drawer, which lists events in order with the skip reason, the template and
 //     why it was chosen, and what is due next with its recipients;
+//   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
+//     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
 //   * Pause POSTs /pause and the Setup tab then says it is read only (no Save button);
 //   * End campaign asks first, then POSTs /end;
@@ -54,7 +56,7 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0 }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [] }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -116,6 +118,20 @@ const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clu
   rows: [{ unit_key: 'club:1', club: 'Alpha CC', already_enrolled: false, recipients: [{ name: 'Ann Admin', email: 'ann@alpha.test' }],
     not_emailable: [], note: null, send_at: '2026-12-08T22:00:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
+const LOG = {
+  total: 3, limit: 50, offset: 0, timezone: 'Australia/Perth',
+  totals: { sent: 2, failed: 0, skipped: 1, clubs: 2, contacts: 2 },
+  facets: { templates: ['Trial welcome', 'Next steps'], steps: ['Welcome', 'One week left'], segments: ['Onboarding complete', 'Trialling now'] },
+  rows: [
+    { id: 'ev3', at: '2026-12-10T01:00:00+00:00', enrolment_id: 'enr-1', club: 'Alpha CC', contact_name: 'Ann Admin', email: 'ann@alpha.test', step: 1, step_name: 'One week left',
+      template: 'Next steps', segment: 'Onboarding complete', entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'delivered' },
+    { id: 'ev2', at: '2026-12-09T01:00:00+00:00', enrolment_id: 'enr-2', club: 'Bravo CC', contact_name: null, email: 'bob@bravo.test', step: 0, step_name: 'Welcome',
+      template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'skipped', reason: 'The club has no Primary Club Admin', delivery: null },
+    { id: 'ev1', at: '2026-12-09T01:00:00+00:00', enrolment_id: 'enr-1', club: 'Alpha CC', contact_name: 'Ann Admin', email: 'ann@alpha.test', step: 0, step_name: 'Welcome',
+      template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'sent' },
+  ],
+}
+
 const routes = (page) => page.route('**/api/**', async (route) => {
   const req = route.request()
   const url = req.url()
@@ -162,6 +178,16 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     if (/\/pause$/.test(path)) { sent.pause++; SEQS[0] = { ...SEQS[0], status: 'paused' }; return json({ status: 'paused' }) }
     if (/\/end$/.test(path)) { sent.end++; SEQS[0] = { ...SEQS[0], status: 'ended' }; return json({ status: 'ended' }) }
     if (/\/overview$/.test(path)) return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft' })
+    if (/\/log\.csv$/.test(path)) {
+      sent.csv.push(Object.fromEntries(new URL(url).searchParams))
+      return route.fulfill({ status: 200, contentType: 'text/csv', headers: { 'content-disposition': 'attachment; filename="trial-onboarding-log.csv"' }, body: 'Date,Time\n2026-12-09,09:00\n' })
+    }
+    if (/\/log$/.test(path)) {
+      const q = Object.fromEntries(new URL(url).searchParams)
+      sent.log.push(q)
+      const none = q.club === 'zzz'
+      return json({ ...LOG, total: none ? 0 : LOG.total, rows: none ? [] : LOG.rows })
+    }
     if (/\/recipients$/.test(path)) {
       const u = new URL(url)
       sent.recipients.push({ q: u.searchParams.get('q') || '', state: u.searchParams.get('state') || '' })
@@ -366,6 +392,61 @@ const run = async () => {
     check('the history shows what is due next with its recipients', /Expiry reminder/.test(t) && /Template: Trial ending/.test(t) && /To ann@alpha\.test/.test(t))
     await clickIf(page, 'button[aria-label="Close"]', 300)
 
+    // ── Log ─────────────────────────────────────────────────────────────────
+    await clickIf(page, 'button:has-text("Log")', 900)
+    t = await text(page)
+    const days = await page.locator('[data-testid="log-day"]').count()
+    const rowsN = await page.locator('[data-testid="log-row"]').count()
+    check('the Log groups emails under one heading per day (Perth time)', days === 2 && /Thursday,? 10 December 2026/i.test(t) && /Wednesday,? 9 December 2026/i.test(t), `${days} ${t.slice(0, 300)}`)
+    check('every row names club, contact, template, step, segment and result',
+      rowsN === 3 && /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Next steps/.test(t) && /Segment: Onboarding complete/.test(t)
+      && /Default template/.test(t) && /Entered via Trialling now/.test(t) && /The club has no Primary Club Admin/.test(t), t.slice(0, 500))
+    const whens = await page.locator('[data-testid="log-when"]').allInnerTexts()
+    check('every row shows its own date and the time as hh:mm (24 hour, Perth time even though the campaign was saved as Adelaide)',
+      whens.length === 3 && whens.every(w => /^\d{2}:\d{2}\s+\d{1,2} Dec 2026$/.test(w.replace(/\n+/g, ' ').trim())) && whens[0].startsWith('09:00') && /10 Dec 2026/.test(whens[0]), JSON.stringify(whens))
+    check('the log says all times are Perth time', /all times are Perth time/.test(t))
+    check('the summary counts emails, contacts and clubs', /3\s*emails\s*to\s*2\s*contacts\s*at\s*2\s*clubs/.test(t.replace(/\n/g, ' ')) && /1 skipped/.test(t), t.slice(0, 300))
+    check('the first request sends no filters', sent.log.length > 0 && Object.keys(sent.log[0]).every(k => ['limit', 'offset'].includes(k)), JSON.stringify(sent.log[0]))
+    await page.fill('input[aria-label="Log club"]', 'alp').catch(() => {})
+    await page.waitForTimeout(700)
+    check('typing a club sends club=', sent.log.some(r => r.club === 'alp'), JSON.stringify(sent.log.slice(-2)))
+    await page.fill('input[aria-label="Log contact"]', 'ann@').catch(() => {})
+    await page.waitForTimeout(700)
+    check('typing a contact sends contact= and keeps club=', sent.log.some(r => r.contact === 'ann@' && r.club === 'alp'), JSON.stringify(sent.log.slice(-2)))
+    await page.selectOption('select[aria-label="Log template"]', 'Next steps').catch(() => {})
+    await page.selectOption('select[aria-label="Log segment"]', 'Onboarding complete').catch(() => {})
+    await page.selectOption('select[aria-label="Log step"]', 'Welcome').catch(() => {})
+    await page.selectOption('select[aria-label="Log result"]', 'sent').catch(() => {})
+    await page.fill('input[aria-label="Log from date"]', '2026-12-09').catch(() => {})
+    await page.fill('input[aria-label="Log to date"]', '2026-12-10').catch(() => {})
+    await page.waitForTimeout(700)
+    const last = sent.log[sent.log.length - 1] || {}
+    check('template, segment, step, result and the date range all reach the wire together',
+      last.template === 'Next steps' && last.segment === 'Onboarding complete' && last.step === 'Welcome' && last.result === 'sent'
+      && last.date_from === '2026-12-09' && last.date_to === '2026-12-10' && last.club === 'alp' && last.contact === 'ann@', JSON.stringify(last))
+    check('the dropdowns offer what the campaign has actually used',
+      await page.locator('select[aria-label="Log template"] option').allTextContents().then(o => o.join('|') === 'Any template|Trial welcome|Next steps'), '')
+    const dl = page.waitForEvent('download', { timeout: 4000 }).catch(() => null)
+    await page.click('button:has-text("Export CSV")').catch(() => {})
+    const dlr = await dl
+    const lastCsv = sent.csv[sent.csv.length - 1] || {}
+    check('Export CSV asks for the same filters and downloads the named file',
+      !!dlr && dlr.suggestedFilename() === 'trial-onboarding-log.csv' && lastCsv.template === 'Next steps' && lastCsv.date_from === '2026-12-09' && lastCsv.limit === undefined,
+      JSON.stringify([dlr && dlr.suggestedFilename(), lastCsv]))
+    await page.fill('input[aria-label="Log club"]', 'zzz').catch(() => {})
+    await page.waitForTimeout(700)
+    t = await text(page)
+    check('no match says so, with the filters still there to clear', /No email matches those filters/.test(t) && /Clear filters/.test(t))
+    await clickIf(page, 'button:has-text("Clear filters")', 700)
+    const cleared = sent.log[sent.log.length - 1] || {}
+    check('Clear filters sends a request with no filters', Object.keys(cleared).every(k => ['limit', 'offset'].includes(k)), JSON.stringify(cleared))
+    sent.enrolment = 0
+    await page.locator('[data-testid="log-row"]').first().click().catch(() => {})
+    await page.waitForTimeout(800)
+    t = await text(page)
+    check('a log row opens the individual history drawer', sent.enrolment === 1 && /Individual history/i.test(t), String(sent.enrolment))
+    await clickIf(page, 'button[aria-label="Close"]', 300)
+
     // ── Steps and templates ─────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Steps and templates")', 800)
     t = await text(page)
@@ -452,10 +533,12 @@ const run = async () => {
     await page.goto(BASE + '/admin/comms/campaigns/seq-1', { waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(1200)
     check('Overview has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
-    for (const tab of ['Recipients', 'Steps and templates', 'Setup']) {
+    for (const tab of ['Recipients', 'Log', 'Steps and templates', 'Setup']) {
       await clickIf(page, `button:has-text("${tab}")`, 900)
       check(`${tab} has no horizontal page overflow at 390px`, (await overflow(page)) <= 1, String(await overflow(page)))
     }
+    await clickIf(page, 'button:has-text("Log")', 800)
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-log-390.png`, fullPage: true })
     await clickIf(page, 'button:has-text("Recipients")', 800)
     await page.locator('[role="button"]:has-text("Alpha CC")').first().click().catch(() => {})
     await page.waitForTimeout(800)

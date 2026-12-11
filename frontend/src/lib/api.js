@@ -215,6 +215,16 @@ function tzQuery() {
   return tz ? `?tz=${encodeURIComponent(tz)}` : ''
 }
 
+// The campaign log's filters as a query string. Only the filters that are set are sent.
+function commsSeqLogQuery(f, page) {
+  const qs = new URLSearchParams()
+  for (const k of ['date_from', 'date_to', 'club', 'contact', 'template', 'segment', 'step', 'result']) {
+    if (f[k]) qs.set(k, f[k])
+  }
+  if (page) { qs.set('limit', String(page.limit)); qs.set('offset', String(page.offset)) }
+  return qs.toString()
+}
+
 export const api = {
   // Set BetterIQ's Grade Type / Match Type filter. Lives on `api` (not just as
   // a bare export) because every caller already holds this object, and the
@@ -4544,6 +4554,18 @@ export const api = {
     qs.set('limit', String(limit))
     qs.set('offset', String(offset))
     return request(`/club-admin/comms/sequences/${id}/recipients?${qs.toString()}`)
+  },
+  commsSeqLog: (id, f = {}, { limit = 50, offset = 0 } = {}) =>
+    request(`/club-admin/comms/sequences/${id}/log?${commsSeqLogQuery(f, { limit, offset })}`),
+  // The same filters as a CSV download, named by the server.
+  commsSeqLogCsv: async (id, f = {}) => {
+    const res = await fetch(`${BASE}/club-admin/comms/sequences/${id}/log.csv?${commsSeqLogQuery(f)}`, { credentials: 'include' })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Download failed (${res.status})`)
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'campaign-log.csv'
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a'); a.href = url; a.download = name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
   },
   commsSeqEnrolment: (id, enrolmentId) =>
     request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}`),

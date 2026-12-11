@@ -385,6 +385,48 @@ async def recipients(sequence_id: str, q: str = "", state: str = "", limit: int 
     return await reports.recipients(db, seq, q=q, state=state, limit=max(1, min(limit, 200)), offset=max(0, offset))
 
 
+def _log_filters(date_from: str, date_to: str, club: str, contact: str, template: str, segment: str, step: str, result: str) -> dict:
+    if result and result not in reports.LOG_RESULTS:
+        raise HTTPException(status_code=422, detail=f"result must be one of: {', '.join(reports.LOG_RESULTS)}")
+    for label, v in (("from", date_from), ("to", date_to)):
+        if v:
+            try:
+                datetime.strptime(v, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"The {label} date must look like 2026-12-09.")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="The from date is after the to date.")
+    return dict(date_from=date_from, date_to=date_to, club=club, contact=contact, template=template,
+                segment=segment, step=step, result=result)
+
+
+@router.get("/{sequence_id}/log")
+async def campaign_log(sequence_id: str, date_from: str = "", date_to: str = "", club: str = "", contact: str = "",
+                       template: str = "", segment: str = "", step: str = "", result: str = "",
+                       limit: int = 50, offset: int = 0, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Every email this campaign has sent, failed or skipped, newest first, searchable by date range, club,
+    contact, template, segment, step and result."""
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    f = _log_filters(date_from, date_to, club, contact, template, segment, step, result)
+    return await reports.campaign_log(db, seq, limit=max(1, min(limit, 200)), offset=max(0, offset), **f)
+
+
+@router.get("/{sequence_id}/log.csv")
+async def campaign_log_csv(sequence_id: str, date_from: str = "", date_to: str = "", club: str = "", contact: str = "",
+                           template: str = "", segment: str = "", step: str = "", result: str = "",
+                           ctx=_require, db: AsyncSession = Depends(get_db)):
+    """The same filtered log as a CSV download."""
+    from fastapi.responses import Response
+    _, org = ctx
+    seq = await _get(db, org, sequence_id)
+    f = _log_filters(date_from, date_to, club, contact, template, segment, step, result)
+    body = await reports.campaign_log_csv(db, seq, **f)
+    name = "".join(c if c.isalnum() or c in "-_" else "-" for c in (seq.name or "campaign").lower()).strip("-") or "campaign"
+    return Response(content=body, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-log.csv"'})
+
+
 @router.get("/{sequence_id}/enrolments/{enrolment_id}")
 async def enrolment(sequence_id: str, enrolment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
     _, org = ctx

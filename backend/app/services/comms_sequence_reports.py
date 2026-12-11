@@ -490,3 +490,144 @@ async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[dat
         ended += 1 if w.expired else 0
     return {"clubs": len(units), "contacts": sum(len(u.contacts) for u in units.values()),
             "clubs_in_trial": in_trial, "clubs_trial_ended": ended}
+
+
+# ─── the campaign log ────────────────────────────────────────────────────────
+
+#: What the log's Result filter offers. "sending" is an email written to the log but not yet handed to the provider.
+LOG_RESULTS = ("sent", "failed", "skipped")
+LOG_MAX_EXPORT = 50000
+
+
+#: The log is always read in Perth, Western Australia time (BetterCricket's home time), whatever time zone the
+#: campaign's own send times use. Dates, day headings, times and the CSV all follow it.
+LOG_TZ_NAME = "Australia/Perth"
+
+
+def _day_bounds(seq, date_from: str, date_to: str):
+    """``(start, end)`` UTC instants for a date range read as calendar days in Perth time, so "9 Dec" means
+    the Perth day. ``end`` is exclusive. Either may be None. A malformed date raises ValueError, which the
+    route turns into a 422."""
+    from datetime import date, time, timedelta
+    tz = eng._tz(LOG_TZ_NAME)
+    start = end = None
+    if date_from:
+        start = datetime.combine(date.fromisoformat(date_from), time.min, tzinfo=tz).astimezone(timezone.utc)
+    if date_to:
+        end = datetime.combine(date.fromisoformat(date_to) + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return start, end
+
+
+def _log_query(seq, *, date_from="", date_to="", club="", contact="", template="", segment="", step="", result=""):
+    """The one query behind the log, the totals, the facets and the CSV, so they can never disagree.
+    One row per attempt at one contact: an email sent, one that failed, or one a step skipped."""
+    entry_seg = E.entry_criteria["segment"].astext
+    row_seg = V.criteria["matched_segment"].astext
+    q = (select(V, E.label, E.marketing_club_id, entry_seg.label("entry_segment"))
+         .join(E, E.id == V.enrolment_id)
+         .where(V.sequence_id == seq.id, V.event_type.in_(ATTEMPT_TYPES)))
+    if result:
+        q = q.where(V.event_type.in_(("sent", "queued")) if result == "sent" else V.event_type == result)
+    start, end = _day_bounds(seq, date_from, date_to)
+    if start is not None:
+        q = q.where(V.created_at >= start)
+    if end is not None:
+        q = q.where(V.created_at < end)
+    if (club or "").strip():
+        q = q.where(E.label.ilike(f"%{club.strip()}%"))
+    if (contact or "").strip():
+        like = f"%{contact.strip()}%"
+        q = q.where(or_(V.email.ilike(like), V.contact_name.ilike(like)))
+    if (template or "").strip():
+        q = q.where(V.template_name == template.strip())
+    if (segment or "").strip():
+        # The segment that chose the template row, or the entry segment the club came in through.
+        q = q.where(or_(row_seg == segment.strip(), entry_seg == segment.strip()))
+    if (step or "").strip():
+        q = q.where(V.step_name == step.strip())
+    return q
+
+
+def _log_row(ev, club, club_id, entry_segment, deliv) -> dict:
+    kind = {"queued": "sending"}.get(ev.event_type, ev.event_type)
+    crit = ev.criteria or {}
+    return {
+        "id": str(ev.id), "at": _iso(ev.created_at), "enrolment_id": str(ev.enrolment_id),
+        "club": club, "marketing_club_id": str(club_id) if club_id else None,
+        "contact_id": str(ev.contact_id) if ev.contact_id else None,
+        "contact_name": ev.contact_name, "email": ev.email,
+        "step": ev.step, "step_name": ev.step_name,
+        "template_id": str(ev.template_id) if ev.template_id else None, "template": ev.template_name,
+        # The segment row that chose this template (null: the step's default row), and the entry segment.
+        "segment": crit.get("matched_segment"), "entry_segment": entry_segment,
+        "recipient_rule": crit.get("recipient_rule"),
+        "result": kind, "reason": ev.reason,
+        "delivery": (deliv.get(ev.recipient_id) or "sent") if ev.event_type == "sent" else None,
+    }
+
+
+async def campaign_log(s: AsyncSession, seq: CommsSequence, *, limit: int = 50, offset: int = 0, **filters) -> dict:
+    """A searchable log of every email attempt in one campaign, newest first. Filters (all optional, all
+    combinable): ``date_from`` / ``date_to`` (campaign-time-zone days, inclusive), ``club``, ``contact``
+    (name or email), ``template``, ``segment`` (the row's segment or the entry segment), ``step``, ``result``.
+    Returns the page of rows, the totals for the WHOLE filtered set, and the facets the dropdowns offer."""
+    base = _log_query(seq, **filters)
+    sub = base.with_only_columns(V.id, V.event_type, V.enrolment_id, V.email).order_by(None).subquery()
+    tot = (await s.execute(select(
+        func.count(),
+        func.count().filter(sub.c.event_type.in_(("sent", "queued"))),
+        func.count().filter(sub.c.event_type == "failed"),
+        func.count().filter(sub.c.event_type == "skipped"),
+        func.count(distinct(sub.c.enrolment_id)),
+        func.count(distinct(func.lower(sub.c.email))).filter(sub.c.email.isnot(None)),
+    ).select_from(sub))).one()
+    rows = (await s.execute(base.order_by(V.created_at.desc(), V.id).limit(limit).offset(offset))).all()
+    deliv = await _delivery_by_recipient(s, [r[0].recipient_id for r in rows if r[0].event_type == "sent"])
+    return {
+        "total": int(tot[0]), "limit": limit, "offset": offset,
+        "totals": {"sent": int(tot[1]), "failed": int(tot[2]), "skipped": int(tot[3]),
+                   "clubs": int(tot[4]), "contacts": int(tot[5])},
+        "timezone": LOG_TZ_NAME,
+        "rows": [_log_row(ev, club, cid, eseg, deliv) for ev, club, cid, eseg in rows],
+        "facets": await log_facets(s, seq),
+    }
+
+
+async def log_facets(s: AsyncSession, seq: CommsSequence) -> dict:
+    """The names the log's dropdowns offer, from what this campaign has actually done."""
+    scope = (V.sequence_id == seq.id, V.event_type.in_(ATTEMPT_TYPES))
+    templates = (await s.execute(select(V.template_name).where(*scope, V.template_name.isnot(None))
+                                 .group_by(V.template_name).order_by(V.template_name))).scalars().all()
+    steps = (await s.execute(select(V.step, V.step_name).where(*scope, V.step_name.isnot(None))
+                             .group_by(V.step, V.step_name).order_by(V.step))).all()
+    row_segs = (await s.execute(select(V.criteria["matched_segment"].astext).where(*scope).distinct())).scalars().all()
+    entry_segs = (await s.execute(select(E.entry_criteria["segment"].astext).where(E.sequence_id == seq.id).distinct())).scalars().all()
+    return {"templates": list(templates), "steps": list(dict.fromkeys(n for _, n in steps)),
+            "segments": sorted({x for x in (*row_segs, *entry_segs) if x}, key=str.lower)}
+
+
+async def campaign_log_csv(s: AsyncSession, seq: CommsSequence, **filters) -> str:
+    """The same filtered log as a CSV, in Perth time. Cells that a spreadsheet would read as a
+    formula are quoted with a leading apostrophe. Times are Perth time."""
+    import csv
+    import io
+    tz = eng._tz(LOG_TZ_NAME)
+    base = _log_query(seq, **filters)
+    rows = (await s.execute(base.order_by(V.created_at.desc(), V.id).limit(LOG_MAX_EXPORT))).all()
+    deliv = await _delivery_by_recipient(s, [r[0].recipient_id for r in rows if r[0].event_type == "sent"])
+
+    def safe(v):
+        v = "" if v is None else str(v)
+        return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Date", "Time", "Club", "Contact", "Email", "Step", "Template", "Segment (template row)",
+                "Entry segment", "Result", "Delivery", "Reason"])
+    for ev, club, cid, eseg in rows:
+        r = _log_row(ev, club, cid, eseg, deliv)
+        local = ev.created_at.astimezone(tz)
+        w.writerow([safe(x) for x in (local.strftime("%Y-%m-%d"), local.strftime("%H:%M"), r["club"], r["contact_name"], r["email"],
+                                      r["step_name"], r["template"], r["segment"] or "", r["entry_segment"] or "", r["result"],
+                                      r["delivery"] or "", r["reason"])])
+    return buf.getvalue()
