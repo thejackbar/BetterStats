@@ -177,16 +177,16 @@ async function pickerReady(page) {
   const { ctx, page, errors } = await open('/admin')
   await page.waitForURL(/\/admin\/association$/, { timeout: 20000 }).catch(() => {})
   ck('a workspace opening /admin lands on BetterAssociation', /\/admin\/association$/.test(page.url()), page.url())
-  await waitFor(page.getByTestId('assoc-source'))
+  const onHome = await waitFor(page.getByTestId('assoc-source'))
   for (const label of ['Round Tracker', 'Post Designer', 'Associations', 'Branding']) {
     ck(`the module menu offers ${label}`, await seen(page.getByRole('link', { name: new RegExp(`^${label}$`) })))
   }
-  ck('the club dashboard is not in the menu', !(await seen(page.getByRole('link', { name: /^Dashboard$/ }))))
+  ck('the club dashboard is not in the menu', onHome && !(await seen(page.getByRole('link', { name: /^Dashboard$/ }))))
   ck('the module names itself BetterAssociation', await seen(page.getByText(/BetterAssociation/).first()))
-  ck('the old strip above the page is gone', !(await seen(page.getByTestId('association-workspace-banner'))))
+  ck('the old strip above the page is gone', onHome && !(await seen(page.getByTestId('association-workspace-banner'))))
   ck('a super admin can leave the workspace from the menu', await seen(page.getByTestId('leave-workspace')))
   ck('the saved association is listed', (await page.getByTestId('assoc-source').count()) === 1)
-  ck('no page errors on landing', errors.length === 0, errors.join(' | '))
+  ck('no page errors on landing', onHome && errors.length === 0, errors.join(' | '))
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/association-home.png` })
   await ctx.close()
 }
@@ -201,7 +201,7 @@ async function pickerReady(page) {
 {
   const { ctx, page, calls } = await open('/admin/association')
   await waitFor(page.getByTestId('assoc-source'))
-  await page.getByLabel('Association page link').fill(PSWL)
+  await page.getByLabel('Association page link').fill(PSWL, { timeout: 5000 }).catch(() => {})
   await press(page.getByTestId('assoc-add'))
   await waitFor(page.getByTestId('assoc-note'), 5000)
   const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/admin/association/sources'))
@@ -213,7 +213,7 @@ async function pickerReady(page) {
   await press(page.getByTestId('assoc-source').first().getByRole('button', { name: /choose which grades/ }))
   await waitFor(page.getByTestId('assoc-source-grades'))
   const chips = page.getByTestId('assoc-source-grades').first().getByRole('button')
-  ck('the saved ticks show: Under 17 starts unticked', (await page.getByTestId('assoc-source-grades').first().getByRole('button', { name: 'Under 17' }).getAttribute('aria-pressed')) === 'false')
+  ck('the saved ticks show: Under 17 starts unticked', (await page.getByTestId('assoc-source-grades').first().getByRole('button', { name: 'Under 17' }).getAttribute('aria-pressed', { timeout: 3000 }).catch(() => null)) === 'false')
   ck('every grade of the association is listed', (await chips.count()) === 4)
   await press(page.getByTestId('assoc-source-grades').first().getByRole('button', { name: 'Under 17' }))
   await page.waitForTimeout(400)
@@ -271,7 +271,7 @@ async function pickerReady(page) {
   // Narrow by a group chip: only the T20 group leaves nothing to pull that weekend.
   await press(page.getByRole('button', { name: /^None$/ }))
   await page.waitForTimeout(500)
-  ck('results: None unticks every grade and the Pull button greys out', (await page.getByTestId('assoc-grade-chip').evaluateAll((els) => els.every((e) => e.getAttribute('aria-pressed') === 'false'))) && !(await seen(page.getByTestId('assoc-week'))))
+  ck('results: None unticks every grade and the Pull button greys out', (await page.getByTestId('assoc-grade-chip').count()) > 0 && (await page.getByTestId('assoc-grade-chip').evaluateAll((els) => els.every((e) => e.getAttribute('aria-pressed') === 'false'))) && !(await seen(page.getByTestId('assoc-week'))))
   await ctx.close()
 }
 
