@@ -1095,3 +1095,21 @@ Follow-up (same release): the two enrolment choices were renamed ("Any club whic
 ## Activation defaults to only new clubs on the server too (v9.173.6.1)
 
 `ActivateIn.include_existing` now defaults to false, matching the screen's pre-selected choice. Two checks added to `verify_comms_sequences.py` (the model default, and a default activation writing the baseline and emailing nobody today); the control run against the old default fails exactly those two.
+
+## A running campaign can be edited (v9.173.7)
+
+Asked for: "I want to be able to change any element of the Campaign setup at any time." Until now `PUT /{id}` refused an active campaign ("Pause it first") and the Setup tab read only, because enrolled clubs track their place as a step number and changing the steps under them could skip or resend an email.
+
+What changed, and why each piece was needed:
+
+- **Stable step ids.** No migration: `id` lives in the steps JSON. A campaign saved before this reads as `legacy-N`, so its first save keeps every club where it was (checked).
+- **Remap on save.** `remap_next_step` moves each active club with its step. The rule set (follow the waiting step; a removed step hands over to the next surviving later step; never backwards; never a step already attempted) was tightened mid-build after finding that, from position alone, a reorder could put a step a club had already received ahead of it and resend it. The history-based `had` set closes that. The control run (clubs tracked by position) fails on the move, the report and the resend.
+- **Locking.** `run_sequence` holds a row lock on the campaign for its planning transaction; a save takes the same lock. Test: a pass started while a save holds the row waits, then carries on.
+- **No surprise sends.** A new entry segment or a return to rolling writes a baseline unless the person chooses to enrol the clubs that qualify; a schedule change on a recurring campaign marks the already-due cycle as run. Control run without the cycle guard emails both test clubs on the spot.
+- **Reports.** The Steps and templates report groups by step id and keeps a removed step's results.
+- **Screen.** Setup is editable while running or paused; Save changes opens a confirmation that lists what the save does; the existing "Pause" stays as its own action.
+
+Proof: `backend/verification/verify_comms_live_edit.py` (25 checks, real Postgres, real engine passes; `VERIFY_CONTROL=by_position`), `verify_comms_sequences.py` (the old "an active campaign cannot be edited" check is now "can be edited and stays running"), and browser checks in `verify_comms_campaigns_browser.mjs` (confirm text, no request before confirming, ids on the wire, entry choice on the wire, paused still editable, 390px modal). Browser control: the old read-only gate fails the first new check.
+
+Not changed: an ended campaign is still closed, and a completed club is not reopened when an email is added at the end. Those need a decision about whether finished clubs should get new emails.
+

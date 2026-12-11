@@ -122,6 +122,7 @@ function formFrom(seq) {
     send_time: seq.send_time || '09:00',
     timezone: seq.timezone || DEFAULT_TZ,
     steps: (seq.steps || []).map(s => ({
+      id: s.id, // a step keeps its id, so a running campaign knows which step is which
       name: s.name || '',
       anchor: s.anchor || 'enrolment',
       offset_days: s.offset_days ?? 0,
@@ -332,9 +333,11 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
   )
 }
 
-function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
+function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }) {
   const [form, setForm] = useState(() => formFrom(seq))
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [includeExisting, setIncludeExisting] = useState(false) // the safe default, same as activating
   const [err, setErr] = useState('')
   const base = useRef(JSON.stringify(formFrom(seq)))
   const dirty = JSON.stringify(form) !== base.current
@@ -364,6 +367,29 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   })
   const setRec = patch => set({ recurrence: { ...form.recurrence, ...patch } })
 
+  // A running campaign: what this save changes, in plain words, so nothing is done blind.
+  const liveChanges = (() => {
+    if (!live) return null
+    const was = formFrom(seq)
+    const oldIds = was.steps.map(x => x.id)
+    const newIds = form.steps.map(x => x.id).filter(Boolean)
+    const added = form.steps.filter(x => !x.id).length
+    const removed = oldIds.filter(id => !newIds.includes(id)).length
+    const kept = oldIds.filter(id => newIds.includes(id))
+    const reordered = JSON.stringify(kept) !== JSON.stringify(newIds.filter(id => oldIds.includes(id)))
+    const entryChanged = form.entry_segment_id !== was.entry_segment_id
+    const toRolling = was.schedule_mode !== 'rolling' && form.schedule_mode === 'rolling'
+    const lines = []
+    if (added) lines.push(`${added} new email${added === 1 ? '' : 's'} added. Clubs already past that point are not sent it.`)
+    if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
+    if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
+    if (form.goal_kind !== was.goal_kind || form.goal_segment_id !== was.goal_segment_id) lines.push('The goal changed. Clubs that already meet it leave the campaign at the next pass.')
+    if (form.schedule_mode !== was.schedule_mode) lines.push(form.schedule_mode === 'recurring'
+      ? 'The campaign now picks its audience on a schedule. Clubs already in it finish their sequence. A run that was already due is skipped.'
+      : 'The campaign now enrols clubs as they qualify. Clubs from earlier scheduled runs finish their sequence.')
+    return { lines, enrolChoice: (entryChanged || toRolling) && form.schedule_mode === 'rolling', entryChanged }
+  })()
+
   const save = async () => {
     const problems = formProblems(form)
     if (problems.length) {
@@ -373,18 +399,33 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
     setBusy(true)
     setErr('')
     try {
-      const saved = await api.commsSeqUpdate(seq.id, bodyFrom(form))
+      const payload = bodyFrom(form)
+      if (live && liveChanges?.enrolChoice) payload.include_existing = includeExisting
+      const saved = await api.commsSeqUpdate(seq.id, payload)
       base.current = JSON.stringify(formFrom(saved))
       setForm(formFrom(saved))
       onSaved(saved)
-      onToast({ title: 'Saved', body: 'The campaign has been updated.' })
+      const im = saved.impact
+      onToast({
+        title: 'Saved',
+        body: im
+          ? [`${im.clubs_in_campaign} club${im.clubs_in_campaign === 1 ? ' is' : 's are'} in the campaign${im.clubs_moved ? `, ${im.clubs_moved} moved to follow their email.` : '. None needed moving.'}`, ...(im.notes || [])].join(' ')
+          : 'The campaign has been updated.',
+      })
       return saved
     } catch (e) {
       setErr(e.message)
       return null
     } finally {
       setBusy(false)
+      setConfirming(false)
     }
+  }
+  const askToSave = () => {
+    const problems = formProblems(form)
+    if (problems.length) { setErr(problems.join(' ')); return }
+    setErr('')
+    setConfirming(true)
   }
   const saveAndPreview = async () => {
     if (dirty) {
@@ -398,9 +439,13 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   return (
     <div className="max-w-3xl space-y-6">
       {!editable && (
-        <Note toneKey="warn">
-          A {seq.status === 'active' ? 'running' : 'ended'} campaign cannot be edited. Pause it first to change the setup.
-          {seq.status === 'ended' ? ' An ended campaign stays as a record of what it did.' : ''}
+        <Note toneKey="warn">An ended campaign cannot be edited. It stays as a record of what it did.</Note>
+      )}
+      {live && (
+        <Note toneKey="calm">
+          This campaign has clubs in it, and you can change any part of it. Clubs carry on from where they are: nobody is sent an
+          email twice, and nothing here sends an email by itself. Timing, templates, who receives each email and the goal apply from each
+          club's next email.
         </Note>
       )}
 
@@ -556,10 +601,44 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
       {err && <div className="text-[13px] text-pb-red">{err}</div>}
       {editable && (
         <div className="flex flex-wrap items-center gap-2 pt-1 pb-6">
-          <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
-          <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+          {live ? (
+            <Button variant="primary" disabled={!dirty || busy} onClick={askToSave}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          ) : (
+            <>
+              <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
+              <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+            </>
+          )}
           {dirty && <span className="text-[12px] text-pb-faint">Unsaved changes</span>}
         </div>
+      )}
+      {confirming && (
+        <Modal onClose={() => setConfirming(false)} title="Save changes to a running campaign?"
+          subtitle="Clubs already in the campaign carry on from where they are. Nobody is sent an email twice, and saving sends nothing by itself."
+          footer={<>
+            <Button onClick={() => setConfirming(false)}>Keep editing</Button>
+            <Button variant="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          </>}>
+          <div className="space-y-3 text-[13px] text-pb-dim" data-testid="live-save-confirm">
+            {liveChanges.lines.length > 0 && (
+              <ul className="list-disc pl-5 space-y-1">{liveChanges.lines.map(l => <li key={l}>{l}</li>)}</ul>
+            )}
+            {liveChanges.enrolChoice && (
+              <div className="space-y-2" role="radiogroup" aria-label="Who to enrol">
+                <Caption>Clubs that already qualify</Caption>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                </label>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> Clubs that qualify now are enrolled at the next pass.</span>
+                </label>
+              </div>
+            )}
+            {liveChanges.lines.length === 0 && !liveChanges.enrolChoice && <p>Timing, wording, templates and recipients change from each club's next email.</p>}
+          </div>
+        </Modal>
       )}
     </div>
   )
@@ -1187,7 +1266,7 @@ function StepResults({ seq }) {
             <TableRow cols={STEP_COLS} minWidth={STEP_MIN} selected>
               <Cell first>
                 <div className="font-semibold text-pb-text truncate">{st.step + 1}. {st.name}</div>
-                <div className="text-[11.5px] text-pb-faint truncate">{describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
+                <div className="text-[11.5px] text-pb-faint truncate">{st.removed ? 'No longer in the campaign' : describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
               </Cell>
               <Cell num>{st.clubs_reached}</Cell>
               <Cell num>{st.sent}</Cell>
@@ -1267,7 +1346,8 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   if (!seq || !options) return <Empty>Loading…</Empty>
 
   const status = seq.status
-  const editable = status === 'draft' || status === 'paused'
+  const editable = status !== 'ended'
+  const live = status === 'active' || status === 'paused'
   const everRan = !!seq.activated_at
   const actions = (
     <>
@@ -1306,7 +1386,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       {tab === 'log' && <CampaignLog seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
-        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}
+        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable} live={live}
           onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 

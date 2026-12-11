@@ -300,10 +300,21 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
         for rid, et in (await s.execute(select(EmailEvent.recipient_id, EmailEvent.event_type)
                                         .where(EmailEvent.recipient_id.in_(rids)))).all():
             prov.setdefault(rid, set()).add(et)
-    steps = seq.steps or []
+    steps = eng.with_step_ids(seq.steps)
+
+    def _sid(x):    # the step an event belongs to: by id, so editing the steps never re-labels history
+        return (x.criteria or {}).get("step_id") or (f"legacy-{x.step}" if x.step is not None else None)
+
+    live_ids = {st["id"] for st in steps}
+    # Steps that were removed from the campaign keep their results, after the current ones.
+    removed: dict = {}
+    for x in sorted(evs, key=lambda e: e.created_at or datetime.min.replace(tzinfo=timezone.utc)):
+        k = _sid(x)
+        if k and k not in live_ids:
+            removed[k] = {"id": k, "name": f"{x.step_name or 'Step'} (removed)", "anchor": None, "offset_days": None, "removed": True}
     out = []
-    for i, st in enumerate(steps):
-        mine = [x for x in evs if x.step == i]
+    for i, st in enumerate([*steps, *removed.values()]):
+        mine = [x for x in evs if _sid(x) == st["id"]]
         tpls: dict = {}
         for x in mine:
             key = str(x.template_id) if x.template_id else None
@@ -326,6 +337,7 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
                 t["skipped"] += 1
         out.append({
             "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "removed": bool(st.get("removed")),
             "clubs_reached": len({x.enrolment_id for x in mine}),
             "sent": sum(1 for x in mine if x.event_type in ("sent", "queued")),
             "failed": sum(1 for x in mine if x.event_type == "failed"),

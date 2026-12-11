@@ -22,7 +22,8 @@
 //   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
 //     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
-//   * Pause POSTs /pause and the Setup tab then says it is read only (no Save button);
+//   * A running campaign's Setup is editable: Save changes asks first and explains what happens to clubs in it, the entry
+//     segment choice reaches the wire, steps keep their ids; Pause POSTs /pause and the campaign stays editable;
 //   * End campaign asks first, then POSTs /end;
 //   * no page errors, and no horizontal overflow at 390px on any tab.
 //
@@ -56,7 +57,7 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [] }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [] }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -165,8 +166,10 @@ const routes = (page) => page.route('**/api/**', async (route) => {
       if (method === 'GET') return json(SEQS.find(x => x.id === m[1]) || SEQS[0])
       if (method === 'PUT') {
         sent.update = JSON.parse(body)
-        SEQS[0] = { ...SEQS[0], ...sent.update, updated_at: new Date().toISOString() }
-        return json(SEQS[0])
+        sent.updates.push(sent.update)
+        SEQS[0] = { ...SEQS[0], ...sent.update, steps: sent.update.steps.map((x, i) => ({ ...x, id: x.id || `new-${i}` })), updated_at: new Date().toISOString() }
+        const live = ['active', 'paused'].includes(SEQS[0].status)
+        return json(live ? { ...SEQS[0], impact: { clubs_in_campaign: 3, clubs_moved: 1, clubs_finishing: 0, enrolled_now: 0, notes: [] } } : SEQS[0])
       }
     }
     if (/\/preview$/.test(path)) { sent.preview++; return json(PREVIEW) }
@@ -507,19 +510,52 @@ const run = async () => {
     await ctx.close()
   }
 
-  // ── Pause makes Setup read only; End asks first ───────────────────────────
+  // ── A running campaign can be edited; End asks first ───────────────────────────
   {
     SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
-      steps: [{ name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
     sent.pause = 0; sent.end = 0
     const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
     await clickIf(page, 'button:has-text("Setup")', 600)
     let t = await text(page)
-    check('a running campaign cannot be edited: Setup is read only with no Save', /cannot be edited/.test(t) && !/Save draft/.test(t), t.slice(0, 200))
+    check('a running campaign can be edited: Setup says so and offers Save changes (no Preview and activate)',
+      /you can change any part of it/i.test(t) && /Save changes/.test(t) && !/Preview and activate/.test(t) && !/cannot be edited/.test(t), t.slice(0, 300))
+    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]').isEnabled().catch(() => false))
+    // Rename, add an email, remove the existing one's template row: the confirm says what will happen.
+    sent.updates = []
+    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v2').catch(() => {})
+    check('Save changes waits until something changed', !(await page.locator('button:has-text("Save changes")').first().isDisabled()))
+    await clickIf(page, 'button:has-text("Add an email")', 300)
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    t = await text(page)
+    check('saving asks first and explains, in plain words, what happens to clubs already in the campaign',
+      /Save changes to a running campaign\?/.test(t) && /nobody is sent an email twice/i.test(t) && /1 new email added/.test(t) && sent.updates.length === 0, t.slice(0, 400))
+    check('nothing is sent to the server until it is confirmed', sent.updates.length === 0)
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    const up = sent.updates[0] || {}
+    check('confirming sends the whole definition with every existing step keeping its id and no enrol choice',
+      sent.updates.length === 1 && up.name === 'Trial onboarding v2' && up.steps.length === 2 && up.steps[0].id === 'step-welcome' && !up.steps[1].id
+        && !('include_existing' in up), JSON.stringify(up.steps && up.steps.map(x => x.id)))
+    t = await text(page)
+    check('the toast says how many clubs are in the campaign and how many moved', /3 clubs are in the campaign, 1 moved to follow their email/.test(t), t.slice(0, 300))
+    // Changing the entry segment asks who to enrol, defaulting to the safe choice.
+    sent.updates = []
+    await clickIf(page, 'button:has-text("Setup")', 400)
+    const entrySel = page.locator('select').filter({ has: page.locator('option:has-text("Onboarding complete")') }).first()
+    await entrySel.selectOption('seg-onboarded').catch(() => {})
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    t = await text(page)
+    check('changing the entry segment asks whether clubs that already qualify are enrolled, defaulting to only new clubs',
+      /Clubs that already qualify/i.test(t) && /Only new clubs meeting the criteria/.test(t) && (await page.locator('input[name="live-existing"]').first().isChecked()), t.slice(0, 400))
+    await page.locator('input[name="live-existing"]').nth(1).check().catch(() => {})
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    check('the choice reaches the wire as include_existing', sent.updates.length === 1 && sent.updates[0].include_existing === true && sent.updates[0].entry_segment_id === 'seg-onboarded', JSON.stringify(sent.updates[0] && [sent.updates[0].include_existing, sent.updates[0].entry_segment_id]))
     await clickIf(page, 'button:has-text("Pause")', 900)
     t = await text(page)
     check('Pause POSTs /pause', sent.pause === 1)
-    check('a paused campaign can be edited again', /Save draft/.test(t) && /Paused/.test(t), t.slice(0, 200))
+    check('a paused campaign is still editable', /Save changes/.test(t) && /Paused/.test(t), t.slice(0, 200))
     await clickIf(page, 'button:has-text("End campaign")', 500)
     t = await text(page)
     check('End asks before doing anything', /End this campaign\?/.test(t) && sent.end === 0)
@@ -533,7 +569,7 @@ const run = async () => {
   // ── 390px: nothing may push the page sideways ─────────────────────────────
   {
     SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
-      steps: [{ name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-next', segment_id: 'seg-onboarded' }, { template_id: 'tpl-welcome', segment_id: null }] }] })]
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-next', segment_id: 'seg-onboarded' }, { template_id: 'tpl-welcome', segment_id: null }] }] })]
     const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns', 390)
     check('the list has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
     await page.goto(BASE + '/admin/comms/campaigns/seq-1', { waitUntil: 'domcontentloaded' })
@@ -543,6 +579,15 @@ const run = async () => {
       await clickIf(page, `button:has-text("${tab}")`, 900)
       check(`${tab} has no horizontal page overflow at 390px`, (await overflow(page)) <= 1, String(await overflow(page)))
     }
+    await clickIf(page, 'button:has-text("Setup")', 600)
+    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v3').catch(() => {})
+    await clickIf(page, 'button:has-text("Add an email")', 300)
+    await clickIf(page, 'button:has-text("Save changes")', 600)
+    check('the running-campaign save confirmation shows at 390px', (await page.locator('[data-testid="live-save-confirm"]').count()) === 1)
+    check('the save confirmation has no horizontal page overflow at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-live-save-390.png` })
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
     await clickIf(page, 'button:has-text("Log")', 800)
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/campaigns-log-390.png`, fullPage: true })
     await clickIf(page, 'button:has-text("Recipients")', 800)
