@@ -13,7 +13,9 @@ import { TOOL_TITLE } from '../../components/admin/socialpost/ToolRail'
 import StartScreen from '../../components/admin/socialpost/StartScreen'
 import { SaveTemplateDialog, TemplatesMenu, TemplateSyncNote, timeAgo } from '../../components/admin/socialpost/SavedTemplates'
 import MobileQuickPost from '../../components/admin/socialpost/MobileQuickPost'
-import { CompetitionLineupBox, CompetitionLinkInput, CrestLibrary, PlayhqNotice, SkippedNote, TotwClubCap, COMPETITION_LINK_HELP, smallestCap } from '../../components/admin/socialpost/CompetitionControls'
+import { CompetitionLineupBox, CompetitionLinkInput, CrestLibrary, PlayhqNotice, SkippedNote, TotwClubCap, COMPETITION_LINK_HELP, smallestCap, WeekendList } from '../../components/admin/socialpost/CompetitionControls'
+import AssociationRoundPicker from '../../components/association/AssociationRoundPicker'
+import { gradeSlides } from '../../lib/associationRound'
 import TextPanel from '../../components/admin/socialpost/panels/TextPanel'
 import ShapesPanel from '../../components/admin/socialpost/panels/ShapesPanel'
 import ClubDataPanel from '../../components/admin/socialpost/panels/ClubDataPanel'
@@ -94,6 +96,7 @@ import { TeamOfWeekGrid, TeamOfWeekBoard, TeamOfWeekCards, TOTW_MIN, TOTW_MAX, T
 import { MAKEUP_KINDS, MAKEUP_LABELS, FANTASY_MAKEUP, makeupSize, poolKinds, pickMakeup, shortfallText } from '../../social/totwMakeup'
 import { exportNodeToPng } from '../../social/exportImage'
 import { shortClubName, stripGradeTail } from '../../social/clubNames'
+import { realComp, postDate, postTime, dropGradeAfterDash } from '../../social/postText'
 import { crestColour, paletteFromColour } from '../../social/crestColour'
 import { NO_WINNER_KINDS, noWinnerLine, noWinnerWord, detectNoWinner } from '../../social/resultOutcome'
 import { SocialBackground, SocialBackgroundDefs, SOCIAL_BACKGROUNDS, GRADIENT_ANGLES, LINED_BACKGROUNDS, CLEAN_BACKGROUNDS, LIGHT_BACKGROUNDS, DEFAULT_COLORS as BG_DEFAULT_COLORS } from '../../social/SocialBackgrounds'
@@ -101,7 +104,7 @@ import { EVENT_TEMPLATES, EVENT_PRESETS, DEFAULT_EVENT, resolveMotif, eventPalet
 import EventPostEditor from '../../components/admin/EventPostEditor'
 import { BlankCanvas, newBlankItem, defaultBlankItems, withDesign, itemBBox, headshotUrl, resolveBlankColor } from '../../social/blank-template'
 import { resolveBind } from '../../social/boundResolve'
-import { useFxUrls, collectPhotos, mapPhotos, resolveFx, needsPixels } from '../../social/designFx'
+import { useFxUrls, collectPhotos, mapPhotos, resolveFx, needsPixels, cleanPhotoFx } from '../../social/designFx'
 import { parseTemplateFile, itemsFromTemplate, templateWarnings, boundSlotCount } from '../../social/boundFields'
 import { CustomLayout, CUSTOM_LAYOUT_ID, CUSTOM_LAYOUTS, CUSTOM_LAYOUT_IDS, CUSTOM_PANEL_ALIAS, isCustomLayout } from '../../social/custom-layout'
 import { fixtureRows, resultRows, finalBundle, motmBundle, announceBundle, tossBundle, totwBundle, milestoneBundle, eventBundle } from '../../social/postBundle'
@@ -111,7 +114,7 @@ import { useBlankLayer } from '../../social/useBlankLayer'
 import { useTemplateLayers } from '../../social/useTemplateLayers'
 import { PostLayerProvider } from '../../social/postLayers'
 import { PostLookContext, alphaHex, DEFAULT_VEIL, cleanFinish, MAX_FINISH } from '../../social/postLook'
-import { partsFor, partsKey, cleanParts, inkOn } from '../../social/layoutParts'
+import { partsFor, partsKey, cleanParts, cleanPartsMap, inkOn } from '../../social/layoutParts'
 import { useEditHistory } from '../../social/useEditHistory'
 import { usePages } from '../../social/usePages'
 import PageStrip from '../../components/admin/socialpost/PageStrip'
@@ -379,6 +382,20 @@ const ASSOC_SOURCE_HELP = {
   motm: 'Paste any match link. Players from both sides are ranked, and the post features the chosen player\'s club.',
   totw: 'Paste a match or grade link. Both sides of every match in that grade round are ranked together, and each player shows their club\'s crest.',
   review: 'Pick a round you pulled in the Performance Tracker. Every competition in it feeds the four layouts: the round wrap, top performers, player of the round and next week\'s match of the round.',
+}
+// BetterAssociation's round picker sits on these Data tabs. Fixtures and lineups
+// look ahead to the coming weekend; the rest look back at the last one played.
+const ASSOC_PICK_TABS = ['lineup', 'fixtures', 'results', 'result', 'scorecard', 'motm', 'totw']
+const ASSOC_AHEAD_TABS = ['lineup', 'fixtures']
+const ASSOC_PULL_LABEL = { fixtures: 'Pull all', results: 'Pull all', totw: 'Pick the team', lineup: 'List matches', result: 'List matches', scorecard: 'List matches', motm: 'List matches' }
+const ASSOC_PICK_HELP = {
+  fixtures: 'Every ticked grade\'s fixtures that weekend come into one post, a slide per grade.',
+  results: 'Every ticked grade\'s results that weekend come into one post, a slide per grade.',
+  totw: 'Both sides of every match in every ticked grade are ranked together into one team.',
+  lineup: 'The weekend\'s matches come through grade by grade. Pick the side to post.',
+  result: 'The weekend\'s matches come through grade by grade. Pick the one to post.',
+  scorecard: 'The weekend\'s matches come through grade by grade. Pick the one to post.',
+  motm: 'The weekend\'s matches come through grade by grade. Pick one and its best player is worked out.',
 }
 const SOURCE_HELP = {
   standings: 'Pick a team to pull its grade\'s live ladder from Cricket Australia, then the opponent for Head to Head. Stat Leaders read your club\'s own leaderboards for the season and grade you choose.',
@@ -1785,9 +1802,51 @@ const DEFAULT_STYLE_JSON = JSON.stringify({
   favourite_layouts: [],
   // What the chips beside each roundup row show: 'form', 'h2h' or 'off'.
   round_chips: 'form',
+  // The Colours card's overrides (primary, secondary, accent, ink) over the open palette.
+  roles: {},
+  // Each layout's own colours, strengths and words, keyed by post type (layoutParts.js).
+  parts: {},
+  // The photo look on a built-in layout's own photos (Effects with nothing selected).
+  photo_fx: null,
 })
+// Keys in the same order as styleSnapshot below: the two are compared as JSON
+// strings, so a different order reads as a change and saves the defaults back.
 // Only real layout ids, once each: a stored list may name a layout this build
 // does not have (football, or one since removed), which is kept but never shown.
+// Only the four role keys, each a plain #rrggbb.
+const cleanRoles = (v) => {
+  const out = {}
+  if (v && typeof v === 'object') ROLE_KEYS.forEach((k) => { if (/^#[0-9a-fA-F]{6}$/.test(v[k] || '')) out[k] = v[k] })
+  return out
+}
+// This browser's copy of the Colours overrides, with the club it was set for.
+// An untagged copy is from before the tag existed, so nobody knows whose it is.
+const readStoredRoles = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_roles') || '{}') || {}
+    if (v && typeof v === 'object' && 'roles' in v) return { org: typeof v.org === 'string' ? v.org : null, roles: cleanRoles(v.roles) }
+    return { org: null, roles: cleanRoles(v) }
+  } catch { return { org: null, roles: {} } }
+}
+// This browser's copy of the layout parts, with the club it was set for. The
+// copy from before the tag has no owner on record; the first club to open the
+// editor adopts it (it was every club's before, so that is no worse) and tags it.
+const readStoredParts = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_parts') || '{}') || {}
+    if (v && typeof v === 'object' && 'parts' in v && ('org' in v)) return { org: typeof v.org === 'string' ? v.org : null, tagged: true, parts: cleanPartsMap(v.parts) }
+    return { org: null, tagged: false, parts: cleanPartsMap(v) }
+  } catch { return { org: null, tagged: false, parts: {} } }
+}
+// This browser's copy of the photo look, with the club it was set for. The copy
+// from before the tag is adopted by the first club to open the editor, as parts are.
+const readStoredPhotoFx = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('bs_social_photo_fx') || 'null')
+    if (v && typeof v === 'object' && 'org' in v && 'fx' in v) return { org: typeof v.org === 'string' ? v.org : null, tagged: true, fx: cleanPhotoFx(v.fx) }
+    return { org: null, tagged: false, fx: cleanPhotoFx(v) }
+  } catch { return { org: null, tagged: false, fx: null } }
+}
 const cleanFavourites = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x.length <= 16))] : [])
 
 // Saved templates live in their own table now (one row each), not in the Style
@@ -2019,10 +2078,10 @@ export default function AdminSocialPost() {
   })
   // Colour roles the club has set over whichever palette is open: the same four
   // roles every layout is drawn from (background, panel, accent, text), so one
-  // change reaches all of them. Only the keys somebody touched are stored.
-  const [roleTweaks, setRoleTweaks] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('bs_social_roles') || '{}') || {} } catch { return {} }
-  })
+  // change reaches all of them. Only the keys somebody touched are stored. They
+  // belong to the club (socials_style.roles): kept only in the browser, an accent
+  // set on one club rode over the next club's Club palette.
+  const [roleTweaks, setRoleTweaks] = useState(() => readStoredRoles().roles)
   // Per-element colours and words for the open layout, keyed by post type
   // (layoutParts.js `partsKey`). A part that is absent is what the layout always drew.
   // Squad Collage (DL9): who is in it and in what order. `order` holds player
@@ -2054,13 +2113,10 @@ export default function AdminSocialPost() {
   // A photo look for the pictures a built-in layout draws (its cut-outs, the
   // Hero Image upload, the player of the match). Set in Effects with nothing
   // selected; saved with a template. null means the photos are left alone.
-  const [photoFx, setPhotoFx] = useState(() => {
-    try { const v = JSON.parse(localStorage.getItem('bs_social_photo_fx') || 'null'); return v && typeof v === 'object' ? v : null } catch { return null }
-  })
-  useEffect(() => { try { localStorage.setItem('bs_social_photo_fx', JSON.stringify(photoFx)) } catch { /* private window */ } }, [photoFx])
-  const [layoutParts, setLayoutParts] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('bs_social_parts') || '{}') || {} } catch { return {} }
-  })
+  // It belongs to the club (socials_style.photo_fx), like the layout parts.
+  const [photoFx, setPhotoFx] = useState(() => readStoredPhotoFx().fx)
+  // They belong to the club (socials_style.parts), like the Colours overrides.
+  const [layoutParts, setLayoutParts] = useState(() => readStoredParts().parts)
 
   const [match, setMatch] = useState({ competition: '', round: '', venue: '', date: '', time: '', season: '' })
   const patchMatch = patch => setMatch(m => ({ ...m, ...patch }))
@@ -2214,7 +2270,9 @@ export default function AdminSocialPost() {
     let dead = false
     setWatchState({ status: 'loading' })
     api.getSocialMilestoneWatch(watchKey.split(','), watchDate)
-      .then((d) => { if (!dead) setWatchState({ status: 'ok', data: d }) })
+      // Normalised once here: a reply short of a field (an older server, a proxy's
+      // empty body) leaves the panel quiet instead of taking the whole editor down.
+      .then((d) => { if (!dead) setWatchState({ status: 'ok', data: { ...(d || {}), known: Array.isArray(d?.known) ? d.known : [], badges: d?.badges || {} } }) })
       .catch((e) => { if (!dead) setWatchState({ status: 'err', message: e?.message || 'Could not read milestones' }) })
     return () => { dead = true }
   }, [watchKey, watchDate, watchOn, templateId, watchNonce])
@@ -2697,8 +2755,21 @@ export default function AdminSocialPost() {
   useEffect(() => { localStorage.setItem('bs_social_bg_tint', bgTint == null ? '' : String(bgTint)) }, [bgTint])
   useEffect(() => { localStorage.setItem('bs_social_bg_texture', bgTexture == null ? '' : bgTexture ? '1' : '0') }, [bgTexture])
   useEffect(() => { try { localStorage.setItem('bs_social_bg_finish', JSON.stringify(bgFinish)) } catch { /* private window */ } }, [bgFinish])
-  useEffect(() => { localStorage.setItem('bs_social_roles', JSON.stringify(roleTweaks)) }, [roleTweaks])
-  useEffect(() => { localStorage.setItem('bs_social_parts', JSON.stringify(layoutParts)) }, [layoutParts])
+  useEffect(() => {
+    // Not before the club is known: the load below reads this club's tagged copy,
+    // and writing first would overwrite it with an untagged one.
+    if (!settings?.id) return
+    localStorage.setItem('bs_social_roles', JSON.stringify({ org: settings.id, roles: roleTweaks }))
+  }, [roleTweaks, settings?.id])
+  useEffect(() => {
+    // Not before the club is known, for the same reason as the roles copy above.
+    if (!settings?.id) return
+    try { localStorage.setItem('bs_social_parts', JSON.stringify({ org: settings.id, parts: layoutParts })) } catch { /* private window */ }
+  }, [layoutParts, settings?.id])
+  useEffect(() => {
+    if (!settings?.id) return
+    try { localStorage.setItem('bs_social_photo_fx', JSON.stringify({ org: settings.id, fx: photoFx })) } catch { /* private window */ }
+  }, [photoFx, settings?.id])
   useEffect(() => { localStorage.setItem('bs_social_bg_colors', JSON.stringify(bgColors)) }, [bgColors])
   useEffect(() => { localStorage.setItem('bs_social_bg_text', bgBigText) }, [bgBigText])
   useEffect(() => { localStorage.setItem('bs_social_bg_text_op', String(bgBigTextOpacity)) }, [bgBigTextOpacity])
@@ -2731,6 +2802,9 @@ export default function AdminSocialPost() {
     bg_finish: bgFinish,
     favourite_layouts: favLayouts,
     round_chips: roundChips,
+    roles: roleTweaks,
+    parts: layoutParts,
+    photo_fx: photoFx,
   })
   useEffect(() => {
     if (!settings) return undefined
@@ -2755,6 +2829,27 @@ export default function AdminSocialPost() {
         // localStorage). Normalised into the same snapshot shape the save
         // effect builds, so the ref comparison suppresses a save-back.
         const st = s?.socials_style
+        // The Colours overrides: the club's stored copy, else this browser's
+        // only if it was set for this club. Anything else is another club's
+        // (or nobody's) and must not recolour this club's posts.
+        const storedRoles = readStoredRoles()
+        const clubRoles = st && typeof st === 'object' && 'roles' in st
+          ? cleanRoles(st.roles)
+          : (storedRoles.org && storedRoles.org === s?.id ? storedRoles.roles : {})
+        setRoleTweaks(clubRoles)
+        // The layout parts the same way: the club's copy, else this browser's if it
+        // was set for this club, or the untagged copy from before parts were saved.
+        const storedParts = readStoredParts()
+        const clubParts = st && typeof st === 'object' && 'parts' in st
+          ? cleanPartsMap(st.parts)
+          : ((storedParts.tagged ? storedParts.org === s?.id : true) ? storedParts.parts : {})
+        setLayoutParts(clubParts)
+        // The photo look the same way.
+        const storedFx = readStoredPhotoFx()
+        const clubFx = st && typeof st === 'object' && 'photo_fx' in st
+          ? cleanPhotoFx(st.photo_fx)
+          : ((storedFx.tagged ? storedFx.org === s?.id : true) ? storedFx.fx : null)
+        setPhotoFx(clubFx)
         if (st && typeof st === 'object') {
           const applied = {
             palette: typeof st.palette === 'string' ? st.palette : 'club',
@@ -2779,6 +2874,13 @@ export default function AdminSocialPost() {
             favourite_layouts: 'favourite_layouts' in st ? cleanFavourites(st.favourite_layouts) : favLayouts,
             // Absent on a style stored before the chips choice: keep this browser's.
             round_chips: 'round_chips' in st ? cleanRoundChips(st.round_chips) : roundChips,
+            roles: clubRoles,
+            // What the server holds. A style saved before parts were has none, so
+            // picks adopted from this browser differ from it and are saved, which
+            // is how they reach the club's other admins.
+            parts: 'parts' in st ? clubParts : {},
+            // As parts: a look adopted from this browser differs from the server's none and is saved.
+            photo_fx: 'photo_fx' in st ? clubFx : null,
           }
           setPaletteKey(applied.palette)
           setDarkMode(applied.dark)
@@ -3378,9 +3480,10 @@ export default function AdminSocialPost() {
     if (!d) return
     // A workspace's rows are one grade, home team first: kept in draw order, not by grade.
     // Each row carries its round day, so its recent form stops at that round.
-    const rows = filterByCats(d.fixtures || [], off).map(f => ({ ...f, day: d.date || '' }))
-    setFixtures(d.comp ? rows : sortByGrade(rows))
-    setMatch(m => ({ ...m, round: d.round || m.round, date: d.label || m.date, season: season || m.season, competition: d.comp || m.competition }))
+    const rows = filterByCats(d.fixtures || [], off).map(f => ({ ...f, day: f.day || d.date || '' }))
+    // A BetterAssociation weekend (`multi`) is several grades, each its own slide, in pull order.
+    setFixtures(d.comp || d.multi ? rows : sortByGrade(rows))
+    setMatch(m => ({ ...m, round: d.multi ? d.round : (d.round || m.round), date: d.label || m.date, season: season || m.season, competition: d.multi ? '' : (d.comp || m.competition) }))
   }, [])
   const importFixtures = useCallback(async () => {
     setFxImport(s => ({ ...s, status: 'loading' }))
@@ -3395,9 +3498,9 @@ export default function AdminSocialPost() {
 
   const applyRrDate = useCallback((d, season, off) => {
     if (!d) return
-    const rows = filterByCats(d.results || [], off).map(r => ({ ...r, day: d.date || '' }))
-    setResults(d.comp ? rows : sortByGrade(rows))
-    setMatch(m => ({ ...m, round: d.round || m.round, date: d.label || m.date, season: season || m.season, competition: d.comp || m.competition }))
+    const rows = filterByCats(d.results || [], off).map(r => ({ ...r, day: r.day || d.date || '' }))
+    setResults(d.comp || d.multi ? rows : sortByGrade(rows))
+    setMatch(m => ({ ...m, round: d.multi ? d.round : (d.round || m.round), date: d.label || m.date, season: season || m.season, competition: d.multi ? '' : (d.comp || m.competition) }))
   }, [])
   // `live` is passed in (not read from state) so flipping the box can re-pull at once.
   const runResultsPull = useCallback(async (live) => {
@@ -3458,6 +3561,82 @@ export default function AdminSocialPost() {
     }
   }, [applyRrDate, rrOff])
   const importResultsFromLink = useCallback((q) => { rrLastQ.current = q; return runResultsLink(q, rrLive) }, [runResultsLink, rrLive])
+
+  // ── BetterAssociation weekend pull ──────────────────────────────────────────
+  // The round picker hands over one weekend reference per ticked grade
+  // (lib/associationRound.weekLink). Fixtures and Results read every grade into
+  // one post, each row tagged with its grade (`slide`) so the post becomes a
+  // slide per grade; Team of the Week pools every grade into one team; the
+  // single-match and lineup tabs list the weekend's matches, grade by grade.
+  const [assocPull, setAssocPull] = useState({ busy: false, status: null, groups: null, tab: null })
+  const readGrades = async (grades, read) => {
+    const out = new Array(grades.length)
+    let next = 0
+    let done = 0
+    const worker = async () => {
+      while (next < grades.length) {
+        const i = next++
+        try { out[i] = { grade: grades[i], data: await read(grades[i]) } } catch (e) { out[i] = { grade: grades[i], error: e?.message || 'failed' } }
+        done += 1
+        setAssocPull(s => ({ ...s, status: `${done} of ${grades.length} grades read` }))
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    return out
+  }
+  const pullAssocWeekend = async ({ grades, label }) => {
+    const tab = activeTab
+    setAssocPull({ busy: true, status: `0 of ${grades.length} grades read`, groups: null, tab })
+    const rounds = [...new Set(grades.map(g => g.round).filter(Boolean))]
+    const roundLine = rounds.length === 1 ? rounds[0].toUpperCase() : ''
+    try {
+      if (tab === 'fixtures' || tab === 'results') {
+        const key = tab === 'fixtures' ? 'fixtures' : 'results'
+        const got = await readGrades(grades, g => (key === 'fixtures' ? api.getSocialFixtures(g.link) : api.getSocialResults(g.link, { live: rrLive })))
+        const rows = []
+        const missed = []
+        const skipped = []
+        let season = null
+        for (const { grade, data, error } of got) {
+          const d = data?.kind === 'round' ? (data.dates || [])[0] : null
+          if (!d) { missed.push(grade.name); continue }
+          season = season || data.season
+          skipped.push(...(data.skipped || []))
+          for (const r of d[key] || []) rows.push({ ...r, day: d.date || '', slide: { key: grade.id, comp: (grade.name || '').toUpperCase(), round: d.round || '' } })
+        }
+        const bucket = { date: '', label, round: roundLine, multi: true, [key]: rows }
+        const notice = null
+        if (key === 'fixtures') {
+          setFxImport({ status: rows.length ? 'ok' : 'empty', dates: rows.length ? [bucket] : [], idx: 0, season, notice })
+          if (rows.length) applyFxDate(bucket, season, fxOff)
+        } else {
+          rrLastQ.current = ''
+          setRrImport({ status: rows.length ? 'ok' : 'empty', dates: rows.length ? [bucket] : [], idx: 0, season, notice, skipped })
+          if (rows.length) applyRrDate(bucket, season, rrOff)
+        }
+        setRoundPages(rp => ({ ...rp, [key]: { ...rp[key], idx: 0 } }))
+        const n = new Set(rows.map(r => r.slide.key)).size
+        const missedLine = missed.length ? `. Nothing from ${missed.join(', ')}` : ''
+        setAssocPull({ busy: false, status: (rows.length ? `${rows.length} ${key} across ${n} grade${n === 1 ? '' : 's'}${n > 1 ? ', a slide each' : ''}` : 'Nothing that weekend') + missedLine, groups: null, tab })
+        return
+      }
+      if (tab === 'totw') {
+        await loadTotw(grades.map(g => g.link).join(' '))
+        setAssocPull({ busy: false, status: `Pooled ${grades.length} grade${grades.length === 1 ? '' : 's'}`, groups: null, tab })
+        return
+      }
+      const lineup = tab === 'lineup'
+      const got = await readGrades(grades, g => (lineup ? api.getSocialCompetitionLineups(g.link) : api.getSocialCompetitionMatches(g.link)))
+      const groups = got.map(({ grade, data, error }) => ({
+        grade: grade.name, round: grade.round,
+        data: data?.kind === 'round' ? data : null,
+        error: error || (data && data.kind !== 'round' ? data.message : null),
+      }))
+      setAssocPull({ busy: false, status: lineup ? 'Pick a side to post' : 'Pick a match', groups, tab })
+    } catch (e) {
+      setAssocPull({ busy: false, status: e?.message || 'Could not read that weekend', groups: null, tab })
+    }
+  }
   const changeRrLive = (live) => {
     setRrLive(live)
     writeRrLive(live)
@@ -3692,7 +3871,7 @@ export default function AdminSocialPost() {
       // downloaded PNG starts coming out a different shape from the preview.
       const stamp = Date.now()
       // A Blank-tab carousel exports every page as its own PNG (slideN).
-      const roundCount = (tmpl.kind === 'fixtures' || tmpl.kind === 'results') ? roundPages[tmpl.kind].count : 1
+      const roundCount = roundPage ? roundPage.count : 1
       if (tmpl.kind === 'blank' && pages.count > 1) {
         for (let i = 0; i < pages.count; i++) {
           const node = pageRefs.current[i]
@@ -3978,8 +4157,15 @@ export default function AdminSocialPost() {
   // Fixtures/results roundups can spread across derived carousel pages: same
   // template, each page rendering its even slice of the rows (chunkEven).
   const isRoundTab = tmpl.kind === 'fixtures' || tmpl.kind === 'results'
-  const roundPage = isRoundTab ? roundPages[tmpl.kind] : null
+  // A BetterAssociation weekend across grades is one slide per grade (each row
+  // carries its `slide`); a club roundup spreads its rows evenly as before.
+  const assocSlides = isAssoc && isRoundTab ? gradeSlides(tmpl.kind === 'fixtures' ? fixtures : results) : null
+  const roundPage = !isRoundTab ? null
+    : assocSlides ? { count: assocSlides.length, idx: Math.min(roundPages[tmpl.kind].idx, assocSlides.length - 1) }
+      : roundPages[tmpl.kind]
   const roundPagesOn = !!(roundPage && roundPage.count > 1)
+  const pageRows = (rows) => (assocSlides ? assocSlides[roundPage.idx].rows : chunkEven(rows, roundPage.count)[roundPage.idx] || [])
+  const slideMeta = (meta, slide) => (slide ? { ...meta, comp: slide.comp, round: slide.round || meta.round } : meta)
   // The layer the rail panels + inspector edit: the standalone canvas on the
   // Blank tab, else the overlay that floats on top of a real template. (Adding
   // a block to a real template turns Custom Edit on so the overlay shows.)
@@ -4409,8 +4595,10 @@ export default function AdminSocialPost() {
     competition: match.competition || 'COMPETITION',
     round: match.round || 'ROUND 1',
     venue: match.venue || 'HOME GROUND',
-    date: match.date || 'SAT 1 JAN',
-    time: match.time || '1:00 PM',
+    // A synced fixture hands over an ISO day and a 24-hour clock ("2026-12-12",
+    // "12:30"); every layout prints them the way a club writes them.
+    date: postDate(match.date) || 'SAT 1 JAN',
+    time: postTime(match.time) || '1:00 PM',
     season: match.season || cricketSeasonOf(),
   }
 
@@ -4558,16 +4746,21 @@ export default function AdminSocialPost() {
   // They share the club identity, sponsor logos and round meta with the rest.
   const clubMark = { name: team.name, full: team.fullName, mono: team.monogram, logo: team.logo }
   // allVs only travels when it is on, so a post nobody touched is as it was.
-  const roundMeta = { round: matchData.round, date: matchData.date, comp: matchData.competition, season: matchData.season, ...(roundOpts.allVs ? { allVs: true } : null) }
-  const asClubs = (rows) => (roundOpts.clubOnly ? rows.map((r) => clubOnlyRow(r, shortClubNames)) : rows)
+  // A roundup spans grades, so the editor's placeholder competition is no competition.
+  const roundMeta = { round: matchData.round, date: matchData.date, comp: realComp(matchData.competition), season: matchData.season, ...(roundOpts.allVs ? { allVs: true } : null) }
+  // The row prints its grade in its own column, so an opposition's grade after
+  // a dash ("SMCC 8th XI - One Day Grade 4") only repeats it: always dropped.
+  const asClubs = (rows) => (roundOpts.clubOnly
+    ? rows.map((r) => clubOnlyRow(r, shortClubNames))
+    : rows.map((r) => (r && typeof r.opp === 'string' ? { ...r, opp: dropGradeAfterDash(r.opp) } : r)))
   if (tmpl.kind === 'fixtures') {
-    extraProps.meta = roundMeta
-    extraProps.fixtures = asClubs(withRowPast(roundPagesOn ? chunkEven(fixtures, roundPage.count)[roundPage.idx] || [] : fixtures))
+    extraProps.meta = slideMeta(roundMeta, assocSlides?.[roundPage.idx])
+    extraProps.fixtures = asClubs(withRowPast(roundPagesOn ? pageRows(fixtures) : fixtures))
     extraProps.club = clubMark
   }
   if (tmpl.kind === 'results') {
-    extraProps.meta = roundMeta
-    extraProps.results = asClubs(withRowPast(roundPagesOn ? chunkEven(results, roundPage.count)[roundPage.idx] || [] : results))
+    extraProps.meta = slideMeta(roundMeta, assocSlides?.[roundPage.idx])
+    extraProps.results = asClubs(withRowPast(roundPagesOn ? pageRows(results) : results))
     if (tmpl.hasLeaders) extraProps.perfSide = rrPerfSide
     extraProps.club = clubMark
   }
@@ -4914,10 +5107,13 @@ export default function AdminSocialPost() {
       }))
     }
     if (roundPagesOn) {
-      return chunkEven(asClubs(withRowPast(tmpl.kind === 'fixtures' ? fixtures : results)), roundPage.count).map((chunk, i) => ({
-        key: `round-${i}`, label: `Page ${i + 1}`,
+      const chunks = assocSlides
+        ? assocSlides.map(sl => ({ rows: asClubs(withRowPast(sl.rows)), meta: slideMeta(roundMeta, sl), label: sl.comp }))
+        : chunkEven(asClubs(withRowPast(tmpl.kind === 'fixtures' ? fixtures : results)), roundPage.count).map(rows => ({ rows }))
+      return chunks.map((c, i) => ({
+        key: `round-${i}`, label: c.label || `Page ${i + 1}`,
         setRef: (el) => { roundPageRefs.current[i] = el },
-        content: <>{pageBackground}{templateNode(tmpl.kind === 'fixtures' ? { fixtures: chunk } : { results: chunk })}</>,
+        content: <>{pageBackground}{templateNode({ [tmpl.kind === 'fixtures' ? 'fixtures' : 'results']: c.rows, ...(c.meta ? { meta: c.meta } : null) })}</>,
       }))
     }
     if (scSplitOn) {
@@ -5082,7 +5278,7 @@ export default function AdminSocialPost() {
         onPick={openType}
         onResume={() => navigate(`/admin/social-post?type=${activeTab}`)}
         onApplyTemplate={(tpl) => { applyTemplate(tpl); navigate(`/admin/social-post?template=${tpl.key}`) }}
-        onExit={() => navigate('/admin')}
+        onExit={() => navigate(isAssoc ? '/admin/association' : '/admin')}
       />
     )
   }
@@ -5404,7 +5600,7 @@ export default function AdminSocialPost() {
   const clubName = settings?.name || 'Club'
   const headerLeft = (
     <>
-      <button onClick={() => navigate('/admin')} title="Exit to admin" className="w-7 h-7 grid place-items-center rounded-md text-pb-faint hover:text-pb-text transition-colors"><Icon name="back" size={16} /></button>
+      <button onClick={() => navigate(isAssoc ? '/admin/association' : '/admin')} title={isAssoc ? 'Back to BetterAssociation' : 'Exit to admin'} className="w-7 h-7 grid place-items-center rounded-md text-pb-faint hover:text-pb-text transition-colors"><Icon name="back" size={16} /></button>
       <button onClick={() => navigate('/admin/social-post')} title="What are you posting? — start over"
         className="hidden sm:flex items-center gap-1.5 px-2.5 h-8 rounded-md border pb-hairline2 text-pb-dim hover:text-pb-text hover:border-pb-accent transition-colors">
         <Icon name="overview" size={14} /><span className="font-mono text-[9px] tracking-wide2 uppercase">Posts</span>
@@ -5495,7 +5691,8 @@ export default function AdminSocialPost() {
           <PageStrip count={roundPage.count} index={roundPage.idx}
             onGoTo={(i) => patchRoundPages(tmpl.kind, { idx: i })}
             onAdd={() => patchRoundPages(tmpl.kind, { count: roundPage.count + 1 })}
-            onRemove={() => patchRoundPages(tmpl.kind, { count: roundPage.count - 1 })} />
+            onRemove={() => patchRoundPages(tmpl.kind, { count: roundPage.count - 1 })}
+            fixed={!!assocSlides} />
         )}
         {scSplitOn && (
           // Always exactly 2 pages — the batted-first team, then the chasing
@@ -5733,6 +5930,22 @@ export default function AdminSocialPost() {
                   </div>
                   <p className="text-[11px] text-pb-dim leading-relaxed">{(isAssoc && ASSOC_SOURCE_HELP[activeTab]) || SOURCE_HELP[activeTab] || "This post type has nothing to import — it's all yours to design."}</p>
                 </div>
+
+                {isAssoc && ASSOC_PICK_TABS.includes(activeTab) && (
+                  <div className="pb-card p-4 flex flex-col gap-3" data-testid="assoc-weekend">
+                    <div className="font-mono text-[9px] tracking-wide2 uppercase text-pb-faint">Your grades this weekend</div>
+                    <AssociationRoundPicker key={ASSOC_AHEAD_TABS.includes(activeTab) ? 'ahead' : 'done'}
+                      mode={ASSOC_AHEAD_TABS.includes(activeTab) ? 'ahead' : 'done'} onPull={pullAssocWeekend}
+                      busy={assocPull.busy} status={assocPull.tab === activeTab ? assocPull.status : null}
+                      pullLabel={ASSOC_PULL_LABEL[activeTab] || 'Pull all'} />
+                    {assocPull.tab === activeTab && assocPull.groups && (
+                      <WeekendList kind={activeTab === 'lineup' ? 'lineup' : 'match'} groups={assocPull.groups}
+                        onPickSide={loadLineupFromCompetition}
+                        onPickMatch={(id) => (activeTab === 'result' ? loadResultMatch(id) : activeTab === 'scorecard' ? loadScorecardMatch(id) : loadPotmMatch(id))} />
+                    )}
+                    <p className="text-pb-faintest text-[10px] leading-relaxed">{ASSOC_PICK_HELP[activeTab]} Or paste a single link below.</p>
+                  </div>
+                )}
 
                 {isAssoc && DATA_TABS.includes(activeTab) && (
                   <CrestLibrary version={[fxImport.status, rrImport.status, totwImport.status, resUrlStatus, scUrlStatus, compTeam?.name].join('|')} />
@@ -6039,6 +6252,21 @@ export default function AdminSocialPost() {
                   Custom
                 </button>
               </div>
+              {/* A Colours override wins over whichever palette is picked, and
+                  that card sits well below this row: say so here, where the
+                  picked swatch would otherwise look like it is not working. */}
+              {Object.keys(roleTweaks).length > 0 && (
+                <div className="mt-2 flex items-center gap-2 flex-wrap text-[10px] font-mono text-pb-faint" data-testid="roles-override-note">
+                  <span>Set over this palette in Colours:</span>
+                  {ROLE_FIELDS.filter((f) => roleTweaks[f.key]).map((f) => (
+                    <span key={f.key} className="inline-flex items-center gap-1">
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: roleTweaks[f.key], display: 'inline-block' }} />
+                      {f.label}
+                    </span>
+                  ))}
+                  <button type="button" onClick={() => setRoleTweaks({})} className="underline hover:text-pb-text" data-testid="roles-override-reset">Use the palette's colours</button>
+                </div>
+              )}
               {savedPalettes.length > 0 && (
                 <div className="flex gap-2 flex-wrap items-center mt-2 pt-2 border-t pb-hairline">
                   <span className="font-mono text-[9px] text-pb-faintest uppercase tracking-wide2">Saved</span>
@@ -7500,12 +7728,12 @@ export default function AdminSocialPost() {
                 </div>
                 <div className="flex items-center gap-2 mb-3">
                   <span className="font-mono text-[9px] tracking-wide2 uppercase text-pb-faint">Pages</span>
-                  <button onClick={() => patchRoundPages('fixtures', { count: roundPages.fixtures.count - 1 })} disabled={roundPages.fixtures.count <= 1}
+                  <button onClick={() => patchRoundPages('fixtures', { count: roundPages.fixtures.count - 1 })} disabled={!!assocSlides || roundPages.fixtures.count <= 1}
                     className="w-6 h-6 rounded border pb-hairline font-mono text-xs text-pb-faint hover:text-pb-text disabled:opacity-30">−</button>
-                  <span className="font-mono text-xs text-pb-text w-4 text-center">{roundPages.fixtures.count}</span>
-                  <button onClick={() => patchRoundPages('fixtures', { count: roundPages.fixtures.count + 1 })} disabled={roundPages.fixtures.count >= 6}
+                  <span className="font-mono text-xs text-pb-text w-4 text-center">{assocSlides ? assocSlides.length : roundPages.fixtures.count}</span>
+                  <button onClick={() => patchRoundPages('fixtures', { count: roundPages.fixtures.count + 1 })} disabled={!!assocSlides || roundPages.fixtures.count >= 6}
                     className="w-6 h-6 rounded border pb-hairline font-mono text-xs text-pb-faint hover:text-pb-text disabled:opacity-30">+</button>
-                  <span className="text-pb-faintest text-[10px]">Rows spread evenly across pages</span>
+                  <span className="text-pb-faintest text-[10px]">{assocSlides ? 'One slide per grade' : 'Rows spread evenly across pages'}</span>
                 </div>
                 <RoundImportBox hint="upcoming fixtures" rowsKey="fixtures" competition={isAssoc}
                   status={fxImport.status} dates={fxImport.dates} idx={fxImport.idx}
@@ -7573,12 +7801,12 @@ export default function AdminSocialPost() {
                 </div>
                 <div className="flex items-center gap-2 mb-3">
                   <span className="font-mono text-[9px] tracking-wide2 uppercase text-pb-faint">Pages</span>
-                  <button onClick={() => patchRoundPages('results', { count: roundPages.results.count - 1 })} disabled={roundPages.results.count <= 1}
+                  <button onClick={() => patchRoundPages('results', { count: roundPages.results.count - 1 })} disabled={!!assocSlides || roundPages.results.count <= 1}
                     className="w-6 h-6 rounded border pb-hairline font-mono text-xs text-pb-faint hover:text-pb-text disabled:opacity-30">−</button>
-                  <span className="font-mono text-xs text-pb-text w-4 text-center">{roundPages.results.count}</span>
-                  <button onClick={() => patchRoundPages('results', { count: roundPages.results.count + 1 })} disabled={roundPages.results.count >= 6}
+                  <span className="font-mono text-xs text-pb-text w-4 text-center">{assocSlides ? assocSlides.length : roundPages.results.count}</span>
+                  <button onClick={() => patchRoundPages('results', { count: roundPages.results.count + 1 })} disabled={!!assocSlides || roundPages.results.count >= 6}
                     className="w-6 h-6 rounded border pb-hairline font-mono text-xs text-pb-faint hover:text-pb-text disabled:opacity-30">+</button>
-                  <span className="text-pb-faintest text-[10px]">Rows spread evenly across pages</span>
+                  <span className="text-pb-faintest text-[10px]">{assocSlides ? 'One slide per grade' : 'Rows spread evenly across pages'}</span>
                 </div>
                 <RoundImportBox hint="recent results" rowsKey="results" competition={isAssoc} skipped={rrImport.skipped}
                   status={rrImport.status} dates={rrImport.dates} idx={rrImport.idx}

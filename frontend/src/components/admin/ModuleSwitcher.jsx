@@ -3,6 +3,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { dashboardTiles } from '../../lib/modules'
 import { moduleBrand } from '../../lib/moduleBrand'
 import { IS_AFL } from '../../lib/sport'
+import { ASSOCIATION_HOME, associationModuleLink, isAssociationWorkspace } from './AssociationLayout'
 
 // Quick module switcher — one pill per Better module the club can reach, each in
 // that module's own brand colour with its logo, the current module highlighted.
@@ -73,8 +74,18 @@ function Pill({ to, brand, label, active, title, onNavigate, forceLabel, compact
 // `compact` — the smaller pill used in a module sidebar's footer, where the
 // switcher lives now rather than in each screen header.
 export default function ModuleSwitcher({ className = '', wrap = false, compact = false, onNavigate }) {
-  const { hasModule } = useAuth()
+  const { hasModule, user } = useAuth()
   const { pathname } = useLocation()
+
+  // An association workspace has one module and no club dashboard to go home to.
+  if (isAssociationWorkspace(user)) {
+    return (
+      <div className={`items-center gap-1 ${wrap ? 'flex-wrap' : 'overflow-x-auto pb-no-scrollbar'} ${className}`}>
+        <Pill to={ASSOCIATION_HOME} brand={moduleBrand('association')} label="Association" active
+          title="BetterAssociation" onNavigate={onNavigate} forceLabel compact={compact} />
+      </div>
+    )
+  }
 
   // Same entitlement rule the admin sidebar uses: built modules the club holds,
   // plus always-open umbrellas (BetterSocials carries the Core website).
@@ -83,6 +94,9 @@ export default function ModuleSwitcher({ className = '', wrap = false, compact =
     : dashboardTiles().filter(mod =>
       mod.built && (mod.alwaysOpen || (mod.isGroup ? mod.members.some(m => hasModule(m.key)) : hasModule(mod.key)))
     )
+
+  // Super admins see BetterAssociation with the rest (football has none).
+  const assoc = IS_AFL ? null : associationModuleLink(user)
 
   return (
     <div className={`items-center gap-1 ${wrap ? 'flex-wrap' : 'overflow-x-auto pb-no-scrollbar'} ${className}`}>
@@ -96,6 +110,11 @@ export default function ModuleSwitcher({ className = '', wrap = false, compact =
           label={suffixOf(tile.name)} active={pathIsActive(pathname, tile.paths || tilePaths(tile))}
           title={tile.name} onNavigate={onNavigate} forceLabel={wrap} compact={compact} />
       ))}
+      {assoc && (
+        <Pill to={assoc.to} brand={moduleBrand('association')} label="Association"
+          active={pathIsActive(pathname, assoc.paths)} title="BetterAssociation: open a workspace"
+          onNavigate={onNavigate} forceLabel={wrap} compact={compact} />
+      )}
     </div>
   )
 }

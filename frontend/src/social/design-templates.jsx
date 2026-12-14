@@ -29,8 +29,11 @@ import { pc, pt, inkOn, registerParts, colorPart, textPart } from './layoutParts
 import { usePostLook } from './postLook'
 import FramedImage from './FramedImage'
 import { mixHex } from './crestColour'
+import { FitLine, FitLines } from './kit'
 import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
+import { realComp } from './postText'
+import { EDGE, creditSize, designCrest } from './postTokens'
 
 export const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 export const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -54,7 +57,7 @@ export const slotOf = (width, height) => {
   return { x: Math.round((width - w) / 2), y: g.slotY, w, h: g.slotH, pad: 6, gap: 22, panel: 'light' }
 }
 
-export const hasText = (v) => v && v !== 'COMPETITION'
+export const hasText = (v) => !!realComp(v)
 
 // A colour that reads on `ground`: `want` when the two differ enough in
 // lightness, else `fallback` (a navy kit colour on a black poster is invisible).
@@ -170,7 +173,7 @@ export function MatchDayV({ width = 1080, height = 1080, team = {}, opponent = {
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: ground, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>
       <div data-layer="Stripes" style={{ position: 'absolute', inset: 0, background: `repeating-linear-gradient(90deg, ${ink}00 0, ${ink}00 ${Math.round(width / 9)}px, ${ink}0a ${Math.round(width / 9)}px, ${ink}0a ${Math.round(width / 9) * 2}px)`, pointerEvents: 'none' }} />
-      <div data-layer="Competition" style={{ position: 'absolute', left: 48, right: 48, top: g.top, textAlign: 'center', fontFamily: MONO, fontSize: kickH * 0.8, letterSpacing: 3, color: `${ink}b3` }}>
+      <div data-layer="Competition" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, textAlign: 'center', fontFamily: MONO, fontSize: kickH * 0.8, letterSpacing: 3, color: `${ink}b3` }}>
         {upper(joinDot(match.season, match.competition)) || upper(team.name)}
       </div>
       <div data-layer="Title" style={{ position: 'absolute', left: 60, right: 60, top: titleTop, height: titleH }}>
@@ -180,7 +183,7 @@ export function MatchDayV({ width = 1080, height = 1080, team = {}, opponent = {
       <div data-layer="Rule" style={{ position: 'absolute', left: width / 2 - 170, width: 340, top: subY - Math.round(12 * f), height: 2, background: `${ink}40` }}>
         <div style={{ position: 'absolute', left: 164, top: -5, width: 12, height: 12, background: ink, transform: 'rotate(45deg)' }} />
       </div>
-      <div data-layer="Versus line" style={{ position: 'absolute', left: 48, right: 48, top: subY, textAlign: 'center', fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 4, color: `${ink}99` }}>
+      <div data-layer="Versus line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: subY, textAlign: 'center', fontFamily: MONO, fontSize: Math.round(18 * f), letterSpacing: 4, color: `${ink}99` }}>
         {upper(`${hero ? (hero.last || hero.first) : team.name} v ${opponent.name || 'OPPONENT'}`)}
       </div>
 
@@ -234,7 +237,7 @@ export function MatchDayV({ width = 1080, height = 1080, team = {}, opponent = {
           <PinIcon size={Math.round(40 * f)} color={ink} />
         </div>
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -302,11 +305,11 @@ export function GamedayEcho({ width = 1080, height = 1080, team = {}, opponent =
         <span style={{ fontSize: Math.round(46 * f), color: ink, letterSpacing: 2 }}>VS</span>
         <ClubLogo src={opponent.logo} monogram={opponent.monogram || ''} color={ink} size={crest} shape="circle" />
       </div>
-      <PastStrip past={past} x={48} y={footY + Math.round(30 * f) + crest + Math.round(12 * f)} w={width - 96} f={f * 0.85} color={ink} />
+      <PastStrip past={past} x={EDGE} y={footY + Math.round(30 * f) + crest + Math.round(12 * f)} w={width - EDGE * 2} f={f * 0.85} color={ink} />
       {name && (
-        <div data-layer="Player name" style={{ position: 'absolute', right: 48, top: footY - Math.round(10 * f), textAlign: 'right', fontSize: Math.round(40 * f), lineHeight: 0.95, color: ink, maxWidth: width * 0.34 }}>{name.split(' ').map((w, i) => <div key={i}>{w}</div>)}</div>
+        <div data-layer="Player name" style={{ position: 'absolute', right: EDGE, top: footY - Math.round(10 * f), textAlign: 'right', fontSize: Math.round(40 * f), lineHeight: 0.95, color: ink, maxWidth: width * 0.34 }}>{name.split(' ').map((w, i) => <div key={i}>{w}</div>)}</div>
       )}
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -378,7 +381,7 @@ export function GameDayCard({ width = 1080, height = 1080, team = {}, opponent =
       <div data-layer="Club logo" style={{ position: 'absolute', right: inset + 30, bottom: height - cardBottom + Math.round(26 * f) }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(78 * f)} shape="shield" />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -392,23 +395,42 @@ GameDayCard.displayName = 'GameDayCard'
 //
 // Rows, back to front, for each count; the first player in the order takes
 // the most prominent place (the middle of the back row), the rest follow.
+// Never more than two rows: the back row stands tall and the front row is
+// clearly smaller, set into the gaps between the back row, so the group reads
+// as one tight bunch in tiers. Inside a row the middle player stands tallest
+// and each step out is a little smaller; neighbours overlap by about a fifth.
 export const COLLAGE_MAX = 7
-const COLLAGE_ROWS = { 1: [1], 2: [2], 3: [1, 2], 4: [2, 2], 5: [3, 2], 6: [3, 3], 7: [3, 2, 2] }
+const COLLAGE_ROWS = { 1: [1], 2: [2], 3: [1, 2], 4: [1, 3], 5: [2, 3], 6: [3, 3], 7: [3, 4] }
+const COLLAGE_ASPECT = 0.72
+const COLLAGE_OVERLAP = 0.8 // centre to centre, as a share of a photo's width
 export function collageSlots(n, w, h) {
   const rows = COLLAGE_ROWS[Math.max(1, Math.min(COLLAGE_MAX, n))]
   const R = rows.length
-  const heights = R === 1 ? [0.96] : R === 2 ? [0.7, 0.56] : [0.58, 0.46, 0.4]
+  // Height of a row's tallest photo, as a share of the stage.
+  const tall = R === 1 ? [0.96] : [0.7, 0.5]
+  const plan = rows.map((k, r) => {
+    const mid = (k - 1) / 2
+    const rel = [...Array(k).keys()].map((j) => tall[r] * Math.pow(0.88, Math.ceil(Math.abs(j - mid) - 0.01)))
+    const widths = rel.map((x) => x * h * COLLAGE_ASPECT)
+    // Centres sit closer than a photo is wide, so neighbours overlap.
+    const steps = widths.slice(1).map((wd, j) => ((wd + widths[j]) / 2) * COLLAGE_OVERLAP)
+    const span = steps.reduce((x, y) => x + y, 0) + (widths[0] + widths[k - 1]) / 2
+    return { k, mid, rel, steps, span }
+  })
+  // On a narrow stage (a story) the whole group shrinks together to fit the width.
+  const fit = Math.min(1, (w * 0.9) / Math.max(...plan.map((p) => p.span)))
+  const frontH = h * tall[R - 1] * fit
+  // The back row stands so the front row covers the lower part of it.
+  const foot = R === 1 ? [h] : [h - frontH * 0.62, h]
   const slots = []
-  rows.forEach((k, r) => {
-    const sh = h * heights[r]
-    const bottom = R === 1 ? h : h * (0.6 + (0.4 * r) / (R - 1))
-    const spread = Math.min(0.34, 0.86 / Math.max(k, 1.6))
-    const order = k === 3 ? [1, 0, 2] : k === 2 ? [0, 1] : [0]
-    order.forEach((j, rank) => {
-      const cx = w * (0.5 + (j - (k - 1) / 2) * spread)
-      // A middle player in a row of three stands a little taller.
-      const lift = k === 3 && j === 1 ? 1.08 : 1
-      slots.push({ row: r, rank, cx, bottom, h: sh * lift, w: sh * lift * 0.72 })
+  plan.forEach(({ k, mid, rel, steps, span }, r) => {
+    let x = w / 2 - (span * fit) / 2 + (rel[0] * h * COLLAGE_ASPECT * fit) / 2
+    const xs = rel.map((_, j) => { const cx = x; x += (steps[j] || 0) * fit; return cx })
+    // Middle out: the first player stands in the centre, the rest alternate outwards.
+    const idx = [...Array(k).keys()].sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid) || a - b)
+    idx.forEach((j, rank) => {
+      const sh = rel[j] * h * fit
+      slots.push({ row: r, rank, cx: xs[j], bottom: foot[r], h: sh, w: sh * COLLAGE_ASPECT })
     })
   })
   return slots
@@ -467,18 +489,20 @@ export function SquadCollage({ width = 1080, height = 1080, team = {}, opponent 
         <div data-layer="Tagline block" style={{ position: 'absolute', left: Math.round(pw * 0.03), top: Math.round(ph * 0.8), width: Math.round(pw * 0.36), height: Math.round(ph * 0.17), background: keep, display: 'flex', alignItems: 'center', padding: `0 ${Math.round(18 * f)}px`, boxSizing: 'border-box' }}>
           <span style={{ fontFamily: "'Permanent Marker', cursive", fontWeight: 400, fontSize: Math.round(36 * f), lineHeight: 1.05, color: inkOn(keep), transform: 'rotate(-3deg)' }}>{tag}</span>
         </div>
-        <div data-layer="Match" style={{ position: 'absolute', right: Math.round(pw * 0.04), top: Math.round(ph * 0.83), textAlign: 'right', color: '#111' }}>
+        {/* Anchored to the poster's foot, never its top, so a long ground grows up into
+            the free paper instead of off the bottom; the ground fits its own width. */}
+        <div data-layer="Match" style={{ position: 'absolute', right: Math.round(pw * 0.04), bottom: Math.round(ph * 0.09), width: Math.round(pw * 0.5), textAlign: 'right', color: '#111' }}>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', alignItems: 'center' }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color="#111" size={crest} shape="shield" />
             <span style={{ fontSize: Math.round(26 * f) }}>V</span>
             <ClubLogo src={opponent.logo} monogram={opponent.monogram || ''} color="#111" size={crest} shape="shield" />
           </div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(15 * f), letterSpacing: 2, marginTop: 8 }}>{upper(joinDot(match.date, match.time))}</div>
-          <div style={{ fontFamily: MONO, fontSize: Math.round(13 * f), letterSpacing: 2, opacity: 0.7 }}>{upper(match.venue)}</div>
+          <FitLine size={Math.round(15 * f)} style={{ fontFamily: MONO, letterSpacing: 2, marginTop: 8 }}>{upper(joinDot(match.date, match.time))}</FitLine>
+          <FitLine size={Math.round(13 * f)} style={{ fontFamily: MONO, letterSpacing: 2, opacity: 0.7 }}>{upper(match.venue)}</FitLine>
         </div>
         <PastStrip past={past} x={Math.round(pw * 0.03)} y={Math.round(ph * 0.8 - 44 * f)} w={Math.round(pw * 0.7)} f={f * 0.8} color="#111111" align="left" bg={paper} />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink="#ffffff" h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink="#ffffff" h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -510,7 +534,7 @@ export function FinalScoreV({ width = 1080, height = 1080, palette = {}, result:
   const potmY = metaY - 12 - potmH - pastH
   const frameH = Math.max(240, potmY - 22 - frameTop)
   const gap = Math.round(width * 0.05)
-  const fw = Math.round((width - 96 - gap) / 2)
+  const fw = Math.round((width - EDGE * 2 - gap) / 2)
   const side = (t, fill, x, layer) => (
     <CrestFrame layer={layer} x={x} y={frameTop} w={fw} h={frameH} fill={fill} logo={t.logo} mono={t.mono} ink={inkOn(fill)}>
       <div style={{ position: 'absolute', left: 14, right: 14, top: Math.round(frameH * 0.52), textAlign: 'center', color: inkOn(fill) }}>
@@ -523,25 +547,25 @@ export function FinalScoreV({ width = 1080, height = 1080, palette = {}, result:
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: base, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>
       {texture && <Paths layer="Burst" paths={burstPaths(width, height, 5)} color={ink} width={width} height={height} opacity={0.06} />}
-      <div data-layer="Title" style={{ position: 'absolute', left: 48, right: 48, top: g.top, height: titleH }}>
+      <div data-layer="Title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top, height: titleH }}>
         <AutoFitText text={pt(parts, 'dl3Title', tied ? (r.resultWord || 'FULL TIME') : 'FULL TIME')} max={titleH} min={48} lines={1} measureDeps={[width, height]}
           style={{ textAlign: 'center', lineHeight: 1, color: pc(parts, 'dl3TitleColor', ink) }} />
       </div>
-      <div data-layer="Result line" style={{ position: 'absolute', left: 48, right: 48, top: lineY, textAlign: 'center', fontSize: Math.round(44 * f), color: accent, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>
-      {side(us, tied || won ? winFill : loseFill, 48, 'Our side')}
-      {side(them, tied || !won ? winFill : loseFill, 48 + fw + gap, 'Opposition side')}
+      <div data-layer="Result line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: lineY, textAlign: 'center', fontSize: Math.round(44 * f), color: accent, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>
+      {side(us, tied || won ? winFill : loseFill, EDGE, 'Our side')}
+      {side(them, tied || !won ? winFill : loseFill, EDGE + fw + gap, 'Opposition side')}
       {potmName && (
-        <div data-layer="Player of the match" style={{ position: 'absolute', left: 48, right: 48, top: potmY, height: potmH, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, background: '#ffffff', color: '#0a0a0a', transform: 'rotate(-1.5deg)' }}>
+        <div data-layer="Player of the match" style={{ position: 'absolute', left: EDGE, right: EDGE, top: potmY, height: potmH, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, background: '#ffffff', color: '#0a0a0a', transform: 'rotate(-1.5deg)' }}>
           <span style={{ fontFamily: MONO, fontSize: Math.round(16 * f), letterSpacing: 2 }}>PLAYER OF THE MATCH</span>
           <span style={{ fontSize: Math.round(40 * f), whiteSpace: 'nowrap' }}>{upper(potmName)}</span>
           {potm.line && <span style={{ fontSize: Math.round(26 * f), color: base, whiteSpace: 'nowrap' }}>{upper(potm.line)}</span>}
         </div>
       )}
-      <PastStrip past={past} x={48} y={metaY - pastH + 4} w={width - 96} f={f * 0.85} color={ink} />
-      <div data-layer="Match details" style={{ position: 'absolute', left: 48, right: 48, top: metaY, textAlign: 'center', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, opacity: 0.85 }}>
+      <PastStrip past={past} x={EDGE} y={metaY - pastH + 4} w={width - EDGE * 2} f={f * 0.85} color={ink} />
+      <div data-layer="Match details" style={{ position: 'absolute', left: EDGE, right: EDGE, top: metaY, textAlign: 'center', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, opacity: 0.85 }}>
         {upper(joinDot(r.grade || r.comp, r.round, r.date))}
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -569,7 +593,7 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: base, color: ink, fontFamily: FONT, fontWeight: WEIGHT }}>
       {texture && <Paths layer="Grunge" paths={grungePaths(width, height, 4)} color={ink} width={width} height={height} opacity={0.22} />}
-      <div data-layer="Echo heading" style={{ position: 'absolute', left: 48, right: 48, top: g.top }}>
+      <div data-layer="Echo heading" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top }}>
         {[2, 1, 0].map((i) => (
           <div key={i} style={{
             position: i === 0 ? 'relative' : 'absolute', left: 0, top: i === 0 ? 0 : i * step, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap',
@@ -578,7 +602,7 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
           }}>{word}</div>
         ))}
       </div>
-      <div data-layer="Round and date" style={{ position: 'absolute', right: 48, top: g.top + 14, textAlign: 'right', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, color: ink, opacity: 0.85 }}>
+      <div data-layer="Round and date" style={{ position: 'absolute', right: EDGE, top: g.top + 14, textAlign: 'right', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, color: ink, opacity: 0.85 }}>
         {upper(joinDot(meta.round, meta.date))}
         <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}><ClubLogo src={club.logo} monogram={club.mono} color={ink} size={Math.round(70 * f)} shape="shield" /></div>
       </div>
@@ -592,14 +616,14 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
                 {paths.map((p, k) => <path key={k} d={p.d} fill={strip} />)}
               </svg>
               <div style={{ position: 'absolute', left: 28, right: 28, top: 0, height: h, display: 'flex', alignItems: 'center', gap: 18, color: stripInk }}>
-                <span style={{ fontFamily: MONO, fontSize: Math.round(Math.min(18, h * 0.2) * f), letterSpacing: 1.5, width: Math.round(150 * f), flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{upper(r.grade)}</span>
+                <FitLines group="grade" size={Math.round(Math.min(18, h * 0.2) * f)} style={{ fontFamily: MONO, letterSpacing: 1.5, lineHeight: 1.15, width: Math.round(150 * f), flexShrink: 0 }}>{upper(r.grade)}</FitLines>
                 <ClubLogo src={r.oppLogo} monogram={r.oppMono || ''} color={stripInk} size={Math.round(Math.min(56, h * 0.62))} shape="shield" />
-                <span style={{ flex: 1, minWidth: 0, fontSize: Math.round(Math.min(40, h * 0.42) * f), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <FitLine group="opp" size={Math.round(Math.min(40, h * 0.42) * f)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
                   {kind === 'fixtures' ? `${r.ha === 'A' ? '@ ' : 'V '}${upper(r.opp)}` : upper(r.opp)}
-                </span>
+                </FitLine>
                 <RowForm past={r.past} size={Math.round(Math.min(24, h * 0.3) * f)} />
                 {kind === 'fixtures' ? (
-                  <span style={{ fontSize: Math.round(Math.min(30, h * 0.34) * f), whiteSpace: 'nowrap', color: base }}>{upper(joinDot(r.time, r.venue))}</span>
+                  <FitLine group="venue" size={Math.round(Math.min(30, h * 0.34) * f)} style={{ color: base, textAlign: 'right', flexShrink: 1, maxWidth: Math.round(width * 0.4) }}>{upper(joinDot(r.time, r.venue))}</FitLine>
                 ) : (
                   <>
                     <span style={{ fontSize: Math.round(Math.min(30, h * 0.34) * f), whiteSpace: 'nowrap' }}>{[r.us, r.them].filter(Boolean).join(' – ')}</span>
@@ -612,7 +636,7 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
         })}
         {!rows.length && <div style={{ fontFamily: MONO, fontSize: 24, letterSpacing: 2, opacity: 0.7 }}>{kind === 'fixtures' ? 'NO FIXTURES PULLED YET' : 'NO RESULTS PULLED YET'}</div>}
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }
@@ -676,7 +700,7 @@ function ColourPopPoster({ width, height, team = {}, palette, parts, player, chi
           style={{ textAlign: 'center', lineHeight: 1, color: pc(parts, 'nameColor', '#e8e8e8'), letterSpacing: 2 }} />
         {texture && <Paths layer="Worn type" paths={grungePaths(width - 80, nameH, 5)} color={ground} width={width - 80} height={nameH} opacity={0.9} />}
       </div>
-      <div data-layer="First name and line" style={{ position: 'absolute', left: 48, right: 48, top: nameY + nameH + 4, textAlign: 'center' }}>
+      <div data-layer="First name and line" style={{ position: 'absolute', left: EDGE, right: EDGE, top: nameY + nameH + 4, textAlign: 'center' }}>
         {last && first && <div style={{ fontSize: Math.round(34 * f), letterSpacing: 10, lineHeight: 1.1, color: ink }}>{first}</div>}
         {chip && <div style={{ display: 'inline-block', marginTop: 8, padding: `${Math.round(5 * f)}px ${Math.round(14 * f)}px`, background: brushC, color: inkOn(brushC), fontSize: Math.round(22 * f), letterSpacing: 3, lineHeight: 1 }}>{upper(chip)}</div>}
         {lines.length > 0 && (
@@ -685,10 +709,10 @@ function ColourPopPoster({ width, height, team = {}, palette, parts, player, chi
           </div>
         )}
       </div>
-      <div data-layer="Club logo" style={{ position: 'absolute', left: 40, top: g.top }}>
-        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(88 * f)} shape="shield" />
+      <div data-layer="Club logo" style={{ position: 'absolute', left: EDGE, top: g.top }}>
+        <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={designCrest(f)} shape="shield" />
       </div>
-      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={Math.round(30 * f)} /></div>
+      <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(f)} /></div>
     </LayerRoot>
   )
 }

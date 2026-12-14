@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { api } from '../../lib/api'
 import AdminLayout from '../../components/admin/AdminLayout'
 import { useAuth } from '../../contexts/AuthContext'
+import { IS_AFL } from '../../lib/sport'
 
 // A new user starts with access to everything. A Primary Admin can lock someone to
 // one module (a club_member row with access.mode === 'module'). super_admin is
@@ -503,9 +504,215 @@ function UserEditor({ user, currentUserId, onSaved, onClose, modules, catalogue,
   )
 }
 
+// Super Admin only: who may use BetterAssociation, and for which association
+// workspaces (routers/club_admin /super/association-access and
+// /super/association-users, services/association_access.py). Two kinds of
+// people: super admins, and BetterAssociation users, invited here the way a club
+// invites a colleague. An invited user logs in straight to BetterAssociation and
+// works only in the workspaces ticked against them. Each tick saves at once.
+function AddAssociationUser({ workspaces, emailLive, onCreated, onCancel }) {
+  const [username, setUsername] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [email, setEmail] = useState('')
+  const [mobile, setMobile] = useState('')
+  const [picked, setPicked] = useState(workspaces.length === 1 ? [workspaces[0].id] : [])
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  const ok = username.trim() && isValidEmail(email) && isValidMobile(mobile) && picked.length > 0
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!ok) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const row = await api.superCreateAssociationUser({
+        username: username.trim(), display_name: displayName.trim() || null, email: email.trim(),
+        mobile_number: mobile.trim() || null, workspace_ids: picked,
+      })
+      onCreated(row)
+    } catch (e2) {
+      setErr(e2.message || 'Could not add that user')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = 'w-full min-w-0 bg-pb-surface2 border pb-hairline rounded px-3 py-2 text-sm text-pb-text'
+  return (
+    <form onSubmit={submit} className="rounded border pb-hairline bg-pb-surface2/40 p-4 mb-4" data-testid="assoc-add-user">
+      <h3 className="font-display font-bold text-sm text-pb-text mb-1">Add a BetterAssociation user</h3>
+      <p className="text-[11px] text-pb-faint mb-3">
+        They get an email to set their own password, then log in to BetterAssociation and the workspaces ticked here. Nothing of a club.
+        {!emailLive && ' Email is not set up on this server, so copy the invite link shown after adding them.'}
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <input className={field} value={username} onChange={e => setUsername(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="off" />
+        <input className={field} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="Name (optional)" aria-label="Name" />
+        <input className={field} value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" aria-label="Email" type="email" />
+        <input className={field} value={mobile} onChange={e => setMobile(e.target.value)} placeholder="Mobile (optional)" aria-label="Mobile" />
+      </div>
+      <div className="mt-3">
+        <span className="block font-mono text-[9px] tracking-wide2 text-pb-faint uppercase mb-1.5">Workspaces</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspaces for the new user">
+          {workspaces.map(w => {
+            const on = picked.includes(w.id)
+            return (
+              <button key={w.id} type="button" aria-pressed={on} data-testid="assoc-new-chip"
+                onClick={() => setPicked(p => (on ? p.filter(x => x !== w.id) : [...p, w.id]))}
+                className={`px-2.5 py-1 rounded-full border text-xs transition-colors ${on ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-faint'}`}>
+                {w.short_name || w.name}
+              </button>
+            )
+          })}
+        </div>
+        {picked.length > 1 && <p className="text-[11px] text-pb-faintest mt-1">They start in the first one ticked and can switch between them from the sidebar.</p>}
+      </div>
+      {err && <div className="mt-3 font-mono text-[11px] text-pb-red" role="alert">{err}</div>}
+      <div className="flex flex-wrap gap-2 mt-3">
+        <button type="submit" disabled={!ok || busy} data-testid="assoc-add-submit"
+          className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg disabled:opacity-50">
+          {busy ? 'Adding…' : 'Add and send invite'}
+        </button>
+        <button type="button" onClick={onCancel} className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded border pb-hairline text-pb-faint">Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+function AssociationUsersPanel({ meId, onClose, onChangedSelf }) {
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState(null)
+  const [saving, setSaving] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [invited, setInvited] = useState(null)
+  const [copied, setCopied] = useState(false)
+
+  const load = () => api.superAssociationAccess().then(setData).catch(e => setErr(e.message || 'Could not read the list'))
+  useEffect(() => { load() }, [])
+
+  const save = async (u, ids) => {
+    setSaving(u.id)
+    setErr(null)
+    try {
+      const row = await api.superSetAssociationAccess(u.id, ids)
+      setData(d => ({ ...d, users: d.users.map(x => (x.id === u.id ? { ...x, ...(row || {}), workspace_ids: row?.workspace_ids ?? ids } : x)) }))
+      if (u.id === meId) onChangedSelf?.()
+    } catch (e) {
+      setErr(e.message || 'Could not save')
+    } finally {
+      setSaving('')
+    }
+  }
+  const toggle = (u, wid) => {
+    const cur = u.workspace_ids || []
+    save(u, cur.includes(wid) ? cur.filter(x => x !== wid) : [...cur, wid])
+  }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(invited.invite_link); setCopied(true) } catch { setCopied(false) }
+  }
+
+  const workspaces = data?.workspaces || []
+  const groups = data ? [
+    ['association', 'BetterAssociation users', 'Logins that open BetterAssociation only.'],
+    ['super_admin', 'Super admins', 'BetterCricket staff. Ticks decide which workspaces they can switch into.'],
+  ] : []
+  return (
+    <div className="pb-card p-5 mb-6" data-testid="assoc-users-panel">
+      <div className="flex items-start justify-between gap-3 mb-1">
+        <h2 className="font-display font-bold text-lg text-pb-text">BetterAssociation users</h2>
+        <button type="button" onClick={onClose} className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-text">CLOSE</button>
+      </div>
+      <p className="text-pb-faint text-sm mb-4 leading-relaxed">
+        Only the people ticked here can open BetterAssociation, and only for the workspaces ticked against them.
+        Anyone left off does not see the module. Changes save as you tick.
+      </p>
+      {err && <div className="mb-3 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-3 py-2" role="alert">{err}</div>}
+      {!data && !err && <p className="font-mono text-[11px] text-pb-faint">Loading…</p>}
+      {data && !workspaces.length && (
+        <p className="text-sm text-pb-dim">There are no association workspaces yet. Create one under Super Admin → Association Socials.</p>
+      )}
+      {invited && (
+        <div className="mb-4 rounded border border-pb-accent/40 bg-pb-accent/10 p-3" data-testid="assoc-invited">
+          <p className="text-sm text-pb-text">
+            Added {invited.display_name || invited.username}.{' '}
+            {invited.email_live ? `An invite is on its way to ${invited.email}.` : 'Email is not set up on this server, so no invite was sent. Send them this link:'}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <code className="font-mono text-[11px] text-pb-dim break-all min-w-0 flex-1">{invited.invite_link}</code>
+            <button type="button" onClick={copy} className="font-mono text-[10px] tracking-wide2 px-2 py-1 rounded border pb-hairline text-pb-text">{copied ? 'COPIED' : 'COPY LINK'}</button>
+          </div>
+        </div>
+      )}
+      {data && workspaces.length > 0 && (
+        <>
+          {adding ? (
+            <AddAssociationUser workspaces={workspaces} emailLive={!!data.email_live}
+              onCancel={() => setAdding(false)}
+              onCreated={(row) => { setAdding(false); setInvited(row); setCopied(false); load() }} />
+          ) : (
+            <button type="button" onClick={() => { setAdding(true); setInvited(null) }} data-testid="assoc-add-open"
+              className="mb-4 font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg">
+              + Add BetterAssociation user
+            </button>
+          )}
+          {groups.map(([kind, title, help]) => {
+            const people = data.users.filter(u => u.kind === kind)
+            return (
+              <div key={kind} className="mt-2" data-testid={`assoc-group-${kind}`}>
+                <div className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase">{title}</div>
+                <p className="text-[11px] text-pb-faintest mb-1">{help}</p>
+                {!people.length && <p className="text-[12px] text-pb-dim py-2">None yet.</p>}
+                {people.map((u, i) => {
+                  const on = u.workspace_ids || []
+                  return (
+                    <div key={u.id} className={`py-3 ${i > 0 ? 'pb-hairline-t' : ''}`} data-testid="assoc-user-row">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <span className="text-pb-text text-sm font-medium truncate min-w-0">{u.display_name || u.username}</span>
+                        {u.id === meId && <span className="font-mono text-[9px] text-pb-faintest">(you)</span>}
+                        {u.invite_pending && <span className="font-mono text-[9px] px-1.5 py-0.5 rounded text-amber-400 bg-amber-500/10" data-testid="assoc-invite-pending">Invite not accepted</span>}
+                        <span className="font-mono text-[10px] text-pb-faintest">
+                          {on.length ? `${on.length} of ${workspaces.length}` : (kind === 'association' ? 'No access: cannot work anywhere' : 'No access')}
+                          {saving === u.id ? ' · saving…' : ''}
+                        </span>
+                      </div>
+                      {u.email && <p className="font-mono text-[10px] text-pb-faintest mt-0.5 truncate">@{u.username} · {u.email}</p>}
+                      <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label={`Workspaces for ${u.display_name || u.username}`}>
+                        {workspaces.map(w => {
+                          const isOn = on.includes(w.id)
+                          return (
+                            <button key={w.id} type="button" aria-pressed={isOn} disabled={saving === u.id}
+                              onClick={() => toggle(u, w.id)} data-testid="assoc-user-chip"
+                              className={`px-2.5 py-1 rounded-full border text-xs transition-colors disabled:opacity-60 ${
+                                isOn ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-faint'}`}>
+                              {w.short_name || w.name}
+                            </button>
+                          )
+                        })}
+                        {workspaces.length > 1 && (
+                          <button type="button" disabled={saving === u.id}
+                            onClick={() => save(u, on.length === workspaces.length ? [] : workspaces.map(w => w.id))}
+                            className="px-2.5 py-1 rounded-full text-xs font-mono text-pb-faint hover:text-pb-text">
+                            {on.length === workspaces.length ? 'None' : 'All'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function AdminUsers() {
-  const { user: me } = useAuth()
+  const { user: me, refetch } = useAuth()
   const [users, setUsers] = useState([])
+  const [assocOpen, setAssocOpen] = useState(false)
+  const canSetAssociation = me?.role === 'super_admin' && !IS_AFL
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState(null)
   const [selected, setSelected] = useState(null)
@@ -538,14 +745,22 @@ export default function AdminUsers() {
   return (
     <AdminLayout>
       <div className="max-w-4xl">
-        <div className="flex items-start justify-between mb-2">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
           <h1 className="font-display font-bold text-2xl text-pb-text">Club Users</h1>
-          <button
-            onClick={() => { setCreating(true); setSelected(null) }}
-            className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg"
-          >
-            + Add user
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {canSetAssociation && (
+              <button type="button" onClick={() => setAssocOpen(o => !o)} aria-expanded={assocOpen} data-testid="set-assoc-users"
+                className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded border pb-hairline text-pb-text hover:bg-pb-surface2">
+                BetterAssociation users
+              </button>
+            )}
+            <button
+              onClick={() => { setCreating(true); setSelected(null) }}
+              className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg"
+            >
+              + Add user
+            </button>
+          </div>
         </div>
         <p className="text-pb-faint text-sm mb-6 leading-relaxed">
           New users start with access to everything. The Primary Admin can limit someone to one
@@ -553,6 +768,9 @@ export default function AdminUsers() {
         </p>
 
         {err && <div className="mb-4 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-3 py-2">{err}</div>}
+        {canSetAssociation && assocOpen && (
+          <AssociationUsersPanel meId={me?.id} onClose={() => setAssocOpen(false)} onChangedSelf={() => refetch?.()} />
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="pb-card overflow-hidden">

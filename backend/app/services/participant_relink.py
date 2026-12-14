@@ -79,6 +79,43 @@ def _known(guid: str, by_guid: dict, merged: dict):
     return merged.get(p, p)
 
 
+def card_resolver(scorecard: dict, org_id, by_guid: dict, merged: dict, unique: dict):
+    """sync's resolver for one card: the raw id, a merge redirect, then a full name on the club's
+    team sheet that exactly one of its players holds (`participant_names.resolve_roster_by_name`,
+    the attach sync makes before it stores a game).
+
+    Without the last step a player sync stored by name (a new registration id, common on older
+    cards) came back unknown here, so a stand they were in kept only the card's name and no player:
+    the scorecard blanks such a name when the club leaves fill-ins out of its stats.
+    """
+    o = str(org_id).lower()
+    attached: dict = {}
+    for team in scorecard.get("teams") or []:
+        if ((team.get("owningOrganisation") or {}).get("id") or "").lower() != o:
+            continue
+        sheet = team.get("players") or []
+        known = {}
+        for p in sheet:
+            g = p.get("participantId") or ""
+            kp = _known(g, by_guid, merged) if g else None
+            if kp is not None:
+                known[g] = kp
+        for g, pid in participant_names.resolve_roster_by_name(sheet, known, unique).items():
+            parsed = _parse_uuid(g)
+            if parsed is not None:
+                attached[str(parsed)] = pid
+
+    def resolve(guid):
+        if not guid:
+            return None
+        p = _known(guid, by_guid, merged)
+        if p is None:
+            parsed = _parse_uuid(guid)
+            p = attached.get(str(parsed)) if parsed is not None else None
+        return p
+    return resolve
+
+
 def _our_team(scorecard: dict, org_id) -> Optional[dict]:
     return next((t for t in (scorecard.get("teams") or [])
                  if ((t.get("owningOrganisation") or {}).get("id") or "").lower() == str(org_id).lower()), None)

@@ -103,7 +103,11 @@ async def build() -> dict:
             from app.services.stand_breaks_ddl import STATEMENTS as _STAND_BREAKS_DDL
         except ImportError:   # a control run on a commit before it
             _STAND_BREAKS_DDL = []
-        PREM_DDL = list(PREM_DDL) + _STAND_BREAKS_DDL
+        try:   # migration 419: the follow-up also reconciles 10-wicket honours
+            from app.services.match_corrections_ddl import STATEMENTS as _MC_DDL
+        except ImportError:
+            _MC_DDL = []
+        PREM_DDL = list(PREM_DDL) + _STAND_BREAKS_DDL + list(_MC_DDL)
         for stmt in PREM_DDL:
             await conn.execute(text(stmt))
         try:

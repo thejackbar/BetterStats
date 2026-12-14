@@ -467,6 +467,61 @@ def role_code(player_role, is_wicket_keeper=False) -> Optional[str]:
     return "WK" if is_wicket_keeper else None
 
 
+async def _raise_to_profile(db: AsyncSession, org_id, figs: dict) -> None:
+    """Raise the card figures to what the player's profile header reads, never lower.
+
+    `_FIGURES_SQL` is Cricket Australia's season totals. The profile header adds
+    two things on top, and a card that skipped them read 43 matches and 456 runs
+    beside a profile of 45 and 475 (Applecross, Dec 2026):
+      - the scorecards we hold that CA's totals have not counted yet
+        (`held_topup`, the same function the profile calls), and
+      - matches raised to the Analysis grid's total
+        (`aggregations.grid_matches_for_players`, as the boards and Records do).
+    A failure leaves CA's figures in place: the cards must still draw.
+    """
+    from app.services import held_topup
+    from app.services.aggregations import grid_matches_for_players
+    from app.services.session_safety import rollback_keeping
+    ids = list(figs)
+    try:
+        topups = await held_topup.season_topups_for_players(db, ids, org_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("player cards: held top-up failed for %s", org_id)
+        await rollback_keeping(db)
+        topups = {}
+    for pid, seasons in topups.items():
+        f = figs.get(pid)
+        if not f:
+            continue
+        for t in seasons.values():
+            b, w, fl = t.get("bat"), t.get("bowl"), t.get("field")
+            if b:
+                f["runs"] += b["runs"]
+                f["innings"] += b["innings"]
+                f["not_outs"] = f.get("not_outs", 0) + b["not_outs"]
+            if w:
+                f["wickets"] += w["wickets"]
+                f["conceded"] = f.get("conceded", 0) + w["runs"]
+            if fl:
+                f["catches"] += fl["catches"]
+                f["catches_wk"] += fl["catches_wk"]
+                f["run_outs"] += fl["run_outs"]
+                f["stumpings"] += fl["stumpings"]
+        f["bat_avg"] = _avg(f["runs"], f["innings"], f.get("not_outs", 0))
+        f["bowl_avg"] = _bowl_avg(f.get("conceded", 0), f["wickets"])
+        f["dismissals"] = f["catches"] + f["run_outs"] + f["stumpings"]
+    try:
+        grid = await grid_matches_for_players(db, str(org_id), ids, None, None)
+    except Exception:  # noqa: BLE001
+        logger.exception("player cards: grid matches failed for %s", org_id)
+        await rollback_keeping(db)
+        grid = {}
+    for pid, m in grid.items():
+        f = figs.get(pid)
+        if f and _int(m) > f["matches"]:
+            f["matches"] = _int(m)
+
+
 async def _build_snapshot(db: AsyncSession, org_id) -> dict:
     settings = await load_settings(db, org_id)
     players = await _club_players(db, org_id)
@@ -499,6 +554,8 @@ async def _build_snapshot(db: AsyncSession, org_id) -> dict:
                 "matches": _int(r["matches"]),
                 "runs": runs,
                 "innings": innings,
+                "not_outs": not_outs,
+                "conceded": conceded,
                 "bat_avg": _avg(runs, innings, not_outs),
                 "wickets": wickets,
                 "bowl_avg": _bowl_avg(conceded, wickets),
@@ -509,9 +566,11 @@ async def _build_snapshot(db: AsyncSession, org_id) -> dict:
                 "stumpings": _int(r["stumpings"]),
             }
     for pid in people:
-        figs.setdefault(pid, {"pid": pid, "matches": 0, "runs": 0, "innings": 0, "bat_avg": None,
-                              "wickets": 0, "bowl_avg": None, "dismissals": 0,
+        figs.setdefault(pid, {"pid": pid, "matches": 0, "runs": 0, "innings": 0, "not_outs": 0,
+                              "conceded": 0, "bat_avg": None, "wickets": 0, "bowl_avg": None, "dismissals": 0,
                               "catches": 0, "catches_wk": 0, "run_outs": 0, "stumpings": 0})
+    if figs:
+        await _raise_to_profile(db, org_id, figs)
 
     rating = rate_pool(figs)
     pool: dict[str, list[str]] = {t: [] for t in TIERS}

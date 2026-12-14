@@ -9,4 +9,5 @@ import { FIXTURES as h } from './fix_results_single.jsx'
 import { FIXTURES as i } from './fix_events_a.jsx'
 import { FIXTURES as j } from './fix_events_b.jsx'
 import { FIXTURES as k } from './fix_totw.jsx'
-export const FIXTURES = { ...k, ...a, ...b, ...c, ...d, ...e, ...f, ...g, ...h, ...i, ...j }
+import { FIXTURES as l } from './fix_design.jsx'
+export const FIXTURES = { ...k, ...a, ...b, ...c, ...d, ...e, ...f, ...g, ...h, ...i, ...j, ...l }

@@ -752,6 +752,7 @@ async def sync_organisation(
         await _merge_hand_added_players(org_id_str)
         await _refresh_fee_match_days(org_id_str)
         await _reconcile_premierships(org_id_str)
+        await _reconcile_ten_wicket_matches(org_id_str)
     return result
 
 
@@ -766,6 +767,18 @@ async def _reconcile_premierships(org_id_str: str) -> None:
             logger.info(f"Premierships after sync for {org_id_str}: {res}")
     except Exception as e:
         logger.warning(f"Premierships after sync failed for {org_id_str}: {e}")
+
+
+async def _reconcile_ten_wicket_matches(org_id_str: str) -> None:
+    """Write the automatic 10 wickets in a match honours (services/match_honours.py). After the
+    sync, database-only, never raises."""
+    try:
+        from app.services import match_honours
+        res = await match_honours.maybe_reconcile(uuid.UUID(org_id_str))
+        if res.get("ran") and (res.get("create") or res.get("delete") or res.get("supersede")):
+            logger.info(f"10 wickets in a match after sync for {org_id_str}: {res}")
+    except Exception as e:
+        logger.warning(f"10 wickets in a match after sync failed for {org_id_str}: {e}")
 
 
 async def _merge_hand_added_players(org_id_str: str) -> None:

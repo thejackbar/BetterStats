@@ -206,7 +206,7 @@ function ManualMerge({ orgId, onMerged }) {
     try {
       await mergeConfirming(keepId, removeInfo.id, orgId)
       setSelectedA(null); setSelectedB(null); setInfoA(null); setInfoB(null); setKeepId(null)
-      onMerged()
+      onMerged(keepId, removeInfo.id)
     } catch (e) {
       if (!e.cancelled) setError(e.message)
     } finally {
@@ -308,7 +308,7 @@ function MergePair({ pair, orgId, onMerged, onSkipped, onIgnored, disabled }) {
     setError(null)
     try {
       await mergeConfirming(keepId, removePlayer.id, orgId)
-      onMerged()
+      onMerged(keepId, removePlayer.id)
     } catch (e) {
       if (!e.cancelled) setError(e.message)
       setMerging(false)
@@ -549,6 +549,27 @@ export default function MergeTools({ embeddedOrgId }) {
 
   useEffect(() => { load() }, [orgId])
 
+  // A merge changes two records, so the list is updated in place rather than scanned again (a full
+  // scan reads the whole club). Every pair holding the removed record goes: that record no longer
+  // exists. Pairs holding the kept record stay, with its card read again because its figures now
+  // include the merged games. A new pair the merge could create is picked up by Rescan.
+  function dropPairs(test) {
+    setCandidates(cs => (cs || []).filter(c => !test(c)))
+  }
+
+  async function applyMerge(keepId, removeId) {
+    setMergedCount(c => c + 1)
+    setHistoryKey(k => k + 1)
+    dropPairs(c => c.player_a.id === removeId || c.player_b.id === removeId)
+    const card = await api.getPlayerMergeInfo(keepId, orgId).catch(() => null)
+    if (!card) return
+    setCandidates(cs => (cs || []).map(c => (
+      c.player_a.id === keepId ? { ...c, player_a: { ...c.player_a, ...card } }
+        : c.player_b.id === keepId ? { ...c, player_b: { ...c.player_b, ...card } }
+          : c
+    )))
+  }
+
   const visible = candidates?.filter(c => !skipped.has(`${c.player_a.id}:${c.player_b.id}`)) ?? []
   const bulkEligible = visible.filter(c => !c.redacted && !c.same_day_clash && isExactPair(c))
   const bulkReviewCount = visible.length - bulkEligible.length
@@ -578,6 +599,7 @@ export default function MergeTools({ embeddedOrgId }) {
       const removePlayerId = keepPlayerId === pair.player_a.id ? pair.player_b.id : pair.player_a.id
       try {
         await api.mergePlayers(keepPlayerId, removePlayerId, orgId)
+        dropPairs(c => c.player_a.id === removePlayerId || c.player_b.id === removePlayerId)
         merged++
       } catch {
         failed++
@@ -592,7 +614,6 @@ export default function MergeTools({ embeddedOrgId }) {
     }
     setBulkProgress(null)
     setBulkMerging(false)
-    load()
   }
 
   if (loading) return <PbSpinner message="Scanning for duplicates…" />
@@ -609,7 +630,7 @@ export default function MergeTools({ embeddedOrgId }) {
         </p>
       </div>
 
-      <ManualMerge orgId={orgId} onMerged={() => { setMergedCount(c => c + 1); setHistoryKey(k => k + 1); load() }} />
+      <ManualMerge orgId={orgId} onMerged={applyMerge} />
 
       {error && (
         <div className="mb-6 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-4 py-3">{error}</div>
@@ -641,6 +662,8 @@ export default function MergeTools({ embeddedOrgId }) {
               <p className="font-mono text-[11px] text-pb-faint">
                 {visible.length} candidate pair{visible.length !== 1 ? 's' : ''} found
                 {bulkReviewCount > 0 ? ` (${bulkReviewCount} need manual review)` : ''}.
+                {' '}
+                <button onClick={load} className="underline hover:text-pb-text transition-colors">Rescan</button>
               </p>
               <button
                 onClick={handleBulkApprove}
@@ -680,9 +703,9 @@ export default function MergeTools({ embeddedOrgId }) {
                 key={`${pair.player_a.id}:${pair.player_b.id}`}
                 pair={pair}
                 orgId={orgId}
-                onMerged={() => { setMergedCount(c => c + 1); setHistoryKey(k => k + 1); load() }}
+                onMerged={applyMerge}
                 onSkipped={() => setSkipped(s => new Set([...s, `${pair.player_a.id}:${pair.player_b.id}`]))}
-                onIgnored={() => load()}
+                onIgnored={() => dropPairs(c => c === pair)}
                 disabled={bulkMerging}
               />
             ))}

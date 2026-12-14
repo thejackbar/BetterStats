@@ -6,7 +6,8 @@
 // restructures rather than stretching.
 // Font stack: Anton, Bebas Neue, Archivo Black, Inter, JetBrains Mono (loaded in index.html)
 
-import { useRef, useState, useLayoutEffect } from 'react'
+import { useRef, useState, useLayoutEffect, useId } from 'react'
+import { useFitGroup } from './fitGroup'
 import { aspectOf, pick, share, grow } from './postAspect'
 import { LayerRoot } from './postLayers'
 import brandBlack from '../assets/bettercricket-black.svg'
@@ -16,6 +17,9 @@ import { pc, pt, pcAlpha, inkOn, registerParts, colorPart, textPart, alphaPart, 
 import { usePostLook, finishOpacity } from './postLook'
 import { clubOfTeamName } from './clubNames'
 import { pickHero } from '../lib/playerShots'
+import { realComp as realCompOf, tileCode } from './postText'
+import { FitLine } from './kit'
+import { EDGE, CREDIT_H } from './postTokens'
 
 // The BetterCricket credit mark used in every template's footer — the real
 // brand logo (black on a light footer, white on a dark one), no wordmark text.
@@ -74,9 +78,16 @@ function widestTextLine(node) {
 
 // `slack` keeps that share of the width free (0.04 = 4%) for a line that must
 // survive a device drawing it wider when the PNG is made; 0 fits to the edge.
-export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, slack = 0, style = {}, measureDeps = [], ...rest }) {
+// `group` names a set of texts that draw at one shared size (fitGroup.jsx): each
+// finds its own fit, then all draw at the smallest. `lineSlack` (share of a line)
+// lets multi-line text overhang its line boxes by that much without counting as
+// overflow: a display face set tight (Anton at 0.95) paints past its line boxes,
+// so two lines that fit measured as overflowing and shrank to one.
+export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, slack = 0, group, lineSlack = 0, style = {}, measureDeps = [], ...rest }) {
   const ref = useRef(null)
   const [size, setSize] = useState(max)
+  const fitId = useId()
+  const { report, cap } = useFitGroup(group, fitId)
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -126,7 +137,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         if (lines > 1) {
           const lhStr = getComputedStyle(node).lineHeight
           const lh = lhStr.endsWith('px') ? parseFloat(lhStr) : next * 1.2
-          const budget = Math.min(parent.clientHeight, lines * lh)
+          const budget = Math.min(parent.clientHeight, lines * lh) + lh * lineSlack
           overflowH = node.scrollHeight > budget + 0.5
         }
         if (!overflowW && !overflowH) break
@@ -135,6 +146,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       }
       if (lines > 1) { node.style.display = prevDisplay; node.style.webkitLineClamp = prevClamp }
       setSize(next)
+      report(next)
     }
     fit()
     // Custom display fonts (Anton, Caveat, …) frequently load AFTER first
@@ -145,13 +157,13 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, slack, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, lineSlack, report, ...measureDeps])
 
   return (
     <div
       ref={ref}
       style={{
-        fontSize: size,
+        fontSize: cap != null && cap < size ? cap : size,
         whiteSpace: lines > 1 ? 'normal' : 'nowrap',
         display: lines > 1 ? '-webkit-box' : 'block',
         WebkitLineClamp: lines > 1 ? lines : undefined,
@@ -623,7 +635,7 @@ export const LINEUP_MAX = 15
 // The editor fills an empty competition with the word COMPETITION so layouts that
 // always print one have something to show. A layout that is happy to print
 // nothing reads it through here.
-const realComp = (m) => (m && m.competition && m.competition !== 'COMPETITION' ? m.competition : '')
+const realComp = (m) => realCompOf(m)
 
 export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match, players, palette, heroImage, headline, featuredId, heroFocus, markHero, watch, parts }) {
   const texture = usePostLook().texture !== false
@@ -758,7 +770,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
           </div>
           <div style={{ flexShrink: 0, whiteSpace: 'nowrap', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 22, opacity: 0.7, color: pc(parts, 'vsColor', undefined) }}>{pt(parts, 'vsText', 'V')}</div>
           <div style={{ flexShrink: 0 }}>
-            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={52} shape="shield" />
+            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={76} shape="shield" />
           </div>
           <div style={{ flex: 1, minWidth: 0, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
             <AutoFitText text={opponent.name} max={30} min={13} lines={2} pad={4}
@@ -799,7 +811,7 @@ export function T1_HeroList({ width = 1080, height = 1080, team, opponent, match
         position: 'absolute', right: 40, bottom: 36,
         display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6,
       }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.35} id="g1" />
     </LayerRoot>
@@ -841,7 +853,7 @@ registerParts({
 // the card grid (the spot the club picked by hand). The crest sits to its right,
 // so the slot stops well short of it. The grid opens under the slot on every
 // canvas shape.
-const SLOT_T2 = (width, height) => ({ x: 56, y: 268, w: 500, h: 100, pad: 8, gap: 14, panel: 'light' })
+const SLOT_T2 = (width, height) => ({ x: EDGE, y: 268, w: 500, h: 100, pad: 8, gap: 14, panel: 'light' })
 export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match, players, palette, headline, watch, parts }) {
   const texture = usePostLook().texture !== false
   const P = players.slice(0, LINEUP_MAX)
@@ -914,7 +926,7 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
           <div key={i} style={{ width: 5, height: h, background: deco, opacity: 0.6 }} />
         ))}
       </div> : null}
-      <div style={{ position: 'relative', padding: '44px 56px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', zIndex: 2 }}>
+      <div style={{ position: 'relative', padding: `44px ${EDGE}px 0`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', zIndex: 2 }}>
         <div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: Math.max(44, Math.min(96, Math.floor(640 / (Math.max((headline || 'LINEUP').length, 1) * 0.5)))), lineHeight: 0.85, color: pc(parts, 'title1Color', palette.ink), letterSpacing: -1, maxWidth: 640, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{(headline || 'LINEUP').toUpperCase()}</div>
           <div style={{ width: 84, height: 4, background: pc(parts, 't2RuleColor', palette.accent), margin: '10px 0 14px' }} />
@@ -939,7 +951,7 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
         <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 26, letterSpacing: 1, color: pc(parts, 'clubColor', palette.ink), lineHeight: 0.95, textAlign: 'center', marginTop: 8 }}>{(team.fullName || team.name).toUpperCase()}</div>
       </div>
       <div style={{
-        position: 'absolute', left: 56, right: 56, top: gridTop, bottom: gridFoot,
+        position: 'absolute', left: EDGE, right: EDGE, top: gridTop, bottom: gridFoot,
         display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)`,
         gap: 14,
       }}>
@@ -978,9 +990,9 @@ export function T2_CardGrid({ width = 1080, height = 1080, team, opponent, match
           )
         })}
       </div>
-      {watchStrip({ items: watch, A, ink: palette.ink, style: { position: 'absolute', left: 56, right: 56, bottom: 88, zIndex: 2 } })}
-      <div style={{ position: 'absolute', left: 56, right: 56, bottom: 32, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <CreditMark ink={palette.ink} h={44} />
+      {watchStrip({ items: watch, A, ink: palette.ink, style: { position: 'absolute', left: EDGE, right: EDGE, bottom: 88, zIndex: 2 } })}
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: 32, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.4} id="g2" />
     </LayerRoot>
@@ -1126,7 +1138,7 @@ export function T3_SideNumbered({ width = 1080, height = 1080, team, opponent, m
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 26, marginBottom: 24 }}>
           <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={132} shape="circle" />
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 28, letterSpacing: 3, color: pc(parts, 'vsColor', palette.accent) }}>{pt(parts, 'vsText', 'VS')}</div>
-          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={104} shape="circle" />
+          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={132} shape="circle" />
         </div>
         <div style={{ textAlign: 'center', fontFamily: "'JetBrains Mono', monospace", fontSize: 11, letterSpacing: 1.8, color: pc(parts, 'roundColor', palette.ink), opacity: 0.7, marginBottom: 4 }}>
           {match.competition} · {match.round} · {match.date}
@@ -1166,7 +1178,7 @@ export function T3_SideNumbered({ width = 1080, height = 1080, team, opponent, m
         {/* The footer is as tall as the sponsor slot (the grid sits in its left
             side, bottom-aligned with the column), with the credit on the right. */}
         <div style={{ boxSizing: 'border-box', height: slot.h + 12, flexShrink: 0, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 12, paddingTop: 10, borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}` }}>
-          <CreditMark ink={palette.ink} h={44} />
+          <CreditMark ink={palette.ink} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.3} id="g3" />
@@ -1232,19 +1244,19 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
     }}>
       <Stripes color={palette.ink} opacity={0.04} gap={40} angle={0} />
       <Halftone color={palette.ink} opacity={0.04} size={11} />
-      <div style={{ position: 'relative', flexShrink: 0, padding: '32px 56px 18px', borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ position: 'relative', flexShrink: 0, padding: `32px ${EDGE}px 18px`, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, letterSpacing: 2, color: pc(parts, 't4KickerColor', palette.accent), marginBottom: 4 }}>{pt(parts, 't4Kicker', '// PROBABLE XI')}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: headSize, lineHeight: 0.85, color: pc(parts, 'title1Color', palette.ink), letterSpacing: -1 }}>{pt(parts, 'title1', 'BATTING ORDER')}</div>
         </div>
         <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={116} shape="shield" />
       </div>
-      <div style={{ flexShrink: 0, padding: '16px 56px', background: pc(parts, 't4MetaBg', palette.secondary), borderBottom: `1px solid ${pc(parts, 't4MetaRule', palette.ink)}${partPicked(parts, 't4MetaRule') ? '' : '22'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ flexShrink: 0, padding: `16px ${EDGE}px`, background: pc(parts, 't4MetaBg', palette.secondary), borderBottom: `1px solid ${pc(parts, 't4MetaRule', palette.ink)}${partPicked(parts, 't4MetaRule') ? '' : '22'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={58} shape="shield" />
             <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 28, letterSpacing: 1, color: pc(parts, 'vsColor', palette.accent) }}>{pt(parts, 'vsText', 'v')}</div>
-            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={44} shape="shield" />
+            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={58} shape="shield" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1, fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'roundColor', palette.ink), opacity: 0.78 }}>
             <span>{match.competition} · {match.round}</span>
@@ -1258,7 +1270,7 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
       </div>
       {/* The rows share whatever is left, so the order fills the post instead of
           stopping short of the footer with a dead strip under it. */}
-      <div style={{ flex: 1, minHeight: 0, padding: `16px 56px ${T4_FOOT_BOTTOM + footH + 12}px`, display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ flex: 1, minHeight: 0, padding: `16px ${EDGE}px ${T4_FOOT_BOTTOM + footH + 12}px`, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {P.map((p, i) => {
           const chip = p.captain ? 'C' : p.viceCaptain ? 'VC' : p.keeper ? 'WK' : null
           const isRole = p.role || 'BAT'
@@ -1291,12 +1303,12 @@ export function T4_BattingOrder({ width = 1080, height = 1080, team, opponent, m
           )
         })}
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, bottom: T4_FOOT_BOTTOM, boxSizing: 'border-box', height: footH, display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: `1px solid ${pc(parts, 'footerRule', palette.ink)}${partPicked(parts, 'footerRule') ? '' : '22'}` }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: T4_FOOT_BOTTOM, boxSizing: 'border-box', height: footH, display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: `1px solid ${pc(parts, 'footerRule', palette.ink)}${partPicked(parts, 'footerRule') ? '' : '22'}` }}>
         <div style={{ width: slot.x - 56 - 24, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 16, letterSpacing: 1.5, lineHeight: 1.25, color: pc(parts, 'clubColor', palette.ink), opacity: 0.9 }}>
           {(team.fullName || team.name).toUpperCase()}
           <div style={{ opacity: 0.65, fontSize: 13, letterSpacing: 2, marginTop: 3, color: pc(parts, 't4SeasonColor', undefined) }}>{match.season}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.25} id="g4" />
     </LayerRoot>
@@ -1423,13 +1435,13 @@ export function T5_Brutalist({ width = 1080, height = 1080, team, opponent, matc
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, boxSizing: 'border-box', height: footH, background: pc(parts, 'footerBg', palette.secondary), padding: `${T5_FOOT_PAD}px 44px`, display: 'grid', gridTemplateColumns: `${slot.x - 44}px ${slot.w}px 1fr`, alignItems: 'center', borderTop: `3px solid ${pc(parts, 'footerRule', palette.accent)}`, zIndex: 2 }}>
         <div style={{ minWidth: 0, paddingRight: 18, textAlign: 'left' }}>
-          <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, letterSpacing: 2, color: pc(parts, 'title1Color', palette.ink), lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{(headline || 'STARTING XI').toUpperCase()}</div>
-          <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 20, letterSpacing: 2, color: pc(parts, 'subColor', palette.accent), lineHeight: 1, marginTop: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{match.venue.toUpperCase()}</div>
-          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 2, color: pc(parts, 't5CompColor', palette.ink), opacity: 0.85, marginTop: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{match.competition} · {match.time}</div>
+          <FitLine size={30} style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 2, color: pc(parts, 'title1Color', palette.ink), lineHeight: 1 }}>{(headline || 'STARTING XI').toUpperCase()}</FitLine>
+          <FitLine size={20} style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 2, color: pc(parts, 'subColor', palette.accent), lineHeight: 1, marginTop: 10 }}>{match.venue.toUpperCase()}</FitLine>
+          <FitLine size={12} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: 2, color: pc(parts, 't5CompColor', palette.ink), opacity: 0.85, marginTop: 6 }}>{match.competition} · {match.time}</FitLine>
         </div>
         <div />
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <CreditMark ink={palette.ink} h={44} />
+          <CreditMark ink={palette.ink} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.32} id="g5" />
@@ -1475,7 +1487,7 @@ const T6_FOOT_BOTTOM = -34
 export const SLOT_T6 = (width = 1080, height = 1080, count = 3) => {
   const A = aspectOf(width, height)
   const h = pick(A, { square: 100, portrait: 112, story: 128 })
-  const w = count <= 1 ? 460 : count === 2 ? 720 : width - 112
+  const w = count <= 1 ? 460 : count === 2 ? 720 : width - EDGE * 2
   return { x: Math.round((width - w) / 2), y: height - 164 - h, w, h, pad: 8, gap: 24, panel: 'light' }
 }
 
@@ -1521,11 +1533,11 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           <span style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <ClubLogo src={team.logo} monogram={team.monogram} color={slabInk} size={92} shape="shield" />
             <span style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 56, letterSpacing: 1, lineHeight: 1, color: pc(parts, 't6VsColor', undefined) }}>{pt(parts, 't6Vs', 'v')}</span>
-            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={slabInk} size={70} shape="shield" />
+            <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={slabInk} size={92} shape="shield" />
           </span>
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, top: heroTop, right: 56, height: heroH, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24 }}>
+      <div style={{ position: 'absolute', left: EDGE, top: heroTop, right: EDGE, height: heroH, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24 }}>
         <div style={{ flexShrink: 0, maxWidth: 320, paddingBottom: A === 'square' ? 6 : 24 }}>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 2, color: pc(parts, 't6TagColor', palette.accent), marginBottom: A === 'square' ? 8 : 14 }}>{pt(parts, 't6Tag', '// 1ST XI')}</div>
           <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={crestSize} shape="shield" />
@@ -1556,7 +1568,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           the pairs share whatever room the post has (and never run under the
           slot). */}
       <div style={{
-        position: 'absolute', left: 56, right: 56, top: heroTop + heroH + (A === 'square' ? 12 : 20),
+        position: 'absolute', left: EDGE, right: EDGE, top: heroTop + heroH + (A === 'square' ? 12 : 20),
         bottom: height - slot.y + 12, gridTemplateRows: `repeat(${Math.ceil(P.length / 2) || 1}, 1fr)`,
         // The column gap keeps a chip or milestone badge at the end of a left row off the number starting the right one.
         display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: A === 'square' ? 2 : 8, columnGap: 28,
@@ -1591,7 +1603,7 @@ export function T6_Diagonal({ width = 1080, height = 1080, team, opponent, match
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: 1.5, color: pc(parts, 'roundColor', palette.accent), opacity: 0.85 }}>{match.competition} · {match.round}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 24, letterSpacing: 1.5, color: pc(parts, 't6WhenColor', footInk), marginTop: 2 }}>{match.date.toUpperCase()} · {match.time}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.35} id="g6" />
     </LayerRoot>
@@ -1685,7 +1697,7 @@ export function T7_CaptainSpotlight({ width = 1080, height = 1080, team, opponen
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={82} shape="shield" />
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 18, opacity: 0.7, color: pc(parts, 't7VsColor', undefined) }}>{pt(parts, 't7Vs', 'VS')}</div>
-          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={60} shape="shield" />
+          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={82} shape="shield" />
         </div>
       </div>
       {/* Bottom-anchored: identical at 1080, and the cutout keeps standing on
@@ -1841,7 +1853,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
       </div> : null}
       <div style={{ position: 'relative', padding: '36px 36px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 2 }}>
         <div>
-          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 2, color: pc(parts, 't8EyebrowColor', palette.accent), marginBottom: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 560 }}>// {(headline || 'STARTING XI').toUpperCase()} · {match.competition}</div>
+          <FitLine size={12} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: 2, color: pc(parts, 't8EyebrowColor', palette.accent), marginBottom: 6, maxWidth: 560 }}>// {(headline || 'STARTING XI').toUpperCase()} · {match.competition}</FitLine>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 60, lineHeight: 0.9, color: pc(parts, 'clubColor', palette.ink), letterSpacing: -1 }}>
             {team.name} <span style={{ color: pc(parts, 't8VsColor', palette.accent) }}>{pt(parts, 't8Vs', 'v')}</span> {opponent.name}
           </div>
@@ -1880,7 +1892,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
                 {chip && <div style={{ position: 'absolute', top: 6, right: 6 }}><RoleChip kind={chip} accent={pc(parts, 'badgeBg', palette.accent)} ink={pc(parts, 'badgeColor', palette.primary)} /></div>}
                 {p.milestone && <div style={{ position: 'absolute', left: 6, bottom: 6, zIndex: 2 }}><MilestoneBadge m={p.milestone} compact={!isFeatured} /></div>}
               </div>
-              <div style={{ padding: isFeatured ? '10px 12px' : '5px 8px', background: pc(parts, 'bandBg', ink), color: pc(parts, 'nameColor', partPicked(parts, 'bandBg') ? inkOn(pc(parts, 'bandBg', ink)) : bg), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: isFeatured ? 32 : 14, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.last}</div>
+              <FitLine size={isFeatured ? 32 : 14} style={{ padding: isFeatured ? '10px 12px' : '5px 8px', background: pc(parts, 'bandBg', ink), color: pc(parts, 'nameColor', partPicked(parts, 'bandBg') ? inkOn(pc(parts, 'bandBg', ink)) : bg), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 0.5, lineHeight: 1 }}>{p.last}</FitLine>
             </div>
           )
         })}
@@ -1893,7 +1905,7 @@ export function T8_Mosaic({ width = 1080, height = 1080, team, opponent, match, 
             </div>
           ))}
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.28} id="g8" />
     </LayerRoot>
@@ -2022,7 +2034,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 74, letterSpacing: 1, color: pc(parts, 'clubColor', palette.ink), lineHeight: 1 }}>{team.name}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, letterSpacing: 3, color: pc(parts, 't9VsColor', palette.accent), padding: '0 8px' }}>{pt(parts, 't9Vs', 'vs')}</div>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 46, letterSpacing: 1, color: pc(parts, 'oppColor', palette.ink), lineHeight: 1, opacity: 0.85 }}>{opponent.name}</div>
-          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={48} shape="shield" />
+          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={90} shape="shield" />
         </div>
       </div>
       <div style={{ flexShrink: 0, position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, margin: '8px 0 16px', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 18, letterSpacing: 6, color: pc(parts, 't9BannerColor', palette.accent) }}>
@@ -2077,7 +2089,7 @@ export function T9_Flyer({ width = 1080, height = 1080, team, opponent, match, p
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 32, letterSpacing: 2, lineHeight: 1, color: pc(parts, 't9VenueColor', undefined) }}>{match.venue.toUpperCase()}</div>
           <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, letterSpacing: 1.5, marginTop: 4, color: pc(parts, 't9RoundColor', undefined) }}>{match.round}</div>
         </div>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.4} id="g9" />
     </LayerRoot>
@@ -2357,7 +2369,7 @@ export function T10_TeamSheet({ width = 1080, height = 1080, team, opponent, mat
         {/* The sponsor grid is placed over this by the editor (SLOT_T10). */}
         <div aria-hidden="true" style={{ width: slot.w, height: 1, flexShrink: 0 }} />
         <div style={{ flexShrink: 0, marginLeft: 'auto' }}>
-          <CreditMark ink={paperInk} h={40} />
+          <CreditMark ink={paperInk} h={CREDIT_H} />
         </div>
       </div>
       <GrainSVG opacity={0.4} id="g10" />
@@ -2421,7 +2433,7 @@ function _companionFooter({ width, height, palette, left, parts }) {
       <div style={{ flex: 1, minWidth: 0, paddingRight: 20 }}>{left}</div>
       <div style={{ width: slot.w, height: slot.h, flexShrink: 0, marginRight: 16, borderRadius: 18, background: `${palette.ink}0d` }} />
       <div style={{ width: _CREDIT_W, flexShrink: 0, display: 'flex', justifyContent: 'flex-end' }}>
-        <CreditMark ink={palette.ink} h={44} />
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
     </div>
   )
@@ -2439,7 +2451,7 @@ function _c4Geom(width, height) {
   const inset = 10
   const bandTop = height - foot - 18 - bandH
   // Centred in the band's height, `inset` off its right edge.
-  return { foot, bandH, bandTop, inset, slot: { x: width - 48 - inset - w, y: bandTop + Math.round((bandH - h) / 2), w, h, pad: 8, gap: 14, panel: 'light' } }
+  return { foot, bandH, bandTop, inset, slot: { x: width - EDGE - inset - w, y: bandTop + Math.round((bandH - h) / 2), w, h, pad: 8, gap: 14, panel: 'light' } }
 }
 export const SLOT_C4 = (width, height) => _c4Geom(width, height).slot
 
@@ -2494,7 +2506,7 @@ export function C1_CaptainAnnounce({ width = 1080, height = 1080, announcement, 
         <>
           <AutoFitText text={(team.fullName || team.name).toUpperCase()} max={28} min={14} lines={1} measureDeps={[width, height]}
             style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 2, color: pc(parts, 'c1FooterText', palette.ink), lineHeight: 1.05 }} />
-          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'c1FooterSub', palette.ink), opacity: 0.65, marginTop: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[match.competition, match.season].filter(Boolean).join(' · ')}</div>
+          <FitLine size={12} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: 1.5, color: pc(parts, 'c1FooterSub', palette.ink), opacity: 0.65, marginTop: 6 }}>{[match.competition, match.season].filter(Boolean).join(' · ')}</FitLine>
         </>
       ) })}
       <GrainSVG opacity={0.32} id="ca1" />
@@ -2574,7 +2586,7 @@ export function C2_TossWon({ width = 1080, height = 1080, toss, team, opponent, 
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <ClubLogo src={team.logo} monogram={team.monogram} color={palette.ink} size={84} shape="shield" />
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, color: pc(parts, 'c2VsColor', palette.accent) }}>VS</div>
-          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={64} shape="shield" />
+          <ClubLogo src={opponent.logo} monogram={opponent.monogram} color={palette.ink} size={84} shape="shield" />
         </div>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, letterSpacing: 1, color: pc(parts, 'c2DateColor', onBand), lineHeight: 1 }}>{match.date}</div>
@@ -2806,18 +2818,18 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
       <Halftone color={palette.ink} opacity={0.06} size={10} />
       <Stripes color={palette.accent} opacity={0.03} gap={28} angle={0} />
       <div style={{ position: 'absolute', inset: 0, paddingBottom: foot, display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '32px 48px 18px', display: 'flex', flexDirection: swap ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: 24, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}` }}>
+        <div style={{ padding: `32px ${EDGE}px 18px`, display: 'flex', flexDirection: swap ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: 24, borderBottom: `3px solid ${pc(parts, 'headerRule', palette.accent)}` }}>
           <div style={{ minWidth: 0, textAlign: swap ? 'right' : 'left' }}>
             <div style={{ display: 'flex', alignItems: 'stretch', gap: 10, flexWrap: 'wrap', justifyContent: swap ? 'flex-end' : 'flex-start' }}>
               <div style={{ display: 'inline-block', padding: '7px 15px', background: tagBg, color: tagInk, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 20, letterSpacing: 3 }}>{pt(parts, 'c4ChipText', 'RESULT')}</div>
-              {gradeText ? <div style={{ display: 'inline-block', padding: '7px 15px', background: pc(parts, 'c4GradeBg', palette.ink), color: pc(parts, 'c4GradeColor', partPicked(parts, 'c4GradeBg') ? inkOn(pc(parts, 'c4GradeBg', palette.ink)) : palette.primary), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 20, letterSpacing: 2, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{gradeText.toUpperCase()}</div> : null}
+              {gradeText ? <FitLine size={20} style={{ display: 'inline-block', padding: '7px 15px', background: pc(parts, 'c4GradeBg', palette.ink), color: pc(parts, 'c4GradeColor', partPicked(parts, 'c4GradeBg') ? inkOn(pc(parts, 'c4GradeBg', palette.ink)) : palette.primary), fontFamily: "var(--social-display-font, 'Anton', sans-serif)", letterSpacing: 2, maxWidth: '100%' }}>{gradeText.toUpperCase()}</FitLine> : null}
             </div>
             <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 1.5, color: pc(parts, 'roundColor', palette.ink), opacity: 0.7, marginTop: 9 }}>{metaLine}</div>
             {match.venue && <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, letterSpacing: 1.5, color: pc(parts, 'c4VenueColor', palette.ink), opacity: 0.7, marginTop: 4 }}>{match.venue.toUpperCase()}</div>}
           </div>
           <BrandLockup team={team} palette={palette} size={92} align={swap ? 'left' : 'right'} nameSize={26} nameColor={pc(parts, 'clubColor', undefined)} style={{ maxWidth: 460 }} />
         </div>
-        <div style={{ padding: '18px 48px 12px', display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 20, alignItems: 'center' }}>
+        <div style={{ padding: `18px ${EDGE}px 12px`, display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 20, alignItems: 'center' }}>
           <div style={{ textAlign: 'center', padding: '13px 16px', background: winnerSide === 'team' ? `${winC}22` : 'transparent', border: `2px solid ${winnerSide === 'team' ? winC : otherEdge}`, position: 'relative' }}>
             {winnerSide === 'team' && <div style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', padding: '3px 11px', background: tagBg, color: tagInk, fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 14, letterSpacing: 2 }}>WINNER</div>}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
@@ -2842,13 +2854,13 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
         </div>
         {/* Room for the past-results strip the club put on the post (absent: as it was). */}
         {pastRoom > 0 ? <div data-past-room="" style={{ height: pastRoom, flexShrink: 0 }} /> : null}
-        <div style={{ margin: '6px 48px 18px', flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, minHeight: 0 }}>
+        <div style={{ margin: `6px ${EDGE}px 18px`, flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, minHeight: 0 }}>
           <PerfPanel title={`${pt(parts, 'c4TeamLabel', '').trim() || team.short} · ${pt(parts, 'c4PerfTitle', 'TOP PERFORMERS')}`} titleColor={pc(parts, 'c4TeamTitle', palette.accent)} edge={pc(parts, 'cardBorder', palette.accent)}
             batters={teamBatters} bowlers={teamBowlers} palette={palette} Perf={Perf} tall={A !== 'square'} parts={parts} />
           <PerfPanel title={`${pt(parts, 'c4OppLabel', '').trim() || opponent.short} · ${pt(parts, 'c4PerfTitle', 'TOP PERFORMERS')}`} titleColor={pc(parts, 'c4OppTitle', palette.ink)} titleOpacity={0.85} edge={pc(parts, 'c4OppEdge', `${palette.ink}55`)}
             batters={oppBatters} bowlers={oppBowlers} palette={palette} Perf={Perf} tall={A !== 'square'} parts={parts} />
         </div>
-        <div style={{ margin: '0 48px 18px', height: bandH, flexShrink: 0, boxSizing: 'border-box', padding: `${inset}px ${inset}px ${inset}px 24px`, background: bandBg, borderLeft: `4px solid ${pc(parts, 'c4BandRule', palette.accent)}`, display: 'flex', alignItems: 'stretch', gap: 20 }}>
+        <div style={{ margin: `0 ${EDGE}px 18px`, height: bandH, flexShrink: 0, boxSizing: 'border-box', padding: `${inset}px ${inset}px ${inset}px 24px`, background: bandBg, borderLeft: `4px solid ${pc(parts, 'c4BandRule', palette.accent)}`, display: 'flex', alignItems: 'stretch', gap: 20 }}>
           {/* Result left-aligned and stacked: who won small, the margin big, and the
               player of the match as a full-width chip under it. Stacking (not one
               wrapped line) is what lets the margin and the chip both be large. */}
@@ -2875,8 +2887,8 @@ export function C4_FinalScore({ width = 1080, height = 1080, result, team, oppon
           <div style={{ width: slot.w, height: slot.h, flexShrink: 0, alignSelf: 'center', borderRadius: 18, background: `${palette.ink}0d` }} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: foot, boxSizing: 'border-box', padding: '0 48px', background: pc(parts, 'footerBg', palette.primary), borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <CreditMark ink={palette.ink} h={40} />
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: foot, boxSizing: 'border-box', padding: `0 ${EDGE}px`, background: pc(parts, 'footerBg', palette.primary), borderTop: `2px solid ${pc(parts, 'footerRule', palette.accent)}`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        <CreditMark ink={palette.ink} h={CREDIT_H} />
       </div>
       <GrainSVG opacity={0.3} id="ca4" />
     </LayerRoot>
@@ -3048,7 +3060,7 @@ ScMatchup.displayName = 'ScMatchup'
 // read `scBar`, so the room the bar keeps and the place the grid goes cannot
 // drift apart. Until v9.145.4 this drew two logo slots of its own, which is why a
 // scorecard only ever carried two sponsors.
-const SC_BAR = { side: 32, bottom: 16, h: 56, padX: 22, credit: 44, gap: 24 }
+const SC_BAR = { side: 32, bottom: 16, h: 56, padX: 22, credit: CREDIT_H, gap: 24 }
 function scBar(width, height) {
   const top = height - SC_BAR.bottom - SC_BAR.h
   return { left: SC_BAR.side, right: width - SC_BAR.side, top, h: SC_BAR.h }
@@ -3162,7 +3174,7 @@ export function SC1_Broadcast({ match, palette = {}, square = false, only = 'hom
                 <span>{p.last}</span>
                 {p.role && <span style={{ fontFamily: SC_MONO, fontSize: 10, color: roleInk, letterSpacing: 1, marginLeft: 4 }}>({p.role})</span>}
               </div>
-              <div style={{ fontFamily: SC_BODY, fontSize: bsf, color: outInk, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</div>
+              <FitLine size={bsf} style={{ fontFamily: SC_BODY, color: outInk }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</FitLine>
               <div style={{ textAlign: 'right', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: brf, lineHeight: 1, color: dnb ? dim : runsInk }}>{dnb ? '—' : (p.notOut ? `${p.r}*` : p.r)}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.b}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.fours}</div>
@@ -3389,7 +3401,7 @@ export function SC2_Brutalist({ match, palette = {}, square = false, only = 'hom
                 {p.first && <span style={{ color: firstInk, fontSize: bff, fontWeight: 300 }}>{p.first} </span>}<span>{p.last}</span>
                 {p.role && <span style={{ fontFamily: SC_MONO, fontSize: 9, color: roleInk, letterSpacing: 1 }}> ({p.role})</span>}
               </div>
-              <div style={{ fontFamily: SC_BODY, fontSize: bsf, color: outInk, fontStyle: 'italic', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</div>
+              <FitLine size={bsf} style={{ fontFamily: SC_BODY, color: outInk, fontStyle: 'italic' }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</FitLine>
               <div style={{ textAlign: 'right', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: brf, lineHeight: 1, color: dnb ? dim : runsInk, letterSpacing: -0.5 }}>{dnb ? '—' : (p.notOut ? `${p.r}*` : p.r)}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.b}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.fours}</div>
@@ -3592,7 +3604,7 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
       <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 16, padding: '18px 20px', borderBottom: `1px solid ${divider}` }}>
         {team.logo
           ? <img src={team.logo} alt={team.short} style={{ width: 68, height: 68, objectFit: 'contain', borderRadius: 8 }} />
-          : <div style={{ width: 68, height: 68, borderRadius: 12, background: pc(parts, 'sc3TileBg', `${tileInk}22`), color: tileInk, display: 'grid', placeItems: 'center', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: 26, letterSpacing: 1 }}>{team.short}</div>
+          : <div style={{ width: 68, height: 68, borderRadius: 12, background: pc(parts, 'sc3TileBg', `${tileInk}22`), color: tileInk, display: 'grid', placeItems: 'center', fontFamily: SC_FONT, fontWeight: "var(--social-display-font-weight, 800)", fontSize: 26, letterSpacing: 1, whiteSpace: 'nowrap' }}>{tileCode(team.short || team.name)}</div>
         }
         <div style={{ minWidth: 0 }}>
           <div style={{ fontFamily: SC_BODY, fontSize: 12, letterSpacing: 1.5, color: dim, fontWeight: 500 }}>{side === 'home' ? '1ST INNINGS' : '2ND INNINGS'} · {team.overs} ov{rr ? ` · RR ${rr}` : ''}</div>
@@ -3615,7 +3627,7 @@ export function SC3_Dashboard({ match, palette = {}, square = false, only = 'hom
                 {p.first && <span style={{ color: firstInk, fontSize: bff, fontWeight: 400 }}>{p.first} </span>}<span>{p.last}</span>
                 {p.role && <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: 1, padding: '1px 5px', borderRadius: 4, background: roleFill, color: roleInk }}> {p.role}</span>}
               </div>
-              <div style={{ fontFamily: SC_BODY, fontSize: bsf, color: outInk, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</div>
+              <FitLine size={bsf} style={{ fontFamily: SC_BODY, color: outInk }}>{dnb ? 'did not bat' : (p.notOut ? 'not out' : (p.howOut || p.out))}</FitLine>
               <div style={{ textAlign: 'right', fontFamily: SC_BODY, fontSize: brf, fontWeight: 700, color: dnb ? dim : runsInk, lineHeight: 1 }}>{dnb ? '—' : (p.notOut ? `${p.r}*` : p.r)}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.b}</div>
               <div style={{ textAlign: 'right', fontFamily: SC_MONO, fontSize: bsf, color: minorInk }}>{dnb ? '—' : p.fours}</div>

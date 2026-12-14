@@ -13,7 +13,15 @@ Two link shapes name a round:
   - a grade link, ``play.cricket.com.au/grade/<grade id>?roundId=<round id>``:
     that grade and round. Without ``roundId`` the round is the next one to be
     played (fixtures, lineups) or the last one finished (results, team of the
-    week, player of the match).
+    week, player of the match);
+  - a grade WEEKEND, ``.../grade/<grade id>?week=<YYYY-MM-DD>`` (the Monday of
+    the week, written by BetterAssociation's round picker, never by
+    play.cricket.com.au): every match in the grade played that Monday to
+    Sunday, whatever round each one is filed under. A T20 grade plays two
+    rounds on one Saturday and spreads one round over several weekends, so a
+    round id would drop games there. Fixtures and lineups place a match on its
+    FIRST day, results and the team of the week on its LAST (the weekend a
+    two-day game finished), the same split the club round pulls use.
 
 A bare id is tried as a match, then as a grade. Both ids are Grassroots ids, so
 the round resolves on Cricket Australia's own feed with no club to search from.
@@ -37,7 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,11 +78,14 @@ _UUID_RE = re.compile(_UUID)
 _GRADE_RE = re.compile(rf"/grade/({_UUID})", re.I)
 _MATCH_RE = re.compile(rf"/match/({_UUID})", re.I)
 _ROUND_RE = re.compile(rf"[?&]roundId=({_UUID})", re.I)
+_WEEK_RE = re.compile(r"[?&]week=(\d{4}-\d{2}-\d{2})", re.I)
 _PLAYHQ_RE = re.compile(r"game-centre/[0-9a-f]{8}(?:[/?#]|$)", re.I)
 
 # One grade round is a handful of matches; this only stops a malformed list
 # fanning out into hundreds of scorecard reads.
 _MAX_ROUND_MATCHES = 16
+# Team of the week pools at most this many grades in one pull.
+_MAX_TOTW_GRADES = 40
 
 # Cricket Australia status ids on a grade match list: 0 upcoming, 2 in play,
 # 3 completed, 4 abandoned (and other finished-without-a-result states above).
@@ -112,7 +123,12 @@ def parse_competition_reference(raw: str) -> dict | None:
     g = _GRADE_RE.search(text)
     if g:
         r = _ROUND_RE.search(text)
-        return {"grade_id": g.group(1).lower(), "round_id": r.group(1).lower() if r else None}
+        ref = {"grade_id": g.group(1).lower(), "round_id": r.group(1).lower() if r else None}
+        w = _WEEK_RE.search(text)
+        monday = week_monday(w.group(1)) if w else None
+        if monday:
+            ref["week"] = monday
+        return ref
     m = _MATCH_RE.search(text)
     if m:
         return {"match_id": m.group(1).lower()}
@@ -122,6 +138,41 @@ def parse_competition_reference(raw: str) -> dict | None:
     if u:
         return {"id": u.group(0).lower()}
     return None
+
+
+def week_monday(day: str | None) -> str | None:
+    """The Monday of the week ``day`` falls in, as ``YYYY-MM-DD``, or None."""
+    try:
+        d = date.fromisoformat((day or "")[:10])
+    except ValueError:
+        return None
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def week_link(grade_id: str, monday: str) -> str:
+    """The reference a weekend pull passes to every existing round reader."""
+    return f"https://play.cricket.com.au/grade/{grade_id}?week={monday}"
+
+
+def _in_week(m: dict, monday: str, last: bool) -> bool:
+    day = _match_day_time(m, last=last)[0]
+    return bool(day) and week_monday(day) == monday
+
+
+def _week_round_name(matches: list[dict]) -> str:
+    """'Round 7', or 'Rounds 6 & 7' when the weekend holds two (T20 doubles)."""
+    names: list[str] = []
+    for m in matches:
+        n = _round_name(m)
+        if n and n not in names:
+            names.append(n)
+    if len(names) <= 1:
+        return names[0] if names else ""
+    nums = [re.sub(r"(?i)^round\s*", "", n) for n in names]
+    if all(re.fullmatch(r"\d+", x) for x in nums):
+        nums.sort(key=int)
+        return "Rounds " + ", ".join(nums[:-1]) + " & " + nums[-1]
+    return " & ".join(names)
 
 
 def short_club(name: str | None) -> str:
@@ -233,6 +284,7 @@ async def resolve_round(raw: str, want: str = "done") -> tuple[dict | None, dict
     anchor = None
     grade_id = ref.get("grade_id")
     round_id = ref.get("round_id")
+    week = ref.get("week")
     match_id = ref.get("match_id") or ref.get("id")
     if match_id and not grade_id:
         anchor = await gr.get_match_detail(match_id)
@@ -247,10 +299,21 @@ async def resolve_round(raw: str, want: str = "done") -> tuple[dict | None, dict
     all_matches = await gr.get_grade_matches(grade_id)
     if not all_matches:
         return {"kind": "not_found", "message": NOT_FOUND_MESSAGE}, None
-    if not round_id:
+    if week:
+        # A weekend, not a round: see the module docstring.
+        in_week = [m for m in all_matches if _in_week(m, week, last=(want != "ahead"))]
+        if not in_week:
+            return {"kind": "no_results", "message": "This grade has no matches that weekend."}, None
+        by_round: dict[str, int] = {}
+        for m in in_week:
+            by_round[_round_id(m)] = by_round.get(_round_id(m), 0) + 1
+        round_id = max(by_round, key=lambda k: by_round[k]) or None
+        in_round = in_week
+    elif not round_id:
         round_id = _pick_round(all_matches, want)
 
-    in_round = [m for m in all_matches if round_id and _round_id(m) == round_id]
+    if not week:
+        in_round = [m for m in all_matches if round_id and _round_id(m) == round_id]
     if not in_round and anchor is not None:
         # A list with no round ids: fall back to the anchor's round name.
         name = _round_name(anchor).lower()
@@ -276,10 +339,11 @@ async def resolve_round(raw: str, want: str = "done") -> tuple[dict | None, dict
         "grade_id": grade_id,
         "grade_name": grade_name,
         "round_id": round_id,
-        "round_name": _round_name(matches[0]) or _round_name(anchor or {}),
+        "round_name": (_week_round_name(matches) if week else "") or _round_name(matches[0]) or _round_name(anchor or {}),
         "matches": matches,
         "labels": _labels(matches),
         "anchor": anchor,
+        "week": week,
     }
 
 
@@ -506,21 +570,35 @@ async def competition_totw(
     if mode not in TOTW_MODES:
         mode = "week"
     live_ok = mode == "round"
-    err, ctx = await resolve_round(q, want="done")
-    if err is not None:
-        return err
-    pairs, skipped = await _round_cards(ctx, live_ok)
-    tasks = []
-    for m, sc in pairs:
-        for team in sc.get("teams") or []:
-            if team.get("id"):
-                tasks.append((m, sc, team))
+    # Several references (BetterAssociation's ticked grades, space separated)
+    # pool every grade's weekend into one team; one reference is as it was.
+    refs = [r for r in re.split(r"\s+", q.strip()) if r][:_MAX_TOTW_GRADES]
+    ctxs = []
+    for ref in refs:
+        err, one = await resolve_round(ref, want="done")
+        if err is not None:
+            if len(refs) == 1:
+                return err
+            continue
+        ctxs.append(one)
+    if not ctxs:
+        return {"kind": "no_results", "message": "None of those grades played that weekend."}
+    ctx = ctxs[0]
+    pairs, skipped, tasks = [], [], []
+    for c in ctxs:
+        got, missed = await _round_cards(c, live_ok)
+        pairs += got
+        skipped += missed
+        for m, sc in got:
+            for team in sc.get("teams") or []:
+                if team.get("id"):
+                    tasks.append((m, sc, team, c))
 
-    crests = await _crests(db, org, [(_club_of(t)["id"], _club_of(t)["logo"], _club_of(t)["name"]) for _, _, t in tasks])
+    crests = await _crests(db, org, [(_club_of(t)["id"], _club_of(t)["logo"], _club_of(t)["name"]) for _, _, t, _ in tasks])
 
     scored = []
     live_matches = set()
-    for (m, sc, team), crest in zip(tasks, crests):
+    for (m, sc, team, ctx), crest in zip(tasks, crests):
         logo = crest["logo"]
         tid = (team.get("id") or "").lower()
         try:
@@ -540,6 +618,8 @@ async def competition_totw(
             "grade": label, "opponent": opp_label, "oppMono": _mono(_club_of(opp)["name"] or opp_label),
             "categories": [],
         })
+        if len(ctxs) > 1:
+            block["comp"] = ctx["grade_name"]
         if live:
             block["live"] = True
         keepers = _our_keeper_guids(org, sc, team_id=tid)
@@ -567,15 +647,20 @@ async def competition_totw(
         return {"kind": "no_results", "message": _NO_ROUND_MESSAGE_LIVE if live_ok else _NO_ROUND_MESSAGE,
                 "skipped": skipped}
     pool = apply_club_cap(pool, cap)
-    day = _match_day_time(pairs[-1][0], last=True)[0] if pairs else ""
+    day = max((_match_day_time(m, last=True)[0] or "" for m, _ in pairs), default="")
+    ctx = ctxs[0]
+    many = len(ctxs) > 1
+    names = [c["grade_name"] for c in ctxs if c.get("grade_name")]
     return {
         "kind": "round",
         "neutral": True,
         "season": _season_label(day),
         "club": _club_dict(org),
-        "grade": ctx["grade_name"],
-        "comp": (ctx["grade_name"] or "").upper(),
-        "round": _round_label(ctx["round_name"]),
+        # Pooled across grades, the post names no one grade.
+        "grade": (", ".join(names) if len(names) <= 2 else f"{len(names)} grades") if many else ctx["grade_name"],
+        "comp": "" if many else (ctx["grade_name"] or "").upper(),
+        "grades": names if many else [ctx["grade_name"]],
+        "round": "" if many and len({c["round_name"] for c in ctxs}) > 1 else _round_label(ctx["round_name"]),
         "date": day,
         "label": _label(day) if day else "",
         "matches": len({m.get("id") for m, _ in pairs}),

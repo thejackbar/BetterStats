@@ -745,6 +745,109 @@ async def main() -> None:
               and not await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=G_TWO, p=IAN)
               and await q("SELECT runs FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_TWO, p=JO) == [(15,)])
 
+        print("\n— A hidden line already counted on a held player is not a second hidden player —")
+        # Reported (Applecross 3rd XI, 4 Nov 2023): the sheet had two ********. One was Glenn Coppin,
+        # whose 16 (55) at three and 1/23 the stored game already held; the other, Ieuan, did not
+        # bat and bowled 1-0-1-1. The screen read two unknown hidden players, so linking Ieuan took
+        # only his batting spot and his bowling waited for a tick nobody knew to make.
+        GLENN, IEUAN, PAT = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        G_AX = uuid.uuid4()
+        for pid, nm in ((GLENN, "Coppin, Glenn"), (IEUAN, "O'Donohue, Ieuan"), (PAT, "Paterson, William")):
+            await s.execute(text("INSERT INTO players (id, organisation_id, name) VALUES (:i, :o, :n)"), {"i": pid, "o": ORG, "n": nm})
+        G_PAT = str(uuid.uuid4())
+        await s.execute(text("UPDATE players SET grassroots_id = :g WHERE id = :i"), {"g": G_PAT, "i": PAT})
+        await s.execute(text("INSERT INTO games (id, grade_id, played_at, home_team, away_team, result, match_format) "
+                             "VALUES (:i, :g, :d, :h, :a, 'WIN', 'Two Day')"), {"i": G_AX, "g": GRADE, "d": date(2023, 11, 4), "h": THEM, "a": US})
+        # What sync already stored: Paterson (named on the sheet) and Glenn (CA now hides him).
+        for pid in (PAT, GLENN):
+            await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, :t)"), {"g": G_AX, "p": pid, "t": US})
+        await s.execute(text("INSERT INTO batting_innings (game_id, player_id, innings_number, batting_position, runs, balls, not_out, did_not_bat) "
+                             "VALUES (:g, :p, 2, 6, 18, 106, true, false)"), {"g": G_AX, "p": PAT})
+        await s.execute(text("INSERT INTO batting_innings (game_id, player_id, innings_number, batting_position, runs, balls, not_out, did_not_bat) "
+                             "VALUES (:g, :p, 2, 3, 16, 55, false, false)"), {"g": G_AX, "p": GLENN})
+        await s.execute(text("INSERT INTO bowling_spells (game_id, player_id, innings_number, overs, maidens, runs, wickets) "
+                             "VALUES (:g, :p, 1, 4, 0, 23, 1)"), {"g": G_AX, "p": GLENN})
+        await s.commit()
+
+        def ax_card(glenn_named_row=True):
+            return {"id": str(G_AX), "teams": [
+                {"id": "t2", "displayName": THEM, "owningOrganisation": {"id": str(OTHER)},
+                 "players": [{"participantId": G_OPP, "displayName": "Otto Opp"}]},
+                {"id": "t1", "displayName": US, "owningOrganisation": {"id": str(ORG)},
+                 "players": [{"participantId": G_PAT, "displayName": "William Paterson"},
+                             {"participantId": HIDDEN, "displayName": "********"},
+                             {"participantId": HIDDEN, "displayName": "********"}]}],
+                "innings": [
+                    {"inningsOrder": 1, "battingTeamId": "t2",
+                     "batting": [{"participantId": G_OPP, "batOrder": 1, "runsScored": 118, "ballsFaced": 300, "dismissalTypeId": 2, "dismissalType": "Bowled"}],
+                     "bowling": [{"participantId": HIDDEN, "playerShortName": "G Coppin" if glenn_named_row else "********",
+                                  "oversBowled": 4, "maidensBowled": 0, "runsConceded": 23, "wicketsTaken": 1},
+                                 {"participantId": HIDDEN, "playerShortName": "********", "oversBowled": 1, "maidensBowled": 0, "runsConceded": 1, "wicketsTaken": 1}],
+                     "fielding": []},
+                    {"inningsOrder": 2, "battingTeamId": "t1",
+                     "batting": [{"participantId": HIDDEN, "playerShortName": "G Coppin" if glenn_named_row else "********",
+                                  "batOrder": 3, "runsScored": 16, "ballsFaced": 55, "dismissalTypeId": 3, "dismissalType": "Caught"},
+                                 {"participantId": G_PAT, "batOrder": 6, "runsScored": 18, "ballsFaced": 106, "dismissalTypeId": 1, "dismissalType": "Not Out"},
+                                 {"participantId": HIDDEN, "playerShortName": "********", "batOrder": 10, "dismissalTypeId": 0, "dismissalType": ""}],
+                     "bowling": [{"participantId": G_OPP, "oversBowled": 20, "maidensBowled": 5, "runsConceded": 40, "wicketsTaken": 6}],
+                     "fielding": []},
+                ]}
+
+        for variant, named_row in (("CA names Glenn's row", True), ("CA hides Glenn's row too", False)):
+            cards[str(G_AX)] = ax_card(named_row)
+            ax = rows_of(await look(str(G_AX)))
+            h10, h3 = ax.get("hidden:2:10", {}), ax.get("hidden:2:3")
+            check(f"{variant}: Glenn's counted spot at three is not offered as a hidden player", h3 is None, list(ax))
+            check(f"{variant}: the spot at ten is the side's only hidden player, nothing to tick",
+                  h10.get("only_hidden") is True and not h10.get("extra_choices"), h10)
+            check(f"{variant}: ...and it shows the 1-0-1-1 it will take, not Glenn's 4-0-23-1",
+                  [(b.get("overs"), b.get("runs"), b.get("wickets")) for b in h10.get("bowling") or []] == [(1, 1, 1)], h10.get("bowling"))
+
+        glenn_before = await q("SELECT 'bat', innings_number, runs FROM batting_innings WHERE game_id = :g AND player_id = :p "
+                               "UNION ALL SELECT 'bowl', innings_number, runs FROM bowling_spells WHERE game_id = :g AND player_id = :p "
+                               "ORDER BY 1", g=G_AX, p=GLENN)
+        r = await link(game_id=str(G_AX), slot="2:10", player_id=str(IEUAN))
+        check("Link Ieuan at ten with nothing ticked", r.get("player_name") == "O'Donohue, Ieuan", r)
+
+        async def ieuan_rows():
+            return {"app": bool(await q("SELECT 1 FROM game_appearances WHERE game_id = :g AND player_id = :p", g=G_AX, p=IEUAN)),
+                    "bat": [(a, bool(b)) for a, b in await q("SELECT batting_position, did_not_bat FROM batting_innings WHERE game_id = :g AND player_id = :p", g=G_AX, p=IEUAN)],
+                    "bowl": [(a, float(b), c, d) for a, b, c, d in await q(
+                        "SELECT innings_number, overs, runs, wickets FROM bowling_spells WHERE game_id = :g AND player_id = :p", g=G_AX, p=IEUAN)]}
+        ir = await ieuan_rows()
+        # A did-not-bat line stores no batting row (`attach` skips dismissalTypeId 0): the game counts.
+        check("...Ieuan gets the game AND the 1-0-1-1",
+              ir == {"app": True, "bat": [], "bowl": [(1, 1.0, 1, 1)]}, ir)
+        glenn_after = await q("SELECT 'bat', innings_number, runs FROM batting_innings WHERE game_id = :g AND player_id = :p "
+                              "UNION ALL SELECT 'bowl', innings_number, runs FROM bowling_spells WHERE game_id = :g AND player_id = :p "
+                              "ORDER BY 1", g=G_AX, p=GLENN)
+        check("...Glenn's rows are untouched and nothing of his moved to Ieuan", glenn_after == glenn_before and len(glenn_before) == 2, glenn_after)
+        ax = rows_of(await look(str(G_AX)))
+        check("the lookup then reads ten as linked to Ieuan, still the only hidden player",
+              ax.get("hidden:2:10", {}).get("status") == "linked" and ax["hidden:2:10"].get("only_hidden") is True
+              and "hidden:2:3" not in ax, ax.get("hidden:2:10"))
+        for t in ("batting_innings", "bowling_spells", "fielding_stats", "game_appearances"):
+            await s.execute(text(f"DELETE FROM {t} WHERE game_id = :g AND player_id = :p"), {"g": G_AX, "p": IEUAN})
+        await s.commit()
+        n = await fis.reapply_in_sync(s, ORG, G_AX, cards[str(G_AX)])
+        await s.commit()
+        check("a Full Rebuild puts Ieuan's bowling back with his spot", n == 1 and ir["bowl"] and await ieuan_rows() == ir, (n, await ieuan_rows()))
+
+        # Glenn's stored rows gone (nothing explains the spot at three): back to two unknown hidden
+        # players, and the bowling is the club's to pick, never guessed.
+        G_AX2 = uuid.uuid4()
+        await s.execute(text("INSERT INTO games (id, grade_id, played_at, home_team, away_team, result, match_format) "
+                             "VALUES (:i, :g, :d, :h, :a, 'WIN', 'Two Day')"), {"i": G_AX2, "g": GRADE, "d": date(2023, 11, 11), "h": THEM, "a": US})
+        await s.execute(text("INSERT INTO game_appearances (game_id, player_id, team_name) VALUES (:g, :p, :t)"), {"g": G_AX2, "p": PAT, "t": US})
+        await s.commit()
+        c2 = ax_card(False)
+        c2["id"] = str(G_AX2)
+        cards[str(G_AX2)] = c2
+        ax2 = rows_of(await look(str(G_AX2)))
+        check("with nothing stored for the spot at three, both hidden spots are listed and the bowling waits for a tick",
+              set(k for k in ax2 if k.startswith("hidden:")) == {"hidden:2:3", "hidden:2:10"}
+              and ax2["hidden:2:10"].get("only_hidden") is False and len(ax2["hidden:2:10"].get("extra_choices") or []) == 2, ax2.get("hidden:2:10"))
+
     print(f"\n{base.PASS} passed, {base.FAIL} failed")
     for f in base.FAILURES:
         print("  FAILED:", f)

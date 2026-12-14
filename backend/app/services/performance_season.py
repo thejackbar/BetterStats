@@ -417,14 +417,18 @@ def career_milestones(careers: dict[str, dict], season: dict[str, dict], figs: d
     return out
 
 
-def _latest(all_matches: list[dict], round_id: str, last_day: str) -> bool:
+def _latest(all_matches: list[dict], round_id: str, last_day: str, match_ids: list | None = None) -> bool:
     """Is the round the grade's latest played? No finished match in another
-    round starts after the round's last day."""
+    round starts after the round's last day. A weekend pull (``match_ids``) is
+    its own matches, not a round id: a T20 weekend holds two rounds."""
+    own = {str(i) for i in (match_ids or []) if i}
     for m in all_matches:
         if str(m.get("statusId")) != "3":
             continue
-        rid = str(((m.get("round") or {}).get("id")) or "").lower()
-        if rid == (round_id or "").lower():
+        if own:
+            if str(m.get("id")) in own:
+                continue
+        elif str(((m.get("round") or {}).get("id")) or "").lower() == (round_id or "").lower():
             continue
         day = ""
         for s in m.get("matchSchedule") or []:
@@ -455,7 +459,7 @@ async def round_season(db: AsyncSession, round_data: dict) -> dict:
             blocks.append({"key": c.get("key"), "name": c.get("name"), "grade": pull.get("grade"),
                            "error": "Cricket Australia's season totals could not be read. Try again shortly."})
             continue
-        latest = _latest(all_matches or [], pull.get("round_id"), last_day)
+        latest = _latest(all_matches or [], pull.get("round_id"), last_day, pull.get("match_ids"))
         for p in season.values():
             if p.get("club_id") and p["pid"] in figs:
                 clubs.setdefault(p["club_id"], p["club"])

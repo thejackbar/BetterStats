@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.db import Base, CommsContact, MarketingClub, Organisation, OrgModuleSubscription
 from app.services import club_trial_window as ctw
-from app.services import comms_segments, comms_sequences, trial_summary
+from app.services import comms_segments, comms_sequences, crm as crm_service, trial_summary
 from app.routers.comms import _send_vars
 
 DB_URL = os.environ.get("VERIFY_DATABASE_URL", "postgresql+asyncpg://postgres:pw@127.0.0.1:5432/verify_trial_days")
@@ -129,6 +129,39 @@ async def main() -> int:
                   repr(v.get("trial_days_left")))
         v = await _send_vars(db, contacts["expired-3"], mclubs["expired-3"])
         check("a finished trial prints no days left, never 0", v.get("trial_days_left") == "")
+
+    print("the Sales workspace and CRM card agree")
+    async with Session() as db:
+        by_club = await crm_service.trial_days_remaining_by_club(db, {m.id: m for m in mclubs.values()})
+        mins = {label: (min(by_club[mclubs[label].id].values()) if by_club.get(mclubs[label].id) else None)
+                for label in mclubs}
+        for label, want in [("today-early", 14), ("today-late", 14), ("yesterday-pm", 13), ("next-week", 7), ("ends-today", 0)]:
+            check(f"{label}: the card's countdown reads {want}", mins[label] == want, mins[label])
+        check("a finished trial is negative, so the card can show EXPIRED rather than a countdown",
+              mins["expired-3"] is not None and mins["expired-3"] < 0, mins["expired-3"])
+        check("a club with several module trials keeps one figure per module (the card shows the soonest)",
+              sorted(by_club.get(mclubs["multi"].id, {}).values()) == [9, 14], by_club.get(mclubs["multi"].id))
+
+    print("All Clubs agrees")
+    try:
+        from app.routers.club_admin import _module_subs_payload
+    except ImportError:
+        _module_subs_payload = None
+    def sub(module, status, ends):
+        return OrgModuleSubscription(id=uuid.uuid4(), organisation_id=uuid.uuid4(), module_key=module, status=status, trial_ends_at=ends)
+    def rows_for(*subs):
+        return {r["module"]: r for r in _module_subs_payload(SimpleNamespace(module_subscriptions=list(subs)))}
+    if _module_subs_payload is None:
+        check("the All Clubs payload exists", False, "import failed")
+    else:
+        r = rows_for(sub("core", "trial", ends["today-early"]))["core"]
+        check("a trial row carries the same figure the segment uses (14 for a signup today)", r.get("trial_days_left") == 14, r.get("trial_days_left"))
+        r = rows_for(sub("core", "trial", ends["yesterday-pm"]))["core"]
+        check("and 13 for yesterday's", r.get("trial_days_left") == 13, r.get("trial_days_left"))
+        r = rows_for(sub("core", "trial", ends["expired-3"]))["core"]
+        check("a finished trial is negative", (r.get("trial_days_left") or 0) < 0, r.get("trial_days_left"))
+        r = rows_for(sub("core", "active", None))["core"]
+        check("a paying module has no trial figure", "trial_days_left" in r and r["trial_days_left"] is None, r.get("trial_days_left", "<absent>"))
 
     print("the Trial Summary agrees")
     for label in ("today-early", "today-late", "yesterday-pm", "ends-today"):

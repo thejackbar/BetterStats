@@ -1016,3 +1016,24 @@ Not the same bug but found on the way: StatLab Family Season with a season picke
 
 Harness notes. `verify_rate_coverage_everywhere` ("captain: the section runs at all", a `Depends` object passed as the session) and `verify_leaderboard_grade_matches` (Spinks reads 22 against an expected 11, three checks) fail identically on the previous commit.
 
+## Merge Clubs returned a bare 500 when the clubs share players (v9.172.11.4, 2026-12-10)
+
+Reported: Super Admin, Merge Clubs, Monash Cricket Club into Monash Morrow Cricket Club (30 seasons, 148 grades, 1491 games, 721 players) showed "Internal Server Error".
+
+Cause. `merge_organisation` re-homed a source player into the target club before handing the pair to `_merge_players_core`, and cleared only `grassroots_id`. A person on both clubs' books carries the same `playhq_id` on both rows, so the re-home broke `uq_player_org_playhq_id`. A moved player (no grassroots match) could break the same key, or the per-club CricketStatz index, against a different target row. Neither UPDATE was inside a try, so the request died. A second fault sat behind it: when `_merge_players_core` refuses a pair it rolls the session back, which threw away the season, grade and game work if no pair had committed yet, put the refused player back under the soon-archived source club, and expired `source_org` and `current_user`, so the next read of either was lazy IO (MissingGreenlet).
+
+Fix. A `playhq_id` match is now a match, after `grassroots_id`. One re-home statement clears `grassroots_id` for a merge and clears `playhq_id`/`cricketstatz_player_id` only where the target already holds that value. The season, grade and game work commits before the player loop. A refused pair is re-homed again and committed, left unmerged under the target, and reported in `skipped_player_conflicts`; `current_user` is refreshed before the next pair. The source club is archived by UPDATE and the log reads names from locals.
+
+Partial runs. Each successful pair merge commits, so a run that hit the old 500 may have landed part of the work. A re-run picks up what is left: moved seasons, grades and players are no longer under the source club, and the redirects and stat repoints are idempotent.
+
+Verification: `backend/verification/verify_org_merge_shared_players.py`, real Postgres, through the shipped `club_admin.merge_club` route body. 22 checks pass. Control against the previous `org_merge.py`: 19 of 22 fail with IntegrityError on `uq_player_org_playhq_id` or the CricketStatz index (the reported 500). With the identity fix but without the `refresh(current_user)`, run 2 fails 4 checks with MissingGreenlet.
+
+## Merge Clubs still 500'd after v9.172.11.4: the member row's same-club key (v9.172.11.5, 2026-12-10)
+
+The production log after v9.172.11.4 shipped showed the real failure on Monash into Monash Morrow: `ForeignKeyViolationError ... fk_fee_members_player_same_org`, Key (organisation_id, id)=(source club, player) still referenced from `fee_members`, raised by the re-home UPDATE. Migration 223 ties a member row to a player of the same club through `(organisation_id, player_id) REFERENCES players (organisation_id, id)`; migration 253 gave it ON DELETE SET NULL (player_id) but there is no ON UPDATE action, so changing a linked player's `organisation_id` is refused. v9.172.11.4's diagnosis (PlayHQ id clash) was made without the log; that clash is real and stays fixed, but it was not what Monash hit first.
+
+Fix. Before the player loop, `merge_organisation` clears `player_id` on the source club's `fee_members` rows that link a source player (UPDATE ... RETURNING). The member rows, with their fees, contacts and notes, stay on the archived source club. Every cleared (member, player) pair is in the `merge_organisation` audit entry as `unlinked_members`, and the count is `members_unlinked` in the result. Moving the source club's member roster across to the target is not done; that is a decision for a real merger with fees in play.
+
+Also found by the test: a refused pair's rollback undid every plain player move since the last commit, leaving those players under the archived source club. The loop now commits before each pair merge.
+
+Verification: `verify_org_merge_shared_players.py` now carries the 223/253 constraint as the lifespan runs it and two linked member rows. 25 checks pass, three runs in a row. Control against v9.172.11.4 (`31e81ef`): fails on `fk_fee_members_player_same_org`, the production error word for word.

@@ -38,6 +38,7 @@ import icoBolt from '../assets/thiings/lightning-bolt.png'
 import icoCalendar from '../assets/thiings/calendar.png'
 import icoNecktie from '../assets/thiings/necktie.png'
 import icoRibbon from '../assets/thiings/ribbon.png'
+import { EDGE } from './postTokens'
 
 // Append an 8-bit alpha to a 6-digit hex (palette colours are always #rrggbb).
 const a = (hex, alpha) => {
@@ -543,7 +544,7 @@ registerParts({
 // poster is still one inset frame (one layer).
 const slotEV5 = (width, height) => {
   const A = aspectOf(width, height)
-  return slotRect(width, height, { x: 56, bottom: pick(A, { square: 52, portrait: 56, story: 110 }), h: pick(A, { square: 100, portrait: 112, story: 132 }) })
+  return slotRect(width, height, { x: EDGE, bottom: pick(A, { square: 52, portrait: 56, story: 110 }), h: pick(A, { square: 100, portrait: 112, story: 132 }) })
 }
 export function EVT_Gazette({ team, event = {}, width = 1080, height = 1080, palette, motif, parts }) {
   const P = palette
@@ -569,7 +570,7 @@ export function EVT_Gazette({ team, event = {}, width = 1080, height = 1080, pal
           layer rather than a stack. Naming it says so; splitting it would mean
           promoting this div's own children, and a block spliced in among them
           would be offset by the inset from where it was dropped. */}
-      <div data-layer="Poster content" style={{ position: 'absolute', top: 56, left: 56, right: 56, bottom: height - slot.y + 14, display: 'flex', flexDirection: 'column' }}>
+      <div data-layer="Poster content" style={{ position: 'absolute', top: 56, left: EDGE, right: EDGE, bottom: height - slot.y + 14, display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: MONO, fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', color: pc(parts, 'ev5IssueColor', faint), paddingBottom: tight ? 6 : 10 }}>
           <span>{pt(parts, 'ev5Issue', 'Vol. XCIV — No. 12')}</span><span>{pt(parts, 'ev5Est', 'Est. 1921')}</span>
         </div>
@@ -827,7 +828,7 @@ export function EVT_Kinetic({ team, event = {}, width = 1080, height = 1080, pal
           <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 6, textTransform: 'uppercase', color: pc(parts, 'kickerColor', P.accent), marginBottom: 12, ...unskew }}>{event.kicker}</div>
           <div style={{ height: twoLineBox(tight ? 120 : 138, 0.84), display: 'flex', alignItems: 'flex-end' }}>
             <AutoFitText text={(event.title || '').toUpperCase()} max={tight ? 120 : 138} min={52} lines={2} measureDeps={[event.title]}
-              style={{ fontFamily: SPORT, fontStyle: 'italic', fontWeight: 800, lineHeight: 0.84, textTransform: 'uppercase', color: pc(parts, 'title1Color', '#fff') }} />
+              style={{ fontFamily: SPORT, fontStyle: 'italic', fontWeight: 800, lineHeight: 0.84, paddingRight: '0.1em', boxSizing: 'border-box', textTransform: 'uppercase', color: pc(parts, 'title1Color', '#fff') }} />
           </div>
           {event.subtitle ? <div style={{ fontFamily: "'Inter', sans-serif", fontSize: tight ? 24 : 27, color: pc(parts, 'subtitleColor', 'rgba(255,255,255,0.74)'), marginTop: tight ? 10 : 18, maxWidth: 760, lineHeight: 1.3, ...unskew }}>{event.subtitle}</div> : null}
         </div>

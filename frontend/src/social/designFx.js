@@ -734,3 +734,16 @@ export function resolveFx(fx, resolve) {
   if (fx.edgeGlow) out.edgeGlow = { ...fx.edgeGlow, color: resolve(fx.edgeGlow.color || 'accent') }
   return out
 }
+
+// A stored photo look (socials_style.photo_fx, this browser's copy): a plain
+// object of numbers, colour tokens and small nested settings. Anything else, an
+// empty look, a link that only lives in one browser (blob:, data:) or a value
+// past a few KB, comes back as null: the photos are left alone.
+export function cleanPhotoFx(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  let s
+  try { s = JSON.stringify(v) } catch { return null }
+  if (!s || s.length > 4096 || /"(blob|data):/i.test(s)) return null
+  const out = JSON.parse(s)
+  return Object.keys(out).length ? out : null
+}

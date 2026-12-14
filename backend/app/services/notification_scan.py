@@ -43,6 +43,7 @@ from app.auth.modules import org_entitled_modules
 from app.config.settings import settings as app_settings
 from app.models.db import Organisation, async_session_maker
 from app.services import email_service, milestone_scan
+from app.services.club_login_link import club_login_url
 from app.services import notification_events as ev
 from app.services import notifications as notif
 from app.services.milestone_rules import is_displayable, load_scheme
@@ -649,6 +650,18 @@ def _should_email_today(club_settings: dict, today: date) -> bool:
     return True
 
 
+def digest_links(org: Organisation) -> tuple[str, str]:
+    """The two links in a digest: the button and the "choose what you are told about" footer.
+
+    Both go through the club's own login (``services/club_login_link``), not a bare ``/admin``,
+    which names no club: signed out it reached the generic BetterCricket sign-in, and signed in as
+    staff it opened the home organisation that is itself called "BetterCricket". A club with no
+    slug keeps the old plain links."""
+    slug = getattr(org, "slug", None)
+    return (club_login_url(slug, "/admin"),
+            club_login_url(slug, "/admin/notifications"))
+
+
 def _digest_html(club_name: str, greeting: str, groups: list[dict], link: str,
                  settings_link: str, *, test: bool = False) -> tuple[str, str]:
     """Plain inline-styled HTML — a system transactional send, not a BetterComms
@@ -685,12 +698,12 @@ def _digest_html(club_name: str, greeting: str, groups: list[dict], link: str,
       <p style="font-size:14px;line-height:1.5;margin:0">{_esc(intro)}</p>
       {''.join(blocks)}
       <p style="margin:24px 0">
-        <a href="{link}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
+        <a href="{_esc(link)}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
            padding:10px 20px;border-radius:6px;font-size:14px;font-weight:bold">Open BetterCricket</a>
       </p>
       <p style="font-size:12px;color:#888;margin-top:24px">
         You are getting this because you administer {_esc(club_name)} on BetterCricket.
-        <a href="{settings_link}" style="color:#888">Choose what you are told about</a>.
+        <a href="{_esc(settings_link)}" style="color:#888">Choose what you are told about</a>.
       </p>
     </div>
     """
@@ -755,7 +768,7 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
     for r in rows:
         by_user.setdefault(str(r["user_id"]), []).append(r)
 
-    base = app_settings.public_base_url.rstrip("/")
+    link, settings_link = digest_links(org)
     for _uid, items in by_user.items():
         address = (items[0]["email"] or "").strip()
         if not address:
@@ -779,8 +792,7 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
         subject = (f"{org.name}: {groups[0]['items'][0]['title']}" if total == 1
                    else f"{org.name}: {total} things to know")
         html, text_body = _digest_html(
-            org.name or "Your club", greeting, groups,
-            f"{base}/admin", f"{base}/admin/notifications")
+            org.name or "Your club", greeting, groups, link, settings_link)
 
         result = await provider.send(email_service.EmailMessage(
             to_email=address,
@@ -868,9 +880,9 @@ async def send_test_email(session: AsyncSession, org: Organisation, user) -> dic
 
     greeting = ((getattr(user, "first_name", None) or getattr(user, "display_name", None)
                  or "there").strip().split(" ")[0] or "there")
-    base = app_settings.public_base_url.rstrip("/")
+    link, settings_link = digest_links(org)
     html, text_body = _digest_html(org.name or "Your club", greeting, groups,
-                                   f"{base}/admin", f"{base}/admin/notifications", test=True)
+                                   link, settings_link, test=True)
     sent = await provider.send(email_service.EmailMessage(
         to_email=address,
         to_name=getattr(user, "display_name", None) or None,

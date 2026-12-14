@@ -1,23 +1,22 @@
 import { CAP } from '../../lib/capabilities'
 import { useAuth } from '../../contexts/AuthContext'
 import ModuleLayout from './ModuleLayout'
+import AssociationLayout, { isAssociationWorkspace } from './AssociationLayout'
 
-// BetterSocials runs as its own module surface: the post designer, and in an
-// association workspace the Performance Tracker (a round across every
-// competition, read from match links, routers/performance.py).
+// BetterSocials runs as its own module surface: the post designer. In an
+// association workspace the same screens (and the Round Tracker) wear the
+// BetterAssociation module instead, which has its own sidebar and landing page.
 const NAV = [
   { to: '/admin/social-post', label: 'Post Designer', icon: 'share', cap: CAP.MANAGE_SOCIAL, exact: true },
-]
-const ASSOCIATION_NAV = [
-  ...NAV,
-  { to: '/admin/performance', label: 'Performance Tracker', icon: 'list', cap: CAP.MANAGE_SOCIAL, exact: true },
 ]
 
 export default function BetterSocialsLayout({ children, title, actions }) {
   const { user } = useAuth()
-  const nav = user?.workspace_kind === 'association' ? ASSOCIATION_NAV : NAV
+  if (isAssociationWorkspace(user)) {
+    return <AssociationLayout title={title} actions={actions}>{children}</AssociationLayout>
+  }
   return (
-    <ModuleLayout moduleName="Socials" nav={nav} title={title} actions={actions}>
+    <ModuleLayout moduleName="Socials" nav={NAV} title={title} actions={actions}>
       {children}
     </ModuleLayout>
   )

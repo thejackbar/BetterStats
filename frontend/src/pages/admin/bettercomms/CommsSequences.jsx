@@ -93,8 +93,17 @@ function fmtWhen(iso, tz = DEFAULT_TZ) {
   }
 }
 
+function fmtDay(iso, tz = DEFAULT_TZ) {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleString('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  } catch {
+    return new Date(iso).toLocaleString('en-AU')
+  }
+}
+
 function emptyStep(n) {
-  return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, variants: [{ template_id: '', segment_id: '' }] }
+  return { name: `Email ${n}`, anchor: n === 1 ? 'enrolment' : 'previous_step', offset_days: n === 1 ? 0 : 7, recipient_mode: '', recipient_roles: [], variants: [{ template_id: '', segment_id: '' }] }
 }
 
 // What the form edits. Everything the server wants back is in here, so a PUT is this object as it stands.
@@ -113,9 +122,13 @@ function formFrom(seq) {
     send_time: seq.send_time || '09:00',
     timezone: seq.timezone || DEFAULT_TZ,
     steps: (seq.steps || []).map(s => ({
+      id: s.id, // a step keeps its id, so a running campaign knows which step is which
       name: s.name || '',
       anchor: s.anchor || 'enrolment',
       offset_days: s.offset_days ?? 0,
+      // '' means "use the campaign default", which is what a campaign saved before steps had their own rule does.
+      recipient_mode: s.recipient_mode || '',
+      recipient_roles: s.recipient_roles || [],
       variants: withDefaultRow((s.variants && s.variants.length ? s.variants : [{}]).map(v => ({
         template_id: v.template_id || '', segment_id: v.segment_id || '',
       }))),
@@ -137,6 +150,7 @@ function formProblems(f) {
     s.variants.forEach((v, vi) => {
       if (vi < s.variants.length - 1 && !v.segment_id) out.push(`${s.name || `Step ${i + 1}`}: pick the segment for each segment row.`)
     })
+    if (s.recipient_mode === 'roles' && !(s.recipient_roles || []).length) out.push(`${s.name || `Step ${i + 1}`}: pick at least one contact role.`)
   })
   return out
 }
@@ -150,6 +164,8 @@ function bodyFrom(f) {
     steps: f.steps.map(s => ({
       ...s,
       offset_days: Number.parseInt(s.offset_days, 10) || 0,
+      recipient_mode: s.recipient_mode || null,
+      recipient_roles: s.recipient_mode === 'roles' ? s.recipient_roles : [],
       // An empty default row beside segment rows means "only those clubs", so it is not sent.
       variants: s.variants
         .filter((v, vi) => !(vi === s.variants.length - 1 && s.variants.length > 1 && !v.segment_id && !v.template_id))
@@ -225,7 +241,7 @@ function TemplateSelect({ value, onChange, templates, disabled }) {
   )
 }
 
-function StepEditor({ step, index, count, options, editable, onChange, onMove, onRemove }) {
+function StepEditor({ step, index, count, options, editable, onChange, onMove, onRemove, defaultRecipient }) {
   const set = patch => onChange({ ...step, ...patch })
   const setVariant = (vi, patch) => set({ variants: step.variants.map((v, i) => (i === vi ? { ...v, ...patch } : v)) })
   // Segment rows come first and are tried in order; the default row is always last.
@@ -237,6 +253,9 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
     set({ variants: vs })
   }
   const removeVariant = vi => set({ variants: step.variants.filter((_, i) => i !== vi) })
+  const toggleStepRole = role => set({
+    recipient_roles: (step.recipient_roles || []).includes(role) ? step.recipient_roles.filter(r => r !== role) : [...(step.recipient_roles || []), role],
+  })
   return (
     <div className="border border-pb-hairline rounded-[10px] bg-pb-surface p-4">
       <div className="flex items-center gap-2 mb-3">
@@ -253,19 +272,7 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <div style={{ width: 84 }}>
-          <TextInput type="number" min={0} max={365} value={step.offset_days}
-            onChange={e => set({ offset_days: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} days`} />
-        </div>
-        <div className="min-w-0" style={{ width: 300, maxWidth: '100%' }}>
-          <Select value={step.anchor} onChange={e => set({ anchor: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} timing`}>
-            {ANCHOR_OPTIONS.filter(a => !(index === 0 && a.key === 'previous_step')).map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
-          </Select>
-        </div>
-      </div>
-
-      <div className="space-y-2">
+      <div className="space-y-2 mb-3">
         {segRows.map(({ v, i }) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-pb-faint shrink-0">If the club is in</span>
@@ -288,21 +295,63 @@ function StepEditor({ step, index, count, options, editable, onChange, onMove, o
         </div>
       </div>
       {editable && (
-        <div className="mt-3">
+        <div className="-mt-1 mb-3">
           <Button variant="quiet" size="sm" onClick={addSegmentRow}>Use a different template for a segment</Button>
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <span className="text-[12.5px] text-pb-faint shrink-0">Sent to</span>
+        <div className="min-w-0" style={{ width: 340, maxWidth: '100%' }}>
+          <Select value={step.recipient_mode || ''} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} recipients`}>
+            <option value="">{`Campaign default: ${defaultRecipient}`}</option>
+            {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </Select>
+        </div>
+      </div>
+      {step.recipient_mode === 'roles' && (
+        <div className="flex flex-wrap gap-2 mb-3" data-testid={`step-roles-${index}`}>
+          {options.roles.length === 0 && <span className="text-[12.5px] text-pb-faint">No contact has a role set yet.</span>}
+          {options.roles.map(r => (
+            <FilterPill key={r.role} active={(step.recipient_roles || []).includes(r.role)}
+              onClick={() => editable && toggleStepRole(r.role)} count={r.contacts}>{r.role}</FilterPill>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div style={{ width: 84 }}>
+          <TextInput type="number" min={0} max={365} value={step.offset_days}
+            onChange={e => set({ offset_days: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} days`} />
+        </div>
+        <div className="min-w-0" style={{ width: 300, maxWidth: '100%' }}>
+          <Select value={step.anchor} onChange={e => set({ anchor: e.target.value })} disabled={!editable} aria-label={`Step ${index + 1} timing`}>
+            {ANCHOR_OPTIONS.filter(a => !(index === 0 && a.key === 'previous_step')).map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+          </Select>
+        </div>
+      </div>
     </div>
   )
 }
 
-function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
+function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }) {
   const [form, setForm] = useState(() => formFrom(seq))
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [includeExisting, setIncludeExisting] = useState(false) // the safe default, same as activating
   const [err, setErr] = useState('')
   const base = useRef(JSON.stringify(formFrom(seq)))
   const dirty = JSON.stringify(form) !== base.current
   const set = patch => setForm(f => ({ ...f, ...patch }))
+
+  // What the chosen entry segment qualifies right now, so the choice is never made blind.
+  const [entrySummary, setEntrySummary] = useState(null)
+  useEffect(() => {
+    setEntrySummary(null)
+    if (!form.entry_segment_id) return undefined
+    let live = true
+    api.commsSeqSegmentSummary(form.entry_segment_id).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
+    return () => { live = false }
+  }, [form.entry_segment_id])
 
   const setStep = (i, step) => setForm(f => ({ ...f, steps: f.steps.map((s, j) => (j === i ? step : s)) }))
   const moveStep = (i, d) => setForm(f => {
@@ -318,6 +367,29 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   })
   const setRec = patch => set({ recurrence: { ...form.recurrence, ...patch } })
 
+  // A running campaign: what this save changes, in plain words, so nothing is done blind.
+  const liveChanges = (() => {
+    if (!live) return null
+    const was = formFrom(seq)
+    const oldIds = was.steps.map(x => x.id)
+    const newIds = form.steps.map(x => x.id).filter(Boolean)
+    const added = form.steps.filter(x => !x.id).length
+    const removed = oldIds.filter(id => !newIds.includes(id)).length
+    const kept = oldIds.filter(id => newIds.includes(id))
+    const reordered = JSON.stringify(kept) !== JSON.stringify(newIds.filter(id => oldIds.includes(id)))
+    const entryChanged = form.entry_segment_id !== was.entry_segment_id
+    const toRolling = was.schedule_mode !== 'rolling' && form.schedule_mode === 'rolling'
+    const lines = []
+    if (added) lines.push(`${added} new email${added === 1 ? '' : 's'} added. Clubs already past that point are not sent it.`)
+    if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
+    if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
+    if (form.goal_kind !== was.goal_kind || form.goal_segment_id !== was.goal_segment_id) lines.push('The goal changed. Clubs that already meet it leave the campaign at the next pass.')
+    if (form.schedule_mode !== was.schedule_mode) lines.push(form.schedule_mode === 'recurring'
+      ? 'The campaign now picks its audience on a schedule. Clubs already in it finish their sequence. A run that was already due is skipped.'
+      : 'The campaign now enrols clubs as they qualify. Clubs from earlier scheduled runs finish their sequence.')
+    return { lines, enrolChoice: (entryChanged || toRolling) && form.schedule_mode === 'rolling', entryChanged }
+  })()
+
   const save = async () => {
     const problems = formProblems(form)
     if (problems.length) {
@@ -327,18 +399,33 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
     setBusy(true)
     setErr('')
     try {
-      const saved = await api.commsSeqUpdate(seq.id, bodyFrom(form))
+      const payload = bodyFrom(form)
+      if (live && liveChanges?.enrolChoice) payload.include_existing = includeExisting
+      const saved = await api.commsSeqUpdate(seq.id, payload)
       base.current = JSON.stringify(formFrom(saved))
       setForm(formFrom(saved))
       onSaved(saved)
-      onToast({ title: 'Saved', body: 'The campaign has been updated.' })
+      const im = saved.impact
+      onToast({
+        title: 'Saved',
+        body: im
+          ? [`${im.clubs_in_campaign} club${im.clubs_in_campaign === 1 ? ' is' : 's are'} in the campaign${im.clubs_moved ? `, ${im.clubs_moved} moved to follow their email.` : '. None needed moving.'}`, ...(im.notes || [])].join(' ')
+          : 'The campaign has been updated.',
+      })
       return saved
     } catch (e) {
       setErr(e.message)
       return null
     } finally {
       setBusy(false)
+      setConfirming(false)
     }
+  }
+  const askToSave = () => {
+    const problems = formProblems(form)
+    if (problems.length) { setErr(problems.join(' ')); return }
+    setErr('')
+    setConfirming(true)
   }
   const saveAndPreview = async () => {
     if (dirty) {
@@ -352,9 +439,13 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
   return (
     <div className="max-w-3xl space-y-6">
       {!editable && (
-        <Note toneKey="warn">
-          A {seq.status === 'active' ? 'running' : 'ended'} campaign cannot be edited. Pause it first to change the setup.
-          {seq.status === 'ended' ? ' An ended campaign stays as a record of what it did.' : ''}
+        <Note toneKey="warn">An ended campaign cannot be edited. It stays as a record of what it did.</Note>
+      )}
+      {live && (
+        <Note toneKey="calm">
+          This campaign has clubs in it, and you can change any part of it. Clubs carry on from where they are: nobody is sent an
+          email twice, and nothing here sends an email by itself. Timing, templates, who receives each email and the goal apply from each
+          club's next email.
         </Note>
       )}
 
@@ -392,7 +483,21 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
         <Field label="Entry segment" hint="Clubs in this segment qualify. Build it in Segments first.">
           <SegmentSelect value={form.entry_segment_id} onChange={v => set({ entry_segment_id: v })} segments={options.segments} disabled={!editable} />
         </Field>
-        <Field label="Who at the club gets the email">
+        {entrySummary && !entrySummary.problem && (
+          <div className="text-[12.5px] text-pb-dim -mt-1" data-testid="entry-summary">
+            Right now this segment qualifies <strong className="text-pb-text">{entrySummary.clubs}</strong> {entrySummary.clubs === 1 ? 'club' : 'clubs'} and{' '}
+            <strong className="text-pb-text">{entrySummary.contacts}</strong> {entrySummary.contacts === 1 ? 'contact' : 'contacts'} reachable by email.
+            {' '}{entrySummary.clubs_in_trial} {entrySummary.clubs_in_trial === 1 ? 'club is' : 'clubs are'} in a running trial.
+            {entrySummary.clubs_trial_ended > 0 && (
+              <Note toneKey="warn" className="mt-2">
+                {entrySummary.clubs_trial_ended} of these {entrySummary.clubs_trial_ended === 1 ? 'club has' : 'clubs have'} a trial that has already ended.
+                Clubs join the campaign once, whenever they match, so those clubs would get the first email too.
+                If this campaign is for clubs that are trialling now, add a rule such as Trial status is in trial to the segment.
+              </Note>
+            )}
+          </div>
+        )}
+        <Field label="Who gets the email by default" hint="Each email step can pick its own recipients instead, so the welcome can go to one person and a later email to everyone.">
           <Select value={form.recipient_mode} onChange={e => set({ recipient_mode: e.target.value })} disabled={!editable}>
             {RECIPIENT_OPTIONS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
           </Select>
@@ -473,7 +578,8 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
         {form.steps.length === 0 && <Empty>No emails yet. Add the first step.</Empty>}
         {form.steps.map((st, i) => (
           <StepEditor key={i} step={st} index={i} count={form.steps.length} options={options} editable={editable}
-            onChange={s => setStep(i, s)} onMove={d => moveStep(i, d)} onRemove={() => removeStep(i)} />
+            onChange={s => setStep(i, s)} onMove={d => moveStep(i, d)} onRemove={() => removeStep(i)}
+            defaultRecipient={form.recipient_mode === 'roles' && form.recipient_roles.length ? `contacts with the role ${form.recipient_roles.join(', ')}` : (RECIPIENT_OPTIONS.find(g => g.key === form.recipient_mode)?.label || '')} />
         ))}
         {editable && <Button icon="plus" onClick={addStep}>Add an email</Button>}
         <div className="text-[12px] text-pb-faint">
@@ -495,10 +601,44 @@ function SetupForm({ seq, options, editable, onSaved, onPreview, onToast }) {
       {err && <div className="text-[13px] text-pb-red">{err}</div>}
       {editable && (
         <div className="flex flex-wrap items-center gap-2 pt-1 pb-6">
-          <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
-          <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+          {live ? (
+            <Button variant="primary" disabled={!dirty || busy} onClick={askToSave}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          ) : (
+            <>
+              <Button disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button>
+              <Button variant="primary" disabled={busy} onClick={saveAndPreview}>Preview and activate</Button>
+            </>
+          )}
           {dirty && <span className="text-[12px] text-pb-faint">Unsaved changes</span>}
         </div>
+      )}
+      {confirming && (
+        <Modal onClose={() => setConfirming(false)} title="Save changes to a running campaign?"
+          subtitle="Clubs already in the campaign carry on from where they are. Nobody is sent an email twice, and saving sends nothing by itself."
+          footer={<>
+            <Button onClick={() => setConfirming(false)}>Keep editing</Button>
+            <Button variant="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          </>}>
+          <div className="space-y-3 text-[13px] text-pb-dim" data-testid="live-save-confirm">
+            {liveChanges.lines.length > 0 && (
+              <ul className="list-disc pl-5 space-y-1">{liveChanges.lines.map(l => <li key={l}>{l}</li>)}</ul>
+            )}
+            {liveChanges.enrolChoice && (
+              <div className="space-y-2" role="radiogroup" aria-label="Who to enrol">
+                <Caption>Clubs that already qualify</Caption>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                </label>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input type="radio" name="live-existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
+                  <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> Clubs that qualify now are enrolled at the next pass.</span>
+                </label>
+              </div>
+            )}
+            {liveChanges.lines.length === 0 && !liveChanges.enrolChoice && <p>Timing, wording, templates and recipients change from each club's next email.</p>}
+          </div>
+        </Modal>
       )}
     </div>
   )
@@ -512,7 +652,7 @@ const PREVIEW_MIN = 760
 function PreviewModal({ seq, onClose, onActivated }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [includeExisting, setIncludeExisting] = useState(true)
+  const [includeExisting, setIncludeExisting] = useState(false) // the default: only new clubs meeting the criteria
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
@@ -533,6 +673,8 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
+  // "Only new clubs meeting the criteria" leaves today's qualifying clubs alone, so nothing is enrolled now.
+  const enrolNow = !rolling || includeExisting
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
     <Modal
@@ -553,10 +695,18 @@ function PreviewModal({ seq, onClose, onActivated }) {
       )}
       {data && !data.problem && (
         <>
+          {data.trial_ended_clubs > 0 && (
+            <Note toneKey="warn" className="mb-3">
+              {data.trial_ended_clubs} of the clubs that qualify today have a trial that has already ended. {includeExisting || !rolling
+                ? 'If you activate with them included, they get the first email.'
+                : 'They are left alone because you chose only clubs that qualify from now on, but a club whose trial has ended would still join if it newly matched the entry segment.'}
+              {' '}If this campaign is for clubs trialling now, add a rule such as Trial status is in trial to the entry segment.
+            </Note>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <StatCard value={data.clubs_qualify} label="Clubs qualify" />
-            <StatCard value={data.clubs_to_enrol} label="Would be enrolled" detail={data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined} />
-            <StatCard value={data.contacts_first_email} label="Contacts get the first email" />
+            <StatCard value={enrolNow ? data.clubs_to_enrol : 0} label="Would be enrolled now" detail={!enrolNow ? 'Only clubs that qualify later are added' : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
+            <StatCard value={enrolNow ? data.contacts_first_email : 0} label="Contacts get the first email" />
             <StatCard value={data.clubs_without_recipients} label="Clubs with nobody to email" ink={data.clubs_without_recipients ? '#f5b542' : undefined} />
           </div>
           {rolling && (
@@ -564,12 +714,74 @@ function PreviewModal({ seq, onClose, onActivated }) {
               <Caption>Clubs that already qualify</Caption>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Include them.</strong> The {data.clubs_to_enrol} clubs that qualify now start the sequence, then newly qualifying clubs are added.</span>
+                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {data.clubs_to_enrol} {data.clubs_to_enrol === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
               </label>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Only clubs that qualify from now on.</strong> The clubs that qualify today are left alone.</span>
+                <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
               </label>
+            </div>
+          )}
+          {rolling && data.step_plan && data.step_plan.length > 0 && (
+            <div className="mb-4" data-testid="step-plan">
+              <Caption>Who gets each email, and when</Caption>
+              <div className="text-[12px] text-pb-faint mb-2">
+                Each club is timed from its own start, so these dates are for the clubs that qualify today. A club that joins later gets its own
+                dates, moved by the day it joins. Steps counted from the trial end follow that club's trial end.
+              </div>
+              <div className="space-y-2">
+                {data.step_plan.map(p => {
+                  const first = p.anchor === 'enrolment' && !p.offset_days
+                  return (
+                    <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-pb-text text-[13.5px]">{p.step + 1}. {p.name}</div>
+                          {p.templates.length > 0 && <div className="text-[11.5px] text-pb-faint">{p.templates.map(t => t.template).join(', ')}</div>}
+                          <div className="text-[11.5px] text-pb-faint" data-testid={`plan-to-${p.step}`}>
+                            To: {p.recipient_mode === 'roles' && (p.recipient_roles || []).length
+                              ? `contacts with the role ${p.recipient_roles.join(', ')}`
+                              : (RECIPIENT_OPTIONS.find(g => g.key === p.recipient_mode)?.label || p.recipient_mode)}
+                          </div>
+                        </div>
+                        <div className="text-[13px] text-pb-text shrink-0 text-right" data-testid={`plan-when-${p.step}`}>
+                          {describeStepTiming(p, p.step)}
+                        </div>
+                      </div>
+                      <div className={`mt-2 space-y-0.5 text-[12.5px] ${enrolNow ? '' : 'opacity-50'}`}>
+                        {enrolNow ? (
+                          <>
+                            <div className="text-[11.5px] text-pb-faint">
+                              {p.clubs > 0 ? 'For the clubs that qualify today:' : ''}{' '}
+                              <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{p.clubs}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
+                              {' · '}
+                              <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{p.contacts}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
+                            </div>
+                            {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step today.</div>}
+                            {p.dates.slice(0, 4).map(d => (
+                              <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
+                                <span>{first ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
+                                <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
+                              </div>
+                            ))}
+                            {p.dates.length > 4 && <div className="text-[11.5px] text-pb-faint">and {p.dates.length - 4} more dates, up to {fmtDay(p.dates[p.dates.length - 1].first_at, seq.timezone)}</div>}
+                          </>
+                        ) : (
+                          <div className="text-[11.5px] text-pb-faint">
+                            No club is enrolled today. Each club that qualifies later gets this email on its own date.
+                          </div>
+                        )}
+                        {enrolNow && p.clubs_skipped > 0 && (
+                          <div className="text-[11.5px]" style={{ color: '#f5b542' }}>
+                            {p.clubs_skipped} {p.clubs_skipped === 1 ? 'club skips' : 'clubs skip'} this step: {p.skip_reasons[0].reason}{p.skip_reasons.length > 1 ? ` (and ${p.skip_reasons.length - 1} other ${p.skip_reasons.length === 2 ? 'reason' : 'reasons'})` : ''}
+                          </div>
+                        )}
+                        {enrolNow && p.clubs_no_template > 0 && <div className="text-[11.5px] text-pb-faint">{p.clubs_no_template} {p.clubs_no_template === 1 ? 'club has' : 'clubs have'} no template row that matches.</div>}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           )}
           {!rolling && (
@@ -577,6 +789,12 @@ function PreviewModal({ seq, onClose, onActivated }) {
           )}
           {data.rows.length === 0 ? <Empty>No club qualifies today.</Empty> : (
             <>
+              {!enrolNow && (
+                <Note className="mb-2" toneKey="calm">
+                  These clubs qualify today and would be left alone. They are listed so you can check the entry segment. Nothing is sent to them.
+                </Note>
+              )}
+              <div className={enrolNow ? '' : 'opacity-50'} data-testid="preview-rows">
               <TableWrap>
                 <TableHead cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
                   <Cell head first>Club</Cell>
@@ -609,6 +827,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                   </TableRow>
                 ))}
               </TableWrap>
+              </div>
               {data.shown < data.clubs_to_enrol && (
                 <div className="text-[12px] text-pb-faint mt-2">Showing the first {data.shown} of {data.clubs_to_enrol}.</div>
               )}
@@ -749,6 +968,187 @@ function Recipients({ seq, onOpen }) {
   )
 }
 
+/* ── The campaign log ────────────────────────────────────────────────── */
+
+const LOG_TZ = 'Australia/Perth'
+const LOG_PAGE = 50
+const LOG_RESULT_TONE = { sent: 'ok', sending: 'calm', failed: 'block', skipped: 'warn' }
+const LOG_RESULT_LABEL = { sent: 'Sent', sending: 'Sending', failed: 'Failed', skipped: 'Skipped' }
+const NO_FILTERS = { date_from: '', date_to: '', club: '', contact: '', template: '', segment: '', step: '', result: '' }
+
+// A calendar day (yyyy-mm-dd) in Perth time, so "today", the filters and the day headings all agree.
+function dayKey(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: tz }) } catch { return new Date(iso).toISOString().slice(0, 10) }
+}
+
+function dayHeading(key) {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+// hh:mm on a 24 hour clock, Perth time.
+function timeOf(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }) } catch { return '' }
+}
+
+// "9 Dec 2026" in Perth time, shown on every row so a line read on its own still carries its date.
+function shortDate(iso, tz = DEFAULT_TZ) {
+  try { return new Date(iso).toLocaleDateString('en-AU', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }) } catch { return '' }
+}
+
+function CampaignLog({ seq, onOpen }) {
+  const tz = LOG_TZ // the log is always Perth, WA time, whatever the campaign's send time zone is
+  const [f, setF] = useState(NO_FILTERS)
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const seqRef = useRef(0)
+  const set = patch => { setF(prev => ({ ...prev, ...patch })); setOffset(0) }
+
+  const load = useCallback(() => {
+    const n = ++seqRef.current
+    api.commsSeqLog(seq.id, f, { limit: LOG_PAGE, offset })
+      .then(r => { if (n === seqRef.current) { setData(r); setError('') } })
+      .catch(e => { if (n === seqRef.current) setError(e.message) })
+  }, [seq.id, f, offset])
+
+  // Typing waits a beat so every keystroke is not a request.
+  useEffect(() => {
+    const t = setTimeout(load, f.club || f.contact ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [load, f.club, f.contact])
+
+  const preset = days => {
+    const today = dayKey(new Date().toISOString(), tz)
+    if (days == null) return set({ date_from: '', date_to: '' })
+    const [y, m, d] = today.split('-').map(Number)
+    const from = new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10)
+    set({ date_from: from, date_to: today })
+  }
+  const filtered = Object.values(f).some(Boolean)
+  const facets = data?.facets || { templates: [], steps: [], segments: [] }
+  const rows = data?.rows || []
+  const groups = []
+  for (const r of rows) {
+    const k = dayKey(r.at, tz)
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, rows: [] })
+    groups[groups.length - 1].rows.push(r)
+  }
+
+  return (
+    <div data-testid="campaign-log">
+      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        <span className="text-[12.5px] text-pb-faint mr-1">Dates</span>
+        <FilterPill active={!f.date_from && !f.date_to} onClick={() => preset(null)}>All time</FilterPill>
+        <FilterPill active={false} onClick={() => preset(0)}>Today</FilterPill>
+        <FilterPill active={false} onClick={() => preset(6)}>Last 7 days</FilterPill>
+        <FilterPill active={false} onClick={() => preset(29)}>Last 30 days</FilterPill>
+      </div>
+      <div className="grid gap-3 mb-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+        <Field label="From date"><TextInput type="date" value={f.date_from} max={f.date_to || undefined} onChange={e => set({ date_from: e.target.value })} aria-label="Log from date" /></Field>
+        <Field label="To date"><TextInput type="date" value={f.date_to} min={f.date_from || undefined} onChange={e => set({ date_to: e.target.value })} aria-label="Log to date" /></Field>
+        <Field label="Club"><SearchInput value={f.club} onChange={v => set({ club: v })} placeholder="Club name" aria-label="Log club" /></Field>
+        <Field label="Contact"><SearchInput value={f.contact} onChange={v => set({ contact: v })} placeholder="Name or email" aria-label="Log contact" /></Field>
+        <Field label="Template">
+          <Select value={f.template} onChange={e => set({ template: e.target.value })} aria-label="Log template">
+            <option value="">Any template</option>
+            {facets.templates.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Segment">
+          <Select value={f.segment} onChange={e => set({ segment: e.target.value })} aria-label="Log segment">
+            <option value="">Any segment</option>
+            {facets.segments.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Step">
+          <Select value={f.step} onChange={e => set({ step: e.target.value })} aria-label="Log step">
+            <option value="">Any step</option>
+            {facets.steps.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+        </Field>
+        <Field label="Result">
+          <Select value={f.result} onChange={e => set({ result: e.target.value })} aria-label="Log result">
+            <option value="">Any result</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+          </Select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="text-[12.5px] text-pb-dim" data-testid="log-summary">
+          {data
+            ? <>
+                <b className="text-pb-text">{data.total}</b> email{data.total === 1 ? '' : 's'}
+                {' '}to <b className="text-pb-text">{data.totals.contacts}</b> contact{data.totals.contacts === 1 ? '' : 's'}
+                {' '}at <b className="text-pb-text">{data.totals.clubs}</b> club{data.totals.clubs === 1 ? '' : 's'}
+                {data.totals.failed > 0 && <> · {data.totals.failed} failed</>}
+                {data.totals.skipped > 0 && <> · {data.totals.skipped} skipped</>}
+                <span className="text-pb-faint"> · all times are Perth time</span>
+              </>
+            : ' '}
+        </div>
+        <span className="flex gap-2">
+          {filtered && <Button size="sm" onClick={() => { setF(NO_FILTERS); setOffset(0) }}>Clear filters</Button>}
+          <Button size="sm" disabled={busy || !data || data.total === 0} onClick={async () => {
+            setBusy(true)
+            try { await api.commsSeqLogCsv(seq.id, f) } catch (e) { setError(e.message) } finally { setBusy(false) }
+          }}>{busy ? 'Preparing…' : 'Export CSV'}</Button>
+        </span>
+      </div>
+      {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
+      {!data && !error && <Empty>Loading…</Empty>}
+      {data && rows.length === 0 && <Empty>{filtered ? 'No email matches those filters.' : 'This campaign has not sent or skipped any email yet.'}</Empty>}
+      {groups.map(g => (
+        <div key={g.key} className="mb-4" data-testid="log-day">
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-pb-faint mb-1.5">{dayHeading(g.key)}</div>
+          <div className="rounded-xl border border-pb-hairline divide-y divide-pb-hairline">
+            {g.rows.map(r => (
+              <button type="button" key={r.id} data-testid="log-row" onClick={() => onOpen(r.enrolment_id)}
+                className="w-full text-left px-3 py-2.5 flex flex-wrap items-start gap-x-4 gap-y-1 hover:bg-white/[0.03]">
+                <div className="w-[92px] shrink-0 text-[12.5px] pt-0.5" data-testid="log-when">
+                  <div className="text-pb-text font-semibold tabular-nums">{timeOf(r.at, tz)}</div>
+                  <div className="text-pb-faint">{shortDate(r.at, tz)}</div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <div className="font-semibold text-pb-text break-words">{r.club}</div>
+                  <div className="text-[12.5px] text-pb-dim break-words">
+                    {r.contact_name ? `${r.contact_name} · ` : ''}{r.email || 'No contact'}
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1 basis-[220px] text-[12.5px]">
+                  <div className="text-pb-text break-words">{r.template || <span className="text-pb-faint">No template</span>}</div>
+                  <div className="text-pb-faint break-words">
+                    {r.step_name}
+                    {' · '}{r.segment ? `Segment: ${r.segment}` : 'Default template'}
+                    {r.entry_segment ? ` · Entered via ${r.entry_segment}` : ''}
+                  </div>
+                  {r.reason && r.result !== 'sent' && <div className="text-pb-faint break-words">{r.reason}</div>}
+                </div>
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <Badge toneKey={LOG_RESULT_TONE[r.result] || 'calm'}>{LOG_RESULT_LABEL[r.result] || r.result}</Badge>
+                  {r.delivery && r.delivery !== 'sent' && <DeliveryBadge value={r.delivery} />}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {data && data.total > LOG_PAGE && (
+        <div className="flex items-center justify-between mt-3 text-[12.5px] text-pb-faint">
+          <span>{offset + 1} to {Math.min(offset + LOG_PAGE, data.total)} of {data.total}</span>
+          <span className="flex gap-2">
+            <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LOG_PAGE))}>Previous</Button>
+            <Button size="sm" disabled={offset + LOG_PAGE >= data.total} onClick={() => setOffset(offset + LOG_PAGE)}>Next</Button>
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function HistoryDrawer({ seq, enrolmentId, onClose }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -866,7 +1266,7 @@ function StepResults({ seq }) {
             <TableRow cols={STEP_COLS} minWidth={STEP_MIN} selected>
               <Cell first>
                 <div className="font-semibold text-pb-text truncate">{st.step + 1}. {st.name}</div>
-                <div className="text-[11.5px] text-pb-faint truncate">{describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
+                <div className="text-[11.5px] text-pb-faint truncate">{st.removed ? 'No longer in the campaign' : describeStepTiming({ anchor: st.anchor, offset_days: st.offset_days }, st.step)}</div>
               </Cell>
               <Cell num>{st.clubs_reached}</Cell>
               <Cell num>{st.sent}</Cell>
@@ -946,7 +1346,8 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   if (!seq || !options) return <Empty>Loading…</Empty>
 
   const status = seq.status
-  const editable = status === 'draft' || status === 'paused'
+  const editable = status !== 'ended'
+  const live = status === 'active' || status === 'paused'
   const everRan = !!seq.activated_at
   const actions = (
     <>
@@ -966,6 +1367,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   const tabs = [
     { key: 'overview', label: 'Overview' },
     { key: 'recipients', label: 'Recipients' },
+    { key: 'log', label: 'Log' },
     { key: 'steps', label: 'Steps and templates' },
     { key: 'setup', label: editable ? 'Setup' : 'Setup (read only)' },
   ]
@@ -981,9 +1383,10 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       </div>
       {tab === 'overview' && <Overview seq={seq} ov={ov} />}
       {tab === 'recipients' && <Recipients seq={seq} onOpen={setOpenEnrolment} />}
+      {tab === 'log' && <CampaignLog seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
-        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable}
+        <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable} live={live}
           onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 

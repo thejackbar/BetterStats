@@ -15,6 +15,9 @@ import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { clubOfTeamName } from './clubNames'
 import { usePostLook } from './postLook'
+import { FitLine, FitLines } from './kit'
+import { realComp, metaLine } from './postText'
+import { EDGE, CREDIT_H, KICKER, headCrest } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
@@ -69,12 +72,15 @@ function Slab({ children, bg, fg, size = 20, style = {} }) {
   )
 }
 
-function Kicker({ children, color, size = 13, style = {} }) {
-  return <div style={{ fontFamily: MONO, fontSize: size, letterSpacing: 2, color, ...style }}>{children}</div>
+// The round line under a heading wraps to two lines at most, then shrinks; a
+// section label is the smaller fixed size. Sizes and the gap are KICKER tokens.
+function Kicker({ children, color, label = false, style = {} }) {
+  if (label) return <div style={{ fontFamily: MONO, fontSize: KICKER.label, letterSpacing: 2, color, ...style }}>{children}</div>
+  return <FitLines size={KICKER.size} style={{ fontFamily: MONO, letterSpacing: 2, lineHeight: 1.35, color, ...style }}>{children}</FitLines>
 }
 
 function Bug({ ink }) {
-  return <CreditMark ink={ink} h={40} />
+  return <CreditMark ink={ink} h={CREDIT_H} />
 }
 
 // The strip along the foot of a roundup post. It no longer draws the sponsor
@@ -227,7 +233,7 @@ function Shield({ logo, monogram, color, size = 74 }) {
 // first side are left out or swapped for the home side. A club's rows carry no
 // `neutral`, so its posts draw exactly what they drew before.
 const isNeutral = (rows) => (rows || []).some(r => r && r.neutral)
-const compOf = (meta) => (meta.comp && meta.comp !== 'COMPETITION' ? meta.comp : '')
+const compOf = (meta) => realComp(meta.comp)
 const haWord = (r, home) => (r && r.neutral ? '' : home ? 'HOME' : 'AWAY')
 function firstSide(r, club) {
   return r && r.neutral
@@ -256,7 +262,7 @@ function neutralSide(r, side, o) {
       <Crest logo={logo} mono={mono} size={o.crest} fg={o.ink} bg={`${o.ink}14`} ring={`${o.ink}33`} />
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span style={{ fontFamily: DISPLAY, fontSize: o.nameF, letterSpacing: 0.5, lineHeight: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: won ? o.win : o.nameColor }}>{name}</span>
+          <FitLine size={o.nameF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, minWidth: 0, color: won ? o.win : o.nameColor }}>{name}</FitLine>
           {won ? <span style={{ fontFamily: DISPLAY, fontSize: Math.round(o.nameF * 0.62), letterSpacing: 1, padding: '3px 8px', background: o.win, color: o.onWin, flexShrink: 0, whiteSpace: 'nowrap', lineHeight: 1 }}>WIN</span> : null}
         </div>
         <div style={{ fontFamily: DISPLAY, fontSize: o.scoreF, letterSpacing: -0.5, lineHeight: 1, marginTop: 4, color: o.scoreColor }}>{score}</div>
@@ -296,7 +302,7 @@ function outcomeBits(r) {
 // empty competition with the word COMPETITION, which is left out here rather than
 // printed on a header that never carried it.
 function kickParts(meta) {
-  const comp = meta.comp && meta.comp !== 'COMPETITION' ? meta.comp : ''
+  const comp = realComp(meta.comp)
   return [meta.round, meta.date, comp].filter(Boolean).join(' · ')
 }
 
@@ -322,10 +328,10 @@ const SLOT_LOOK = { pad: 8, gap: 14, panel: 'light' }
 function barGeo(width = 1080, height = 1080, rule = true) {
   const A = aspectOf(width, height)
   const h = grow(height, 188, 0.1)
-  const shield = pick(A, { square: 100, portrait: 108, story: 120 })
+  const shield = headCrest(width, height)
   const w = pick(A, { square: 420, portrait: 440, story: 440 })
   const sh = pick(A, { square: 120, portrait: 130, story: 150 })
-  return { A, h, rule, shield, slot: { x: width - 56 - shield - 22 - w, y: Math.round((h - (rule ? 3 : 0) - sh) / 2), w, h: sh, ...SLOT_LOOK } }
+  return { A, h, rule, shield, slot: { x: width - EDGE - shield - 22 - w, y: Math.round((h - (rule ? 3 : 0) - sh) / 2), w, h: sh, ...SLOT_LOOK } }
 }
 
 // The header every plain layout shares: `left` is the template's own title block,
@@ -335,7 +341,7 @@ function barGeo(width = 1080, height = 1080, rule = true) {
 function topBar({ pal, width, height, team, left, rule = true, parts }) {
   const g = barGeo(width, height, rule)
   return (
-    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: g.h, boxSizing: 'border-box', padding: '0 56px', display: 'flex', alignItems: 'center', gap: 22, borderBottom: rule ? `3px solid ${pc(parts, 'headerRule', pal.accent)}` : 'none', background: pc(parts, 'headerBg', undefined) }}>
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: g.h, boxSizing: 'border-box', padding: `0 ${EDGE}px`, display: 'flex', alignItems: 'center', gap: 22, borderBottom: rule ? `3px solid ${pc(parts, 'headerRule', pal.accent)}` : 'none', background: pc(parts, 'headerBg', undefined) }}>
       <div style={{ flex: 1, minWidth: 0 }}>{left}</div>
       <div style={{ width: g.slot.w, height: g.slot.h, flexShrink: 0 }} />
       <Shield logo={team.logo} monogram={team.mono} color={pal.ink} size={g.shield} />
@@ -349,7 +355,7 @@ const creditH = (height) => grow(height, 62, 0.03)
 const bodyEnd = (height) => creditH(height) + grow(height, 22, 0.04)
 function creditStrip(pal, height, parts) {
   return (
-    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: creditH(height), boxSizing: 'border-box', padding: '0 56px', background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: creditH(height), boxSizing: 'border-box', padding: `0 ${EDGE}px`, background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
       <Bug ink={pal.ink} />
     </div>
   )
@@ -365,7 +371,7 @@ function hypeGeo(width = 1080, height = 1080) {
   const h = pick(A, { square: 120, portrait: 124, story: 132 })
   const band = pick(A, { square: 330, portrait: 350, story: 382 })
   const fs = pick(A, { square: 96, portrait: 104, story: 116 })
-  return { A, shield, band, fs, bandLow: Math.round(12.5 + 1.0036 * band), slot: { x: width - 56 - shield - 24 - w, y: 50, w, h, ...SLOT_LOOK } }
+  return { A, shield, band, fs, bandLow: Math.round(12.5 + 1.0036 * band), slot: { x: width - EDGE - shield - 24 - w, y: 50, w, h, ...SLOT_LOOK } }
 }
 
 // RS6 is a ticket with no header, so the panel sits in the margin under it, centred
@@ -405,10 +411,10 @@ export function FixtureList({ palette: pal, width = 1080, height = 1080, meta = 
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={14} style={{ marginTop: 14 }}>{`// ${meta.round} · ${meta.date} · ${meta.comp}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 8, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 8, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
         {rows.map((r, i) => {
           const home = r.ha === 'H'
           // A workspace row names two clubs, so its crests carry the row: sized
@@ -419,7 +425,7 @@ export function FixtureList({ palette: pal, width = 1080, height = 1080, meta = 
             <div key={i} style={{ flex: 1, display: 'grid', gridTemplateColumns: `${pick(S.A, { square: 162, portrait: 178, story: 204 })}px minmax(0,1fr) 206px`, alignItems: 'center', gap: 18, borderBottom: i < rows.length - 1 ? `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1a`)}` : 'none' }}>
               <div>
                 <div style={{ width: 30, height: 4, background: pc(parts, 'fx1TickColor', pal.accent), marginBottom: 8 }} />
-                <div style={{ fontFamily: DISPLAY, fontSize: t(30), letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <FitLines group="grade" size={t(30)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
                 {r.neutral ? <Crest logo={r.homeLogo} mono={r.homeMono} size={cs} {...crestArgs} /> : null}
@@ -428,13 +434,13 @@ export function FixtureList({ palette: pal, width = 1080, height = 1080, meta = 
                   ? <Crest logo={r.oppLogo} mono={r.oppMono} size={cs} {...crestArgs} />
                   : <Monogram text={r.oppMono} logo={r.oppLogo} size={50} {...crestArgs} />}
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontFamily: DISPLAY, fontSize: t(31), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}<RowForm past={r.past} size={20} /></div>
+                  <FitLine group="opp" size={t(31)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{r.opp}<RowForm past={r.past} size={20} /></FitLine>
                   <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.5, color: pc(parts, 'haColor', pal.ink), opacity: 0.55, marginTop: 4 }}>{haWord(r, home)}</div>
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontFamily: DISPLAY, fontSize: t(27), letterSpacing: 1, lineHeight: 1, color: pc(parts, 'timeColor', pal.accent), whiteSpace: 'nowrap' }}>{r.time}</div>
-                <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'venueColor', pal.ink), opacity: 0.7, marginTop: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.venue}</div>
+                <FitLine group="venue" size={12} style={{ fontFamily: MONO, letterSpacing: 1.5, color: pc(parts, 'venueColor', pal.ink), opacity: 0.7, marginTop: 5 }}>{r.venue}</FitLine>
               </div>
             </div>
           )
@@ -489,37 +495,37 @@ export function FixtureHype({ palette: pal, width = 1080, height = 1080, meta = 
       {/* The ghost round number starts below the sponsor panel, so no text sits under it. */}
       {texture ? <div style={{ position: 'absolute', right: -90, top: share(height, 150) + 70, fontFamily: DISPLAY, fontSize: share(height, 900), lineHeight: 0.7, color: pc(parts, 'ghostColor', pal.accent), opacity: 0.1, letterSpacing: -20, userSelect: 'none' }}>{roundNum}</div> : null}
       <div style={{ position: 'absolute', left: -200, width: 1600, top: 30, height: G.band, background: bandBg, transform: 'rotate(-5deg)', transformOrigin: 'top left' }} />
-      <div style={{ position: 'absolute', left: 56, top: 70, zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-        <div style={{ fontFamily: MONO, fontSize: 15, letterSpacing: 3, color: pc(parts, 'roundColor', bandInk), fontWeight: 700, maxWidth: G.slot.x - 56 - 20, marginBottom: 6 }}>{`// ${meta.round} · ${meta.comp}`}</div>
+      <div style={{ position: 'absolute', left: EDGE, top: 70, zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+        <div style={{ fontFamily: MONO, fontSize: 15, letterSpacing: 3, color: pc(parts, 'roundColor', bandInk), fontWeight: 700, maxWidth: G.slot.x - 56 - 20, marginBottom: 6 }}>{`// ${metaLine([meta.round, meta.comp])}`}</div>
         {head1 ? <div style={{ fontFamily: DISPLAY, fontSize: G.fs, lineHeight: 0.86, letterSpacing: -1, color: pc(parts, 'title1Color', bandInk) }}>{head1}</div> : null}
         {head2 ? <div style={{ fontFamily: DISPLAY, fontSize: G.fs, lineHeight: 0.86, letterSpacing: -1, color: pc(parts, 'title2Color', bandInk) }}>{head2}</div> : null}
       </div>
       {/* The sponsor panel (G.slot) is left clear between the title and the shield; the date sits under it. */}
       <div style={{ position: 'absolute', right: width - (G.slot.x + G.slot.w), top: G.slot.y + G.slot.h + 10, zIndex: 3, fontFamily: DISPLAY, fontSize: pick(G.A, { square: 26, portrait: 28, story: 30 }), letterSpacing: 1, color: pc(parts, 'dateColor', bandInk), opacity: 0.85, whiteSpace: 'nowrap' }}>{meta.date}</div>
-      <div style={{ position: 'absolute', right: 56, top: G.slot.y, zIndex: 3 }}>
+      <div style={{ position: 'absolute', right: EDGE, top: G.slot.y, zIndex: 3 }}>
         <Shield logo={club.logo} monogram={club.mono} color={bandInk} size={G.shield} />
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: G.bandLow + 30, bottom: grow(height, 108, 0.03), display: 'flex', flexDirection: 'column', gap: 0 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: G.bandLow + 30, bottom: grow(height, 108, 0.03), display: 'flex', flexDirection: 'column', gap: 0 }}>
         {rows.map((r, i) => {
           const home = r.ha === 'H'
           return (
             <div key={i} style={{ flex: 1, display: 'grid', gridTemplateColumns: `52px ${pick(S.A, { square: 150, portrait: 166, story: 196 })}px minmax(0,1fr) 184px`, alignItems: 'center', gap: 20, padding: '0 6px', borderTop: `2px solid ${pc(parts, 'dividerColor', `${pal.ink}22`)}` }}>
               <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 1, color: pc(parts, 'numColor', pal.accent) }}>{String(i + 1).padStart(2, '0')}</div>
-              <div style={{ fontFamily: DISPLAY, fontSize: t(30), letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+              <FitLines group="grade" size={t(30)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
               <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 14 }}>
                 <span style={{ fontFamily: DISPLAY, fontSize: 22, letterSpacing: 1, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>{home || meta.allVs ? 'V' : '@'}</span>
-                <div style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: t(38), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</div><RowForm past={r.past} size={24} />
+                <FitLine group="opp" size={t(38)} style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{r.opp}</FitLine><RowForm past={r.past} size={24} />
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontFamily: DISPLAY, fontSize: 26, color: pc(parts, 'timeColor', pal.ink), lineHeight: 1, whiteSpace: 'nowrap' }}>{r.time}</div>
-                <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.2, color: pc(parts, 'venueColor', pal.ink), opacity: 0.6, marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.venue} · {home ? 'H' : 'A'}</div>
+                <FitLine group="venue" size={11} style={{ fontFamily: MONO, letterSpacing: 1.2, color: pc(parts, 'venueColor', pal.ink), opacity: 0.6, marginTop: 4 }}>{r.venue} · {home ? 'H' : 'A'}</FitLine>
               </div>
             </div>
           )
         })}
       </div>
       {texture ? <div style={{ position: 'absolute', left: -200, bottom: -28, width: 1600, height: 84, background: pc(parts, 'footerBg', pal.secondary), transform: 'rotate(-2deg)', transformOrigin: 'bottom left' }} /> : null}
-      <div style={{ position: 'absolute', left: 56, right: 56, bottom: 22, zIndex: 3, display: 'flex', justifyContent: 'flex-end' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, bottom: 22, zIndex: 3, display: 'flex', justifyContent: 'flex-end' }}>
         <Bug ink={pal.ink} />
       </div>
       <Grain opacity={0.32} id="fh-g" />
@@ -560,11 +566,11 @@ export function FixtureGrid({ palette: pal, width = 1080, height = 1080, meta = 
       {topBar({ pal, width, height, parts, rule: false, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <div style={{ fontFamily: DISPLAY, fontSize: pick(S.A, { square: 76, portrait: 76, story: 70 }), letterSpacing: -1, lineHeight: 0.9, color: pc(parts, 'title1Color', undefined) }}>{title}</div> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15} style={{ marginTop: 8 }}>{`// ${meta.round} · ${meta.comp}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${metaLine([meta.round, meta.comp])}`}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: 22, color: pc(parts, 'dateColor', pal.accent), marginTop: 6 }}>{meta.date}</div>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height, false).h + 4, bottom: bodyEnd(height), display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: `repeat(${Math.max(3, Math.ceil(rows.length / 2))}, 1fr)`, gap: 18 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height, false).h + 4, bottom: bodyEnd(height), display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: `repeat(${Math.max(3, Math.ceil(rows.length / 2))}, 1fr)`, gap: 18 }}>
         {rows.map((r, i) => {
           const home = r.ha === 'H'
           const tagBg = home ? pc(parts, 'badgeBg', pal.accent) : pc(parts, 'awayBadgeBg', `${pal.ink}1a`)
@@ -574,7 +580,7 @@ export function FixtureGrid({ palette: pal, width = 1080, height = 1080, meta = 
           return (
             <div key={i} style={{ position: 'relative', background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${pc(parts, 'cardBorder', pal.accent)}`, padding: '20px 24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ fontFamily: DISPLAY, fontSize: t(30), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <FitLine group="grade" size={t(30)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLine>
                 {r.neutral ? null : <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.5, padding: '4px 9px', borderRadius: 3, background: tagBg, color: tagInk, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{home ? 'HOME' : 'AWAY'}</span>}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -585,7 +591,7 @@ export function FixtureGrid({ palette: pal, width = 1080, height = 1080, meta = 
                 {r.neutral
                   ? <Crest logo={r.oppLogo} mono={r.oppMono} size={84} fg={pc(parts, 'crestColor', pal.ink)} bg={pc(parts, 'crestBg', `${pal.ink}14`)} ring={pc(parts, 'crestRing', `${pal.ink}33`)} />
                   : <Monogram text={r.oppMono} logo={r.oppLogo} size={46} fg={pc(parts, 'crestColor', pal.ink)} bg={pc(parts, 'crestBg', `${pal.ink}14`)} ring={pc(parts, 'crestRing', `${pal.ink}33`)} />}
-                <div style={{ fontFamily: DISPLAY, fontSize: t(28), letterSpacing: 0.5, lineHeight: 0.95, minWidth: 0, flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}<RowForm past={r.past} size={18} /></div>
+                <FitLine group="opp" size={t(28)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, minWidth: 0, flex: 1, color: pc(parts, 'nameColor', undefined) }}>{r.opp}<RowForm past={r.past} size={18} /></FitLine>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1a`)}`, paddingTop: 12 }}>
                 <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.2, color: pc(parts, 'venueColor', pal.ink), opacity: 0.7 }}>{r.venue}</div>
@@ -640,27 +646,27 @@ export function FixtureBoard({ palette: pal, width = 1080, height = 1080, meta =
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${meta.round} · ${meta.date} · ${meta.comp}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 8, display: 'grid', gridTemplateColumns: cols, gap: 18, padding: '0 14px 10px', borderBottom: `1px solid ${pc(parts, 'fx4HeadLine', `${pal.ink}22`)}` }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 8, display: 'grid', gridTemplateColumns: cols, gap: 18, padding: '0 14px 10px', borderBottom: `1px solid ${pc(parts, 'fx4HeadLine', `${pal.ink}22`)}` }}>
         {[pt(parts, 'fx4ColGrade', 'GRADE'), pt(parts, 'fx4ColMatch', 'MATCH'), pt(parts, 'fx4ColTime', 'TIME'), pt(parts, 'fx4ColGround', 'GROUND')].map((h, i) => (
           <div key={i} style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.8, color: pc(parts, 'fx4LabelColor', pal.ink), opacity: 0.5, textAlign: i >= 2 ? 'right' : 'left' }}>{h}</div>
         ))}
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 54, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 54, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
         {rows.map((r, i) => {
           const home = r.ha === 'H'
           return (
             <div key={i} style={{ flex: 1, display: 'grid', gridTemplateColumns: cols, gap: 18, alignItems: 'center', padding: '0 14px', background: i % 2 ? pc(parts, 'cardBg', `${pal.ink}08`) : 'transparent' }}>
-              <div style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, lineHeight: 0.92, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+              <FitLines group="grade" size={t(26)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.92, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                 <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, width: 22 }}>{home || meta.allVs ? 'VS' : '@'}</span>
-                <span style={{ fontFamily: DISPLAY, fontSize: t(28), letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={20} />
+                <FitLine group="opp" size={t(28)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'nameColor', undefined) }}>{r.opp}</FitLine><RowForm past={r.past} size={20} />
                 {r.neutral ? null : <span style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 1.2, padding: '2px 7px', borderRadius: 3, border: `1px solid ${pc(parts, 'fx4TagBorder', `${pal.ink}30`)}`, color: pc(parts, 'haColor', pal.ink), opacity: 0.6, flexShrink: 0 }}>{home ? 'HOME' : 'AWAY'}</span>}
               </div>
               <div style={{ fontFamily: MONO, fontSize: 20, fontWeight: 700, letterSpacing: 0.5, color: pc(parts, 'timeColor', pal.accent), textAlign: 'right', whiteSpace: 'nowrap' }}>{r.time}</div>
-              <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1, color: pc(parts, 'venueColor', pal.ink), opacity: 0.7, textAlign: 'right', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.venue}</div>
+              <FitLine group="venue" size={12} style={{ fontFamily: MONO, letterSpacing: 1, color: pc(parts, 'venueColor', pal.ink), opacity: 0.7, textAlign: 'right' }}>{r.venue}</FitLine>
             </div>
           )
         })}
@@ -723,11 +729,11 @@ export function FixtureHeadline({ palette: pal, width = 1080, height = 1080, met
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, rule: false, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: headB, height: panelH, boxSizing: 'border-box', background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${pc(parts, 'cardBorder', pal.accent)}`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <Kicker color={pc(parts, 'fx5FeatureColor', pal.accent)} size={13} style={{ marginBottom: 22 }}>{`// ${featureLabel ? featureLabel + ' · ' : ''}${feat.neutral ? compOf(meta) : feat.grade}`}</Kicker>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: headB, height: panelH, boxSizing: 'border-box', background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${pc(parts, 'cardBorder', pal.accent)}`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <Kicker color={pc(parts, 'fx5FeatureColor', pal.accent)} label style={{ marginBottom: 22 }}>{`// ${featureLabel ? featureLabel + ' · ' : ''}${feat.neutral ? compOf(meta) : feat.grade}`}</Kicker>
         <div style={{ display: 'flex', alignItems: 'center', gap: 44 }}>
           <div style={{ textAlign: 'center', width: 280 }}>
             <Shield logo={fFirst.logo} monogram={fFirst.mono} color={pal.ink} size={crest} />
@@ -744,16 +750,16 @@ export function FixtureHeadline({ palette: pal, width = 1080, height = 1080, met
           <span style={{ color: pc(parts, 'timeColor', pal.accent), fontWeight: 700 }}>{feat.time}</span><span style={{ opacity: 0.4 }}>·</span><span style={{ color: pc(parts, 'venueColor', undefined) }}>{feat.venue}</span>{feat.neutral ? null : <><span style={{ opacity: 0.4 }}>·</span><span style={{ color: pc(parts, 'haColor', undefined) }}>{fHome ? 'HOME' : 'AWAY'}</span></>}
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: headB + panelH + 28, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
-        <Kicker color={pc(parts, 'fx5AlsoColor', pal.ink)} size={12} style={{ opacity: 0.55, marginBottom: 12 }}>{`// ${alsoLabel ? alsoLabel + ' ' : ''}${meta.date}`}</Kicker>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: headB + panelH + 28, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
+        <Kicker color={pc(parts, 'fx5AlsoColor', pal.ink)} label style={{ opacity: 0.55, marginBottom: 12 }}>{`// ${alsoLabel ? alsoLabel + ' ' : ''}${meta.date}`}</Kicker>
         <div style={{ ...(S.A === 'square' ? null : { flex: 1, minHeight: 0, gridAutoRows: '1fr' }), display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '6px 34px' }}>
           {rest.map((r, i) => {
             const home = r.ha === 'H'
             return (
               <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '7px 0', borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}14`)}` }}>
-                <span style={{ fontFamily: DISPLAY, fontSize: t(19), width: 104, flexShrink: 0, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</span>
+                <FitLines group="grade" size={t(19)} style={{ fontFamily: DISPLAY, width: 104, flexShrink: 0, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
                 <span style={{ fontFamily: MONO, fontSize: 11, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>{home || meta.allVs ? 'v' : '@'}</span>
-                <span style={{ fontFamily: DISPLAY, fontSize: t(20), flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={16} />
+                <FitLine group="opp" size={t(20)} style={{ fontFamily: DISPLAY, flex: 1, minWidth: 0, color: pc(parts, 'nameColor', undefined) }}>{r.opp}</FitLine><RowForm past={r.past} size={16} />
                 <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'fx5ListTimeColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>{r.time}</span>
               </div>
             )
@@ -814,10 +820,10 @@ export function FixtureSchedule({ palette: pal, width = 1080, height = 1080, met
       {topBar({ pal, width, height, parts, team: { logo: club.logo, mono: club.mono }, left: (
         <>
           {title ? <Slab bg={bandBg} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(bandBg) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{title}</Slab> : null}
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${meta.round} · ${meta.date} · ${meta.comp}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${metaLine([meta.round, meta.date, meta.comp])}`}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 10, bottom: bodyEnd(height) }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 10, bottom: bodyEnd(height) }}>
         <div style={{ position: 'absolute', left: 158, top: 12, bottom: 12, width: 2, background: pc(parts, 'dividerColor', `${pal.ink}22`) }} />
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
           {rows.map((r, i) => {
@@ -827,9 +833,9 @@ export function FixtureSchedule({ palette: pal, width = 1080, height = 1080, met
                 <div style={{ width: 150, textAlign: 'right', paddingRight: 26, fontFamily: DISPLAY, fontSize: t(32), color: pc(parts, 'timeColor', pal.accent), lineHeight: 1, flexShrink: 0 }}>{String(r.time || '').replace(' ', '')}</div>
                 <div style={{ width: 16, height: 16, borderRadius: '50%', background: pc(parts, 'fx6DotColor', pal.accent), border: `3px solid ${pc(parts, 'fx6DotRing', pal.primary)}`, zIndex: 2, flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0, paddingLeft: 26, display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <span style={{ fontFamily: DISPLAY, fontSize: 26, width: 132, flexShrink: 0, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</span>
+                  <FitLines group="grade" size={26} style={{ fontFamily: DISPLAY, width: 132, flexShrink: 0, lineHeight: 0.95, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
                   <span style={{ fontFamily: MONO, fontSize: 13, color: home ? pc(parts, 'homeColor', pal.accent) : pc(parts, 'awayColor', pal.ink), opacity: home ? 1 : 0.5, flexShrink: 0, width: 24 }}>{home || meta.allVs ? 'VS' : '@'}</span>
-                  <span style={{ fontFamily: DISPLAY, fontSize: t(30), flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={20} />
+                  <FitLine group="opp" size={t(30)} style={{ fontFamily: DISPLAY, flex: 1, minWidth: 0, color: pc(parts, 'nameColor', undefined) }}>{r.opp}</FitLine><RowForm past={r.past} size={20} />
                   <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'venueColor', pal.ink), opacity: 0.6, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.neutral ? r.venue : <>{r.venue} · {home ? 'H' : 'A'}</>}</span>
                 </div>
               </div>
@@ -921,15 +927,15 @@ export function ResultMarginHero({ palette: pal, width = 1080, height = 1080, re
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 56, ...anchor(S.A, null, { bottom: potmB + 148 + 180, justifyContent: 'center' }), display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 56, ...anchor(S.A, null, { bottom: potmB + 148 + 180, justifyContent: 'center' }), display: 'flex', flexDirection: 'column' }}>
         <div style={{ fontFamily: DISPLAY, fontSize: b(60), letterSpacing: 2, color: pc(parts, 'rs1WinnerColor', pal.ink), opacity: 0.55, lineHeight: 1 }}>{winnerName}</div>
         <AutoFit max={b(260)} min={120} style={{ fontFamily: DISPLAY, color: pc(parts, 'rs1WordColor', pal.ink), letterSpacing: -4, lineHeight: 0.82, marginTop: 2 }} deps={[bigWord]}>{bigWord}</AutoFit>
         <div style={{ fontFamily: DISPLAY, fontSize: b(92), letterSpacing: 1, color: pc(parts, 'rs1MarginColor', pal.accent), lineHeight: 1, marginTop: 4 }}>{r.margin}</div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, ...anchor(S.A, { top: 700 }, { bottom: potmB + 148 }), display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 22 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, ...anchor(S.A, { top: 700 }, { bottom: potmB + 148 }), display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 22 }}>
         <div style={{ padding: '18px 22px', background: won ? `${winC}1f` : `${lossC}0c`, border: `2px solid ${won ? winC : lossC + '22'}`, display: 'flex', alignItems: 'center', gap: 16 }}>
           <Monogram text={r.us.mono} logo={r.us.logo} size={56} fg={markC} bg={`${pal.ink}14`} ring={`${ringC}33`} />
           <div>
@@ -947,10 +953,10 @@ export function ResultMarginHero({ palette: pal, width = 1080, height = 1080, re
         </div>
       </div>
       {(r.potm.first || r.potm.last) && (
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: potmB, padding: '0 56px' }}>
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: potmB, padding: `0 ${EDGE}px` }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', background: pc(parts, 'potmBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'potmRule', pal.accent)}` }}>
             <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'potmLabelColor', pal.accent), whiteSpace: 'nowrap', flexShrink: 0 }}>{pt(parts, 'potmLabel', '★ POTM')}</span>
-            <span style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, whiteSpace: 'nowrap', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</span>
+            <FitLine size={28} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</FitLine>
             <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'potmLineColor', pal.ink), opacity: 0.75, whiteSpace: 'nowrap', flexShrink: 0 }}>{r.potm.line}</span>
           </div>
         </div>
@@ -999,7 +1005,7 @@ export function ResultBroadcast({ palette: pal, width = 1080, height = 1080, res
     <div style={{ display: 'flex', alignItems: 'center', gap: 20, padding: '15px 24px', background: isWinner ? `${winC}1a` : `${lossC}08`, borderLeft: `6px solid ${isWinner ? winC : lossC + '22'}` }}>
       <Monogram text={t.mono} logo={t.logo} size={60} fg={pc(parts, 'markColor', pal.ink)} bg={`${pal.ink}14`} ring={`${pc(parts, 'markRing', pal.ink)}40`} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontFamily: DISPLAY, fontSize: rowName, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{t.name}</div>
+        <FitLine size={rowName} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{t.name}</FitLine>
         <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, marginTop: 5 }}>{t.overs} OVERS</div>
       </div>
       {isWinner && <span style={{ fontFamily: DISPLAY, fontSize: 15, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 11px' }}>{pt(parts, 'winTagWord', 'WON')}</span>}
@@ -1011,7 +1017,7 @@ export function ResultBroadcast({ palette: pal, width = 1080, height = 1080, res
       <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.8, color: pc(parts, 'rs2ColTitle', pal.ink), opacity: 0.55, marginBottom: 6 }}>{title}</div>
       {items.map((p, i) => (
         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, padding: '6px 0', borderBottom: `1px solid ${pc(parts, 'dividerColor', pal.ink)}14`, fontFamily: DISPLAY }}>
-          <span style={{ fontSize: 27, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'perfNameColor', undefined) }}>{p.n}</span>
+          <FitLine size={27} style={{ letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'perfNameColor', undefined) }}>{p.n}</FitLine>
           <span style={{ fontSize: 21, color: accent, letterSpacing: 0.5, whiteSpace: 'nowrap', flexShrink: 0 }}>{p.l}</span>
         </div>
       ))}
@@ -1038,10 +1044,10 @@ export function ResultBroadcast({ palette: pal, width = 1080, height = 1080, res
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={12} style={{ marginTop: 11, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 18, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 18, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9, flexShrink: 0 }}>
           <TeamRow t={r.us} isWinner={won} />
           <div style={{ textAlign: 'center', fontFamily: DISPLAY, fontSize: 24, letterSpacing: 3, color: pc(parts, 'resultLineColor', pal.accent) }}>{line}</div>
@@ -1054,7 +1060,7 @@ export function ResultBroadcast({ palette: pal, width = 1080, height = 1080, res
         {(r.potm.first || r.potm.last) && (
           <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', background: pc(parts, 'potmBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'potmRule', pal.accent)}`, marginTop: 16 }}>
             <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'potmLabelColor', pal.accent), whiteSpace: 'nowrap', flexShrink: 0 }}>{pt(parts, 'potmLabel', '★ POTM')}</span>
-            <span style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, whiteSpace: 'nowrap', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</span>
+            <FitLine size={28} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</FitLine>
             <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'potmLineColor', pal.ink), opacity: 0.75, whiteSpace: 'nowrap', flexShrink: 0 }}>{r.potm.line}</span>
           </div>
         )}
@@ -1106,14 +1112,14 @@ export function ResultVersusColumns({ palette: pal, width = 1080, height = 1080,
     <div style={{ flex: 1, position: 'relative', background: isWinner ? `${winC}16` : 'transparent', border: `2px solid ${isWinner ? winC : lossC + '1f'}`, padding: '28px 26px', display: 'flex', flexDirection: 'column' }}>
       {isWinner && <div style={{ position: 'absolute', top: -15, left: 26, padding: '4px 12px', background: badge, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), fontFamily: DISPLAY, fontSize: 15, letterSpacing: 2 }}>{pt(parts, 'winTagWord', 'WINNER')}</div>}
       <Shield logo={t.logo} monogram={t.mono} color={pc(parts, 'markColor', pal.ink)} size={76} />
-      <div style={{ fontFamily: DISPLAY, fontSize: 30, letterSpacing: 0.5, lineHeight: 1, marginTop: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{t.name}</div>
+      <FitLine size={30} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, marginTop: 16, color: pc(parts, 'nameColor', undefined) }}>{t.name}</FitLine>
       <div style={{ fontFamily: DISPLAY, fontSize: bigF, letterSpacing: -2, lineHeight: 0.95, marginTop: 6, color: pc(parts, 'statColor', undefined) }}>{t.score}</div>
       <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, color: pc(parts, 'subColor', pal.ink), opacity: 0.6 }}>{t.overs} OVERS</div>
       <div style={{ marginTop: 22, paddingTop: 16, borderTop: `1px solid ${pc(parts, 'dividerColor', pal.ink)}22` }}>
         <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.8, color: pc(parts, 'rs3PerfHead', pal.accent), marginBottom: 8 }}>{pt(parts, 'rs3PerfWord', 'TOP BAT · TOP BOWL')}</div>
         {[t.bat[0], t.bowl[0]].filter(Boolean).map((p, i) => (
           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, padding: '5px 0', fontFamily: DISPLAY }}>
-            <span style={{ fontSize: 24, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'perfNameColor', undefined) }}>{p.n}</span>
+            <FitLine size={24} style={{ letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'perfNameColor', undefined) }}>{p.n}</FitLine>
             <span style={{ fontSize: 18, color: pc(parts, 'rs3PerfLine', pal.ink), opacity: 0.85, whiteSpace: 'nowrap', flexShrink: 0 }}>{p.l}</span>
           </div>
         ))}
@@ -1127,12 +1133,12 @@ export function ResultVersusColumns({ palette: pal, width = 1080, height = 1080,
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, rule: false, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
       {/* One column from header to credit strip: the two team columns take what the
           result panel leaves, so the panel (taller with a POTM chip) can never cover them. */}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height, false).h + 14, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height, false).h + 14, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', gap: 0 }}>
           <Column t={{ ...r.us, bat: r.topBat.us, bowl: r.topBowl.us }} isWinner={won} />
           <div style={{ width: 90, display: 'grid', placeItems: 'center' }}>
@@ -1141,7 +1147,7 @@ export function ResultVersusColumns({ palette: pal, width = 1080, height = 1080,
           <Column t={{ ...r.them, bat: r.topBat.them, bowl: r.topBowl.them }} isWinner={!won && !tied} />
         </div>
         <div style={{ flexShrink: 0, padding: '18px 26px 22px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}`, textAlign: 'center' }}>
-          <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} size={12} style={{ marginBottom: 8 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
+          <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} label style={{ marginBottom: 8 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: b(44), letterSpacing: 0, lineHeight: 1.02, color: pc(parts, 'resultLineColor', undefined) }}>{line}</div>
           {(r.potm.first || r.potm.last) && (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, marginTop: 14, padding: '10px 20px', background: pc(parts, 'potmBg', `${pal.ink}10`), border: `1.5px solid ${pc(parts, 'potmRule', pal.accent)}` }}>
@@ -1203,10 +1209,10 @@ export function ResultStar({ palette: pal, width = 1080, height = 1080, result: 
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, rule: false, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r)}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height, false).h + 42, ...anchor(S.A, null, { bottom: barB + 148 + 190 }), display: 'flex', alignItems: 'center', gap: 44 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height, false).h + 42, ...anchor(S.A, null, { bottom: barB + 148 + 190 }), display: 'flex', alignItems: 'center', gap: 44 }}>
         <div style={{ width: b(300), height: b(300), borderRadius: '50%', border: `4px solid ${pc(parts, 'rs4PhotoBorder', pal.accent)}`, background: pc(parts, 'photoBg', `${pal.accent}14`), display: 'grid', placeItems: 'center', fontFamily: DISPLAY, fontSize: 150, color: pc(parts, 'rs4InitialsColor', pal.ink), letterSpacing: 2, flexShrink: 0, overflow: 'hidden' }}>
           {p.photo
             ? <img src={p.photo} alt={`${p.first} ${p.last}`} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top' }} />
@@ -1219,7 +1225,7 @@ export function ResultStar({ palette: pal, width = 1080, height = 1080, result: 
           <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, color: pc(parts, 'rs4RoleColor', pal.accent), marginTop: 8 }}>{p.role}</div>
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, ...anchor(S.A, { top: 576 }, { bottom: barB + 148 }), display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, ...anchor(S.A, { top: 576 }, { bottom: barB + 148 }), display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
         {[['BATTING', p.bat], ['BOWLING', p.bowl]].map(([lab, val], i) => (
           <div key={i} style={{ padding: '16px 22px', background: i === 0 ? batBg : bowlBg, border: `1.5px solid ${pc(parts, 'cardBorder', pal.accent)}`, color: i === 0 ? pc(parts, 'rs4BatColor', partPicked(parts, 'rs4BatBg') ? inkOn(batBg) : pal.primary) : pc(parts, 'rs4BowlColor', partPicked(parts, 'rs4BowlBg') ? inkOn(bowlBg) : pal.ink) }}>
             <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 2, opacity: 0.75 }}>{lab}</div>
@@ -1227,7 +1233,7 @@ export function ResultStar({ palette: pal, width = 1080, height = 1080, result: 
           </div>
         ))}
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: barB, padding: '0 56px' }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: barB, padding: `0 ${EDGE}px` }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 20px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}` }}>
           <span style={{ fontFamily: DISPLAY, fontSize: 24, letterSpacing: 0.5, whiteSpace: 'nowrap', flexShrink: 0, color: pc(parts, 'resultLineColor', undefined) }}>{tied ? (r.resultLabel || 'MATCH TIED') : line}</span>
           <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, marginLeft: 'auto', whiteSpace: 'nowrap', flexShrink: 0 }}>{r.us.mono} {r.us.score} · {r.them.mono} {r.them.score}</span>
@@ -1290,7 +1296,7 @@ export function ResultInningsBars({ palette: pal, width = 1080, height = 1080, r
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, flex: 1 }}>
           <Monogram text={t.mono} logo={t.logo} size={58} fg={pc(parts, 'markColor', pal.ink)} bg={`${pal.ink}14`} ring={win ? winC : `${lossC}40`} />
-          <span style={{ fontFamily: DISPLAY, fontSize: nameF, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{t.name}</span>
+          <FitLine size={nameF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'nameColor', undefined) }}>{t.name}</FitLine>
           {win && <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 11px', flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'winTagWord', 'WON')}</span>}
         </div>
         <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -1, lineHeight: 1, flexShrink: 0, whiteSpace: 'nowrap', marginLeft: 16, color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
@@ -1312,22 +1318,22 @@ export function ResultInningsBars({ palette: pal, width = 1080, height = 1080, r
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '9px 17px' }}>{pt(parts, 'title1', 'RESULT')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{headLine(r, true)}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 30, ...anchor(S.A, null, { bottom: potmB + 248, justifyContent: 'center' }), display: 'flex', flexDirection: 'column', gap: 56 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 30, ...anchor(S.A, null, { bottom: potmB + 248, justifyContent: 'center' }), display: 'flex', flexDirection: 'column', gap: 56 }}>
         <Bar t={r.us} val={usR} rr={usRR} win={won} fill={usBar} fillInk={pc(parts, 'rs5UsBarText', partPicked(parts, 'rs5UsBar') ? inkOn(usBar) : pal.primary)} />
         <Bar t={r.them} val={themR} rr={themRR} win={!won && !tied} fill={`${pc(parts, 'rs5ThemBar', pal.ink)}55`} fillInk={pc(parts, 'rs5ThemBarText', pal.ink)} />
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, ...anchor(S.A, { top: 720 }, { bottom: potmB + 148 }), padding: '16px 26px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}`, textAlign: 'center' }}>
-        <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} size={12} style={{ marginBottom: 6 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, ...anchor(S.A, { top: 720 }, { bottom: potmB + 148 }), padding: '16px 26px', background: pc(parts, 'resultBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'resultRule', pal.accent)}`, textAlign: 'center' }}>
+        <Kicker color={pc(parts, 'resultLabelColor', pal.accent)} label style={{ marginBottom: 6 }}>{pt(parts, 'resultLabel', `// MATCH RESULT`)}</Kicker>
         <div style={{ fontFamily: DISPLAY, fontSize: b(42), letterSpacing: 0, lineHeight: 1.02, color: pc(parts, 'resultLineColor', undefined) }}>{line}</div>
       </div>
       {(r.potm.first || r.potm.last) && (
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: potmB, padding: '0 56px' }}>
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: potmB, padding: `0 ${EDGE}px` }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', background: pc(parts, 'potmBg', pal.secondary), borderLeft: `4px solid ${pc(parts, 'potmRule', pal.accent)}` }}>
             <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 2, color: pc(parts, 'potmLabelColor', pal.accent), whiteSpace: 'nowrap', flexShrink: 0 }}>{pt(parts, 'potmLabel', '★ POTM')}</span>
-            <span style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, whiteSpace: 'nowrap', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</span>
+            <FitLine size={28} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'potmNameColor', undefined) }}>{r.potm.first} {r.potm.last}</FitLine>
             <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'potmLineColor', pal.ink), opacity: 0.75, whiteSpace: 'nowrap', flexShrink: 0 }}>{r.potm.line}</span>
           </div>
         </div>
@@ -1385,8 +1391,8 @@ export function ResultTicket({ palette: pal, width = 1080, height = 1080, result
             <Shield logo={r.us.logo} monogram={r.us.mono} color={pc(parts, 'markColor', pal.ink)} size={88} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 3, color: pc(parts, 'rs6TicketColor', pal.accent) }}>{pt(parts, 'rs6TicketWord', 'MATCH TICKET · RESULT')}</div>
-              <div style={{ fontFamily: DISPLAY, fontSize: 30, letterSpacing: 1, lineHeight: 0.95, marginTop: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'clubColor', undefined) }}>{r.us.name}</div>
-              <div style={{ fontFamily: DISPLAY, fontSize: 20, letterSpacing: 1, opacity: 0.7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'rs6GradeColor', undefined) }}>{r.grade || r.comp}</div>
+              <FitLine size={30} style={{ fontFamily: DISPLAY, letterSpacing: 1, lineHeight: 0.95, marginTop: 6, color: pc(parts, 'clubColor', undefined) }}>{r.us.name}</FitLine>
+              <FitLine group="grade" size={20} style={{ fontFamily: DISPLAY, letterSpacing: 1, opacity: 0.7, color: pc(parts, 'rs6GradeColor', undefined) }}>{r.grade || r.comp}</FitLine>
             </div>
           </div>
           <div style={{ textAlign: 'right', fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: pc(parts, 'roundColor', pal.ink), opacity: 0.72, lineHeight: 1.7, flexShrink: 0, marginLeft: 16 }}>{r.round}<br />{r.date}<br />{r.venue}</div>
@@ -1396,7 +1402,7 @@ export function ResultTicket({ palette: pal, width = 1080, height = 1080, result
           {[[r.us, won], [r.them, !won && !tied]].map(([t, win], i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
               <Monogram text={t.mono} logo={t.logo} size={62} fg={pc(parts, 'markColor', pal.ink)} bg={`${pal.ink}14`} ring={win ? winC : `${lossC}40`} />
-              <span style={{ fontFamily: DISPLAY, fontSize: tName, letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: win ? 1 : 0.85, color: pc(parts, 'nameColor', undefined) }}>{t.name}</span>
+              <FitLine size={tName} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, opacity: win ? 1 : 0.85, color: pc(parts, 'nameColor', undefined) }}>{t.name}</FitLine>
               {win && <span style={{ fontFamily: DISPLAY, fontSize: 14, letterSpacing: 2, color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(badge) : pal.primary), background: badge, padding: '4px 10px', flexShrink: 0, whiteSpace: 'nowrap' }}>{pt(parts, 'winTagWord', 'WON')}</span>}
               <span style={{ fontFamily: DISPLAY, fontSize: tScore, letterSpacing: -1, lineHeight: 1, flexShrink: 0, whiteSpace: 'nowrap', color: pc(parts, 'statColor', undefined) }}>{t.score}</span>
             </div>
@@ -1460,9 +1466,9 @@ const RR_PANEL_W = [0, 380, 600, 882]
 const rrPadV = (height) => grow(height, 12, 0.02)
 function slotRR(width = 1080, height = 1080, count = 3) {
   const slotH = grow(height, 96, 0.06)
-  const room = width - 56 * 2 - FOOT_BUG_W - 22
+  const room = width - EDGE * 2 - FOOT_BUG_W - 22
   return {
-    x: 56, y: height - rrPadV(height) - slotH,
+    x: EDGE, y: height - rrPadV(height) - slotH,
     w: Math.min(room, RR_PANEL_W[Math.max(1, Math.min(3, count))]), h: slotH,
     pad: 8, gap: 20, panel: 'light',
   }
@@ -1479,7 +1485,7 @@ function rrFooter(pal, width, height, parts) {
   return (
     <div style={{
       position: 'absolute', left: 0, right: 0, bottom: 0, height: rrFoot(width, height).strip, boxSizing: 'border-box',
-      padding: '0 56px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+      padding: `0 ${EDGE}px`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
       background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`,
     }}>
       <Bug ink={pal.ink} />
@@ -1495,7 +1501,7 @@ function slotRR3(width = 1080, height = 1080, count = 3) {
   // Kicker, then two lines of the title at 0.85 line height (see ResultsRecord).
   const titleBottom = 48 + 21 + 6 + 2 * Math.round(Math.round(110 * big) * 0.85)
   return {
-    x: 56, y: titleBottom + 20, w: Math.min(width - 112, RR3_PANEL_W[Math.max(1, Math.min(3, count))]),
+    x: EDGE, y: titleBottom + 20, w: Math.min(width - EDGE * 2, RR3_PANEL_W[Math.max(1, Math.min(3, count))]),
     h: grow(height, 100, 0.05), pad: 8, gap: 20, panel: 'light',
   }
 }
@@ -1558,10 +1564,10 @@ export function ResultsList({ palette: pal, width = 1080, height = 1080, meta = 
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.03} gap={28} angle={0} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 28px`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1569,10 +1575,10 @@ export function ResultsList({ palette: pal, width = 1080, height = 1080, meta = 
             <div style={{ fontFamily: DISPLAY, fontSize: 36, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', marginTop: 4 }}>{neutral ? compOf(meta) : <><span style={{ color: win }}>{rec.w}W</span> · <span style={{ color: loss }}>{rec.l}L</span></>}</div>
             <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 2, color: pc(parts, 'recordLabelColor', pal.ink), opacity: 0.6, marginTop: 4 }}>{neutral ? 'ALL RESULTS' : pt(parts, 'recordLabel', 'ROUND RECORD')}</div>
           </div>
-          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={110} />
+          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(200), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(200), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
         {(() => {
           // Scale type down as the grade count climbs so a full Saturday (9–10
           // grades, some with long two-line names) never clips off the bottom.
@@ -1610,7 +1616,7 @@ export function ResultsList({ palette: pal, width = 1080, height = 1080, meta = 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us}</span>
                   <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1.5, color: c, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
-                  <span style={{ fontFamily: DISPLAY, fontSize: oppF, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</span><RowForm past={r.past} size={18} />
+                  <FitLine group="opp" size={oppF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</FitLine><RowForm past={r.past} size={18} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'flex-end' }}>
                   <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{compactMargin(r.margin)}</span>
@@ -1669,10 +1675,10 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.03} gap={28} angle={0} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '40px 56px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `40px ${EDGE}px 24px`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={28} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
@@ -1680,14 +1686,14 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
             <div style={{ fontFamily: DISPLAY, fontSize: 32, letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', marginTop: 3 }}>{neutral ? compOf(meta) : <><span style={{ color: win }}>{rec.w}W</span> · <span style={{ color: loss }}>{rec.l}L</span></>}</div>
             <div style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 2, color: pc(parts, 'recordLabelColor', pal.ink), opacity: 0.6, marginTop: 3 }}>{neutral ? 'ALL RESULTS' : pt(parts, 'recordLabel', 'ROUND RECORD')}</div>
           </div>
-          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={96} />
+          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(180), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(180), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'grid', gridTemplateColumns: neutral ? '6px 1fr 1fr' : '150px 1fr 1fr', gap: 12, marginBottom: 8 }}>
           <div />
-          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} size={12} style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BatHeading', 'TOP RUN SCORERS')}</Kicker>
-          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} size={12} style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BowlHeading', 'TOP WICKET TAKERS')}</Kicker>
+          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} label style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BatHeading', 'TOP RUN SCORERS')}</Kicker>
+          <Kicker color={pc(parts, 'rr7HeadingColor', pal.ink)} label style={{ opacity: 0.55 }}>{who}{pt(parts, 'rr7BowlHeading', 'TOP WICKET TAKERS')}</Kicker>
         </div>
         {rows.map((r, i) => {
           const w = r.outcome === 'W'
@@ -1722,7 +1728,7 @@ export function ResultsListLeaders({ palette: pal, width = 1080, height = 1080, 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <span style={{ fontFamily: DISPLAY, fontSize: scoreF, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.ink), opacity: w ? 1 : 0.85, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us}</span>
                   <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.2, color: c, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'V' : w ? 'DEF' : 'DEF BY'}</span>
-                  <span style={{ fontFamily: DISPLAY, fontSize: oppF, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</span><RowForm past={r.past} size={18} />
+                  <FitLine group="opp" size={oppF} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, flex: 1, minWidth: 0, opacity: 0.85, color: pc(parts, 'nameColor', undefined) }}>{r.opp} {r.them}</FitLine><RowForm past={r.past} size={18} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end' }}>
                   <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{compactMargin(r.margin)}</span>
@@ -1792,20 +1798,20 @@ export function ResultsScoreboard({ palette: pal, width = 1080, height = 1080, m
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.06} size={12} />
       <Stripes color={pal.accent} opacity={0.03} gap={30} angle={-18} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <div style={{ fontFamily: DISPLAY, fontSize: b(76), letterSpacing: -1, lineHeight: 0.9, color: pc(parts, 'title1Color', undefined) }}>{pt(parts, 'title1', 'RESULTS')}</div>
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15} style={{ marginTop: 8 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)} style={{ marginTop: KICKER.gap }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontFamily: DISPLAY, fontSize: 30, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 300, color: pc(parts, 'clubColor', undefined) }}>{club.full || club.name}</div>
             <div style={{ fontFamily: DISPLAY, fontSize: 28, marginTop: 4 }}>{neutral ? compOf(meta) : <><span style={{ color: win }}>{rec.w}W</span> · <span style={{ color: loss }}>{rec.l}L</span></>}</div>
           </div>
-          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={100} />
+          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(188), bottom: rrFoot(width, height).reserve, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: `repeat(${Math.max(3, Math.ceil(rows.length / 2))}, 1fr)`, gap: 24 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(188), bottom: rrFoot(width, height).reserve, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: `repeat(${Math.max(3, Math.ceil(rows.length / 2))}, 1fr)`, gap: 24 }}>
         {rows.map((r, i) => {
           const w = r.outcome === 'W'
           const lv = isLive(r)
@@ -1814,7 +1820,7 @@ export function ResultsScoreboard({ palette: pal, width = 1080, height = 1080, m
             <div key={i} style={{ position: 'relative', background: pc(parts, 'cardBg', pal.secondary), border: `1px solid ${rrFaint(parts, 'cardBorder', pal.ink, '22')}`, borderTop: `3px solid ${c}`, borderRadius: 4, padding: '18px 24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden' }}>
               {texture ? <div style={{ position: 'absolute', right: 14, bottom: 8, fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: c, opacity: 0.09, letterSpacing: -6, userSelect: 'none' }}>{lv || r.neutral ? '' : w ? 'W' : 'L'}</div> : null}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, position: 'relative' }}>
-                <div style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, lineHeight: 0.95, minWidth: 0, overflow: 'hidden', paddingRight: 2, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <FitLines group="grade" size={t(26)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.95, minWidth: 0, overflow: 'hidden', paddingRight: 2, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
                 <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 1.5, padding: '4px 11px', background: c, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), flexShrink: 0, whiteSpace: 'nowrap' }}>{lv ? 'LIVE' : r.neutral ? neutralTag(r) : w ? 'WON' : 'LOST'}</span>
               </div>
               <div style={{ position: 'relative' }}>
@@ -1874,15 +1880,15 @@ export function ResultsRecord({ palette: pal, width = 1080, height = 1080, meta 
       <Halftone color={pal.ink} opacity={0.07} size={10} />
       <Stripes color={pal.accent} opacity={0.04} gap={26} angle={-20} />
       {texture && !neutral ? <div style={{ position: 'absolute', right: -50, top: slot.y + slot.h + 8, fontFamily: DISPLAY, fontSize: share(height, 620), lineHeight: 0.74, color: pal.ink, opacity: 0.05, letterSpacing: -18, userSelect: 'none' }}>{rec.w}–{rec.l}</div> : null}
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '48px 56px 30px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `48px ${EDGE}px 30px`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', background: pc(parts, 'headerBg', undefined) }}>
         <div>
-          <Kicker color={pc(parts, 'roundColor', pal.accent)} size={15}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.accent)}>{`// ${kickParts(meta)}`}</Kicker>
           <div style={{ fontFamily: DISPLAY, fontSize: b(110), letterSpacing: -2, lineHeight: 0.85, marginTop: 6 }}>{partPicked(parts, 'title1Color') ? <span style={{ color: pc(parts, 'title1Color', undefined) }}>{title1}</span> : title1}<br />{partPicked(parts, 'title2Color') ? <span style={{ color: pc(parts, 'title2Color', undefined) }}>{title2}</span> : title2}</div>
         </div>
         {/* The club is a crest here: its name is already in the record strip, and the room it took goes to the sponsor slot below the title. */}
-        <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={124} />
+        <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: slot.y + slot.h + 16, bottom: rr3Foot.reserve, display: 'flex', flexDirection: 'column', gap: 26 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: slot.y + slot.h + 16, bottom: rr3Foot.reserve, display: 'flex', flexDirection: 'column', gap: 26 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 26, padding: '20px 28px', background: band, flexShrink: 0 }}>
           <div style={{ fontFamily: DISPLAY, fontSize: pick(S.A, { square: 58, portrait: 62, story: 64 }), letterSpacing: -1, lineHeight: 1, color: pc(parts, 'rr3WinsColor', onBand), whiteSpace: 'nowrap', flexShrink: 0 }}>{neutral ? `${rows.length} ${rows.length === 1 ? 'RESULT' : 'RESULTS'}` : `${rec.w} ${pt(parts, 'rr3WinsWord', 'WINS')}`}</div>
           {neutral ? null : <div style={{ width: 3, height: 52, background: pc(parts, 'rr3BandRule', onBand), opacity: 0.4, flexShrink: 0 }} />}
@@ -1897,7 +1903,7 @@ export function ResultsRecord({ palette: pal, width = 1080, height = 1080, meta 
             return (
               <div key={i} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 18, borderBottom: i < rows.length - 1 ? `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '1a')}` : 'none' }}>
                 <span style={{ fontFamily: DISPLAY, fontSize: 18, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, width: 44, height: 32, display: 'grid', placeItems: 'center', flexShrink: 0 }}>{lv ? 'LV' : r.neutral ? neutralTag(r, true) : w ? 'W' : 'L'}</span>
-                <div style={{ width: 150, fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, flexShrink: 0, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+                <FitLines group="grade" size={t(26)} style={{ width: 150, fontFamily: DISPLAY, letterSpacing: 0.5, flexShrink: 0, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
                 <div style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: t(24), letterSpacing: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>
                   <span style={{ color: w ? pc(parts, 'defColor', pal.ink) : c }}>{lv || r.neutral ? 'V' : w ? 'DEF' : 'LOST TO'}</span> {r.opp}<RowForm past={r.past} size={18} />
                 </div>
@@ -1909,7 +1915,7 @@ export function ResultsRecord({ palette: pal, width = 1080, height = 1080, meta 
         </div>
       </div>
       <div style={{
-        position: 'absolute', left: 0, right: 0, bottom: 0, height: rr3Foot.strip, boxSizing: 'border-box', padding: '0 56px',
+        position: 'absolute', left: 0, right: 0, bottom: 0, height: rr3Foot.strip, boxSizing: 'border-box', padding: `0 ${EDGE}px`,
         display: 'flex', alignItems: 'center', justifyContent: 'flex-end', background: pc(parts, 'footerBg', pal.primary), borderTop: `2px solid ${pc(parts, 'footerRule', pal.accent)}`,
       }}>
         <Bug ink={pal.ink} />
@@ -1959,20 +1965,20 @@ export function ResultsHeadline({ palette: pal, width = 1080, height = 1080, met
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.03} gap={28} angle={0} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 22px`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={26} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={13} style={{ marginTop: 12, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 280, color: pc(parts, 'clubColor', undefined) }}>{club.full || club.name}</div>
             <div style={{ fontFamily: DISPLAY, fontSize: 32, whiteSpace: 'nowrap', marginTop: 4 }}>{neutral ? compOf(meta) : <><span style={{ color: win }}>{rec.w}W</span> · <span style={{ color: loss }}>{rec.l}L</span></>}</div>
           </div>
-          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={104} />
+          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(196), height: S.head(560) - S.head(196) - 24 + lift, background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${fc}`, padding: '26px 32px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(196), height: S.head(560) - S.head(196) - 24 + lift, background: pc(parts, 'cardBg', pal.secondary), borderTop: `3px solid ${fc}`, padding: '26px 32px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: 2, color: pc(parts, 'rr4FeatureColor', pal.accent) }}>{`// ${pt(parts, 'rr4FeatureWord', 'FEATURE')} · ${f.neutral ? compOf(meta) : f.grade}`}</span>
           <span style={{ fontFamily: DISPLAY, fontSize: 18, letterSpacing: 2, color: rrOnFill(parts, flv ? 'liveColor' : fw ? 'winColor' : 'lossColor', fc, pal.primary), background: fc, padding: '5px 12px' }}>{flv ? 'LIVE' : f.neutral ? neutralTag(f) : fw ? 'WON' : 'LOST'}</span>
@@ -1991,8 +1997,8 @@ export function ResultsHeadline({ palette: pal, width = 1080, height = 1080, met
         <div style={{ textAlign: 'center', fontFamily: DISPLAY, fontSize: b(40), letterSpacing: 0, marginTop: 20, lineHeight: 1, color: pc(parts, 'rr4SummaryColor', undefined) }}>{firstSide(f, club).name} {flv || f.neutral ? 'V' : fw ? 'DEF' : 'LOST TO'} {f.opp} {f.margin}</div>
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}><RowForm past={f.past} size={24} style={{ marginLeft: 0 }} /></div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(560) + lift, bottom: rrFoot(width, height).reserve }}>
-        <Kicker color={pc(parts, 'rr4OtherColor', pal.ink)} size={12} style={{ opacity: 0.55, marginBottom: 8 }}>{`// ${pt(parts, 'rr4OtherWord', 'OTHER RESULTS')}`}</Kicker>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(560) + lift, bottom: rrFoot(width, height).reserve }}>
+        <Kicker color={pc(parts, 'rr4OtherColor', pal.ink)} label style={{ opacity: 0.55, marginBottom: 8 }}>{`// ${pt(parts, 'rr4OtherWord', 'OTHER RESULTS')}`}</Kicker>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           {rest.map((r, i) => {
             const w = r.outcome === 'W'
@@ -2001,7 +2007,7 @@ export function ResultsHeadline({ palette: pal, width = 1080, height = 1080, met
             return (
               <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '9px 0', borderBottom: `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '14')}` }}>
                 <span style={{ fontFamily: DISPLAY, fontSize: 16, letterSpacing: 1, color: rrOnFill(parts, lv ? 'liveColor' : w ? 'winColor' : 'lossColor', c, pal.primary), background: c, width: 40, height: 28, display: 'grid', placeItems: 'center', flexShrink: 0 }}>{lv ? 'LV' : r.neutral ? neutralTag(r, true) : w ? 'W' : 'L'}</span>
-                <span style={{ fontFamily: DISPLAY, fontSize: 22, width: 132, flexShrink: 0, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</span>
+                <FitLines group="grade" size={22} style={{ fontFamily: DISPLAY, width: 132, flexShrink: 0, lineHeight: 1, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
                 <span style={{ fontFamily: DISPLAY, fontSize: 22, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}><span style={{ color: w ? pc(parts, 'defColor', pal.ink) : c }}>{lv ? 'v' : w ? 'def' : 'lost to'}</span> {r.opp}</span><RowForm past={r.past} size={18} />
                 <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'statColor', pal.ink), opacity: 0.65, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us} v {r.them}</span>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: c, width: 124, textAlign: 'right', flexShrink: 0 }}>{r.margin}</span>
@@ -2049,34 +2055,34 @@ export function ResultsBoard({ palette: pal, width = 1080, height = 1080, meta =
   return (
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.05} size={11} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 22px`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)}`}</Kicker>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontFamily: DISPLAY, fontSize: 28, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 280, color: pc(parts, 'clubColor', undefined) }}>{club.full || club.name}</div>
             <div style={{ fontFamily: DISPLAY, fontSize: 32, whiteSpace: 'nowrap', marginTop: 4 }}>{neutral ? compOf(meta) : <><span style={{ color: win }}>{rec.w}W</span> · <span style={{ color: loss }}>{rec.l}L</span></>}</div>
           </div>
-          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={104} />
+          <Shield logo={club.logo} monogram={club.mono} color={pal.ink} size={headCrest(width, height)} />
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(196), display: 'grid', gridTemplateColumns: cols, gap: 18, padding: '0 14px 10px', borderBottom: `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '22')}` }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(196), display: 'grid', gridTemplateColumns: cols, gap: 18, padding: '0 14px 10px', borderBottom: `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '22')}` }}>
         {[pt(parts, 'rr5GradeHead', 'GRADE'), pt(parts, 'rr5ResultHead', 'RESULT'), pt(parts, 'rr5ScoreHead', 'SCORE'), ''].map((h, i) => (
           <div key={i} style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1.8, color: pc(parts, 'rr5HeadingColor', pal.ink), opacity: 0.5, textAlign: i === 2 ? 'right' : i === 3 ? 'center' : 'left' }}>{h}</div>
         ))}
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(242), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(242), bottom: rrFoot(width, height).reserve, display: 'flex', flexDirection: 'column' }}>
         {rows.map((r, i) => {
           const w = r.outcome === 'W'
           const lv = isLive(r)
           const c = lv ? LIVE : r.neutral ? pal.accent : w ? win : loss
           return (
             <div key={i} style={{ flex: 1, display: 'grid', gridTemplateColumns: cols, gap: 18, alignItems: 'center', padding: '0 14px', background: i % 2 ? rrFaint(parts, 'cardBg', pal.ink, '08') : 'transparent' }}>
-              <div style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, lineHeight: 0.92, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</div>
+              <FitLines group="grade" size={t(26)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 0.92, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLines>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontFamily: DISPLAY, fontSize: t(24), letterSpacing: 0.5, lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}><span style={{ color: w ? pc(parts, 'defColor', pal.ink) : c }}>{lv || r.neutral ? 'V' : w ? 'DEF' : 'LOST TO'}</span> {r.opp}<RowForm past={r.past} size={18} /></div>
+                <FitLine group="opp" size={t(24)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}><span style={{ color: w ? pc(parts, 'defColor', pal.ink) : c }}>{lv || r.neutral ? 'V' : w ? 'DEF' : 'LOST TO'}</span> {r.opp}<RowForm past={r.past} size={18} /></FitLine>
                 <div style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1, color: c, marginTop: 4 }}>{r.margin}</div>
               </div>
               <div style={{ fontFamily: MONO, fontSize: 17, letterSpacing: 0.5, color: pc(parts, 'statColor', pal.ink), opacity: 0.85, textAlign: 'right', whiteSpace: 'nowrap' }}>{r.us} v {r.them}</div>
@@ -2129,11 +2135,11 @@ export function ResultsSplit({ palette: pal, width = 1080, height = 1080, meta =
         {items.map((r, i) => (
           <div key={i} style={{ minWidth: 0, padding: '14px 0', borderBottom: i < items.length - 1 ? `1px solid ${rrFaint(parts, 'dividerColor', pal.ink, '1a')}` : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ fontFamily: DISPLAY, fontSize: t(22), letterSpacing: 0.5, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</span>
+              <FitLine group="grade" size={t(22)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, minWidth: 0, color: pc(parts, 'gradeColor', undefined) }}>{r.grade}</FitLine>
               <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: 1, color: pc(parts, 'subColor', pal.ink), opacity: 0.5, marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>{r.margin}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 4, minWidth: 0 }}>
-              <span style={{ fontFamily: DISPLAY, fontSize: t(26), letterSpacing: 0.5, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'nameColor', undefined) }}>{r.opp}</span><RowForm past={r.past} size={18} />
+              <FitLine group="opp" size={t(26)} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, flex: 1, minWidth: 0, color: pc(parts, 'nameColor', undefined) }}>{r.opp}</FitLine><RowForm past={r.past} size={18} />
               <span style={{ fontFamily: MONO, fontSize: 12, color: pc(parts, 'statColor', pal.ink), opacity: 0.7, flexShrink: 0, whiteSpace: 'nowrap' }}>{r.us} v {r.them}</span>
             </div>
           </div>
@@ -2145,14 +2151,14 @@ export function ResultsSplit({ palette: pal, width = 1080, height = 1080, meta =
     <Post palette={pal} w={width} h={height}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.03} gap={28} angle={0} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 24px`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${pc(parts, 'headerRule', pal.accent)}`, background: pc(parts, 'headerBg', undefined) }}>
         <div>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={30} style={{ padding: '9px 18px' }}>{pt(parts, 'title1', 'RESULTS')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={14} style={{ marginTop: 14, opacity: 0.72 }}>{`// ${kickParts(meta)} · ${pt(parts, 'rr6Tagline', 'HOW THE GRADES WENT')}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`// ${kickParts(meta)} · ${pt(parts, 'rr6Tagline', 'HOW THE GRADES WENT')}`}</Kicker>
         </div>
         <BrandLockup team={{ name: club.full || club.name, fullName: club.full, monogram: club.mono, logo: club.logo }} palette={pal} size={110} layout="row" align="right" nameSize={34} nameColor={pc(parts, 'clubColor', undefined)} />
       </div>
-      <div style={{ position: 'absolute', left: 56, right: 56, top: S.head(200), bottom: rrFoot(width, height).reserve, display: 'flex', gap: 22, alignItems: 'stretch' }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: S.head(200), bottom: rrFoot(width, height).reserve, display: 'flex', gap: 22, alignItems: 'stretch' }}>
         <Side title={pt(parts, 'rr6WonTitle', 'WON')} items={wins} color={win} count={wins.length} fillKey="winColor" />
         <Side title={pt(parts, 'rr6LostTitle', 'LOST')} items={losses} color={loss} count={losses.length} fillKey="lossColor" />
         {inPlay.length ? <Side title={pt(parts, 'rr6LiveTitle', 'IN PLAY')} items={inPlay} color={LIVE} count={inPlay.length} fillKey="liveColor" /> : null}
@@ -2267,7 +2273,7 @@ export function ResultSummary({ palette: pal, width = 1080, height = 1080, resul
   const wordBowl = pt(parts, 'rs9BowlWord', 'BOWLING')
   const Row = ({ name, a, b, last }) => (
     <div style={{ flex: 1, minHeight: 0, maxHeight: t(104), display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 64px 64px', gap: 10, alignItems: 'center', padding: `${t(4)}px 0`, borderBottom: last ? 'none' : `1px solid ${rule}1a`, fontFamily: DISPLAY, lineHeight: 1.05 }}>
-      <span style={{ fontSize: t(27), letterSpacing: 0.5, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: nameInk }}>{name}</span>
+      <FitLine size={t(27)} style={{ letterSpacing: 0.5, minWidth: 0, color: nameInk }}>{name}</FitLine>
       <span style={{ fontSize: t(27), textAlign: 'right', color: figInk }}>{a}</span>
       <span style={{ fontSize: t(22), textAlign: 'right', color: figInk, opacity: 0.7 }}>{b}</span>
     </div>
@@ -2304,10 +2310,10 @@ export function ResultSummary({ palette: pal, width = 1080, height = 1080, resul
       {topBar({ pal, width, height, parts, team: { logo: r.us.logo, mono: r.us.mono }, left: (
         <>
           <Slab bg={band} fg={pc(parts, 'title1Color', partPicked(parts, 'bandBg') ? inkOn(band) : pal.primary)} size={t(28)} style={{ padding: '8px 16px' }}>{pt(parts, 'title1', 'MATCH SUMMARY')}</Slab>
-          <Kicker color={pc(parts, 'roundColor', pal.ink)} size={12} style={{ marginTop: 11, opacity: 0.72 }}>{`${clubOfTeamName(r.us.name)} V ${clubOfTeamName(r.them.name)}${headLine(r, false) ? ` · ${headLine(r, false)}` : ''}`}</Kicker>
+          <Kicker color={pc(parts, 'roundColor', pal.ink)} style={{ marginTop: KICKER.gap, opacity: 0.72 }}>{`${clubOfTeamName(r.us.name)} V ${clubOfTeamName(r.them.name)}${headLine(r, false) ? ` · ${headLine(r, false)}` : ''}`}</Kicker>
         </>
       ) })}
-      <div style={{ position: 'absolute', left: 56, right: 56, top: barGeo(width, height).h + 22, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column', gap: 22 }}>
+      <div style={{ position: 'absolute', left: EDGE, right: EDGE, top: barGeo(width, height).h + 22, bottom: bodyEnd(height), display: 'flex', flexDirection: 'column', gap: 22 }}>
         <Side team={r.us} other={r.them} bat={r.topBat.us} bowl={r.topBowl.them} winner={won} />
         <Side team={r.them} other={r.us} bat={r.topBat.them} bowl={r.topBowl.us} winner={!won && !tied} />
         <div style={{ flexShrink: 0, padding: '14px 22px', background: pc(parts, 'resultBg', barBg), color: pc(parts, 'resultLineColor', barInk), borderLeft: `8px solid ${pc(parts, 'resultRule', pal.accent)}` }}>

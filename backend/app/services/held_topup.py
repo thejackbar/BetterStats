@@ -15,6 +15,8 @@ A block is raised only when it is a superset, because the two sources can
 disagree in other ways (a card with a stat line CA scored differently):
     batting  held innings >= CA's AND held runs >= CA's, one of them more
     bowling  held spells >= CA's AND wickets >= CA's AND runs conceded >= CA's, one more
+             (where CA sent wickets or runs but no spell count, spells are left out of
+             both the test and the delta: `_bowl_delta`)
 Fielding has no such coupling (a catch is a catch), so each figure is raised on
 its own.
 
@@ -24,6 +26,9 @@ amalgamates, a merge honoured, a shared fixture's foreign season folded onto the
 club's own), so a figure lands on the row the player sees it under. Only seasons
 the player's own club owns are considered: a held game filed under another
 club's season that cannot be folded onto ours is not ours to add.
+
+The Player Cards snapshot reads the same function for a whole club
+(`season_topups_for_players`), so a card and the profile header agree.
 
 Only the unscoped path calls this. A grade/format/competition scope already reads
 the scorecards.
@@ -61,46 +66,51 @@ async def season_topups(
     cache = session.info.setdefault("_held_topups", {})
     key = (str(player_id), str(org_id), tuple(sorted(str(s) for s in season_ids)) if season_ids else None)
     if key not in cache:
-        cache[key] = await _season_topups(session, player_id, org_id, season_ids)
+        many = await season_topups_for_players(session, [player_id], org_id, season_ids)
+        cache[key] = many.get(str(player_id), {})
     return cache[key]
 
 
-async def _season_topups(
+async def season_topups_for_players(
     session: AsyncSession,
-    player_id: str,
+    player_ids: list,
     org_id,
     season_ids: Optional[list] = None,
-) -> dict[str, dict]:
-    """`{fold season id -> {bat, bowl, field, season_name, year}}` for seasons that need raising.
+) -> dict[str, dict[str, dict]]:
+    """`{player id -> {fold season id -> {bat, bowl, field, season_name, year, ...}}}`.
+
+    The one definition of the top-up, for one player (the profile) or a whole
+    club (the Player Cards snapshot), so a card and the profile header cannot
+    disagree. Players with nothing to raise are absent, which is the common case.
 
     Each of `bat` / `bowl` / `field` is a dict of non-negative deltas (and, for
     batting, the held `high_score`), or absent when that block needs nothing.
-    Empty when nothing does, which is the common case.
     """
-    if not org_id:
+    ids = list(dict.fromkeys(str(p) for p in (player_ids or [])))
+    if not org_id or not ids:
         return {}
     from app.services.aggregations import _SEASON_FOLD_CTE  # lazy: aggregations imports this module
 
-    params = {"pid": str(player_id), "fold_org": str(org_id), "club_org": str(org_id)}
+    params = {"pids": ids, "fold_org": str(org_id), "club_org": str(org_id)}
     fold = "WITH" + _SEASON_FOLD_CTE.rstrip()
 
     async def rows(sql: str):
         res = await session.execute(text(fold + "\n" + sql), params)
-        return {str(r["sid"]): dict(r) for r in res.mappings()}
+        return {(str(r["pid"]), str(r["sid"])): dict(r) for r in res.mappings()}
 
     ca_bat = await rows("""
-        SELECT COALESCE(sf.fold_id, pss.season_id) AS sid,
+        SELECT pss.player_id AS pid, COALESCE(sf.fold_id, pss.season_id) AS sid,
                COALESCE(SUM(pss.batting_innings), 0) AS innings, COALESCE(SUM(pss.runs), 0) AS runs,
                COALESCE(SUM(pss.not_outs), 0) AS not_outs, COALESCE(SUM(pss.fifties), 0) AS fifties,
                COALESCE(SUM(pss.hundreds), 0) AS hundreds, COALESCE(SUM(pss.ducks), 0) AS ducks,
                COALESCE(SUM(pss.fours), 0) AS fours, COALESCE(SUM(pss.sixes), 0) AS sixes
         FROM v_effective_player_season_stats pss
         LEFT JOIN season_fold sf ON sf.raw_id = pss.season_id
-        WHERE pss.player_id = CAST(:pid AS UUID) AND pss.season_id IS NOT NULL
-        GROUP BY 1
+        WHERE pss.player_id = ANY(CAST(:pids AS UUID[])) AND pss.season_id IS NOT NULL
+        GROUP BY 1, 2
     """)
     ca_bowl = await rows("""
-        SELECT COALESCE(sf.fold_id, pss.season_id) AS sid,
+        SELECT pss.player_id AS pid, COALESCE(sf.fold_id, pss.season_id) AS sid,
                COALESCE(SUM(pss.bowling_innings), 0) AS innings, COALESCE(SUM(pss.wickets), 0) AS wickets,
                COALESCE(SUM(pss.runs_conceded), 0) AS runs, COALESCE(SUM(pss.maidens), 0) AS maidens,
                COALESCE(SUM(pss.bowling_balls), 0) AS balls,
@@ -108,20 +118,20 @@ async def _season_topups(
                COALESCE(SUM(pss.wides), 0) AS wides, COALESCE(SUM(pss.no_balls), 0) AS no_balls
         FROM v_effective_player_season_stats pss
         LEFT JOIN season_fold sf ON sf.raw_id = pss.season_id
-        WHERE pss.player_id = CAST(:pid AS UUID) AND pss.season_id IS NOT NULL
-        GROUP BY 1
+        WHERE pss.player_id = ANY(CAST(:pids AS UUID[])) AND pss.season_id IS NOT NULL
+        GROUP BY 1, 2
     """)
     ca_field = await rows("""
-        SELECT COALESCE(sf.fold_id, pss.season_id) AS sid,
+        SELECT pss.player_id AS pid, COALESCE(sf.fold_id, pss.season_id) AS sid,
                COALESCE(SUM(pss.catches), 0) AS catches, COALESCE(SUM(pss.catches_wk), 0) AS catches_wk,
                COALESCE(SUM(pss.run_outs), 0) AS run_outs, COALESCE(SUM(pss.stumpings), 0) AS stumpings
         FROM v_effective_player_season_stats pss
         LEFT JOIN season_fold sf ON sf.raw_id = pss.season_id
-        WHERE pss.player_id = CAST(:pid AS UUID) AND pss.season_id IS NOT NULL
-        GROUP BY 1
+        WHERE pss.player_id = ANY(CAST(:pids AS UUID[])) AND pss.season_id IS NOT NULL
+        GROUP BY 1, 2
     """)
     held_bat = await rows(f"""
-        SELECT COALESCE(sf.fold_id, g.season_id) AS sid,
+        SELECT bi.player_id AS pid, COALESCE(sf.fold_id, g.season_id) AS sid,
                COUNT(*) AS innings, COALESCE(SUM(bi.runs), 0) AS runs,
                COUNT(*) FILTER (WHERE bi.not_out) AS not_outs,
                COUNT(*) FILTER (WHERE bi.runs >= 50 AND bi.runs < 100) AS fifties,
@@ -132,13 +142,13 @@ async def _season_topups(
         FROM v_effective_batting_innings bi
         JOIN v_effective_games g ON g.id = bi.game_id
         LEFT JOIN season_fold sf ON sf.raw_id = g.season_id
-        WHERE bi.player_id = CAST(:pid AS UUID) AND g.season_id IS NOT NULL
+        WHERE bi.player_id = ANY(CAST(:pids AS UUID[])) AND g.season_id IS NOT NULL
           AND bi.did_not_bat IS NOT TRUE AND {_NOT_AN_INNINGS}
           AND {club_game_sql('g')}
-        GROUP BY 1
+        GROUP BY 1, 2
     """)
     held_bowl = await rows(f"""
-        SELECT COALESCE(sf.fold_id, g.season_id) AS sid,
+        SELECT bs.player_id AS pid, COALESCE(sf.fold_id, g.season_id) AS sid,
                COUNT(*) AS innings, COALESCE(SUM(bs.wickets), 0) AS wickets,
                COALESCE(SUM(bs.runs), 0) AS runs, COALESCE(SUM(bs.maidens), 0) AS maidens,
                COALESCE(SUM(FLOOR(bs.overs)::integer * 6
@@ -148,56 +158,57 @@ async def _season_topups(
         FROM v_effective_bowling_spells bs
         JOIN v_effective_games g ON g.id = bs.game_id
         LEFT JOIN season_fold sf ON sf.raw_id = g.season_id
-        WHERE bs.player_id = CAST(:pid AS UUID) AND g.season_id IS NOT NULL
+        WHERE bs.player_id = ANY(CAST(:pids AS UUID[])) AND g.season_id IS NOT NULL
           AND {club_game_sql('g')}
-        GROUP BY 1
+        GROUP BY 1, 2
     """)
     held_field = await rows(f"""
-        SELECT COALESCE(sf.fold_id, g.season_id) AS sid,
+        SELECT fs.player_id AS pid, COALESCE(sf.fold_id, g.season_id) AS sid,
                COALESCE(SUM(fs.catches), 0) AS catches, COALESCE(SUM(fs.catches_wk), 0) AS catches_wk,
                COALESCE(SUM(fs.run_outs), 0) AS run_outs, COALESCE(SUM(fs.stumpings), 0) AS stumpings
         FROM v_effective_fielding_stats fs
         JOIN v_effective_games g ON g.id = fs.game_id
         LEFT JOIN season_fold sf ON sf.raw_id = g.season_id
-        WHERE fs.player_id = CAST(:pid AS UUID) AND g.season_id IS NOT NULL
+        WHERE fs.player_id = ANY(CAST(:pids AS UUID[])) AND g.season_id IS NOT NULL
           AND {club_game_sql('g')}
-        GROUP BY 1
+        GROUP BY 1, 2
     """)
 
     held_games = await rows(f"""
-        SELECT COALESCE(sf.fold_id, g.season_id) AS sid, COUNT(DISTINCT g.id) AS matches
-        FROM v_effective_games g
+        SELECT ap.pid, COALESCE(sf.fold_id, g.season_id) AS sid, COUNT(DISTINCT g.id) AS matches
+        FROM (
+            SELECT bi.player_id AS pid, bi.game_id FROM v_effective_batting_innings bi
+             WHERE bi.player_id = ANY(CAST(:pids AS UUID[]))
+            UNION
+            SELECT bs.player_id, bs.game_id FROM v_effective_bowling_spells bs
+             WHERE bs.player_id = ANY(CAST(:pids AS UUID[]))
+            UNION
+            SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
+             WHERE fs.player_id = ANY(CAST(:pids AS UUID[]))
+        ) ap
+        JOIN v_effective_games g ON g.id = ap.game_id
         LEFT JOIN season_fold sf ON sf.raw_id = g.season_id
         WHERE g.season_id IS NOT NULL AND {club_game_sql('g')}
-          AND g.id IN (
-              SELECT bi.game_id FROM v_effective_batting_innings bi WHERE bi.player_id = CAST(:pid AS UUID)
-              UNION
-              SELECT bs.game_id FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:pid AS UUID)
-              UNION
-              SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:pid AS UUID))
-        GROUP BY 1
+        GROUP BY 1, 2
     """)
 
-    out: dict[str, dict] = {}
-    for sid, h in held_bat.items():
-        c = ca_bat.get(sid, {})
+    out: dict[tuple, dict] = {}
+    for k, h in held_bat.items():
+        c = ca_bat.get(k, {})
         if (_i(h["innings"]) >= _i(c.get("innings")) and _i(h["runs"]) >= _i(c.get("runs"))
                 and (_i(h["innings"]) > _i(c.get("innings")) or _i(h["runs"]) > _i(c.get("runs")))):
             d = {f: max(_i(h[f]) - _i(c.get(f)), 0) for f in BAT_FIELDS}
             d["high_score"] = h["high_score"]
-            out.setdefault(sid, {})["bat"] = d
-    for sid, h in held_bowl.items():
-        c = ca_bowl.get(sid, {})
-        if (_i(h["innings"]) >= _i(c.get("innings")) and _i(h["wickets"]) >= _i(c.get("wickets"))
-                and _i(h["runs"]) >= _i(c.get("runs"))
-                and (_i(h["innings"]) > _i(c.get("innings")) or _i(h["wickets"]) > _i(c.get("wickets"))
-                     or _i(h["runs"]) > _i(c.get("runs")))):
-            out.setdefault(sid, {})["bowl"] = {f: max(_i(h[f]) - _i(c.get(f)), 0) for f in BOWL_FIELDS}
-    for sid, h in held_field.items():
-        c = ca_field.get(sid, {})
+            out.setdefault(k, {})["bat"] = d
+    for k, h in held_bowl.items():
+        d = _bowl_delta(h, ca_bowl.get(k, {}))
+        if d:
+            out.setdefault(k, {})["bowl"] = d
+    for k, h in held_field.items():
+        c = ca_field.get(k, {})
         d = {f: max(_i(h[f]) - _i(c.get(f)), 0) for f in FIELD_FIELDS}
         if any(d.values()):
-            out.setdefault(sid, {})["field"] = d
+            out.setdefault(k, {})["field"] = d
     if not out:
         return {}
 
@@ -206,17 +217,14 @@ async def _season_topups(
     meta = await session.execute(
         text("SELECT id::text AS id, name, year, organisation_id::text AS org FROM seasons"
              " WHERE id = ANY(CAST(:ids AS UUID[]))"),
-        {"ids": list(out)},
+        {"ids": list({sid for _, sid in out})},
     )
     own = {}
     for r in meta.mappings():
         if r["org"] == str(org_id):
             own[r["id"]] = r
-    out = {sid: {**v, "season_name": own[sid]["name"], "year": own[sid]["year"],
-                 "held_matches": _i(held_games.get(sid, {}).get("matches")),
-                 "ca_has_row": sid in ca_bat or sid in ca_bowl or sid in ca_field}
-           for sid, v in out.items() if sid in own}
 
+    keep = None
     if season_ids:
         wanted = await session.execute(
             text(fold + "\nSELECT DISTINCT fold_id::text AS sid FROM season_fold"
@@ -224,8 +232,45 @@ async def _season_topups(
             {**params, "ids": [str(s) for s in season_ids]},
         )
         keep = {r["sid"] for r in wanted.mappings()} | {str(s) for s in season_ids}
-        out = {sid: v for sid, v in out.items() if sid in keep}
-    return out
+
+    result: dict[str, dict[str, dict]] = {}
+    for (pid, sid), v in out.items():
+        if sid not in own or (keep is not None and sid not in keep):
+            continue
+        k = (pid, sid)
+        result.setdefault(pid, {})[sid] = {
+            **v, "season_name": own[sid]["name"], "year": own[sid]["year"],
+            "held_matches": _i(held_games.get(k, {}).get("matches")),
+            "ca_has_row": k in ca_bat or k in ca_bowl or k in ca_field,
+        }
+    return result
+
+
+def _bowl_delta(h: dict, c: dict) -> Optional[dict]:
+    """The bowling deltas for one season, or None when the block is not raised.
+
+    Cricket Australia's season aggregate often carries no spell count at all
+    (`bowlingInnings` absent, stored as 0) beside real wickets and runs. Read as
+    "CA counted no spells", every spell we hold looked uncounted: a player whose
+    held wickets and runs matched CA's exactly read "Includes 40 bowling spells
+    (0 wickets) ... not counted yet". Where CA has bowling figures but no spell
+    count, the spell count is unknown, so spells neither decide the raise nor
+    get added: only wickets and runs conceded do.
+    """
+    ca_inn, ca_wk, ca_runs = _i(c.get("innings")), _i(c.get("wickets")), _i(c.get("runs"))
+    h_inn, h_wk, h_runs = _i(h["innings"]), _i(h["wickets"]), _i(h["runs"])
+    spells_known = ca_inn > 0 or not (ca_wk or ca_runs or _i(c.get("balls")))
+    if spells_known:
+        raise_it = (h_inn >= ca_inn and h_wk >= ca_wk and h_runs >= ca_runs
+                    and (h_inn > ca_inn or h_wk > ca_wk or h_runs > ca_runs))
+    else:
+        raise_it = h_wk >= ca_wk and h_runs >= ca_runs and (h_wk > ca_wk or h_runs > ca_runs)
+    if not raise_it:
+        return None
+    d = {f: max(_i(h[f]) - _i(c.get(f)), 0) for f in BOWL_FIELDS}
+    if not spells_known:
+        d["innings"] = 0
+    return d
 
 
 def _balls_of(overs) -> int:
@@ -298,7 +343,7 @@ def add_to_bowling(career: dict, topups: dict) -> Optional[dict]:
     wk = career["total_wickets"]
     career["average"] = round(career["total_runs"] / wk, 2) if wk > 0 else None
     career["bowling_strike_rate"] = round(balls / wk, 2) if wk > 0 else None
-    return {"spells": total["innings"], "wickets": total["wickets"]}
+    return {"spells": total["innings"], "wickets": total["wickets"], "runs": total["runs"]}
 
 
 def add_to_fielding(career: dict, topups: dict) -> Optional[dict]:

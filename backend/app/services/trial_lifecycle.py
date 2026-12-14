@@ -29,6 +29,7 @@ caution; there is no staging environment for this app.
 """
 from __future__ import annotations
 
+import html as _html
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -39,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.modules import BILLABLE_MODULE_NAMES, billing_key_for
 from app.config.settings import settings
 from app.services import email_service
+from app.services.club_login_link import club_login_url
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +126,7 @@ def _shell(greeting: str, body_lines: list[str], cta_label: str, cta_url: str) -
       <p style="font-size:14px;line-height:1.5;margin:0 0 14px">Hi {greeting},</p>
       {paras}
       <p style="margin:24px 0">
-        <a href="{cta_url}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
+        <a href="{_html.escape(cta_url)}" style="display:inline-block;background:#16c784;color:#fff;text-decoration:none;
            padding:10px 20px;border-radius:6px;font-size:14px;font-weight:bold">{cta_label}</a>
       </p>
       <p style="font-size:12px;color:#888;margin-top:24px">
@@ -154,13 +156,19 @@ async def _send(admin: dict, subject: str, html: str, text_body: str) -> bool:
     return result.ok
 
 
-def _admin_url(path: str = "/admin") -> str:
+def _admin_url(path: str = "/admin", slug: str | None = None) -> str:
+    """An ``/admin`` path goes through the club's own login (``club_login_link``) so the sign-in
+    names the club, and a signed-in reader at that club lands straight on the page. A public
+    page such as ``/pricing`` is a plain link: it is not behind a login and has no club."""
+    if path.startswith("/admin"):
+        return club_login_url(slug, path)
     return f"{settings.public_base_url.rstrip('/')}{path}"
 
 
 # ─── Nudge composers ──────────────────────────────────────────────────────────
 
-def _compose_trial_started(org_name: str, module_name: str, trial_ends_at: datetime) -> tuple[str, str, str]:
+def _compose_trial_started(org_name: str, module_name: str, trial_ends_at: datetime,
+                           slug: str | None = None) -> tuple[str, str, str]:
     subject = f"Your {module_name} trial is live"
     html, text_body = _shell(
         "{greeting}",
@@ -169,12 +177,13 @@ def _compose_trial_started(org_name: str, module_name: str, trial_ends_at: datet
             f"{trial_ends_at.strftime('%-d %B %Y')}.",
             "Jump in and have a look around. Everything's already switched on, so there's nothing to set up.",
         ],
-        "Open your dashboard", _admin_url(),
+        "Open your dashboard", _admin_url(slug=slug),
     )
     return subject, html, text_body
 
 
-def _compose_trial_ending_soon(org_name: str, module_name: str, trial_ends_at: datetime) -> tuple[str, str, str]:
+def _compose_trial_ending_soon(org_name: str, module_name: str, trial_ends_at: datetime,
+                               slug: str | None = None) -> tuple[str, str, str]:
     subject = f"{module_name} trial ends {trial_ends_at.strftime('%-d %B')}"
     html, text_body = _shell(
         "{greeting}",
@@ -188,7 +197,8 @@ def _compose_trial_ending_soon(org_name: str, module_name: str, trial_ends_at: d
     return subject, html, text_body
 
 
-def _compose_trial_ended(org_name: str, module_name: str, _trial_ends_at: datetime | None = None) -> tuple[str, str, str]:
+def _compose_trial_ended(org_name: str, module_name: str, _trial_ends_at: datetime | None = None,
+                         slug: str | None = None) -> tuple[str, str, str]:
     subject = f"{module_name} trial has ended"
     html, text_body = _shell(
         "{greeting}",
@@ -203,7 +213,8 @@ def _compose_trial_ended(org_name: str, module_name: str, _trial_ends_at: dateti
     return subject, html, text_body
 
 
-def _compose_trial_converted(org_name: str, module_name: str, _trial_ends_at: datetime | None = None) -> tuple[str, str, str]:
+def _compose_trial_converted(org_name: str, module_name: str, _trial_ends_at: datetime | None = None,
+                             slug: str | None = None) -> tuple[str, str, str]:
     subject = f"Welcome aboard, {module_name} is now live"
     html, text_body = _shell(
         "{greeting}",
@@ -211,12 +222,12 @@ def _compose_trial_converted(org_name: str, module_name: str, _trial_ends_at: da
             f"{org_name} is now subscribed to {module_name}. Thanks for backing the club with it.",
             "Nothing changes day to day, the trial just doesn't run out any more.",
         ],
-        "Open your dashboard", _admin_url(),
+        "Open your dashboard", _admin_url(slug=slug),
     )
     return subject, html, text_body
 
 
-def _compose_no_historical_data(org_name: str) -> tuple[str, str, str]:
+def _compose_no_historical_data(org_name: str, slug: str | None = None) -> tuple[str, str, str]:
     subject = f"Got older stats for {org_name}?"
     html, text_body = _shell(
         "{greeting}",
@@ -227,12 +238,13 @@ def _compose_no_historical_data(org_name: str) -> tuple[str, str, str]:
             "It's a CSV upload from the Import page. Takes a few minutes and fills in the gaps "
             "PlayHQ doesn't cover.",
         ],
-        "Import historical stats", _admin_url("/admin/import"),
+        "Import historical stats", _admin_url("/admin/import", slug),
     )
     return subject, html, text_body
 
 
-def _compose_module_unopened(org_name: str, module_name: str, route: str) -> tuple[str, str, str]:
+def _compose_module_unopened(org_name: str, module_name: str, route: str,
+                             slug: str | None = None) -> tuple[str, str, str]:
     subject = f"Haven't tried {module_name} yet?"
     html, text_body = _shell(
         "{greeting}",
@@ -240,7 +252,7 @@ def _compose_module_unopened(org_name: str, module_name: str, route: str) -> tup
             f"{org_name} picked up a {module_name} trial, but nobody's opened it yet.",
             "It's already set up and ready to go, worth a look before the trial runs out.",
         ],
-        f"Open {module_name}", _admin_url(route),
+        f"Open {module_name}", _admin_url(route, slug),
     )
     return subject, html, text_body
 
@@ -260,25 +272,25 @@ async def _run_lifecycle_events(session: AsyncSession) -> dict:
 
     events = [
         ("trial_started", """
-            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name
+            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name, o.slug
             FROM org_module_subscriptions s JOIN organisations o ON o.id = s.organisation_id
             WHERE s.status = 'trial' AND s.trial_started_at IS NOT NULL
               AND s.trial_started_at BETWEEN :lookback AND :now AND o.archived_at IS NULL
         """, {"lookback": lookback, "now": now}, _compose_trial_started, "trial_started_at"),
         ("trial_ending_soon", """
-            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name
+            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name, o.slug
             FROM org_module_subscriptions s JOIN organisations o ON o.id = s.organisation_id
             WHERE s.status = 'trial' AND s.trial_ends_at IS NOT NULL
               AND s.trial_ends_at BETWEEN :now AND :soon_horizon AND o.archived_at IS NULL
         """, {"now": now, "soon_horizon": soon_horizon}, _compose_trial_ending_soon, "trial_ends_at"),
         ("trial_ended", """
-            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name
+            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name, o.slug
             FROM org_module_subscriptions s JOIN organisations o ON o.id = s.organisation_id
             WHERE s.status = 'trial' AND s.trial_ends_at IS NOT NULL
               AND s.trial_ends_at < :now AND s.trial_ends_at >= :lookback AND o.archived_at IS NULL
         """, {"now": now, "lookback": lookback}, _compose_trial_ended, "trial_ends_at"),
         ("trial_converted", """
-            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name
+            SELECT s.organisation_id, s.module_key, s.trial_started_at, s.trial_ends_at, o.name, o.slug
             FROM org_module_subscriptions s JOIN organisations o ON o.id = s.organisation_id
             WHERE s.status = 'active' AND s.trial_started_at IS NOT NULL
               AND s.updated_at BETWEEN :lookback AND :now AND o.archived_at IS NULL
@@ -300,7 +312,7 @@ async def _run_lifecycle_events(session: AsyncSession) -> dict:
                 if admin is None:
                     logger.info("trial_lifecycle: no admin to nudge for org %s (%s)", row.organisation_id, nudge_type)
                     continue
-                subject, html, text_body = composer(row.name, module_name, row.trial_ends_at)
+                subject, html, text_body = composer(row.name, module_name, row.trial_ends_at, slug=row.slug)
                 greeting = _greeting(admin)
                 if await _send(admin, subject, html.replace("{greeting}", greeting),
                                text_body.replace("{greeting}", greeting)):
@@ -317,7 +329,7 @@ async def _run_no_historical_data(session: AsyncSession) -> int:
     now = _now()
     cutoff = now - timedelta(days=NUDGE_HISTORICAL_DATA_DAYS)
     rows = (await session.execute(text("""
-        SELECT o.id AS organisation_id, o.name
+        SELECT o.id AS organisation_id, o.name, o.slug
         FROM organisations o
         JOIN org_module_subscriptions s ON s.organisation_id = o.id
             AND s.module_key = 'core' AND s.status = 'trial'
@@ -337,7 +349,7 @@ async def _run_no_historical_data(session: AsyncSession) -> int:
             admin = await _primary_admin(session, row.organisation_id)
             if admin is None:
                 continue
-            subject, html, text_body = _compose_no_historical_data(row.name)
+            subject, html, text_body = _compose_no_historical_data(row.name, row.slug)
             greeting = _greeting(admin)
             if await _send(admin, subject, html.replace("{greeting}", greeting),
                            text_body.replace("{greeting}", greeting)):
@@ -354,7 +366,7 @@ async def _run_module_unopened(session: AsyncSession) -> int:
     now = _now()
     cutoff = now - timedelta(days=NUDGE_MODULE_UNOPENED_DAYS)
     rows = (await session.execute(text("""
-        SELECT s.organisation_id, s.module_key, s.trial_started_at, o.name
+        SELECT s.organisation_id, s.module_key, s.trial_started_at, o.name, o.slug
         FROM org_module_subscriptions s JOIN organisations o ON o.id = s.organisation_id
         WHERE s.status = 'trial' AND s.module_key != 'core'
           AND s.trial_started_at IS NOT NULL AND s.trial_started_at <= :cutoff
@@ -393,7 +405,7 @@ async def _run_module_unopened(session: AsyncSession) -> int:
             if admin is None:
                 continue
             module_name = _module_name(row.module_key)
-            subject, html, text_body = _compose_module_unopened(row.name, module_name, route)
+            subject, html, text_body = _compose_module_unopened(row.name, module_name, route, row.slug)
             greeting = _greeting(admin)
             if await _send(admin, subject, html.replace("{greeting}", greeting),
                            text_body.replace("{greeting}", greeting)):

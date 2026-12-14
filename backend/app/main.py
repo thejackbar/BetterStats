@@ -19,12 +19,13 @@ from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
+from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
 from app.routers import public_captain_availability
 from app.routers import club_links as club_links_router
 from app.routers import privacy_requests as privacy_requests_router
-from app.routers import card_review, player_games, auth, organisations, players, games, game_fow, game_exclusions, stat_exclusions, webhooks, leaderboard, records, admin, achievements, clubs, club_admin, statlab, yearbooks, award_definitions, images, og_preview, notifications, seo, families, manual_entries, imports, cricketstatz, player_import, usage, fees, fixtures, teams, availability, selection, selection_rules, ladders, iq, public_availability, public_player_register, public_player_cards, player_cards_admin, player_dashboard_admin, public_net_checkin, net_manager, rotation, public_rotation, fines, website, comms, public_comms, public_ses, public_contact, public_trusted_clubs, public_teaser, public_webinar, klubpro_migration, bookmarks, merch, public_square, public_xero, fantasy, public_fantasy, marketing, login_attempts, trial_summary, meta_ads, self_serve_trial, public_self_serve, onboarding_wizard, wizard_analytics, billing, public_stripe, public_billing, discount_coupons, backup_admin, crm, committee, volunteers, qualifications, events, assets, \
+from app.routers import card_review, player_games, auth, organisations, players, games, game_fow, match_corrections, game_exclusions, stat_exclusions, webhooks, leaderboard, records, admin, achievements, clubs, club_admin, statlab, yearbooks, award_definitions, images, og_preview, notifications, seo, families, manual_entries, imports, cricketstatz, player_import, usage, fees, fixtures, teams, availability, selection, selection_rules, ladders, iq, public_availability, public_player_register, public_player_cards, player_cards_admin, player_dashboard_admin, public_net_checkin, net_manager, rotation, public_rotation, fines, website, comms, public_comms, public_ses, public_contact, public_trusted_clubs, public_teaser, public_webinar, klubpro_migration, bookmarks, merch, public_square, public_xero, fantasy, public_fantasy, marketing, login_attempts, trial_summary, meta_ads, self_serve_trial, public_self_serve, onboarding_wizard, wizard_analytics, billing, public_stripe, public_billing, discount_coupons, backup_admin, crm, committee, volunteers, qualifications, events, assets, \
     stripe_connect, public_stripe_connect, public_player_pay, club_payments, member_portal_admin, public_member_portal, public_merch_store, \
     teamwear, public_teamwear, \
     club_diary, social_media, votes, public_votes, roles_activities, club_room, roster, facility_requests, directory, \
@@ -4845,6 +4846,22 @@ async def lifespan(app: FastAPI):
         from app.services.comms_sequence_ddl import STATEMENTS as _COMMS_SEQUENCE_DDL
         for _stmt in _COMMS_SEQUENCE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 419: typed extras, the hat-trick tick and automatic 10 wickets in a match
+        # (match_corrections_ddl). After player_achievements exists (created further up).
+        from app.services.match_corrections_ddl import STATEMENTS as _MATCH_CORRECTIONS_DDL
+        for _stmt in _MATCH_CORRECTIONS_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
+        # Same one-copy rule: this and alembic's 420 both run the one list.
+        from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL
+        for _stmt in _ASSOC_SOURCES_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 421: BetterAssociation's nominated users (association_access_ddl).
+        # Same one-copy rule: this and alembic's 421 both run the one list.
+        from app.services.association_access_ddl import STATEMENTS as _ASSOC_ACCESS_DDL
+        for _stmt in _ASSOC_ACCESS_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
@@ -4995,6 +5012,12 @@ async def lifespan(app: FastAPI):
         # services/committee_sync_ddl.STATEMENTS.
         from app.services.committee_sync_ddl import STATEMENTS as _COMMITTEE_SYNC_DDL
         for _stmt in _COMMITTEE_SYNC_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 422: why and by whom a contact was opted out on a club's behalf
+        # (services/contact_optout_ddl.STATEMENTS, also run by alembic's 422).
+        from app.services.contact_optout_ddl import STATEMENTS as _CONTACT_OPTOUT_DDL
+        for _stmt in _CONTACT_OPTOUT_DDL:
             await conn.execute(text(_stmt))
 
         # Migration 298: the crawl re-reads an existing club's associations.
@@ -6814,6 +6837,7 @@ app.include_router(organisations.router)
 app.include_router(players.router)
 app.include_router(games.router)
 app.include_router(game_fow.router)  # a club types the fall of wickets for its own innings of a synced match
+app.include_router(match_corrections.router)  # a club types an innings' extras and ticks hat-tricks from the match page
 app.include_router(game_exclusions.router)  # a club marks a player as named for a synced game but not having played it
 app.include_router(stat_exclusions.router)  # a club leaves a whole match out of its players' stats (migration 401)
 app.include_router(leaderboard.router)
@@ -6821,6 +6845,7 @@ app.include_router(records.router)
 app.include_router(honours.router)
 app.include_router(webhooks.router)
 app.include_router(performance_router.router)  # Association Socials Performance Tracker (before admin's /admin/* routes)
+app.include_router(association_router.router)  # BetterAssociation saved links, grades and weekends (before admin's /admin/* routes)
 app.include_router(admin.router)
 app.include_router(social_media.router)   # BetterSocials media library + brand kit
 app.include_router(achievements.router)
@@ -6941,6 +6966,8 @@ app.include_router(public_club_room.router)                                     
 app.include_router(public_comms.router)                                                   # BetterComms (public unsubscribe)
 app.include_router(public_ses.router)                                                     # BetterComms (SES event webhook, SNS-signed)
 app.include_router(public_teaser.router)  # A prospect club's teaser page (unauthenticated: the token is the credential)
+from app.routers import public_club_page  # noqa: E402
+app.include_router(public_club_page.router)  # The welcome email's picture of a club's live home page (public, like the page itself)
 app.include_router(public_contact.router)                                                 # Marketing Contact form (public intake)
 app.include_router(public_trusted_clubs.router)                                           # "Trusted by clubs at" strip (paying clubs, public)
 app.include_router(public_webinar.router)                                                 # Webinar registration (public intake)

@@ -23,6 +23,7 @@ import { LayerRoot } from './postLayers'
 import { cornerLine, glowDisc, badgeStyle, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { EDGE, CREDIT_H } from './postTokens'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -126,7 +127,7 @@ export function RoundCover({
       }} />
 
       <div data-layer="Round and fixture" style={{
-        position: 'absolute', left: 48, right: 48, bottom: g.stackBottom, display: 'flex', flexDirection: 'column',
+        position: 'absolute', left: EDGE, right: EDGE, bottom: g.stackBottom, display: 'flex', flexDirection: 'column',
         alignItems: 'center', textAlign: 'center',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: Math.round(g.logoH * 0.4) }}>
@@ -158,7 +159,7 @@ export function RoundCover({
       </div>
 
       <div data-layer="Platform credit" style={{ position: 'absolute', right: 40, top: pick(g.A, { square: 40, portrait: 52, story: 170 }), height: 38, display: 'flex', alignItems: 'center' }}>
-        <CreditMark ink={ink} h={38} />
+        <CreditMark ink={ink} h={CREDIT_H} />
       </div>
     </LayerRoot>
   )

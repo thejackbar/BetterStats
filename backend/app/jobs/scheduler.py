@@ -828,6 +828,20 @@ async def comms_campaigns_tick():
         logger.error(f"BetterComms campaigns tick failed: {e}")
 
 
+async def club_page_pictures_tick():
+    """Draw the picture of each live club's real home page, for the welcome email
+    (services/club_page_images). Runs just before the Campaigns tick so a picture
+    drawn here is picked up by the pass that follows. A club whose page has no data
+    yet is simply tried again next time; Chromium only starts when a club is due."""
+    from app.services import club_page_images
+    try:
+        out = await club_page_images.draw_pending(async_session_maker)
+        if out.get("drawn") or out.get("failed") or out.get("status") == "error":
+            logger.info("Club page pictures: %s", out)
+    except Exception as e:
+        logger.error(f"Club page pictures tick failed: {e}")
+
+
 async def comms_daily_maintenance():
     """BetterComms daily housekeeping, run just after the AWS quota window rolls
     over (midnight UTC): (1) trip the bounce/complaint circuit breaker on any
@@ -1277,6 +1291,17 @@ def start_scheduler():
         trigger="cron",
         minute="3,13,23,33,43,53",
         id="comms_campaigns_tick",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Pictures of live clubs' home pages for the welcome email. At :01 steps so a picture is on
+    # disk before the Campaigns tick at :03 decides whether a step can leave its hold.
+    scheduler.add_job(
+        club_page_pictures_tick,
+        trigger="cron",
+        minute="1,11,21,31,41,51",
+        id="club_page_pictures_tick",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

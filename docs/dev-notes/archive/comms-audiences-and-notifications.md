@@ -970,4 +970,156 @@ Numeric rules gained "equal to" in the picker (the club-side stat rules already 
 
 Verification: `verify_trial_days_calendar.py` (23 checks; the control run on the previous service code fails 11, including equal to 14, `{{trial_days_left}}` printing 13 and the "14 days left" step being skipped). `verify_club_trial_segments.py` and `verify_comms_sequences.py` had fixtures offset from the current instant, which now land on a different date depending on the hour; they are pinned to Perth dates.
 
-Not changed: the Sales workspace and CRM card still show their own floor count per module (`crm.trial_days_remaining_by_club`), so a club that signed up today reads 13 there and 14 everywhere above. Saved trial segments and Campaign entry rules keep their numbers, but the number now means the calendar figure, which is the old figure or one higher, so a saved "at least 13" or "at most 7" selects a slightly different set of clubs. Worth a look at the saved ones.
+Not changed in v9.172.3: the Sales workspace and CRM card kept their own floor count (see v9.172.4 below). Saved trial segments and Campaign entry rules keep their numbers, but the number now means the calendar figure, which is the old figure or one higher, so a saved "at least 13" or "at most 7" selects a slightly different set of clubs. Worth a look at the saved ones.
+
+## Sales workspace and CRM card use the same day count (v9.172.4)
+
+`crm.trial_days_remaining_by_club` was the last place computing `(ends_at - now).days`. It now calls `club_trial_window.days_left`, so the Sales workspace list and drawer, the CRM deal card, the trial sort, the expired badge and the extend-trial check all read the Perth calendar figure: a club that signed up today for 14 days reads 14 there as well as in Segments, the Trial Summary and `{{trial_days_left}}`. Sign is unchanged (negative once finished, so the EXPIRED badge and `reset_start` still work), and the per-module dictionary shape is unchanged. The CRM "trial expiring between X and Y days" filter and the trial-days sort compare the new number, so a saved range shifts by up to one day.
+
+Verification: `verify_trial_days_calendar.py` grew to 30 checks; the control run on the previous `crm.py` fails 3 (card reads 13 for today's signup, 6 for a trial ending in a week, and the per-module figures).
+
+## All Clubs uses the Perth day count and the Perth date (v9.172.5)
+
+All Clubs worked out its own trial days in the browser: hours until the soonest module trial ends, rounded UP, so every club that signed up in the last 24 hours read 14 (today's and yesterday's together), and its "Registered: Today" and "Ran today" filters compared dates in the browser's time zone. `_module_subs_payload` now sends `trial_days_left` (`club_trial_window.days_left`, null unless the module is on a trial) and the badge shows it. The "Ending soon" chip is unchanged: it tests the hours left against the 3-day window, which is what the trial nudge, the Trial Summary and the CSV export use. The date filters and the Created and Last synced columns format with `Australia/Perth`. The soonest-module rule on this screen is left as it was; Segments counts from the latest, deliberately, because it decides who is emailed.
+
+Verification: `verify_trial_days_calendar.py` (34 checks, control fails 4 on the missing field) and `verify_all_clubs_trial_days_browser.mjs` (6 checks in a browser pinned to Pacific/Auckland with "now" at 22:00 on the 8th in Perth and 03:00 on the 9th in Auckland; the control on the previous page fails 3: the badge, the Perth date and the Today filter).
+
+## Entry segment summary and a Preview that follows the choice (v9.172.6)
+
+Reported on a Trial nurturing campaign: the entry segment "Started a Trial" read 100 clubs where about 20 were expected, and toggling Include them against Only clubs that qualify from now on changed nothing on screen. Both were true to the engine. "Started a trial" is the historical onboarding-method rule, so it holds every club that ever started one, including trials that ended 100 days ago (the Preview rows showed "-104 days left on trial"), and the radio only decides whether a baseline is written at activation, which the Preview never reflected.
+
+Changes: `segment_summary` and `GET /segment-summary` (clubs, reachable contacts, clubs in a running trial, clubs with a finished trial) feed a line under Entry segment on Setup, with a warning when finished trials are in it. `preview()` returns `trial_ended_clubs`, shown as a warning in the Preview. The Preview's "Would be enrolled now" and "Contacts get the first email" show 0 and the table is greyed and labelled "left alone" under Only clubs that qualify from now on. A per-step "who receives this today" projection is not built; the Preview is where it belongs if wanted.
+
+Verification: `verify_comms_segment_summary.py` (12 checks; the control run on the previous service and route code fails 11) and the campaigns browser suite (61 checks; the control run on the previous screen fails the 5 new ones).
+
+
+## Per-step schedule in Preview and activate (v9.172.7)
+
+The Preview now answers "who gets each email, and when": one card per step with the clubs and contacts that would get it, each send date with its club and contact count, the template rows in use, and clubs that would skip the step with the reason. It is the engine's own `compute_due` and `choose_variant` run for the clubs that would be enrolled today, so it cannot drift from what is sent. Under "Only clubs that qualify from now on" the counts show 0 and the cards are greyed. Recurring campaigns show no schedule, because each run picks its clubs afresh. Stacked cards rather than a table so the dates stay visible at 390px.
+
+Verification: `verify_comms_sequences.py` grew to 100 checks (the control run on the previous reports module fails the 7 new ones) and the campaigns browser suite to 67, including the Preview at 390px.
+
+## Recipients per email step (v9.172.8)
+
+The campaign-level "who gets the email" could not express "welcome to the Primary Club Admin, second email to all Club Admins, third to every contact". Each step now carries an optional `recipient_mode` (and `recipient_roles` for roles), shown as a Sent to select with "Campaign default: ..." first. The campaign setting became the default. A step's recipients are worked out under its own rule at send time, so a new Primary Club Admin or a newly added admin is picked up per email, and every contact still passes `sendable_where`. The Preview step cards show "To: ..." per step, and an enrolment's upcoming list shows who each remaining step goes to. The `recipient_rule` written to each event's criteria is the step's rule.
+
+Verification: `verify_comms_step_recipients.py` (13 checks; the control run that ignores step rules fails 7), `verify_comms_sequences.py` still 100, and the campaigns browser suite at 70 (the old screen fails at the first new check, because the control screen has no per-step select and the run stops there).
+
+## Step field order and honest Preview dates (v9.172.9)
+
+Two review points. The step editor now reads Step name, Send (template rows and the segment row button), Sent to, then days and timing, because the template and the audience are what a person decides first. The Preview's per-step dates looked like a fixed calendar, but a rolling campaign enrols clubs on different days, so each step card now leads with its timing in words and labels the dates "For the clubs that qualify today", with a line that a club joining later gets its own dates (moved by its join date, or following its own trial end). Under Only clubs that qualify from now on there are no dates to show, so the card says so.
+
+Verification: the campaigns browser suite (72 checks) covers the field order, the timing in words and the dates dropping away under Only clubs that qualify from now on. The control run on the previous screen was not repeated for this layout-only change.
+
+## Emailed sign-in links name the club (v9.172.9.3)
+
+The notification digest's "Open BetterCricket" button pointed at `{public_base_url}/admin`. That URL carries no club: signed out it reached the generic BetterCricket sign-in, and a staff member signed in at their home organisation (named BetterCricket) saw that organisation's dashboard, which read as a bogus club. A new `services/club_login_link.py` builds `/login?club=<slug>` (and `&next=/admin/...` for a deeper page); `Login.jsx` reads `club` and `next` (both validated), shows the club's name, forwards a reader already signed in at that club, and notes when they are signed in at another.
+
+Three senders use it. The digest (`notification_scan.digest_links`, used by `dispatch_emails` and `send_test_email`). The trial lifecycle nudges (`trial_lifecycle._admin_url`; the started, converted, no-historical-data and module-unopened emails now link through the club login, the two pricing links stay public). The sales emails: the stored template rows still hold `{base}/login`, so `sales_email.render_template` rewrites that href at render time (`rewrite_plain_login_links`), the hardcoded fallback builds the club link directly, and `sales_workspace.send_email` rewrites the rep's edited body once more before the UTM tags go on. The slug comes from `MarketingClub.existing_org_id` (`_club_login_slug`); a prospect with no account keeps the plain `/login`.
+
+The trial lifecycle emails are due to be retired in favour of BetterAdmin Comms Campaigns (trial-anchored steps, rule 56), so that edit is the minimum, not an investment.
+
+Verification: `verify_club_login_links.py` (14 checks, pure; the control run with the old plain links fails 8) and `verify_notifications.py` gained checks that the digest's button, footer and plain-text body carry `club=applecross`, that no href is a bare `/admin`, and that the test email does the same. That suite needs Postgres and was not run in the session that wrote it. The real trial composers and the sales hardcoded builder were run with their imports stubbed and every club link came out as intended; `Login.jsx` parses but was not run in a browser.
+
+## The welcome email shows the club's live home page (v9.172.10)
+
+Asked for: a PNG of the club's BetterCricket public home page in trial email 01, with a line saying "here it is, it's live", and the PNG a link to that live page. The teaser pictures were not usable: they are drawn from a Cricket Australia snapshot for a club that has not registered, and they link to a "claim this club" page.
+
+What shipped. `services/club_page_images.py` draws `betterat.cricket/<slug>` with the teaser renderer's Chromium (`HomeRenderer.shoot_home`, 1280x860, one screenshot of the page above the fold) and stores it as `club-pages/<slug>.png` on the teaser image volume. `routers/public_club_page.py` serves it at `/api/public/club-page/<slug>/image.png`, and only while the club's page is itself public (not archived, active, no Draft PIN), so a locked club's picture stops loading from old emails. Two merge variables, `club_page_url` and `club_page_image_url`, are wired into `comms._trial_vars` and the two batch builders. `comms._merge` gained optional blocks, `<!--if:key-->...<!--/if-->`, kept only when the key has a value. Email 01 carries the picture, a link around it and the sentence inside such a block.
+
+Timing. A new club's first sync takes minutes to hours, so at day 0 the home page is empty. The decision (the user chose "hold until ready"): a Campaigns step whose template contains `{{club_page_image_url}}` is held with the reason shown on the enrolment until the picture exists, and after 24 hours from when it was first due it sends without the picture section. A club with no public page is not held, because it would never get one. The drawing job runs every ten minutes at :01 and draws up to five clubs: live customers (the `club_teaser_link.LIVE_CUSTOMER_SQL` definition), registered in the last 60 days, with at least one player, no picture or one older than 14 days. A page with no games or players yet is reported as waiting, never drawn.
+
+Traps. `Dashboard.jsx` carries `data-club-home`, `data-ready` and `data-has-data` on its root, and the renderer waits for them. The renderer aborts the page's usage beacons (`**/api/usage/**`), otherwise every drawing would count as a visit and lift the club's engagement score. `run_sequence` imports `club_page_images` at module level: a local import further down the function made the earlier hold check an `UnboundLocalError` before it was moved.
+
+Verification. `verify_club_page_images.py` (51 checks, no database or browser): slug and path safety, the hold matrix and cutoff, vars for drawn, undrawn, empty-file and bad-slug clubs, a batch where one club is not ready, one throws and one returns junk, and the real email 01 rendered through the real `_merge` with and without a picture. The control run (no optional blocks, no hold) fails 9 checks. A real Chromium drove the built Dashboard with the API stubbed: `data-ready` stays 0 while the leaderboard is slow, flips to 1 with `data-has-data` 1 or 0 as the data says, and the usage beacons were aborted. Not run here: the `candidates()` SQL and the hold inside `run_sequence` (both need Postgres), and `HomeRenderer` itself (the Python Playwright package is not installed in this sandbox).
+
+## Build the club home page picture by hand (v9.172.11)
+
+Asked for: a script that builds `club_page_image_url` for an existing club, and a button on All Clubs that builds or rebuilds it for the filtered list.
+
+`club_page_images.py` gained `resolve_clubs` (ids or slugs or everyone, returning drawable targets and a named reason for each club that cannot be drawn), `draw_clubs` (one club at a time, one result each, a stop check between clubs, a failing club never stops the list) and a background list (`start_bulk`, `bulk_status`, `cancel_bulk`) that mirrors the public-page rebuild: in the server process, one list at a time, up to 1000 clubs, a one second pause between clubs. `scripts/build_club_page_image.py` takes `--club SLUG` (repeatable) or `--club all`, is a dry run until `--apply`, and exits 1 only when a club failed outright (a club still waiting for data is not a failure). Three Super Admin routes under `/club-admin/super/club-page-pictures` (start, status, cancel). `ClubPagePictures.jsx` sits above the club list and sends the ids of the list as filtered.
+
+Choices worth knowing. A hand-run draw always replaces the picture; the scheduled job only fills a missing or old one. Eligibility is "the page is public" (active, not archived, no Draft PIN, not the outreach club), not "live customer", so a Super Admin can picture any club. The manual list has its own state and does not take the scheduled job's lock, so a long list cannot starve a new club's welcome email of its picture. The button's count is the filtered list, which includes archived clubs when Show archived is ticked; the server skips them and says so.
+
+Verification. `verify_club_page_images.py` grew to 93 checks: `resolve_clubs` against a fake session (archived, Draft PIN, inactive, outreach, bad slug, unknown id, duplicates, case, `all`), `draw_clubs` (statuses, stop between clubs, a broken callback), the background list (a second list refused while one runs, cancel stops after the club in flight, counts match results, cap, nothing drawable, a browser that will not start ends the list with the error), and the script's dry run and `--apply`. The control run (the new functions removed) fails 13 checks. The real All Clubs screen was driven in Chromium with the API stubbed: the button's count follows the page's search, the POST carries exactly the filtered ids, progress, skipped and per-club results show, and there is no overflow at 390px. Not run here: a real Chromium draw of a real club, and the routes against the real app (no Postgres or SQLAlchemy in this sandbox).
+
+## The home page picture URL 404ed in production (v9.172.11.1)
+
+A Super Admin built a club's picture from All Clubs (the panel said Drawn, the preview resolved `club_page_image_url` with a `?v=` fingerprint) and opening the address showed nginx's own `404 Not Found`, not the app's JSON 404. Cause: `frontend/nginx.conf` has a regex rule that serves every `.png` straight from disk, and nginx tries regex locations before the `/api` prefix, so `/api/public/club-page/<slug>/image.png` never reached the backend. The teaser pictures hit the same trap earlier and carry their own proxy block; v9.172.10 added the route and the file but not the block. Fix: a matching `location ~ ^/api/public/club-page/[a-z0-9][a-z0-9-]*/image\.png$` block above the static rule, and three checks in `verify_nginx_api_image_routes.sh` (the picture reaches the backend, an unknown slug gets the backend's JSON 404, any other `.png` under that folder is still nginx's). Run against the real nginx 1.24 with a stub backend, the shipped config passes 8 of 8 and the previous config fails the new picture check (nginx's HTML 404) and nothing else.
+
+The same screenshots showed the template body holding `{{club_page_url}}` and `{{club_page_image_url}}` as plain text lines, so the preview printed the two addresses as text. The variables only draw a picture inside `<img src="{{club_page_image_url}}">` (in HTML mode), wrapped in `<a href="{{club_page_url}}">`; the ready-made section is in `docs/email-templates/trial-nurture/01-welcome-and-demo.html`. Needs a frontend deploy (the nginx config is baked into the frontend image).
+
+## A bare {{club_page_image_url}} shows the picture (v9.172.11.2)
+
+With the nginx fix deployed the picture loaded, but the club's email preview still printed the address as text. The body held `{{club_page_image_url}}` on a line of its own: a merge variable is only an address, and turning it into a picture needs `<img src="...">`, which the visual editor makes easy to skip. Asking people to switch to HTML mode for the most obvious use was the wrong answer.
+
+`club_page_images.embed_bare_picture` rewrites each token that stands as text (not inside a tag, not after `=`, a quote, `(` or `/`) into a linked `<img>` wrapped in `<!--if:club_page_image_url-->`, so with no picture the line disappears. `comms._render_parts` applies it to the body only (the plain-text path after `_body_to_html` has escaped it, so the inserted HTML is not escaped), and the subject is merged without it. It leaves tokens inside tags alone, which keeps email 01's section byte for byte and makes a second pass a no-op. The `MERGE_VARIABLES` description now says to put it on a line of its own.
+
+Verification: `verify_club_page_images.py` now 110 checks; the real `_merge` and `_body_to_html` (lifted by AST) run on the body as typed in the editor, on a plain-text body, with and without a picture, on email 01 unchanged, on tokens inside `src=`, single quotes and `url()`, twice in a row, and the source is checked so both `_render_parts` branches call it and the subject does not. The control run (function removed) fails 14. Not run here: the live preview in BetterAdmin.
+
+## A bare {{club_page_url}} is a live link (v9.172.11.3)
+
+The same editor habit as the picture: `{{club_page_url}}` typed in the copy ("...is now live at {{club_page_url}}") sent the address as plain text. `club_page_images.link_bare_page_url` now turns each such token into `<a href="{{club_page_url}}">{{club_page_url}}</a>` inside `<!--if:club_page_url-->`, so a club with no public page gets no empty link. It skips a token inside a tag, and a token inside an existing link's text (found by comparing the last `<a` with the last `</a>` before it), so hand-built links are untouched. `embed_club_page` runs it and `embed_bare_picture` in turn, and `comms._render_parts` calls that on the body only. The outreach UTM tagging still tags the href, not the visible address.
+
+Verification: `verify_club_page_images.py` is 125 checks, with the real `_merge` and `_body_to_html` lifted by AST: the body as typed in the editor, a plain-text body, no page or picture, a nested-link case, hrefs and single-quoted tokens, email 01 byte for byte, idempotence. The control (functions removed) fails 15.
+
+## Trial sign-up person merge variables (v9.172.14)
+
+Asked for two template variables for a club: the first and last name, and the email address, of the person who signed up for the trial. `{{trial_signup_name}}` and `{{trial_signup_email}}` resolve in order from the self-serve registering admin (the `marketing_club_contacts` row with source `self_serve_trial`, the same first choice the CRM uses to seed a deal's contact), then the club's Primary Club Admin account, then the longest-standing Club Admin. The name is first plus last name from the account, else its display name, else blank; the email always prints when an account exists. A club with no BetterCricket account resolves both to blank. They are outreach-only (BetterCricket context), shown in the editor's variable list from `/merge-variables`, and resolve through the same four places as the trial figures. The editor's sample club shows a made-up person so the layout can be checked.
+
+Verification: `verify_trial_signup_vars.py` (17 checks against a real Postgres, including an email to the club's President rendered through the Campaign send; the control run with the variables not supplied fails 10), plus `verify_comms_sequences.py` (100) and `verify_comms_step_recipients.py` (13) unchanged.
+
+## Editing the sign-up person on a contact (v9.173.5.1)
+
+Reported: editing a contact's `{{trial_signup_name}}` in Comms did not save. The contact record built its `editable` list from every variable in the context, while `update_contact` only keeps `EDITABLE_MERGE_KEYS`, so the trial figures, teaser and club page links (and, from v9.172.14, the sign-up person) showed an input whose value was silently dropped on Save. Two fixes: `editable` is now limited to the keys the save keeps, so computed variables read "(auto)"; and `trial_signup_name` / `trial_signup_email` joined `EDITABLE_MERGE_KEYS`, with a per-contact value winning over the derived one and a blank reverting to it (they have no segment behind them, unlike the trial figures).
+
+Verification: `verify_trial_signup_vars.py` grew to 24 checks, including a PATCH through the route body read back from the database, the preview, test send and a real Campaign send using the edit, and a blank reverting. The control run on the previous `comms.py` fails 6.
+
+## The campaign log (v9.173.6)
+
+Asked for: "view a campaign log to see which clubs and contacts (and which segment they were in) received emails (and which template it was based on) each date providing a full, searchable log (by date, date range, club, contact, template and segment)".
+
+What was built, all on data the engine already writes (no migration):
+
+- **Source.** `comms_sequence_events` (`V`) joined to `comms_sequence_enrolments` (`E`) on `V.enrolment_id`, scoped to `V.sequence_id` and the attempt event types. The row's template is `V.template_name`; the segment that chose the template row is `V.criteria->>'matched_segment'` (null for the step's default row); the segment the club entered through is `E.entry_criteria->>'segment'`. Delivery comes from `_delivery_by_recipient` for the page's sent rows only.
+- **Filters.** `date_from`, `date_to` (yyyy-mm-dd, Perth time, 422 if malformed or reversed), `club` and `contact` (case-insensitive contains; contact matches name or email), `template` and `step` (exact, from the facet lists), `segment` (row segment or entry segment), `result` (sent, failed, skipped; sent includes in-flight "queued"). Anything else is a 422.
+- **Response.** `{total, limit, offset, totals{sent,failed,skipped,clubs,contacts}, timezone, rows, facets{templates,steps,segments}}`. Totals describe the whole filtered set, not the page. Page size capped at 200. The CSV (`/log.csv`) takes the same filters, is capped at 50,000 rows, and is stamped in Perth time with date and time (hh:mm) in separate columns. Follow-up from the user: every on-screen row carries its own date and a 24 hour hh:mm, and everything is Perth time, not the campaign's zone.
+- **Screen.** A Log tab beside Recipients: date presets, from and to dates, club, contact, template, segment, step and result, a summary line, Export CSV, Clear filters, rows grouped under day headings, a row opens the existing history drawer. Rows are wrapping cards, not a table, so 390px does not overflow.
+
+Proof: `backend/verification/verify_comms_campaign_log.py` (30 checks against real Postgres through the shipped route bodies and the real engine; `VERIFY_CONTROL=no_log` removes the routes and fails on the first check) and 13 new checks in `frontend/verification/verify_comms_campaigns_browser.mjs` (every filter on the wire together, day grouping, CSV request and filename, empty state, drawer, 390px).
+
+Two test notes: the heading text is CSS-uppercased so `innerText` is uppercase, and `en-AU` long weekday dates have no comma ("Thursday 10 December 2026").
+
+Follow-up (same release): the two enrolment choices were renamed ("Any club which has ever met the criteria", "Only new clubs meeting the criteria") and the second made the pre-selected default. Browser control run with the default flipped back fails on exactly the new pre-selection check. Also fixed "The 1 clubs that qualify now".
+
+## Activation defaults to only new clubs on the server too (v9.173.6.1)
+
+`ActivateIn.include_existing` now defaults to false, matching the screen's pre-selected choice. Two checks added to `verify_comms_sequences.py` (the model default, and a default activation writing the baseline and emailing nobody today); the control run against the old default fails exactly those two.
+
+## A running campaign can be edited (v9.173.7)
+
+Asked for: "I want to be able to change any element of the Campaign setup at any time." Until now `PUT /{id}` refused an active campaign ("Pause it first") and the Setup tab read only, because enrolled clubs track their place as a step number and changing the steps under them could skip or resend an email.
+
+What changed, and why each piece was needed:
+
+- **Stable step ids.** No migration: `id` lives in the steps JSON. A campaign saved before this reads as `legacy-N`, so its first save keeps every club where it was (checked).
+- **Remap on save.** `remap_next_step` moves each active club with its step. The rule set (follow the waiting step; a removed step hands over to the next surviving later step; never backwards; never a step already attempted) was tightened mid-build after finding that, from position alone, a reorder could put a step a club had already received ahead of it and resend it. The history-based `had` set closes that. The control run (clubs tracked by position) fails on the move, the report and the resend.
+- **Locking.** `run_sequence` holds a row lock on the campaign for its planning transaction; a save takes the same lock. Test: a pass started while a save holds the row waits, then carries on.
+- **No surprise sends.** A new entry segment or a return to rolling writes a baseline unless the person chooses to enrol the clubs that qualify; a schedule change on a recurring campaign marks the already-due cycle as run. Control run without the cycle guard emails both test clubs on the spot.
+- **Reports.** The Steps and templates report groups by step id and keeps a removed step's results.
+- **Screen.** Setup is editable while running or paused; Save changes opens a confirmation that lists what the save does; the existing "Pause" stays as its own action.
+
+Proof: `backend/verification/verify_comms_live_edit.py` (25 checks, real Postgres, real engine passes; `VERIFY_CONTROL=by_position`), `verify_comms_sequences.py` (the old "an active campaign cannot be edited" check is now "can be edited and stays running"), and browser checks in `verify_comms_campaigns_browser.mjs` (confirm text, no request before confirming, ids on the wire, entry choice on the wire, paused still editable, 390px modal). Browser control: the old read-only gate fails the first new check.
+
+Not changed: an ended campaign is still closed, and a completed club is not reopened when an email is added at the end. Those need a decision about whether finished clubs should get new emails.
+
+## Unsubscribe the current contacts of a segment (v9.174.3)
+
+Asked after "how do you exclude all of the contacts of one or more clubs from all future emails and campaigns": the current committee at a club asked never to be emailed by BetterCricket, and future committee members may feel differently. That ruled out a club-level block, so the answer is a one-time opt-out of the people there now.
+
+- **What exists today, found before building.** Per-contact Subscribed switch; a segment can exclude another segment, but only the segments that carry the exclusion are protected, and a club already inside a running campaign keeps being emailed because campaign recipients pass the send gate (`sendable_where`), not the entry segment; the global suppression list is per address and platform-wide.
+- **Built.** `comms_optout.preview` / `apply` over `comms_segments.resolve_contacts` (so it is exactly the people who can be emailed today and a second apply finds nobody), the route with preview/apply and a stale-count guard, `contact_optout_ddl` (two columns), the activity-log entry, the Directory mirror, and the button plus confirm modal.
+- **Migration number.** Written as 420, then renumbered to 422 when `origin/main` turned out to have 420 and 421 (BetterAssociation). Check `origin/main` for the highest number at merge time, as CLAUDE.md says.
+- **Proof.** `backend/verification/verify_comms_optout.py` (20 checks, real Postgres, real engine and route bodies; `VERIFY_CONTROL=noop` opts out nobody and fails 9, including "a campaign still emails the old contacts") and `frontend/verification/verify_segment_optout_browser.mjs` (15 checks: preview request, count and who, nothing applied before confirm, reason and count on the wire, stale 409, nothing-to-do, club screen has no button, 390px). The browser control is the missing button.
+- **Not built.** A "live" club block that follows criteria. Say if it is wanted for clubs that must never be emailed regardless of who sits on the committee.
+

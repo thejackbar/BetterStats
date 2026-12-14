@@ -16,6 +16,7 @@ import { resolveBind, splitPlayerName, bindLabel, autoMarks } from './boundResol
 import FramedImage, { hasImageDesign } from './FramedImage'
 import { TEXTURES, halftoneDots, newSeed } from './designFx'
 import { PastLine } from './pastMeetings'
+import { CREDIT_H } from './postTokens'
 
 // Colour tokens resolve against the live palette so a palette switch re-tints
 // any block left on a token; a raw hex (custom colour) passes straight through.
@@ -997,7 +998,7 @@ export function BlankCanvas({
           overlay layer (real templates carry their own footer mark). */}
       {!transparent && (
         <div style={{ position: 'absolute', right: 36, bottom: 30, pointerEvents: 'none', zIndex: 2 }}>
-          <CreditMark ink={palette.ink || '#fff'} h={44} />
+          <CreditMark ink={palette.ink || '#fff'} h={CREDIT_H} />
         </div>
       )}
       {items.map((raw) => {

@@ -246,8 +246,15 @@ export default function Dashboard() {
     ),
   ].filter(Boolean)
 
+  // Read by the picture drawer behind the welcome email (services/club_page_images): it
+  // shoots this page once data-ready is 1 and refuses it unless data-has-data is 1, so a
+  // brand-new club whose first sync has not landed is never pictured as an empty page.
+  const pageReady = !statsLoading && !gamesLoading
+  const pageHasData = (Array.isArray(games) && games.length > 0) || topBatters.length > 0 || topBowlers.length > 0
+
   return (
-    <div className="min-h-screen bg-pb-bg text-pb-text">
+    <div className="min-h-screen bg-pb-bg text-pb-text"
+         data-club-home data-ready={pageReady ? '1' : '0'} data-has-data={pageHasData ? '1' : '0'}>
       <main className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
         <PageHeader
           gradient

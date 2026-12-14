@@ -48,6 +48,7 @@ from app.models.db import (
     ClubOnboardingRequest, OrgModuleSubscription, Season, Grade, Player, OnboardingWizardState,
 )
 from app.services.billing_pricing import price_for
+from app.services import club_trial_window
 
 logger = logging.getLogger(__name__)
 
@@ -1318,8 +1319,9 @@ async def trial_days_remaining_by_club(session: AsyncSession, club_by_id: dict) 
     been onboarded (no existing_org_id) has no tracked trial_ends_at at all
     and is simply absent from the result.
 
-    ``days_remaining`` is SIGNED and NOT clamped at 0 — negative means the
-    trial's end date has already passed (e.g. -3 = expired 3 days ago),
+    ``days_remaining`` is ``club_trial_window.days_left``: calendar days in Perth while the
+    trial runs (a club that signed up today for 14 days reads 14), SIGNED and NOT clamped at 0 —
+    negative means the trial's end date has already passed (e.g. -3 = expired 3 days ago),
     which is the whole point: a caller needs to tell "expires today" (0)
     apart from "already expired" (< 0) to render an EXPIRED badge instead of
     a countdown. Do not clamp this back to 0 in a new caller — that's the
@@ -1342,7 +1344,9 @@ async def trial_days_remaining_by_club(session: AsyncSession, club_by_id: dict) 
         cid = org_to_club.get(org_id)
         if cid is None:
             continue
-        days = (ends_at - now).days
+        # The one count the segments, Trial Summary and {{trial_days_left}} use: calendar days in
+        # Perth while the trial runs, negative once it has finished.
+        days = club_trial_window.days_left(ends_at, now)
         out.setdefault(cid, {})[billing_key_for(module_key)] = days
     return out
 

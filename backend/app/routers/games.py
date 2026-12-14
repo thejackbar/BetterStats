@@ -1625,6 +1625,28 @@ async def get_scorecard(
                                                bowling=bowling_flat, fielding=fielding_flat,
                                                partnerships=partnerships)
 
+    # Extras the club typed for an innings Cricket Australia's card has wrong (services/extras_overrides.py).
+    # They are the club's own: another club reading the same fixture sees the card as it is.
+    hat_trick_ids: list[str] = []
+    if org is not None and not is_manual:
+        try:
+            async with db.begin_nested():
+                from app.services import extras_overrides
+                extras_overrides.overlay(innings_totals, await extras_overrides.load(db, org.id, game.id))
+        except Exception as e:
+            logger.warning(f"get_scorecard: club extras not applied for {game_id}: {e}")
+    # Hat-tricks recorded against this match (services/match_honours.py). A hat-trick is the bowler's own
+    # honour, recorded by the bowler's club, so it is read for every linked bowler on the card, from
+    # either side: a shared fixture read from the other club's side (whoever synced it first) still tags
+    # this club's bowler.
+    try:
+        async with db.begin_nested():
+            from app.services import match_honours
+            hat_trick_ids = sorted(await match_honours.hat_tricks_on_card(
+                db, game.id, [r.get("player_id") for r in (*bowling_flat, *opp_bowling)]))
+    except Exception as e:
+        logger.warning(f"get_scorecard: hat-tricks not read for {game_id}: {e}")
+
     # A match imported from a club's own scorebook often names its opposition
     # and never says who was home. Rather than a header of two blank sides, name
     # them from the club and the opposition, and say the home/away is unknown so
@@ -1669,4 +1691,6 @@ async def get_scorecard(
         "fielding": fielding_flat,
         "fall_of_wickets": fow,
         "partnerships": partnerships,
+        # Players the club recorded a hat-trick for in this match (the bowling rows show a tag).
+        "hat_trick_player_ids": hat_trick_ids,
     }
