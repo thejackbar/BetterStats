@@ -6,14 +6,12 @@ Runs the bodies of GET /player-cards/settings, /overview and /activity in turn, 
 step's time and every SQL statement that took longer than half a second (with the first 400 characters of it).
 """
 import asyncio
-import os
 import sys
 import time
 
-from sqlalchemy import event, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import event, select, text
 
-from app.models.db import Organisation
+from app.models.db import Organisation, async_session_maker, engine
 from app.routers import player_cards_admin as route
 from app.services import player_card_admin as insight
 from app.services import player_cards as cards
@@ -22,7 +20,8 @@ SLOW = 0.5
 
 
 async def main(slug: str) -> None:
-    engine = create_async_engine(os.environ["DATABASE_URL"])
+    # The app's own engine, so every statement runs with the app's connection settings (JIT off among them);
+    # a bare engine times JIT compiling that the live page never pays.
     starts: dict = {}
 
     @event.listens_for(engine.sync_engine, "before_cursor_execute")
@@ -35,8 +34,8 @@ async def main(slug: str) -> None:
         if dt >= SLOW:
             print(f"    SLOW SQL {dt:7.2f}s  {' '.join(stmt.split())[:400]}", flush=True)
 
-    Session = async_sessionmaker(engine, expire_on_commit=False)
-    async with Session() as db:
+    async with async_session_maker() as db:
+        print(f"jit = {(await db.execute(text('SHOW jit'))).scalar()}", flush=True)
         club = (await db.execute(select(Organisation).where(Organisation.slug == slug))).scalar_one_or_none()
         if club is None:
             sys.exit(f"no club with slug {slug!r}")
@@ -59,7 +58,7 @@ async def main(slug: str) -> None:
         await step("snapshot: junior lookup", cards._junior_only(db, club.id))
         cards.forget(club.id)
         snap = await step("snapshot: whole build (fresh)", cards.club_snapshot(db, club, fresh=True))
-        await step("settings route body (_payload)", route._payload(db, club))
+        await step("opening the page: settings (cached snapshot)", route._payload(db, club, fresh=False))
         if snap is not None:
             await step("overview", insight.overview(db, club, snap))
             await step("activity", insight.activity(db, club, snap))
