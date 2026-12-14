@@ -47,11 +47,15 @@ export const ASSOCIATION_HOME = '/admin/association'
 export const isAssociationWorkspace = (user) => user?.workspace_kind === 'association'
 
 // Where BetterAssociation's entry in a module list goes: its home inside a
-// workspace; for a super admin in a club, the workspace list to open one from.
-// Nobody else reaches it (Super Admin only for now), so they get null.
+// workspace; for a nominated super admin in a club (Users → Set BetterAssociation
+// users, `association_workspace_ids` on /auth/me), the workspace list to open one
+// from. Nobody else reaches it, so they get null. The server is the gate
+// (services/association_access.py); this only presents it.
 export const ASSOCIATION_WORKSPACES = '/admin/super/association-socials'
 export function associationModuleLink(user) {
   if (isAssociationWorkspace(user)) return { to: ASSOCIATION_HOME, paths: [ASSOCIATION_HOME, '/admin/performance', '/admin/social-post'] }
-  if (user?.role === 'super_admin') return { to: ASSOCIATION_WORKSPACES, paths: [ASSOCIATION_WORKSPACES] }
+  if (user?.role === 'super_admin' && (user.association_workspace_ids || []).length > 0) {
+    return { to: ASSOCIATION_WORKSPACES, paths: [ASSOCIATION_WORKSPACES] }
+  }
   return null
 }

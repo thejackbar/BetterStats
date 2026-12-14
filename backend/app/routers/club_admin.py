@@ -2912,7 +2912,7 @@ def _workspace_out(o: Organisation) -> dict:
 
 @router.get("/super/association-workspaces")
 async def list_association_workspaces(
-    _: User = Depends(require_super_admin),
+    me: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Super Admin → Association Socials: every association workspace, the
@@ -2923,13 +2923,17 @@ async def list_association_workspaces(
         .where(Organisation.workspace_kind == "association")
         .order_by(Organisation.archived_at.is_not(None), Organisation.name)
     )).scalars().all()
-    return {"workspaces": [_workspace_out(o) for o in rows]}
+    # BetterAssociation is open only to nominated super admins (services/association_access.py):
+    # every workspace is listed, and can_open says whether this one may open it.
+    from app.services import association_access
+    mine = set(await association_access.workspace_ids_for(db, me.id))
+    return {"workspaces": [{**_workspace_out(o), "can_open": str(o.id) in mine} for o in rows]}
 
 
 @router.post("/super/association-workspaces", status_code=201)
 async def create_association_workspace(
     data: AssociationWorkspaceCreate,
-    _: User = Depends(require_super_admin),
+    me: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Create an association workspace: an organisation with no Cricket
@@ -2982,9 +2986,92 @@ async def create_association_workspace(
                (gen_random_uuid(), :o, 'socials', 'active', NOW(), NOW(), NOW())
         ON CONFLICT (organisation_id, module_key) DO NOTHING
     """), {"o": org.id})
+    # Whoever makes a workspace is put on its BetterAssociation list, so they can open it.
+    from app.services import association_access
+    await association_access.grant(db, me.id, org.id, me.id)
     await db.commit()
     await db.refresh(org)
-    return _workspace_out(org)
+    return {**_workspace_out(org), "can_open": True}
+
+
+class AssociationAccessSet(BaseModel):
+    workspace_ids: list[str]
+
+
+async def _association_access_rows(db: AsyncSession) -> dict:
+    """Every super admin with the workspaces they are nominated for, and the
+    workspaces that can be chosen (archived ones are not offered)."""
+    from app.services import association_access
+    workspaces = (await db.execute(
+        select(Organisation.id, Organisation.name, Organisation.short_name)
+        .where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
+        .order_by(Organisation.name)
+    )).all()
+    supers = (await db.execute(
+        select(User.id, User.username, User.display_name, User.email)
+        .join(ClubMembership, ClubMembership.user_id == User.id)
+        .where(ClubMembership.role == "super_admin")
+        .order_by(func.lower(func.coalesce(User.display_name, User.username)))
+    )).all()
+    users = []
+    for u in supers:
+        users.append({
+            "id": str(u.id), "username": u.username, "display_name": u.display_name, "email": u.email,
+            "workspace_ids": await association_access.workspace_ids_for(db, u.id),
+        })
+    return {
+        "workspaces": [{"id": str(w.id), "name": w.name, "short_name": w.short_name} for w in workspaces],
+        "users": users,
+    }
+
+
+@router.get("/super/association-access")
+async def list_association_access(
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super Admin → Users → Set BetterAssociation users: who may open which
+    association workspace. Only super admins can be nominated."""
+    return await _association_access_rows(db)
+
+
+@router.put("/super/association-access/{user_id}")
+async def set_association_access(
+    user_id: str,
+    data: AssociationAccessSet,
+    me: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the workspaces one super admin may open. Workspaces added are
+    granted, workspaces left out are revoked (the row is kept, marked
+    revoked_at and revoked_by). Archived workspaces keep their grants."""
+    from app.services import association_access
+    try:
+        uid = uuid.UUID(user_id)
+        wanted = {uuid.UUID(w) for w in data.workspace_ids}
+    except ValueError:
+        raise HTTPException(422, "Invalid id")
+    is_super = await db.scalar(
+        select(ClubMembership.user_id).where(ClubMembership.user_id == uid, ClubMembership.role == "super_admin")
+    )
+    if not is_super:
+        raise HTTPException(422, "Only super admins can be BetterAssociation users")
+    live = {
+        r for r in (await db.execute(
+            select(Organisation.id).where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
+        )).scalars().all()
+    }
+    unknown = wanted - live
+    if unknown:
+        raise HTTPException(422, "That is not an association workspace")
+    current = {uuid.UUID(w) for w in await association_access.workspace_ids_for(db, uid)}
+    for org_id in wanted - current:
+        await association_access.grant(db, uid, org_id, me.id)
+    for org_id in current - wanted:
+        await association_access.revoke(db, uid, org_id, me.id)
+    await db.commit()
+    rows = await _association_access_rows(db)
+    return next((u for u in rows["users"] if u["id"] == str(uid)), None)
 
 
 @router.post("/super/clubs", status_code=201)

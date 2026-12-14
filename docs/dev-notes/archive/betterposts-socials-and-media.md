@@ -1676,3 +1676,12 @@ Asked for (November 2026, a club's own results graphic as the reference): a Resu
 - In a workspace the Modules list drops the club tiles and shows only BetterAssociation (Branding is the only club-layout screen a workspace opens).
 - The super admin workspace list's open button now lands on `admin/association` ("Open BetterAssociation").
 - `verify_association_module_browser.mjs`: 60 pass (10 new: the list and switcher for a super admin in a club, none for a club admin, workspace shows only its own module, opening a workspace lands on the module).
+
+## v9.174.1: BetterAssociation open only to nominated super admins (2026-12-14)
+
+- Table `association_access` (migration 421, `services/association_access_ddl.py`): user_id, organisation_id, granted_at/by, revoked_at/by; partial unique index on live rows. Rows are never deleted.
+- Gate: `routers/auth.effective_club_id` returns the home club for a super admin whose active club is an association workspace they hold no live grant for; `switch_club` refuses it with 403 and says where to be added. Every workspace route reads the club through `get_current_club`, so this covers routers/association, routers/performance and the /admin/social workspace branches without touching them.
+- `/club-admin/super/association-access` GET (every super admin with their live workspace ids; unarchived workspaces) and PUT `/{user_id}` (`workspace_ids`; grants the new, revokes the dropped; 422 for a non super admin or a non-workspace id). `/super/association-workspaces` adds `can_open`; creating a workspace grants its maker.
+- Frontend: Users page button and panel (`AssociationUsersPanel`, super admin, cricket only), `associationModuleLink` needs `association_workspace_ids`, the workspace list greys out Open where `can_open` is false.
+- Nobody holds a grant after this deploys: a super admin ticks themselves (and others) on the Users page first.
+- `verify_association_socials.py` harness: runs the new DDL and inserts its super admin as a real user (the grant references users). 99 pass. `verify_association_access.py` 27 pass (control: 22 fail, 5 pass, no crash). `verify_club_links.py` 81, rounds 55, tracker 69 pass. Browser `verify_association_module_browser.mjs` 73 pass. Route audit passes.

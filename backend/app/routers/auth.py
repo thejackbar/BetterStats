@@ -221,6 +221,12 @@ async def effective_club_id(db: AsyncSession, membership: ClubMembership | None,
     if not active or active == membership.club_id:
         return membership.club_id
     if membership.role == "super_admin":
+        # BetterAssociation is open only to the super admins nominated for that
+        # workspace (services/association_access.py): anyone else is scoped back
+        # to their own club, so a stale switch or a revoked grant ends at once.
+        from app.services import association_access
+        if not await association_access.may_act_in(db, user.id, active):
+            return membership.club_id
         return active
     if membership.role == "club_admin":
         from app.services import club_links
@@ -633,6 +639,12 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
     acting_linked = bool(
         role == "club_admin" and membership is not None and eff_id and eff_id != membership.club_id
     )
+    # BetterAssociation: the workspaces this super admin was nominated for
+    # (services/association_access.py). Empty for everyone else, which hides the module.
+    association_workspace_ids: list[str] = []
+    if is_super:
+        from app.services import association_access
+        association_workspace_ids = await association_access.workspace_ids_for(db, current_user.id)
 
     return {
         "id": str(current_user.id),
@@ -666,6 +678,7 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
         "linked_clubs": linked_clubs,
         "can_switch_linked_clubs": bool(linked_clubs),
         "acting_as_linked_club": acting_linked,
+        "association_workspace_ids": association_workspace_ids,
         # The club's primary/owner admin gate: only the primary may request a paid
         # module subscription (any club_admin may request a trial). True for a super
         # admin so the UI never blocks them.
@@ -726,6 +739,12 @@ async def switch_club(
             target = await db.get(Organisation, target_id)
             if not target:
                 raise HTTPException(status_code=404, detail="Club not found")
+            from app.services import association_access
+            if not await association_access.may_act_in(db, current_user.id, target_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="You are not on the BetterAssociation list for that workspace. A super admin can add you under Users.",
+                )
         elif target_id != membership.club_id and not await club_links.can_switch_to(db, membership.club_id, target_id):
             # One answer for "not linked", "inactive", "archived" and "no such
             # club", so this cannot be used to probe which clubs exist.

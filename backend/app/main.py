@@ -4857,6 +4857,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _ASSOC_SOURCES_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 421: BetterAssociation's nominated users (association_access_ddl).
+        # Same one-copy rule: this and alembic's 421 both run the one list.
+        from app.services.association_access_ddl import STATEMENTS as _ASSOC_ACCESS_DDL
+        for _stmt in _ASSOC_ACCESS_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
         from app.services.association_workspace_ddl import STATEMENTS as _ASSOC_WORKSPACE_DDL

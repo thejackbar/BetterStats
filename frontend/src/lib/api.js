@@ -2752,6 +2752,10 @@ export const api = {
     }),
   // Association socials workspaces (BetterSocials only, no club behind them).
   superListAssociationWorkspaces: () => request('/club-admin/super/association-workspaces'),
+  // BetterAssociation's nominated users (routers/club_admin, services/association_access.py).
+  superAssociationAccess: () => request('/club-admin/super/association-access'),
+  superSetAssociationAccess: (userId, workspaceIds) =>
+    request(`/club-admin/super/association-access/${userId}`, { method: 'PUT', body: JSON.stringify({ workspace_ids: workspaceIds }) }),
   superCreateAssociationWorkspace: (data) =>
     request('/club-admin/super/association-workspaces', { method: 'POST', body: JSON.stringify(data) }),
   superCreateClub: (data) =>

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { api } from '../../lib/api'
 import AdminLayout from '../../components/admin/AdminLayout'
 import { useAuth } from '../../contexts/AuthContext'
+import { IS_AFL } from '../../lib/sport'
 
 // A new user starts with access to everything. A Primary Admin can lock someone to
 // one module (a club_member row with access.mode === 'module'). super_admin is
@@ -503,9 +504,101 @@ function UserEditor({ user, currentUserId, onSaved, onClose, modules, catalogue,
   )
 }
 
+// Super Admin only: who may use BetterAssociation, and for which association
+// workspaces (routers/club_admin /super/association-access,
+// services/association_access.py). Only super admins can be nominated; anyone
+// left off cannot open a workspace at all. Each tick saves straight away.
+function AssociationUsersPanel({ meId, onClose, onChangedSelf }) {
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState(null)
+  const [saving, setSaving] = useState('')
+
+  useEffect(() => {
+    api.superAssociationAccess().then(setData).catch(e => setErr(e.message || 'Could not read the list'))
+  }, [])
+
+  const save = async (u, ids) => {
+    setSaving(u.id)
+    setErr(null)
+    try {
+      const row = await api.superSetAssociationAccess(u.id, ids)
+      setData(d => ({ ...d, users: d.users.map(x => (x.id === u.id ? { ...x, ...(row || {}), workspace_ids: row?.workspace_ids ?? ids } : x)) }))
+      if (u.id === meId) onChangedSelf?.()
+    } catch (e) {
+      setErr(e.message || 'Could not save')
+    } finally {
+      setSaving('')
+    }
+  }
+  const toggle = (u, wid) => {
+    const cur = u.workspace_ids || []
+    save(u, cur.includes(wid) ? cur.filter(x => x !== wid) : [...cur, wid])
+  }
+
+  const workspaces = data?.workspaces || []
+  return (
+    <div className="pb-card p-5 mb-6" data-testid="assoc-users-panel">
+      <div className="flex items-start justify-between gap-3 mb-1">
+        <h2 className="font-display font-bold text-lg text-pb-text">BetterAssociation users</h2>
+        <button type="button" onClick={onClose} className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-text">CLOSE</button>
+      </div>
+      <p className="text-pb-faint text-sm mb-4 leading-relaxed">
+        Only the super admins ticked here can open BetterAssociation, and only for the workspaces ticked against them.
+        Anyone left off does not see the module and cannot open a workspace. Changes save as you tick.
+      </p>
+      {err && <div className="mb-3 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-3 py-2" role="alert">{err}</div>}
+      {!data && !err && <p className="font-mono text-[11px] text-pb-faint">Loading…</p>}
+      {data && !workspaces.length && (
+        <p className="text-sm text-pb-dim">There are no association workspaces yet. Create one under Super Admin → Association Socials.</p>
+      )}
+      {data && workspaces.length > 0 && (
+        <div className="flex flex-col">
+          {data.users.map((u, i) => {
+            const on = u.workspace_ids || []
+            return (
+              <div key={u.id} className={`py-3 ${i > 0 ? 'pb-hairline-t' : ''}`} data-testid="assoc-user-row">
+                <div className="flex items-center gap-2 flex-wrap min-w-0">
+                  <span className="text-pb-text text-sm font-medium truncate min-w-0">{u.display_name || u.username}</span>
+                  {u.id === meId && <span className="font-mono text-[9px] text-pb-faintest">(you)</span>}
+                  <span className="font-mono text-[10px] text-pb-faintest">
+                    {on.length ? `${on.length} of ${workspaces.length}` : 'No access'}
+                    {saving === u.id ? ' · saving…' : ''}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label={`Workspaces for ${u.display_name || u.username}`}>
+                  {workspaces.map(w => {
+                    const isOn = on.includes(w.id)
+                    return (
+                      <button key={w.id} type="button" aria-pressed={isOn} disabled={saving === u.id}
+                        onClick={() => toggle(u, w.id)} data-testid="assoc-user-chip"
+                        className={`px-2.5 py-1 rounded-full border text-xs transition-colors disabled:opacity-60 ${
+                          isOn ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-faint'}`}>
+                        {w.short_name || w.name}
+                      </button>
+                    )
+                  })}
+                  {workspaces.length > 1 && (
+                    <button type="button" disabled={saving === u.id}
+                      onClick={() => save(u, on.length === workspaces.length ? [] : workspaces.map(w => w.id))}
+                      className="px-2.5 py-1 rounded-full text-xs font-mono text-pb-faint hover:text-pb-text">
+                      {on.length === workspaces.length ? 'None' : 'All'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function AdminUsers() {
-  const { user: me } = useAuth()
+  const { user: me, refetch } = useAuth()
   const [users, setUsers] = useState([])
+  const [assocOpen, setAssocOpen] = useState(false)
+  const canSetAssociation = me?.role === 'super_admin' && !IS_AFL
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState(null)
   const [selected, setSelected] = useState(null)
@@ -538,14 +631,22 @@ export default function AdminUsers() {
   return (
     <AdminLayout>
       <div className="max-w-4xl">
-        <div className="flex items-start justify-between mb-2">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
           <h1 className="font-display font-bold text-2xl text-pb-text">Club Users</h1>
-          <button
-            onClick={() => { setCreating(true); setSelected(null) }}
-            className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg"
-          >
-            + Add user
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {canSetAssociation && (
+              <button type="button" onClick={() => setAssocOpen(o => !o)} aria-expanded={assocOpen} data-testid="set-assoc-users"
+                className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded border pb-hairline text-pb-text hover:bg-pb-surface2">
+                Set BetterAssociation users
+              </button>
+            )}
+            <button
+              onClick={() => { setCreating(true); setSelected(null) }}
+              className="font-mono text-[10px] tracking-wide3 uppercase px-4 py-2 rounded bg-pb-accent text-pb-bg"
+            >
+              + Add user
+            </button>
+          </div>
         </div>
         <p className="text-pb-faint text-sm mb-6 leading-relaxed">
           New users start with access to everything. The Primary Admin can limit someone to one
@@ -553,6 +654,9 @@ export default function AdminUsers() {
         </p>
 
         {err && <div className="mb-4 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-3 py-2">{err}</div>}
+        {canSetAssociation && assocOpen && (
+          <AssociationUsersPanel meId={me?.id} onClose={() => setAssocOpen(false)} onChangedSelf={() => refetch?.()} />
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="pb-card overflow-hidden">

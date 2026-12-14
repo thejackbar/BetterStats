@@ -88,6 +88,10 @@ async function open(path, viewport = { width: 1600, height: 1000 }, opts = {}) {
   const errors = []
   let sources = opts.sources ?? [SRC]
   let round = null
+  let accessList = {
+    workspaces: [{ id: 'ws-1', name: 'WASTCA', short_name: 'WASTCA' }, { id: 'ws-2', name: 'PSWL', short_name: 'PSWL' }],
+    users: [{ id: 'u1', username: 'staff', display_name: 'Staff', workspace_ids: ['ws-1'] }, { id: 'u2', username: 'sam', display_name: 'Sam', workspace_ids: [] }],
+  }
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('dialog', (d) => d.accept())
   const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -106,7 +110,19 @@ async function open(path, viewport = { width: 1600, height: 1000 }, opts = {}) {
       ...(opts.me || {}),
     }))
     if (p.endsWith('/auth/switch-club')) return route.fulfill(json({ ok: true, club_slug: null }))
-    if (/super\/association-workspaces/.test(p)) return route.fulfill(json({ workspaces: [{ id: 'ws-1', name: 'WASTCA', short_name: 'WASTCA', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', archived_at: null }] }))
+    if (/super\/association-workspaces/.test(p)) return route.fulfill(json({ workspaces: [
+      { id: 'ws-1', name: 'WASTCA', short_name: 'WASTCA', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', archived_at: null, can_open: true },
+      { id: 'ws-2', name: 'PSWL', short_name: 'PSWL', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', archived_at: null, can_open: false },
+    ] }))
+    if (p.endsWith('/club-admin/super/association-access')) return route.fulfill(json(accessList))
+    if (/\/club-admin\/super\/association-access\//.test(p) && m === 'PUT') {
+      const id = p.split('/').pop()
+      const body = JSON.parse(req.postData() || '{}')
+      accessList = { ...accessList, users: accessList.users.map((u) => (u.id === id ? { ...u, workspace_ids: body.workspace_ids } : u)) }
+      return route.fulfill(json(accessList.users.find((u) => u.id === id)))
+    }
+    if (p.endsWith('/club-admin/users/capabilities')) return route.fulfill(json({ modules: [], catalogue: [] }))
+    if (p.endsWith('/club-admin/users')) return route.fulfill(json([{ id: 'u1', username: 'staff', display_name: 'Staff', role: 'super_admin', last_login_at: null }]))
     if (p.endsWith('/admin/association/sources') && m === 'GET') return route.fulfill(json({ sources }))
     if (p.endsWith('/admin/association/sources') && m === 'POST') {
       const body = JSON.parse(req.postData() || '{}')
@@ -334,7 +350,7 @@ async function pickerReady(page) {
 }
 
 // ── BetterAssociation sits with the other modules ───────────────────────────
-const CLUB_ME = { club_id: 'c-1', club_slug: 'subiaco', club_name: 'Subiaco', workspace_kind: null, acting_as_club: false, entitlements: { modules: ['socials', 'select'], status: 'active' } }
+const CLUB_ME = { club_id: 'c-1', club_slug: 'subiaco', club_name: 'Subiaco', workspace_kind: null, acting_as_club: false, entitlements: { modules: ['socials', 'select'], status: 'active' }, association_workspace_ids: ['ws-1'] }
 {
   const { ctx, page, calls } = await open('/admin/super/association-socials', { width: 1600, height: 1000 }, { me: CLUB_ME })
   const tile = page.getByTestId('module-association')
@@ -378,6 +394,64 @@ const CLUB_ME = { club_id: 'c-1', club_slug: 'subiaco', club_name: 'Subiaco', wo
     return a ? [...a.parentElement.querySelectorAll('a, [title]')].filter((e) => e !== a).map((e) => e.textContent.trim()) : null
   })
   ck('workspace: no club modules beside it', Array.isArray(beside) && beside.length === 0, JSON.stringify(beside))
+  await ctx.close()
+}
+
+// ── Only nominated super admins (Users → Set BetterAssociation users) ───────
+{
+  const { ctx, page } = await open('/admin/bettersocials', { width: 1600, height: 1000 }, { me: { ...CLUB_ME, association_workspace_ids: [] } })
+  await waitFor(page.getByRole('link', { name: /BetterSelect/ }), 20000)
+  ck('a super admin not on the list: BetterSelect is listed (the page drew)', await seen(page.getByRole('link', { name: /BetterSelect/ })))
+  ck('a super admin not on the list: no BetterAssociation in Modules', !(await seen(page.getByTestId('module-association'))))
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/super/association-socials', { width: 1600, height: 1000 }, { me: CLUB_ME })
+  await waitFor(page.getByTestId('assoc-workspace'))
+  const rows = page.getByTestId('assoc-workspace')
+  ck('workspace list: a workspace not on your list says so', await seen(rows.nth(1).getByTestId('assoc-not-listed')) && !(await seen(rows.nth(0).getByTestId('assoc-not-listed'))))
+  ck('workspace list: and its open button is greyed out',
+    await rows.nth(1).getByRole('button', { name: /Open BetterAssociation/ }).isDisabled().catch(() => false)
+    && !(await rows.nth(0).getByRole('button', { name: /Open BetterAssociation/ }).isDisabled().catch(() => true)))
+  await ctx.close()
+}
+{
+  const { ctx, page, calls } = await open('/admin/users', { width: 1600, height: 1000 }, { me: CLUB_ME })
+  const btn = page.getByTestId('set-assoc-users')
+  ck('users page: a super admin can "Set BetterAssociation users"', await waitFor(btn))
+  await press(btn)
+  await waitFor(page.getByTestId('assoc-user-row'))
+  ck('users page: every super admin is a row', (await page.getByTestId('assoc-user-row').count()) === 2)
+  const pressedOf = (row) => page.getByTestId('assoc-user-row').nth(row).getByTestId('assoc-user-chip').evaluateAll((els) => els.map((e) => `${e.textContent}:${e.getAttribute('aria-pressed')}`).join(','))
+  ck('users page: the saved picks show', (await pressedOf(0)) === 'WASTCA:true,PSWL:false' && (await pressedOf(1)) === 'WASTCA:false,PSWL:false', `${await pressedOf(0)} | ${await pressedOf(1)}`)
+  await press(page.getByTestId('assoc-user-row').nth(1).getByRole('button', { name: 'PSWL' }))
+  await page.waitForTimeout(500)
+  const put = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/club-admin/super/association-access/u2')).at(-1)
+  ck('users page: ticking a workspace saves that user\'s list', put && JSON.stringify(JSON.parse(put.body).workspace_ids) === '["ws-2"]', put?.body)
+  ck('users page: the tick shows', (await pressedOf(1)) === 'WASTCA:false,PSWL:true', await pressedOf(1))
+  await press(page.getByTestId('assoc-user-row').nth(0).getByRole('button', { name: 'WASTCA' }))
+  await page.waitForTimeout(500)
+  const off = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/club-admin/super/association-access/u1')).at(-1)
+  ck('users page: unticking sends the list without it', off && JSON.stringify(JSON.parse(off.body).workspace_ids) === '[]', off?.body)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/users-assoc.png` })
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/users', { width: 390, height: 844 }, { me: CLUB_ME })
+  await waitFor(page.getByTestId('set-assoc-users'))
+  await press(page.getByTestId('set-assoc-users'))
+  await waitFor(page.getByTestId('assoc-user-row'))
+  await page.waitForTimeout(400)
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  ck('390px: the users page with the panel open has no horizontal overflow', (await page.getByTestId('assoc-user-row').count()) > 0 && over <= 0, `over by ${over}px`)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/users-assoc-390.png` })
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/users', { width: 1600, height: 1000 }, { me: { ...CLUB_ME, role: 'club_admin' } })
+  await waitFor(page.getByText('Club Users'), 20000)
+  ck('users page: a club admin sees the page', await seen(page.getByText('Club Users')))
+  ck('users page: but no BetterAssociation button', !(await seen(page.getByTestId('set-assoc-users'))))
   await ctx.close()
 }
 
