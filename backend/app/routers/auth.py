@@ -218,6 +218,13 @@ async def effective_club_id(db: AsyncSession, membership: ClubMembership | None,
     if membership is None:
         return None
     active = getattr(user, "active_club_id", None)
+    if membership.role != "super_admin":
+        # A BetterAssociation user (their membership is on an association
+        # workspace) works only in the workspaces they hold a live grant for,
+        # and in none once they hold none (services/association_access.py).
+        from app.services import association_access
+        if await association_access.is_workspace(db, membership.club_id):
+            return await association_access.member_scope(db, user.id, membership.club_id, active)
     if not active or active == membership.club_id:
         return membership.club_id
     if membership.role == "super_admin":
@@ -246,6 +253,11 @@ async def get_current_club(
     if not membership:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No club membership found")
     eff_id = await effective_club_id(db, membership, current_user)
+    if eff_id is None:
+        # A BetterAssociation user who holds no workspace any more: nothing to
+        # scope to, and never their home workspace by fallback.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="You no longer have access to a BetterAssociation workspace.")
     acting_as_override = eff_id != membership.club_id
     # Eager-load per-module subscriptions so the entitlement gate enforces
     # read-time trial expiry exactly (see app/auth/modules.py).
@@ -338,7 +350,11 @@ async def login(data: LoginRequest, response: Response, request: Request, db: As
     # bookkeeping org that was never meant to be "activated" like a real
     # club, so gating their login on it would make provisioning a sales
     # account depend on an unrelated admin action.
-    if membership.role not in ("super_admin", "sales"):
+    # A BetterAssociation user's home is an association workspace, which is
+    # never is_active (it has no public site and never syncs). Whether they may
+    # work in it is the grant check on every request (association_access).
+    is_workspace_home = bool(club and getattr(club, "workspace_kind", None) == "association" and club.archived_at is None)
+    if membership.role not in ("super_admin", "sales") and not is_workspace_home:
         if not club or not club.is_active:
             await _log(False, login_audit.REASON_CLUB_INACTIVE,
                        user_id=user.id, org_id=membership.club_id)
@@ -619,7 +635,10 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
         club = None
     # active_club_id may dangle (acted-as club deleted, or since archived) —
     # fall back to home.
-    if club is None and membership is not None:
+    # A BetterAssociation user with no workspace left is scoped to nothing:
+    # never fall back to their home workspace.
+    association_locked = bool(membership) and eff_id is None
+    if club is None and membership is not None and not association_locked:
         club = home_club
         eff_id = membership.club_id
 
@@ -641,10 +660,19 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
     )
     # BetterAssociation: the workspaces this super admin was nominated for
     # (services/association_access.py). Empty for everyone else, which hides the module.
-    association_workspace_ids: list[str] = []
-    if is_super:
-        from app.services import association_access
-        association_workspace_ids = await association_access.workspace_ids_for(db, current_user.id)
+    # BetterAssociation: the workspaces this person may open
+    # (services/association_access.py). A super admin's come from Users → Set
+    # BetterAssociation users; a BetterAssociation user's are the workspaces they
+    # were invited into. Empty for everyone else, which hides the module.
+    from app.services import association_access
+    association_user = bool(
+        membership and role != "super_admin"
+        and await association_access.is_workspace(db, membership.club_id)
+    )
+    association_workspaces: list[dict] = []
+    if is_super or association_user:
+        association_workspaces = await association_access.workspaces_for(db, current_user.id)
+    association_workspace_ids = [w["id"] for w in association_workspaces]
 
     return {
         "id": str(current_user.id),
@@ -679,6 +707,11 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
         "can_switch_linked_clubs": bool(linked_clubs),
         "acting_as_linked_club": acting_linked,
         "association_workspace_ids": association_workspace_ids,
+        "association_workspaces": association_workspaces,
+        # A BetterAssociation user's login belongs to BetterAssociation alone;
+        # association_locked is true once they hold no workspace.
+        "association_user": association_user,
+        "association_locked": association_user and association_locked,
         # The club's primary/owner admin gate: only the primary may request a paid
         # module subscription (any club_admin may request a trial). True for a super
         # admin so the UI never blocks them.
@@ -719,6 +752,7 @@ async def switch_club(
     (and a page reload) resolves to the acted-as club until they switch again.
     """
     from app.services import club_links
+    from app.services import association_access as association_access_mod
 
     result = await db.execute(
         select(ClubMembership).where(ClubMembership.user_id == current_user.id)
@@ -745,6 +779,10 @@ async def switch_club(
                     status_code=403,
                     detail="You are not on the BetterAssociation list for that workspace. A super admin can add you under Users.",
                 )
+        elif await association_access_mod.is_workspace(db, membership.club_id):
+            # A BetterAssociation user moves between the workspaces they hold.
+            if not await association_access_mod.has_access(db, current_user.id, target_id):
+                raise HTTPException(status_code=403, detail="You do not have access to that workspace")
         elif target_id != membership.club_id and not await club_links.can_switch_to(db, membership.club_id, target_id):
             # One answer for "not linked", "inactive", "archived" and "no such
             # club", so this cannot be used to probe which clubs exist.

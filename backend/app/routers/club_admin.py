@@ -2998,26 +2998,48 @@ class AssociationAccessSet(BaseModel):
     workspace_ids: list[str]
 
 
+class AssociationUserCreate(BaseModel):
+    username: str
+    display_name: Optional[str] = None
+    email: str
+    mobile_number: Optional[str] = None
+    workspace_ids: list[str]
+
+
+async def _live_workspace_ids(db: AsyncSession) -> set:
+    return set((await db.execute(
+        select(Organisation.id).where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
+    )).scalars().all())
+
+
 async def _association_access_rows(db: AsyncSession) -> dict:
-    """Every super admin with the workspaces they are nominated for, and the
-    workspaces that can be chosen (archived ones are not offered)."""
+    """Everyone who can hold BetterAssociation access, with the workspaces they
+    hold: every super admin, and every BetterAssociation user (a login whose
+    membership is on an association workspace). Workspaces that can be chosen
+    are the unarchived ones."""
     from app.services import association_access
     workspaces = (await db.execute(
         select(Organisation.id, Organisation.name, Organisation.short_name)
         .where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
         .order_by(Organisation.name)
     )).all()
-    supers = (await db.execute(
-        select(User.id, User.username, User.display_name, User.email)
-        .join(ClubMembership, ClubMembership.user_id == User.id)
-        .where(ClubMembership.role == "super_admin")
-        .order_by(func.lower(func.coalesce(User.display_name, User.username)))
-    )).all()
+    people = (await db.execute(_text("""
+        SELECT u.id, u.username, u.display_name, u.email, u.last_login_at,
+               (u.password_hash IS NULL AND u.invite_token IS NOT NULL) AS invite_pending,
+               CASE WHEN cm.role = 'super_admin' THEN 'super_admin' ELSE 'association' END AS kind
+        FROM users u
+        JOIN club_memberships cm ON cm.user_id = u.id
+        JOIN organisations o ON o.id = cm.club_id
+        WHERE cm.role = 'super_admin' OR o.workspace_kind = 'association'
+        ORDER BY (cm.role = 'super_admin'), lower(coalesce(u.display_name, u.username))
+    """))).mappings().all()
     users = []
-    for u in supers:
+    for u in people:
         users.append({
-            "id": str(u.id), "username": u.username, "display_name": u.display_name, "email": u.email,
-            "workspace_ids": await association_access.workspace_ids_for(db, u.id),
+            "id": str(u["id"]), "username": u["username"], "display_name": u["display_name"], "email": u["email"],
+            "kind": u["kind"], "invite_pending": bool(u["invite_pending"]),
+            "last_login_at": u["last_login_at"].isoformat() if u["last_login_at"] else None,
+            "workspace_ids": await association_access.workspace_ids_for(db, u["id"]),
         })
     return {
         "workspaces": [{"id": str(w.id), "name": w.name, "short_name": w.short_name} for w in workspaces],
@@ -3030,9 +3052,10 @@ async def list_association_access(
     _: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Super Admin → Users → Set BetterAssociation users: who may open which
-    association workspace. Only super admins can be nominated."""
-    return await _association_access_rows(db)
+    """Super Admin → Users → BetterAssociation users: who may open which
+    association workspace. Super admins and invited BetterAssociation users."""
+    from app.services.email_service import email_is_live
+    return {**await _association_access_rows(db), "email_live": email_is_live()}
 
 
 @router.put("/super/association-access/{user_id}")
@@ -3042,27 +3065,23 @@ async def set_association_access(
     me: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Set the workspaces one super admin may open. Workspaces added are
-    granted, workspaces left out are revoked (the row is kept, marked
-    revoked_at and revoked_by). Archived workspaces keep their grants."""
+    """Set the workspaces one person may open. Workspaces added are granted,
+    workspaces left out are revoked (the row is kept, marked revoked_at and
+    revoked_by). A BetterAssociation user left with none cannot work anywhere
+    until given one again. A club's own users cannot be given access: they log
+    in to their club."""
     from app.services import association_access
     try:
         uid = uuid.UUID(user_id)
         wanted = {uuid.UUID(w) for w in data.workspace_ids}
     except ValueError:
         raise HTTPException(422, "Invalid id")
-    is_super = await db.scalar(
-        select(ClubMembership.user_id).where(ClubMembership.user_id == uid, ClubMembership.role == "super_admin")
-    )
-    if not is_super:
-        raise HTTPException(422, "Only super admins can be BetterAssociation users")
-    live = {
-        r for r in (await db.execute(
-            select(Organisation.id).where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
-        )).scalars().all()
-    }
-    unknown = wanted - live
-    if unknown:
+    m = (await db.execute(
+        select(ClubMembership.role, ClubMembership.club_id).where(ClubMembership.user_id == uid)
+    )).first()
+    if not m or not (m.role == "super_admin" or await association_access.is_workspace(db, m.club_id)):
+        raise HTTPException(422, "Only super admins and BetterAssociation users can hold BetterAssociation access")
+    if wanted - await _live_workspace_ids(db):
         raise HTTPException(422, "That is not an association workspace")
     current = {uuid.UUID(w) for w in await association_access.workspace_ids_for(db, uid)}
     for org_id in wanted - current:
@@ -3072,6 +3091,85 @@ async def set_association_access(
     await db.commit()
     rows = await _association_access_rows(db)
     return next((u for u in rows["users"] if u["id"] == str(uid)), None)
+
+
+@router.post("/super/association-users", status_code=201)
+async def create_association_user(
+    data: AssociationUserCreate,
+    background_tasks: BackgroundTasks,
+    me: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Invite a BetterAssociation user, the way a club invites a colleague
+    (create_club_user): no password is set here; the account gets an invite
+    token and the person sets their own password from /login?invite=<token>.
+
+    Their one membership is a club_admin row on the first workspace chosen
+    (their home), and they are granted every workspace chosen, so they log in
+    straight to BetterAssociation and work only there. The invite link is
+    returned to the super admin as well, with whether email is live, so an
+    invite never silently goes nowhere."""
+    from app.services import association_access
+    from app.services.email_service import email_is_live
+    username = (data.username or "").strip().lower()
+    email = (data.email or "").strip().lower()
+    if not username:
+        raise HTTPException(422, "Username is required")
+    if not email or not _INVITE_EMAIL_RE.match(email):
+        raise HTTPException(422, "A valid email address is required to send the invite")
+    try:
+        ids = list(dict.fromkeys(uuid.UUID(w) for w in data.workspace_ids))
+    except ValueError:
+        raise HTTPException(422, "Invalid workspace id")
+    if not ids:
+        raise HTTPException(422, "Choose at least one workspace")
+    if set(ids) - await _live_workspace_ids(db):
+        raise HTTPException(422, "That is not an association workspace")
+    if (await db.execute(_text("SELECT 1 FROM users WHERE username = :u"), {"u": username})).first():
+        raise HTTPException(409, "Username already in use")
+
+    new_user_id = uuid.uuid4()
+    invite_token = _secrets.token_urlsafe(32)
+    invite_expires = _datetime.now(_timezone.utc) + _timedelta(days=_INVITE_TOKEN_TTL_DAYS)
+    await db.execute(
+        _text(
+            "INSERT INTO users (id, username, display_name, email, mobile_number, "
+            "password_hash, invite_token, invite_token_expires_at, failed_login_count, ui_preferences) "
+            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp, 0, CAST('{}' AS JSONB))"
+        ),
+        {"id": str(new_user_id), "u": username, "d": (data.display_name or "").strip() or None,
+         "e": email, "m": _clean_mobile(data.mobile_number), "tok": invite_token, "exp": invite_expires},
+    )
+    home = ids[0]
+    await db.execute(
+        _text(
+            "INSERT INTO club_memberships (id, club_id, user_id, role, capabilities) "
+            "VALUES (:id, :club, :uid, 'club_admin', CAST('[]' AS JSONB))"
+        ),
+        {"id": str(uuid.uuid4()), "club": str(home), "uid": str(new_user_id)},
+    )
+    for org_id in ids:
+        await association_access.grant(db, new_user_id, org_id, me.id)
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=home, user_id=me.id,
+        action="create_association_user", target_type="user", target_id=str(new_user_id),
+        details={"username": username, "email": email, "workspaces": [str(i) for i in ids]},
+    )
+    await db.commit()
+
+    home_name = await db.scalar(select(Organisation.name).where(Organisation.id == home))
+    from app.config.settings import settings as _settings
+    from app.services.user_invite import send_invite_email
+    invite_link = f"{_settings.public_base_url}/login?invite={invite_token}"
+    background_tasks.add_task(
+        send_invite_email, email=email, display_name=data.display_name or username,
+        club_name=f"{home_name} (BetterAssociation)", link=invite_link,
+    )
+    rows = await _association_access_rows(db)
+    row = next((u for u in rows["users"] if u["id"] == str(new_user_id)), None)
+    return {**(row or {}), "invite_link": invite_link, "email_live": email_is_live()}
 
 
 @router.post("/super/clubs", status_code=201)
@@ -6753,8 +6851,8 @@ async def create_club_user(
     await db.execute(
         _text(
             "INSERT INTO users (id, username, display_name, email, mobile_number, "
-            "password_hash, invite_token, invite_token_expires_at) "
-            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp)"
+            "password_hash, invite_token, invite_token_expires_at, failed_login_count, ui_preferences) "
+            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp, 0, CAST('{}' AS JSONB))"
         ),
         {
             "id": str(new_user_id), "u": username, "d": data.display_name,

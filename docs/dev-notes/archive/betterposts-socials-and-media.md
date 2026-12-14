@@ -1685,3 +1685,22 @@ Asked for (November 2026, a club's own results graphic as the reference): a Resu
 - Frontend: Users page button and panel (`AssociationUsersPanel`, super admin, cricket only), `associationModuleLink` needs `association_workspace_ids`, the workspace list greys out Open where `can_open` is false.
 - Nobody holds a grant after this deploys: a super admin ticks themselves (and others) on the Users page first.
 - `verify_association_socials.py` harness: runs the new DDL and inserts its super admin as a real user (the grant references users). 99 pass. `verify_association_access.py` 27 pass (control: 22 fail, 5 pass, no crash). `verify_club_links.py` 81, rounds 55, tracker 69 pass. Browser `verify_association_module_browser.mjs` 73 pass. Route audit passes.
+
+## v9.174.2: BetterAssociation users (2026-12-14)
+
+v9.174.1 limited BetterAssociation to nominated super admins. The ask now: add someone to BetterAssociation the way a club adds a colleague, and once they log in they see BetterAssociation in the sidebar.
+
+**Who they are.** A BetterAssociation user is an ordinary `users` row with one `club_memberships` row, role `club_admin`, whose club is an association workspace (the first one ticked), plus a live `association_access` row per workspace ticked. There is no new role and no migration. `POST /club-admin/super/association-users` (super admin only) makes all of that in one transaction: a NULL password and a 7-day invite token like `create_club_user`, the grants, an audit entry, then the invite email in the background. The response carries `invite_link` and `email_live`, so with the console provider the Users panel shows the link to copy instead of claiming an email went (rule 26). The insert names `failed_login_count` and `ui_preferences` explicitly rather than leaning on server defaults.
+
+**Scope.** `effective_club_id` gains a branch for a non-super membership whose club is a workspace: `association_access.member_scope` keeps the active workspace if still granted, else the home workspace if granted, else any granted one, else None. None means locked: `get_current_club` and `require_module` 403, `/auth/me` returns `club_id: null` and `association_locked: true` and does not fall back to the home club (that fallback would have shown a revoked workspace's name). `switch_club` for such a user needs `has_access` on the target, so a club id or an ungranted workspace is 403. The existing super admin branch is unchanged.
+
+**Login.** Workspaces are always `is_active = false`, and login refused a `club_admin` of an inactive club. An unarchived workspace home is now let through; archiving the workspace still shuts its users out.
+
+**PUT access.** `/super/association-access/{user_id}` now takes a super admin or a BetterAssociation user; anyone else is still 422. The list groups people by `kind` (`association`, `super_admin`) and flags `invite_pending`.
+
+**UI.** Users → BetterAssociation users has an Add form (username, name, email, mobile, workspace chips) and an invited banner with the link. In the workspace, the sidebar footer has a workspace picker when the person holds two or more; it posts `switch-club` and lands on `admin/association`. `AssociationRedirect` shows a "No BetterAssociation workspace" card with Log out for a locked user.
+
+**Verification.**
+- `verify_association_access.py` 53/0 on Postgres 16. Control on v9.174.1: 24 fail, 29 pass, no crash (the passes are the earlier super admin checks plus two guards that hold either way). The harness now runs `club_link_ddl` and creates `audit_logs` column for column, because login reads `club_links` and the create writes an audit entry; without the latter the swallowed audit error aborted the transaction.
+- `verify_association_rounds.py` 55/0, `verify_association_socials.py` 99/0 (its three logged harness-table warnings are identical on the previous commit), `verify_performance_tracker.py` 69/0, `verify_club_links` 81/0, route audit PASS.
+- `verify_association_module_browser.mjs` 91/0 in Chromium: the add form's request body, the invite banner, the new row; a real login on `/login` landing on `/admin/association` with the picker listing both workspaces and switching posts the second; the Modules tile; the locked card; 390px on the home and the add form. Control on the v9.174.1 build: 12 fail, 79 pass, no crash. The login landing passes on the old frontend because the old backend was what refused these users, which the backend control covers.

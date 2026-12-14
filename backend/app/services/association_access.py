@@ -1,13 +1,18 @@
-"""BetterAssociation access: only the super admins Better nominates, and only
-for the workspaces chosen for each of them (table association_access, migration
-421, services/association_access_ddl.py).
+"""BetterAssociation access: only the people Better nominates, and only for the
+workspaces chosen for each of them (table association_access, migration 421,
+services/association_access_ddl.py).
 
-The gate sits where a super admin acts as another organisation
-(routers/auth.effective_club_id) and at the switch itself
-(POST /auth/switch-club), so every workspace route is covered at once: a super
-admin without a live grant for a workspace is scoped back to their own club.
-It fails closed: no row, a revoked row, or a lookup that cannot answer means no
-access.
+Two kinds of people hold grants:
+  * super admins, who act as a workspace through the club switcher;
+  * BetterAssociation users, invited by a super admin like a club invites a
+    colleague. Their one membership is a club_admin row on a workspace (their
+    home), and their grants say which workspaces they may work in.
+
+The gate sits in routers/auth.effective_club_id (which every club-scoped route
+reads through get_current_club) and at the switch itself (POST
+/auth/switch-club), so every workspace route is covered at once. It fails
+closed: no row or a revoked row means no access, and a BetterAssociation user
+with no live grant is scoped to nothing at all (403 everywhere).
 """
 from __future__ import annotations
 
@@ -41,6 +46,32 @@ async def may_act_in(db: AsyncSession, user_id, org_id) -> bool:
     if not await is_workspace(db, org_id):
         return True
     return await has_access(db, user_id, org_id)
+
+
+async def member_scope(db: AsyncSession, user_id, home_id, active_id):
+    """The workspace a BetterAssociation user works in: the one they switched to
+    if they still hold it, else their home workspace if they still hold that,
+    else their first other grant. None when they hold none (locked out)."""
+    allowed = await workspace_ids_for(db, user_id)
+    if active_id and str(active_id) in allowed:
+        return active_id
+    if str(home_id) in allowed:
+        return home_id
+    return uuid.UUID(allowed[0]) if allowed else None
+
+
+async def workspaces_for(db: AsyncSession, user_id) -> list[dict]:
+    """The live workspaces a person holds, with names, for the workspace picker."""
+    if (await db.execute(text("SELECT to_regclass('public.association_access')"))).scalar() is None:
+        return []
+    rows = (await db.execute(text("""
+        SELECT o.id, o.name, o.short_name FROM association_access a
+        JOIN organisations o ON o.id = a.organisation_id
+        WHERE a.user_id = CAST(:u AS uuid) AND a.revoked_at IS NULL
+          AND o.workspace_kind = 'association' AND o.archived_at IS NULL
+        ORDER BY o.name
+    """), {"u": str(user_id)})).all()
+    return [{"id": str(r.id), "name": r.name, "short_name": r.short_name} for r in rows]
 
 
 async def workspace_ids_for(db: AsyncSession, user_id) -> list[str]:

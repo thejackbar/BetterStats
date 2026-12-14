@@ -33,9 +33,27 @@ function LeaveWorkspace() {
   )
 }
 
+// Someone who holds more than one workspace (Users → BetterAssociation users)
+// moves between them here; the server checks the grant on the switch.
+function WorkspacePicker() {
+  const { user, switchClub } = useAuth()
+  const list = user?.association_workspaces || []
+  if (list.length < 2) return null
+  return (
+    <label className="block mb-2.5">
+      <span className="block font-mono text-[9px] tracking-wide2 text-pb-faintest uppercase mb-1">Workspace</span>
+      <select value={user.club_id || ''} data-testid="workspace-picker"
+        onChange={(e) => { if (e.target.value && e.target.value !== user.club_id) switchClub(e.target.value, 'admin/association') }}
+        className="w-full min-w-0 bg-pb-surface2 border pb-hairline rounded px-2 py-1 text-xs text-pb-text">
+        {list.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+      </select>
+    </label>
+  )
+}
+
 export default function AssociationLayout({ children, ...rest }) {
   return (
-    <ModuleLayout moduleName="Association" nav={ASSOCIATION_NAV} sidebarFooterTop={<LeaveWorkspace />} {...rest}>
+    <ModuleLayout moduleName="Association" nav={ASSOCIATION_NAV} sidebarFooterTop={<><WorkspacePicker /><LeaveWorkspace /></>} {...rest}>
       {children}
     </ModuleLayout>
   )

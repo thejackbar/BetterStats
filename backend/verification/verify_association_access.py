@@ -22,7 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("SECRET_KEY", "verify-secret-key-for-tests-only")
 
-from fastapi import HTTPException  # noqa: E402
+from fastapi import BackgroundTasks, HTTPException, Response  # noqa: E402
+from starlette.requests import Request  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
@@ -85,6 +86,14 @@ async def setup():
         await conn.execute(text("CREATE SCHEMA public"))
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE organisations ADD COLUMN IF NOT EXISTS workspace_kind TEXT"))
+        # audit_logs is a raw-SQL lifespan table (main.py), copied column for column.
+        await conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS audit_logs (id SERIAL PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW(), "
+            "org_id UUID NOT NULL, user_id UUID, action TEXT NOT NULL, target_type TEXT, target_id TEXT, "
+            "details JSONB DEFAULT '{}')"))
+        from app.services.club_link_ddl import STATEMENTS as LINK_DDL
+        for stmt in LINK_DDL:
+            await conn.execute(text(stmt))
         for stmt in ACCESS_DDL + ACCESS_DDL:  # the lifespan re-runs it on every boot: idempotent
             await conn.execute(text(stmt))
 
@@ -181,6 +190,7 @@ async def main():
         made = await attempt("Carl creates one", lambda: ca.create_association_workspace(
             ca.AssociationWorkspaceCreate(name="Country Socials"), carl, db))
         check("whoever creates a workspace is put on its list", g(made, "can_open"), True)
+        made_id = g(made, "id", default=str(uuid.uuid4()))
         me_c = await attempt("me carl", lambda: auth_router._build_me(carl, db))
         check("and /me lists it", g(me_c, "association_workspace_ids"), [g(made, "id")])
 
@@ -200,6 +210,73 @@ async def main():
         check("setting the same list again changes nothing", same, 3)
         check("a club admin cannot read the list",
               await status_of(lambda: auth_router.require_super_admin(clubber, db)), 403)
+
+        print("\n[association users] invited like a club colleague, BetterAssociation only")
+        Create = getattr(ca, "AssociationUserCreate", None)
+        make = getattr(ca, "create_association_user", None)
+        new = await attempt("invite", lambda: make(Create(username="Eve.Assoc", display_name="Eve", email="eve@example.com",
+                                                          workspace_ids=[str(pswl), str(wastca)]), BackgroundTasks(), anna, db)) if make else None
+        check("the invite link comes back to the super admin", "/login?invite=" in (g(new, "invite_link") or ""))
+        check("and whether email is live", isinstance(g(new, "email_live"), bool))
+        check("she holds both workspaces", sorted(g(new, "workspace_ids", default=[])), sorted([str(wastca), str(pswl)]))
+        check("listed as a BetterAssociation user, invite pending", (g(new, "kind"), g(new, "invite_pending")), ("association", True))
+        eve_id = g(new, "id")
+        row = (await db.execute(text(
+            "SELECT u.password_hash IS NULL, u.invite_token IS NOT NULL, cm.club_id::text, cm.role "
+            "FROM users u JOIN club_memberships cm ON cm.user_id = u.id WHERE u.username = 'eve.assoc'"))).first()
+        check("no password set, an invite token, a club_admin row on the first workspace ticked",
+              tuple(row) if row else None, (True, True, str(pswl), "club_admin"))
+        check("a taken username is refused (409)", await status_of(lambda: make(Create(username="eve.assoc", email="x@example.com",
+              workspace_ids=[str(wastca)]), BackgroundTasks(), anna, db)) if make else None, 409)
+        check("no workspace is refused (422)", await status_of(lambda: make(Create(username="nobody", email="n@example.com",
+              workspace_ids=[]), BackgroundTasks(), anna, db)) if make else None, 422)
+        check("a club is not a workspace (422)", await status_of(lambda: make(Create(username="nobody", email="n@example.com",
+              workspace_ids=[str(club)]), BackgroundTasks(), anna, db)) if make else None, 422)
+        check("a bad email is refused (422)", await status_of(lambda: make(Create(username="nobody", email="nope",
+              workspace_ids=[str(wastca)]), BackgroundTasks(), anna, db)) if make else None, 422)
+        check("only a super admin may invite one (403 for a club admin)",
+              await status_of(lambda: auth_router.require_super_admin(clubber, db)), 403)
+
+        # She accepts the invite (sets a password) and logs in.
+        await db.execute(text("UPDATE users SET password_hash = :h, invite_token = NULL WHERE username = 'eve.assoc'"),
+                         {"h": auth_router._hash_password("a-long-enough-password")})
+        await db.commit()
+        eve = await db.get(User, uuid.UUID(eve_id)) if eve_id else None
+        req = Request({"type": "http", "method": "POST", "path": "/auth/login", "headers": [], "client": ("1.2.3.4", 1)})
+        logged = await attempt("login", lambda: auth_router.login(auth_router.LoginRequest(username="eve.assoc", password="a-long-enough-password"), Response(), req, db)) if eve else None
+        check("she can log in although a workspace is never is_active", g(logged, "association_user") if logged else bool(logged), True)
+        if eve is not None:
+            await db.refresh(eve)
+        me_e = await attempt("me eve", lambda: auth_router._build_me(eve, db)) if eve else None
+        check("/me: she lands in her home workspace", (g(me_e, "club_id"), g(me_e, "workspace_kind")), (str(pswl), "association"))
+        check("/me: both workspaces for the picker, by name",
+              [w["name"] for w in g(me_e, "association_workspaces", default=[])], ["PSWL", "WASTCA"])
+        check("/me: not locked, and no club switcher", (g(me_e, "association_locked"), g(me_e, "can_switch_clubs")), (False, False))
+        check("every workspace route serves her home workspace", await acting(db, eve) if eve else None, str(pswl))
+        check("she switches to her other workspace",
+              await status_of(lambda: auth_router.switch_club(Switch(club_id=str(wastca)), eve, db)) if eve else None, 200)
+        check("and works there", await acting(db, eve) if eve else None, str(wastca))
+        check("she cannot switch into a club (403)",
+              await status_of(lambda: auth_router.switch_club(Switch(club_id=str(club)), eve, db)) if eve else None, 403)
+        check("nor a workspace she does not hold (403)",
+              await status_of(lambda: auth_router.switch_club(Switch(club_id=str(made_id)), eve, db)) if eve else None, 403)
+        lst = await attempt("list", lambda: ca.list_association_access(anna, db))
+        check("the Users panel lists her with the BetterAssociation users",
+              [(u.get("display_name"), u.get("kind")) for u in g(lst, "users", default=[]) if u.get("kind") == "association"], [("Eve", "association")])
+
+        await attempt("take WASTCA off", lambda: ca.set_association_access(eve_id, Access(workspace_ids=[str(pswl)]), anna, db)) if eve_id else None
+        check("taken off the workspace she is in, she is moved to the one she holds", await acting(db, eve) if eve else None, str(pswl))
+        await attempt("take everything off", lambda: ca.set_association_access(eve_id, Access(workspace_ids=[]), anna, db)) if eve_id else None
+        check("with nothing left, every route refuses her (403)", await acting(db, eve) if eve else None, "http 403")
+        me_x = await attempt("me locked", lambda: auth_router._build_me(eve, db)) if eve else None
+        check("/me says she is locked out, and is not scoped to her old workspace",
+              (g(me_x, "association_locked"), g(me_x, "club_id")), (True, None))
+        from app.auth.modules import require_module
+        check("the module gate refuses her too",
+              await status_of(lambda: require_module("socials")(current_user=eve, db=db)) if eve else None, 403)
+        await attempt("give one back", lambda: ca.set_association_access(eve_id, Access(workspace_ids=[str(wastca)]), anna, db)) if eve_id else None
+        check("given one back, she works there again", await acting(db, eve) if eve else None, str(wastca))
+        check("an ordinary club admin's own club is untouched", await acting(db, clubber), str(club))
 
     print(f"\n{PASS} passed, {FAIL} failed")
     await engine.dispose()

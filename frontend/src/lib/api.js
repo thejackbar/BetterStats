@@ -2754,6 +2754,7 @@ export const api = {
   superListAssociationWorkspaces: () => request('/club-admin/super/association-workspaces'),
   // BetterAssociation's nominated users (routers/club_admin, services/association_access.py).
   superAssociationAccess: () => request('/club-admin/super/association-access'),
+  superCreateAssociationUser: (data) => request('/club-admin/super/association-users', { method: 'POST', body: JSON.stringify(data) }),
   superSetAssociationAccess: (userId, workspaceIds) =>
     request(`/club-admin/super/association-access/${userId}`, { method: 'PUT', body: JSON.stringify({ workspace_ids: workspaceIds }) }),
   superCreateAssociationWorkspace: (data) =>
