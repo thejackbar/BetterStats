@@ -2,15 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 import BetterSocialsLayout from '../../components/admin/BetterSocialsLayout'
+import AssociationRoundPicker from '../../components/association/AssociationRoundPicker'
 import {
   roundView, roundText, winText, ordinal, pulledComps, LEADER_TABLES, seasonBoards, seasonBlocks, milestoneRows,
 } from '../../lib/performanceRound'
 
-// Performance Tracker (Association Socials). One page per round across every
-// grade the association follows. A grade is added by pasting ONE
-// play.cricket.com.au match link from the round; the backend
-// (services/performance_round.py) reads the whole grade round from it, and the
-// grade takes its name from Cricket Australia's (renameable).
+// Round Tracker (BetterAssociation, began as the Performance Tracker). One page
+// per weekend across every grade the association follows. A weekend is pulled
+// from the round picker (a saved association, its ticked grades and a weekend:
+// components/association/AssociationRoundPicker), which writes one weekend
+// reference per grade; one grade can still be added by pasting a match link.
+// The backend (services/performance_round.py) reads each grade's weekend, and
+// the grade takes its name from Cricket Australia's (renameable).
 //
 // The page is built to be read: one grade filter at the top that every section
 // follows, each section folds away (remembered in this browser), and each has a
@@ -91,7 +94,7 @@ function Section({ id, title, summary, folded, onFold, posts, onPost, controls, 
         {posts && posts.length > 0 && (
           <span className="flex flex-wrap gap-1">
             {posts.map(p => (
-              <button key={p.template} type="button" className="btn-secondary btn-sm" onClick={() => onPost(p.template)} data-testid={`post-${p.template}`}>
+              <button key={p.template} type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={() => onPost(p.template)} data-testid={`post-${p.template}`}>
                 {posts.length > 1 ? p.label : 'Make post'}
               </button>
             ))}
@@ -293,7 +296,8 @@ export default function AdminPerformanceTracker() {
   // Read one grade's round from its link. A grade with no name of its own takes
   // Cricket Australia's ("PSWL South A").
   const pull = async (key, linkOverride) => {
-    const comp = round.data.competitions.find(c => c.key === key)
+    // `round` may be an older render's (a weekend pull starts a new round): the link is passed in then.
+    const comp = round?.data?.competitions?.find(c => c.key === key)
     const link = (linkOverride ?? comp?.link ?? '').trim()
     if (!link) { setComp(key, { pull: { kind: 'invalid', message: 'Paste a match link first.' } }); return }
     setPulling(s => ({ ...s, [key]: true }))
@@ -316,6 +320,60 @@ export default function AdminPerformanceTracker() {
   }
   const pullAll = async () => {
     for (const c of round.data.competitions) if ((c.link || '').trim()) await pull(c.key)
+  }
+
+  // A weekend from the round picker: every grade it names becomes a competition
+  // of this round (a round already on that weekend is filled again, anything
+  // else starts a new round, so a tracked weekend is never overwritten), then
+  // each is pulled, three at a time.
+  const [weekBusy, setWeekBusy] = useState('')
+  const pullWeekend = async ({ grades, week, label }) => {
+    await flush()
+    setError('')
+    const marker = `week=${week}`
+    const comps0 = round?.data?.competitions || []
+    const sameWeek = comps0.length > 0 && comps0.every(c => (c.link || '').includes(marker))
+    let base = round
+    try {
+      if (!base || (comps0.length > 0 && !sameWeek)) {
+        const d = await api.performanceCreateRound()
+        await loadList()
+        base = { ...d, data: withDefaults(d.data) }
+        setPicked([])
+      }
+    } catch (e) { setError(e.message); return }
+    const held = new Map((sameWeek ? comps0 : []).map(c => [c.link, c]))
+    const comps = grades.map((g, i) => {
+      const was = held.get(g.link)
+      return was ? { ...was } : { key: `w${Date.now().toString(36)}${i}`, name: g.name, link: g.link }
+    })
+    const rounds = [...new Set(grades.map(g => g.round).filter(Boolean))]
+    const sat = new Date(`${week}T00:00:00`)
+    sat.setDate(sat.getDate() + 5)
+    const satIso = `${sat.getFullYear()}-${String(sat.getMonth() + 1).padStart(2, '0')}-${String(sat.getDate()).padStart(2, '0')}`
+    setRound({
+      ...base,
+      round_label: base.round_label && sameWeek ? base.round_label : (rounds.length === 1 ? `${rounds[0]} · ${label}` : `Weekend of ${label}`),
+      round_date: satIso,
+      data: { ...base.data, competitions: comps },
+    })
+    pending.current = null
+    // Let the new round land in state before the pulls write into it.
+    await new Promise(r => setTimeout(r, 0))
+    update(p => ({ ...p }))
+    let done = 0
+    setWeekBusy(`0 of ${comps.length} grades read`)
+    const queue = [...comps]
+    const worker = async () => {
+      while (queue.length) {
+        const c = queue.shift()
+        await pull(c.key, c.link)
+        done += 1
+        setWeekBusy(`${done} of ${comps.length} grades read`)
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    setWeekBusy('')
   }
   const addGrade = async () => {
     const link = newLink.trim()
@@ -381,7 +439,7 @@ export default function AdminPerformanceTracker() {
   const actions = (
     <div className="flex items-center gap-2">
       {saveState && <span className="font-mono text-[10px] text-pb-faint" data-testid="save-state">{saveState.toUpperCase()}</span>}
-      <button type="button" className="btn-primary btn-sm" onClick={newRound}>New round</button>
+      <button type="button" className="btn-primary !px-3 !py-1.5 !text-xs" onClick={newRound}>New round</button>
     </div>
   )
 
@@ -404,15 +462,21 @@ export default function AdminPerformanceTracker() {
   const nextShown = v ? v.nextRound.filter(n => n.fixtures.length) : []
 
   return (
-    <BetterSocialsLayout title="Performance Tracker" actions={actions}>
+    <BetterSocialsLayout title="Round Tracker" actions={actions}>
       <div className="max-w-5xl mx-auto">
         {error && <div className="mb-3 p-3 rounded border border-red-400 text-sm text-red-600" role="alert">{error}</div>}
+
+        {/* Pull a weekend: the association's ticked grades, one weekend, one press */}
+        <section className="mb-3 rounded border pb-hairline bg-pb-surface p-4" data-testid="pull-weekend">
+          <h2 className="text-base font-semibold text-pb-text mb-2">Pull a weekend</h2>
+          <AssociationRoundPicker mode="done" onPull={pullWeekend} busy={!!weekBusy || Object.values(pulling).some(Boolean)}
+            status={weekBusy || null} pullLabel="Pull all" />
+        </section>
 
         {rounds !== null && !round && (
           <div className="p-6 rounded border pb-hairline bg-pb-surface text-center">
             <p className="text-sm text-pb-text mb-1">No rounds tracked yet.</p>
-            <p className="text-xs text-pb-dim mb-3">Start one, paste a match link for each grade you follow, and the round's results, performers, milestones, ladders and next round come through.</p>
-            <button type="button" className="btn-primary btn-sm" onClick={newRound}>Track a round</button>
+            <p className="text-xs text-pb-dim mb-3">Pick your grades and a weekend above and press Pull all. The weekend's results, performers, milestones, ladders and next round come through.</p>
           </div>
         )}
 
@@ -431,19 +495,20 @@ export default function AdminPerformanceTracker() {
                   value={round.round_label || ''} placeholder="Round" aria-label="Round"
                   onChange={(e) => update(p => ({ ...p, round_label: e.target.value }))} />
                 <span className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="btn-secondary btn-sm" onClick={copy}>{copied ? 'Copied' : 'Copy as text'}</button>
-                  <button type="button" className="btn-secondary btn-sm" onClick={download}>Download</button>
-                  <button type="button" className="btn-secondary btn-sm" onClick={print}>Print</button>
-                  <button type="button" className="btn-quiet btn-sm" onClick={archive}>Archive</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={copy}>{copied ? 'Copied' : 'Copy as text'}</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={download}>Download</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={print}>Print</button>
+                  <button type="button" className="btn-ghost !px-2.5 !py-1 !text-xs" onClick={archive}>Archive</button>
                 </span>
               </div>
 
-              {/* Add a grade: paste a link, it reads the round and names itself */}
-              <div className="mt-3 flex flex-wrap sm:flex-nowrap gap-2" data-testid="add-grade">
+              {/* Add one grade: paste a link, it reads the round and names itself */}
+              <p className="mt-3 font-mono text-[9px] tracking-wide2 text-pb-faint uppercase">Or add one grade by link</p>
+              <div className="mt-1 flex flex-wrap sm:flex-nowrap gap-2" data-testid="add-grade">
                 <input className={`${INPUT} font-mono flex-1 basis-56`} value={newLink} onChange={(e) => setNewLink(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') addGrade() }}
                   placeholder="Paste any match link from the round to add a grade" aria-label="Match link for a new grade" />
-                <button type="button" className="btn-primary btn-sm shrink-0" onClick={addGrade} disabled={!newLink.trim()}>Add grade</button>
+                <button type="button" className="btn-primary !px-3 !py-1.5 !text-xs shrink-0" onClick={addGrade} disabled={!newLink.trim()}>Add grade</button>
               </div>
               <p className="text-[11px] text-pb-faint mt-1">Open any match from the round on play.cricket.com.au and copy the address. The whole grade round is read from it and the grade takes its own name, which you can change.</p>
 
@@ -463,14 +528,14 @@ export default function AdminPerformanceTracker() {
                             <input className={`${INPUT} font-mono flex-1 basis-40`} value={c.link || ''} aria-label={`${c.name || 'Grade'} match link`}
                               placeholder="https://play.cricket.com.au/match/…" onChange={(e) => setComp(c.key, { link: e.target.value })}
                               onKeyDown={(e) => { if (e.key === 'Enter') pull(c.key) }} />
-                            <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => pull(c.key)} disabled={!!pulling[c.key]}>
+                            <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs shrink-0" onClick={() => pull(c.key)} disabled={!!pulling[c.key]}>
                               {pulling[c.key] ? 'Pulling…' : c.pull?.kind === 'round' ? 'Pull again' : 'Pull'}
                             </button>
-                            <button type="button" className="btn-quiet btn-sm shrink-0" onClick={() => removeGrade(c.key)} aria-label={`Remove ${c.name || 'grade'}`}>✕</button>
+                            <button type="button" className="btn-ghost !px-2.5 !py-1 !text-xs shrink-0" onClick={() => removeGrade(c.key)} aria-label={`Remove ${c.name || 'grade'}`}>✕</button>
                           </div>
                         </div>
                       ))}
-                      <button type="button" className="btn-secondary btn-sm" onClick={pullAll} disabled={Object.values(pulling).some(Boolean)}>Pull every grade again</button>
+                      <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={pullAll} disabled={Object.values(pulling).some(Boolean)}>Pull every grade again</button>
                     </div>
                   )}
                 </div>

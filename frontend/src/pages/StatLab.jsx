@@ -356,7 +356,7 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Most no-balls bowled (career)',    target: 'player_career', sortBy: 'no_balls',            sortDir: 'desc', filters: [{ field: 'no_balls', op: 'gte', value: '1' }], context: {} },
       { type: 'preset', label: 'Most maidens (career)',            target: 'player_career', sortBy: 'maidens',             sortDir: 'desc', filters: [], context: {} },
       // Special bowling reports
-      { type: 'derived', key: 'hat_tricks',                        label: 'Hat tricks',                description: 'From Admin → Awards (manually recorded).' },
+      { type: 'derived', key: 'hat_tricks',                        label: 'Hat tricks',                description: 'Ticked on a match page or typed in Admin → Awards.' },
       { type: 'derived', key: 'ducks_inflicted',                   label: 'Most ducks inflicted',      description: 'Bowlers who dismissed batters for 0 most often.' },
       { type: 'derived', key: 'golden_ducks_inflicted',            label: 'Most golden ducks inflicted', description: 'Bowlers who dismissed batters for 0 off 0–1 balls.' },
       // The batter's side of this ("Highest C&B count") is under Batting; this
@@ -2690,10 +2690,24 @@ function ResultsTable({ rows, columns, target, activeDerived, clientSort, onSort
               ))}
               {columns.map(col => (
                 <td key={col.key} className="py-2.5 pr-3 text-right">
+                  {col.links && Array.isArray(row[col.links]) && row[col.links].length ? (
+                    // A column the server pairs with a list of matches (the hat-trick board): each opens its
+                    // scorecard. The text column beside it is what sorting and the CSV read.
+                    <span className="font-mono pb-num">
+                      {row[col.links].map((m, mi) => (
+                        <span key={m.game_id} className="whitespace-nowrap">
+                          {mi > 0 && ', '}
+                          <Link to={`/games/${m.game_id}`} data-testid="statlab-match-link"
+                            className="text-pb-accent hover:underline">{m.label || 'Scorecard'}</Link>
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
                   <span className={`font-mono pb-num ${(clientSort.col === col.key || (sortBy === col.key && !clientSort.col)) ? 'font-bold' : ''}`}
                         style={{ color: (clientSort.col === col.key || (sortBy === col.key && !clientSort.col)) ? 'var(--pb-accent)' : 'var(--pb-text)' }}>
                     {formatCell(row[col.key], col)}
                   </span>
+                  )}
                 </td>
               ))}
             </tr>

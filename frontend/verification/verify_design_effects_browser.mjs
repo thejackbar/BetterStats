@@ -37,6 +37,12 @@ const revealMore = async (page, testId, moreId) => {
   const m = page.getByTestId(moreId)
   if (await m.count()) { await m.first().click().catch(() => {}); await page.waitForTimeout(150) }
 }
+// A render error is caught by the app's ErrorBoundary ("Something went wrong") and
+// never reaches pageerror, so the boundary's console line counts as a page error too.
+const watchErrors = (page, errors) => {
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => { if (m.type() === 'error' && /Uncaught render error/.test(m.text())) errors.push(m.text().slice(0, 200)) })
+}
 const press = async (loc) => { try { if (await loc.count()) { await loc.first().click(); return true } } catch { /* reported by the check */ } return false }
 
 const CLUB = { id: 'org-1', name: 'Test Cricket Club', short_name: 'TCC', slug: 'tcc', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', theme_config: null }
@@ -72,7 +78,7 @@ async function openEditor({ settings = CLUB, assoc = false, viewport = { width: 
   const page = await ctx.newPage()
   const errors = []
   const writes = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  watchErrors(page, errors)
   page.on('dialog', (d) => d.accept())
   const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
   await page.route('**/api/**', (route) => {
@@ -483,7 +489,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   const page = await ctx.newPage()
   const errors = []
   const gets = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  watchErrors(page, errors)
   const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
   await page.route('**/api/**', (route) => {
     const url = route.request().url()
@@ -577,7 +583,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   const page = await ctx.newPage()
   const errors = []
   const asks = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  watchErrors(page, errors)
   const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
   await page.route('**/api/**', (route) => {
     const url = route.request().url()
@@ -637,7 +643,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   const page = await ctx.newPage()
   const errors = []
   const asks = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  watchErrors(page, errors)
   const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
   await page.route('**/api/**', (route) => {
     const url = route.request().url()
@@ -794,7 +800,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
     const page = await ctx.newPage()
     const errors = []
     const writes = []
-    page.on('pageerror', (e) => errors.push(String(e)))
+    watchErrors(page, errors)
     await page.route('**/api/**', (route) => {
       const url = route.request().url()
       if (route.request().method() !== 'GET') writes.push({ url, body: route.request().postData() })
@@ -945,7 +951,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true })
   const page = await ctx.newPage()
   const errors = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  watchErrors(page, errors)
   const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
   await page.route('**/api/**', (route) => {
     const url = route.request().url()
@@ -1001,7 +1007,7 @@ const tilesOf = async (page) => page.evaluate(() => [...document.querySelectorAl
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
     const page = await ctx.newPage()
     const errors = []
-    page.on('pageerror', (e) => errors.push(String(e)))
+    watchErrors(page, errors)
     const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) })
     await page.route('**/api/**', (route) => {
       const url = route.request().url()

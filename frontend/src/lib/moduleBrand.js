@@ -16,6 +16,7 @@ import adminLogo from '../assets/modules/betteradmin.svg'
 import iqLogo from '../assets/modules/betteriq.svg'
 import fantasyLogo from '../assets/modules/betterfantasy.svg'
 import scoutLogo from '../assets/modules/betterscout.svg'
+import associationLogo from '../assets/modules/betterassociation.svg'
 
 // accent     — the named brand colour, legible on the dark navy UI
 // accentRgb  — space-separated channels for the layouts' --pb-accent-rgb
@@ -37,6 +38,10 @@ export const MODULE_BRAND = {
   // magenta-violet sits in the same violet family as BetterIQ (analytical
   // cousins) but stays visually distinct from it.
   scout:   { name: 'BetterScout',   accent: '#C026D3', accentRgb: '192 38 211', logo: scoutLogo },
+  // BetterAssociation: an association socials workspace's own module (no club
+  // behind it). Not billable: entitlement stays on `socials`. Orange, a colour no
+  // club module wears, so a workspace never looks like a club's BetterSocials.
+  association: { name: 'BetterAssociation', accent: '#F97316', accentRgb: '249 115 22', logo: associationLogo },
 }
 
 // The various registries key modules differently (marketing uses slugs, the
@@ -53,6 +58,7 @@ const ALIAS = {
   betteriq: 'iq',
   betterfantasy: 'fantasy', betterfantasycricket: 'fantasy', fantasycricket: 'fantasy',
   betterscout: 'scout',
+  betterassociation: 'association',
 }
 
 // Resolve a module key/slug to its brand. Falls back to the Core (green) so a

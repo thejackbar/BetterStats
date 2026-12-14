@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import grassroots_scores_client as gr
 from app.services.social_competition import (
+    _week_round_name,
     _club_of,
     _labels,
     _round_cards,
@@ -361,6 +362,22 @@ def _performer_line(p: dict) -> str:
 
 # ── Next round ────────────────────────────────────────────────────────────────
 
+def _next_week(all_matches: list[dict], round_matches: list[dict]) -> list[dict]:
+    """A weekend pull's next round: every match whose first day falls in the
+    first later week that has one (the weekend unit, see social_competition)."""
+    from app.services.social_competition import week_monday
+    this_ids = {m.get("id") for m in round_matches}
+    this_last = max((_match_day_time(m, last=True)[0] or "" for m in round_matches), default="")
+    this_week = week_monday(this_last) or ""
+    weeks = sorted({w for m in all_matches if m.get("id") not in this_ids
+                    for w in [week_monday(_match_day_time(m)[0])] if w and w > this_week})
+    if not weeks:
+        return []
+    nxt = weeks[0]
+    return sorted((m for m in all_matches if m.get("id") not in this_ids and week_monday(_match_day_time(m)[0]) == nxt),
+                  key=lambda x: _match_day_time(x))
+
+
 def _next_round(all_matches: list[dict], round_matches: list[dict]) -> list[dict]:
     """The matches of the round that starts after this one ends: the earliest
     round whose first day is later than this round's last day."""
@@ -530,7 +547,7 @@ async def pull_competition(db: AsyncSession, org, raw: str) -> dict:
             })
     upsets.sort(key=lambda u: -(u["winner_rank"] - u["loser_rank"]))
 
-    nxt = _next_round(all_matches, ctx["matches"])
+    nxt = (_next_week if ctx.get("week") else _next_round)(all_matches, ctx["matches"])
     fixtures = []
     for m in nxt:
         home, away = _sides(m)
@@ -562,6 +579,9 @@ async def pull_competition(db: AsyncSession, org, raw: str) -> dict:
         "grade_id": ctx["grade_id"],
         "round": _round_label(ctx["round_name"]),
         "round_id": ctx["round_id"],
+        # A weekend pull names its week; the season's "latest round" check then
+        # skips this weekend's own matches, whatever round each is filed under.
+        **({"week": ctx["week"], "match_ids": [m.get("id") for m in ctx["matches"]]} if ctx.get("week") else {}),
         "season": _season_label(last_day),
         "date": first_day,
         "label": _label(first_day) if first_day else "",
@@ -584,7 +604,7 @@ async def pull_competition(db: AsyncSession, org, raw: str) -> dict:
         "upsets": upsets,
         "upset_gap": UPSET_GAP,
         "next_round": {
-            "round": _round_label(_round_name(nxt[0])) if nxt else "",
+            "round": _round_label((_week_round_name(nxt) if ctx.get("week") else "") or _round_name(nxt[0])) if nxt else "",
             "fixtures": fixtures,
             "match_of_round": match_of_round(fixtures),
         },

@@ -535,6 +535,8 @@ def require_module(module: str):
         # club's: effective_club_id is the single answer to "which club".
         gate_id = membership.club_id if membership.role == "super_admin" \
             else await effective_club_id(db, membership, current_user)
+        if gate_id is None:  # a BetterAssociation user who holds no workspace any more
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Club not found")
         # Eager-load the per-module rows so read-time trial expiry is exact.
         club = await db.get(
             Organisation, gate_id,

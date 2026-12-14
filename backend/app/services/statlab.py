@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from typing import Optional
 from datetime import date
+import json
 import uuid
 
 # The one list of "aggregate-only, no per-game rows behind it" sources
@@ -5395,18 +5396,33 @@ async def derived_top_opening_bowlers(
 async def derived_hat_tricks(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
-    """Hat tricks from the player_achievements table (manually recorded).
+    """Hat tricks from the player_achievements table (typed in Awards, or ticked on a match page).
     Each row in the achievements table represents one hat trick instance; group
-    by player to get the count per player."""
+    by player to get the count per player.
+
+    An honour's `season` holds either a season id (what the match-page tick writes, and Awards when a
+    season is picked) or typed text, so it is read through the season it names: the board shows
+    "2013/14", never the id. A hat-trick linked to a match carries that match, so the board can open
+    its scorecard (`match_links`); `matches` is the same as text, for sorting and the CSV."""
     params = {"org_id": org_id, "limit": min(max(1, limit), 500)}
-    sql = """
+    sql = r"""
         WITH ht AS (
             SELECT
                 pa.player_id,
                 COALESCE(NULLIF(pa.player_name, ''), '?') AS player_name,
-                pa.season,
-                pa.detail
+                CASE
+                    WHEN s.name IS NOT NULL THEN s.name
+                    -- An id whose season is gone says nothing a person can read.
+                    WHEN pa.season ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NULL
+                    ELSE NULLIF(BTRIM(pa.season), '')
+                END AS season_name,
+                g.id AS game_id,
+                g.played_at
             FROM player_achievements pa
+            LEFT JOIN seasons s ON s.id = CASE
+                WHEN pa.season ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN pa.season::uuid ELSE NULL END
+            LEFT JOIN v_effective_games g ON g.id = pa.linked_game_id
             WHERE pa.org_id = CAST(:org_id AS UUID)
               AND (
                 LOWER(COALESCE(pa.subcategory, '')) = 'hat tricks'
@@ -5419,7 +5435,14 @@ async def derived_hat_tricks(
             COALESCE(player_id::text, MD5(player_name)) AS player_id,
             player_name,
             COUNT(*)::int AS hat_tricks,
-            STRING_AGG(DISTINCT NULLIF(season, ''), ', ' ORDER BY NULLIF(season, '')) AS seasons
+            STRING_AGG(DISTINCT season_name, ', ' ORDER BY season_name) AS seasons,
+            STRING_AGG(TO_CHAR(played_at, 'FMDD Mon YYYY'), ', ' ORDER BY played_at)
+                FILTER (WHERE game_id IS NOT NULL) AS matches,
+            COALESCE(
+                JSONB_AGG(JSONB_BUILD_OBJECT('game_id', game_id::text,
+                                             'label', TO_CHAR(played_at, 'FMDD Mon YYYY'))
+                          ORDER BY played_at) FILTER (WHERE game_id IS NOT NULL),
+                '[]'::jsonb) AS match_links
         FROM ht
         GROUP BY player_id, player_name
         ORDER BY hat_tricks DESC, player_name ASC
@@ -5427,7 +5450,15 @@ async def derived_hat_tricks(
     """
     params["offset"] = offset
     result = await session.execute(text(sql), params)
-    return [dict(r) for r in result.mappings()]
+    rows = []
+    for r in result.mappings():
+        row = dict(r)
+        links = row.get("match_links")
+        if isinstance(links, str):   # a driver that hands JSONB back as text
+            links = json.loads(links)
+        row["match_links"] = links or []
+        rows.append(row)
+    return rows
 
 
 # ─── C&B dismissals — separate from generic 'caught' ──────────────────────────
@@ -6171,11 +6202,13 @@ DERIVED_QUERIES: dict[str, dict] = {
     # Hat tricks — from manually-recorded achievements
     "hat_tricks": {
         "label": "Hat tricks",
-        "description": "Hat tricks recorded in Admin → Awards. Manual entries.",
+        "description": "Hat tricks ticked on a match page or typed in Admin → Awards.",
         "fn": derived_hat_tricks,
         "columns": [
             {"key": "hat_tricks", "label": "HT", "decimal": False},
             {"key": "seasons", "label": "SEASONS"},
+            # Text for sorting and the CSV; the table draws each match as a link to its scorecard.
+            {"key": "matches", "label": "MATCHES", "links": "match_links"},
         ],
     },
     # C&B — caught and bowled (batter view: dismissals)

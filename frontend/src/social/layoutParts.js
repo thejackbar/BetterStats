@@ -141,3 +141,18 @@ export function cleanParts(templateId, raw) {
   })
   return out
 }
+
+// The club's whole set of picks, keyed by post type (`partsKey`), each cleaned
+// against that type's parts. A key this build has no layout for is dropped, and
+// so is a type left with nothing picked.
+export function cleanPartsMap(raw) {
+  const out = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  Object.keys(raw).forEach((group) => {
+    const id = Object.keys(LAYOUT_PARTS).find((t) => partsKey(t) === group)
+    if (!id) return
+    const clean = cleanParts(id, raw[group])
+    if (Object.keys(clean).length) out[group] = clean
+  })
+  return out
+}

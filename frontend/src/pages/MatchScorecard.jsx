@@ -1005,6 +1005,7 @@ export default function MatchScorecard() {
   const [premiersKey, setPremiersKey] = useState(0)
   const [claimTarget, setClaimTarget] = useState(null)
   const [existingPlayers, setExistingPlayers] = useState([])
+  const side = () => orgId || readClubSlug() || user?.club_id || undefined
 
   useEffect(() => {
     // Always DB-first → Grassroots fallback for live/unsynced (api.getScorecard);
@@ -1013,11 +1014,14 @@ export default function MatchScorecard() {
     // Whose side to read the match from: the club in the link, else the club the
     // visitor was last browsing. The server only honours it for a club that
     // played in the game, so a stale one is ignored rather than trusted.
-    api.getScorecard(gameId, orgId || readClubSlug())
+    // A signed-in club member who came from neither (an admin screen remembers no club) reads it
+    // from their own club's side: a shared fixture is otherwise read from whichever club synced it
+    // first, and that club's side shows none of this club's own corrections or hat-tricks.
+    api.getScorecard(gameId, side())
       .then(setGame)
       .catch(e => setError(e.message))
       .finally(() => setLoading(false))
-  }, [gameId])
+  }, [gameId, user?.club_id])
 
   // The owning club: from the scorecard payload itself when the game is ours
   // in the DB, else the legacy ?org= param some links still carry. Drives name
@@ -1116,7 +1120,7 @@ export default function MatchScorecard() {
           clubName={orgData?.name}
           adminClubName={user?.club_name}
           canEdit={canEditFow}
-          onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+          onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
         />
 
         <PremiershipBanner gameId={gameId} orgId={effectiveOrgId} refreshKey={premiersKey} />
@@ -1126,7 +1130,7 @@ export default function MatchScorecard() {
         {canManage && !game.is_manual && (
           <HiddenFillInNames
             gameId={gameId}
-            onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+            onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
           />
         )}
 
@@ -1171,7 +1175,7 @@ export default function MatchScorecard() {
         <FieldingSection fielding={game.fielding ?? []} fmtName={fmtName} />
         <HatTrickPanel
           gameId={gameId}
-          onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+          onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
         />
         <FallOfWicketsSection
           fow={game.fall_of_wickets ?? []}
@@ -1193,7 +1197,7 @@ export default function MatchScorecard() {
           onClose={() => setEditingFow(false)}
           onSaved={() => {
             setEditingFow(false)
-            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />
       )}
@@ -1204,7 +1208,7 @@ export default function MatchScorecard() {
           onClose={() => setEditingExtras(false)}
           onSaved={() => {
             setEditingExtras(false)
-            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />
       )}
@@ -1217,7 +1221,7 @@ export default function MatchScorecard() {
           onClose={() => setClaimTarget(null)}
           onSaved={() => {
             setClaimTarget(null)
-            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />
       )}

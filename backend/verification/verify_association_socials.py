@@ -319,6 +319,13 @@ async def setup():
         await conn.run_sync(Base.metadata.create_all)
         # Independent of the DDL module so the control commit gets the same table.
         await conn.execute(text("ALTER TABLE organisations ADD COLUMN IF NOT EXISTS workspace_kind TEXT"))
+        # BetterAssociation's nominated users (migration 421): creating a workspace grants its maker.
+        try:
+            from app.services.association_access_ddl import STATEMENTS as _ACCESS_DDL
+        except Exception:  # a commit before migration 421
+            _ACCESS_DDL = []
+        for _stmt in _ACCESS_DDL:
+            await conn.execute(text(_stmt))
         # The crest library, copied column for column from association_crest_ddl.
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS association_crests (
@@ -372,6 +379,11 @@ async def main():
     await setup()
     async with Session() as db:
         CURRENT_DB["db"] = db
+        # The super admin is a real user row: creating a workspace puts its maker on
+        # the BetterAssociation list (association_access.user_id references users).
+        await db.execute(text("INSERT INTO users (id, username, password_hash, failed_login_count) VALUES (:i, 'super-verify', 'x', 0)"),
+                         {"i": SuperUser.id})
+        await db.commit()
         print("\n[workspace] create, list and keep off the club lists")
         made = await attempt("create workspace", club_admin_router.create_association_workspace(
             club_admin_router.AssociationWorkspaceCreate(name="Applecross Socials", short_name="Applecross"),
