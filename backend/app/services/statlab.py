@@ -292,6 +292,11 @@ def _dismissal_match_sql(param: str) -> str:
         f"WHEN LOWER(:{param}) = 'lbw'     THEN (LOWER(bi.dismissal_type) LIKE 'lbw%' OR LOWER(bi.dismissal_type) LIKE 'leg before%') "
         f"WHEN LOWER(:{param}) = 'run out' THEN LOWER(bi.dismissal_type) LIKE 'run out%' "
         f"WHEN LOWER(:{param}) = 'hit wicket' THEN LOWER(bi.dismissal_type) LIKE 'hit wicket%' "
+        # NOT OUT IS THE FLAG, NOT THE TEXT. The Not Outs column counts `not_out` (services/dismissal.py:
+        # not out, retired not out and retired hurt), and a club's own scorecard stores a not out with a
+        # blank dismissal. Matching the text 'not out' alone kept only Cricket Australia's plain not outs:
+        # Lily Thompson read 38 not outs unfiltered and 4 with this filter (Payneham, Dec 2026).
+        f"WHEN LOWER(:{param}) = 'not out' THEN (bi.not_out IS TRUE AND bi.did_not_bat IS NOT TRUE) "
         f"ELSE LOWER(COALESCE(bi.dismissal_type, '')) = LOWER(:{param}) END)"
     )
 
