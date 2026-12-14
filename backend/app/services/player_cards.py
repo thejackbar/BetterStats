@@ -429,9 +429,21 @@ def _int(v) -> int:
     return int(v or 0)
 
 
+# The three uploaded photos (up to 8 MB each) live on the player row. Nothing that reads a club's whole player list for
+# cards needs the bytes, only the URLs, so every such read leaves them unloaded: a club with a few hundred photos otherwise
+# pulls gigabytes per request and the Player Cards admin page never finishes loading.
+PHOTO_BLOBS = (Player.photo_data, Player.hero_photo_data, Player.action_photo_data)
+
+
+def without_photo_blobs(stmt):
+    from sqlalchemy.orm import defer
+    return stmt.options(*(defer(c, raiseload=True) for c in PHOTO_BLOBS))
+
+
 async def _club_players(db: AsyncSession, org_id) -> list[Player]:
     from sqlalchemy import select
-    res = await db.execute(select(Player).where(Player.organisation_id == org_id, Player.is_player.is_(True)))
+    res = await db.execute(without_photo_blobs(
+        select(Player).where(Player.organisation_id == org_id, Player.is_player.is_(True))))
     return list(res.scalars().all())
 
 

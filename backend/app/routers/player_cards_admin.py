@@ -118,9 +118,9 @@ async def _payload(db: AsyncSession, club: Organisation) -> dict:
     snap = await cards.club_snapshot(db, club, fresh=True)
     settings = snap["settings"]
     hidden = await cards.hidden_ids(db, club.id)
-    players = (await db.execute(
+    players = (await db.execute(cards.without_photo_blobs(
         select(Player).where(Player.organisation_id == club.id, Player.is_player.is_(True))
-    )).scalars().all()
+    ))).scalars().all()
     rows = []
     for p in players:
         pid = str(p.id)

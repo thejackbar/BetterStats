@@ -66,6 +66,8 @@
 - `frontend/verification/verify_player_cards_browser.mjs`, `_v2_browser.mjs`, `_v3_browser.mjs`, `_page_browser.mjs` (the shell, every address, the three navs), `_suggested_browser.mjs` (suggested swaps, dismissing them, the Wanted tag), `_market_browser.mjs` (the Market, doubles and the pile, a player's page, the Wanted, Doubles and role filters, the Settings opt-out), `_challenges_browser.mjs` (the challenge screens, the squad builder, the admin tab), `_social_browser.mjs` (wish list, spares, card page, counter offers, settings), `_hero_browser.mjs` (full-photo cards keep heads clear of the name, and which photo each kind of card shows), `_designs_browser.mjs` (the designer and what players see of a design), `_community_browser.mjs` (sets, board, feed, showcase, switches) and `_admin_browser.mjs` on the production build (`vite preview`); never rebuild `dist` under a running preview for a long run.
 - Also re-run `verify_merge_carry.py`, `verify_player_page_dashboard.py`, `verify_player_dashboard_and_fines.py`, `audit_route_access.py`.
 
+- **Never load a club's whole player list as full `Player` rows** (v9.174.3.1): the three photo blobs come with them. Wrap the select in `player_cards.without_photo_blobs`, or select the columns you need.
+
 ## Open follow-ups
 
 - Club record special cards; an email or push for a swap request; a season rollover rule for banked packs; figures are not raised to held scorecards. Swaps rest on the PIN, so a club that wants trading to carry weight needs real sign-in first.
