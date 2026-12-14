@@ -4629,6 +4629,9 @@ export const api = {
   commsSegmentExportCsvUrl: (id) => `${BASE}/club-admin/comms/segments/${id}/export.csv`,
   commsSegmentOptions: () => request('/club-admin/comms/segments/options'),
   // The UNION size of a saved segment (rules ∪ static set) — the rail figure.
+  // Opt out the contacts in a segment today. Without apply it only counts and samples; with apply it needs the count it showed.
+  commsSegmentOptOut: (id, body) =>
+    request(`/club-admin/comms/segments/${id}/opt-out-contacts`, { method: 'POST', body: JSON.stringify(body) }),
   commsSegmentSize: (id) => request(`/club-admin/comms/segments/${id}/size`),
   // The frozen hand-picked (static) member set on a segment. Persist immediately.
   commsSegmentMembers: (id) => request(`/club-admin/comms/segments/${id}/members`),

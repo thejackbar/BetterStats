@@ -1113,3 +1113,13 @@ Proof: `backend/verification/verify_comms_live_edit.py` (25 checks, real Postgre
 
 Not changed: an ended campaign is still closed, and a completed club is not reopened when an email is added at the end. Those need a decision about whether finished clubs should get new emails.
 
+## Unsubscribe the current contacts of a segment (v9.174.3)
+
+Asked after "how do you exclude all of the contacts of one or more clubs from all future emails and campaigns": the current committee at a club asked never to be emailed by BetterCricket, and future committee members may feel differently. That ruled out a club-level block, so the answer is a one-time opt-out of the people there now.
+
+- **What exists today, found before building.** Per-contact Subscribed switch; a segment can exclude another segment, but only the segments that carry the exclusion are protected, and a club already inside a running campaign keeps being emailed because campaign recipients pass the send gate (`sendable_where`), not the entry segment; the global suppression list is per address and platform-wide.
+- **Built.** `comms_optout.preview` / `apply` over `comms_segments.resolve_contacts` (so it is exactly the people who can be emailed today and a second apply finds nobody), the route with preview/apply and a stale-count guard, `contact_optout_ddl` (two columns), the activity-log entry, the Directory mirror, and the button plus confirm modal.
+- **Migration number.** Written as 420, then renumbered to 422 when `origin/main` turned out to have 420 and 421 (BetterAssociation). Check `origin/main` for the highest number at merge time, as CLAUDE.md says.
+- **Proof.** `backend/verification/verify_comms_optout.py` (20 checks, real Postgres, real engine and route bodies; `VERIFY_CONTROL=noop` opts out nobody and fails 9, including "a campaign still emails the old contacts") and `frontend/verification/verify_segment_optout_browser.mjs` (15 checks: preview request, count and who, nothing applied before confirm, reason and count on the wire, stale 409, nothing-to-do, club screen has no button, 390px). The browser control is the missing button.
+- **Not built.** A "live" club block that follows criteria. Say if it is wanted for clubs that must never be emailed regardless of who sits on the committee.
+

@@ -4811,6 +4811,9 @@ class CommsContact(Base):
     marketing_club_id = Column(UUID(as_uuid=True), ForeignKey("marketing_clubs.id", ondelete="SET NULL"), nullable=True)
     subscribed = Column(Boolean, nullable=False, server_default="true", default=True)
     unsubscribed_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 422: set when a super admin opted this contact out on a club's behalf; cleared on re-subscribe.
+    unsubscribe_reason = Column(Text, nullable=True)
+    unsubscribed_by = Column(Text, nullable=True)
     bounced = Column(Boolean, nullable=False, server_default="false", default=False)
     bounced_at = Column(TIMESTAMP(timezone=True), nullable=True)
     # Admin exclusion (from the marketing directory) — kept out of every audience,

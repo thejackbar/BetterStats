@@ -53,6 +53,7 @@ from app.models.db import (
 )
 from app.routers.auth import get_current_user, get_current_club, require_super_admin
 from app.services.marketing_org import get_outreach_org, org_is_outreach
+from app.services import comms_optout
 from app.services import email_suppression as suppress
 from app.services import comms_segments
 from app.services import club_page_images, club_teaser_images, club_trial_signup, club_trial_window
@@ -181,6 +182,8 @@ def _contact_out(c: CommsContact, mc: "Optional[MarketingClub]" = None,
         # When the address unsubscribed / hard-bounced (nullable — we don't always
         # have the moment). Powers the "Unsubscribed on …" / "Bounced on …" hover.
         "unsubscribed_at": c.unsubscribed_at.isoformat() if c.unsubscribed_at else None,
+        "unsubscribe_reason": c.unsubscribe_reason,
+        "unsubscribed_by": c.unsubscribed_by,
         "bounced_at": c.bounced_at.isoformat() if c.bounced_at else None,
         "complained": complained,
         "excluded": c.excluded,
@@ -1080,6 +1083,9 @@ async def update_contact(
     if data.subscribed is not None:
         c.subscribed = data.subscribed
         c.unsubscribed_at = None if data.subscribed else datetime.now(timezone.utc)
+        if data.subscribed:
+            c.unsubscribe_reason = None
+            c.unsubscribed_by = None
     c.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok"}
@@ -2450,6 +2456,8 @@ async def get_contact(
         "id": str(c.id), "email": c.email, "name": c.name, "source": c.source,
         "subscribed": c.subscribed, "bounced": c.bounced,
         "unsubscribed_at": c.unsubscribed_at.isoformat() if c.unsubscribed_at else None,
+        "unsubscribe_reason": c.unsubscribe_reason,
+        "unsubscribed_by": c.unsubscribed_by,
         "bounced_at": c.bounced_at.isoformat() if c.bounced_at else None,
         "complained": getattr(c, "complained", False), "excluded": c.excluded,
         "tags": c.tags or [],
@@ -2625,6 +2633,38 @@ async def _segment_or_404(db: AsyncSession, club: Organisation, sid: str) -> Com
     if not s or s.organisation_id != club.id:
         raise HTTPException(status_code=404, detail="Segment not found")
     return s
+
+
+class OptOutSegmentIn(BaseModel):
+    reason: str
+    apply: bool = False
+    expected_count: Optional[int] = None
+
+
+@router.post("/segments/{segment_id}/opt-out-contacts")
+async def opt_out_segment_contacts(
+    segment_id: str,
+    data: OptOutSegmentIn,
+    user: User = _require,
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """Opt out the contacts who are in this segment TODAY, on a club's behalf (the committee asked not to be
+    emailed). Without ``apply`` it only counts and samples. With ``apply`` it needs the ``expected_count``
+    the preview showed, so a segment that changed in between opts out nothing. Contacts added to those
+    clubs later are not affected: they are new people."""
+    seg = await _segment_or_404(db, club, segment_id)
+    reason = (data.reason or "").strip()
+    if len(reason) < 3 or len(reason) > comms_optout.MAX_REASON:
+        raise HTTPException(status_code=422, detail=f"Say why, in a few words (up to {comms_optout.MAX_REASON} characters).")
+    if not data.apply:
+        return {**await comms_optout.preview(db, club, seg), "applied": False}
+    if data.expected_count is None:
+        raise HTTPException(status_code=422, detail="Preview first: say how many contacts you expect.")
+    res = await comms_optout.apply(db, club, seg, user, reason, data.expected_count)
+    if res.get("stale"):
+        raise HTTPException(status_code=409, detail=f"This segment now has {res['contacts']} contacts to opt out, not {data.expected_count}. Nobody was changed. Preview it again.")
+    return {**res, "applied": True}
 
 
 @router.put("/segments/{segment_id}")

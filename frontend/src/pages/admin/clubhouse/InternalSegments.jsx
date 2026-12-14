@@ -6,6 +6,7 @@ import {
 } from '../../../components/admin/ui'
 import { DIRECTORY_FIELD_DEFS } from '../bettercomms/segmentFields'
 import { CrudPanes, DetailPane } from './crudShell'
+import OptOutContactsButton from './OptOutContacts'
 import {
   useSegments, RuleBuilder, SegmentListPane, SegmentTitleRow, SegmentRefPicker, segmentKind,
   DefinitionSection,
@@ -89,6 +90,7 @@ export default function InternalSegments() {
                         <Button size="sm" as="a" href={api.commsSegmentExportCsvUrl(s.draft.id)}
                           title="Download this segment's current contacts">Export CSV</Button>
                       )}
+                      {s.draft.id && <OptOutContactsButton segment={s.draft} total={s.total} />}
                     </>}
                   />
                 )
