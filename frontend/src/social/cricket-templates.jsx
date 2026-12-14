@@ -145,6 +145,11 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         node.style.fontSize = next + 'px'
       }
       if (lines > 1) { node.style.display = prevDisplay; node.style.webkitLineClamp = prevClamp }
+      // The measuring loop writes the size straight onto the node, and React only
+      // rewrites a style it sees change. When the group's size lands, this effect
+      // runs again (report changes with it) after React has drawn the group size,
+      // so leaving the node at its own size here undid the group on screen.
+      node.style.fontSize = (cap != null && cap < next ? cap : next) + 'px'
       setSize(next)
       report(next)
     }
@@ -157,7 +162,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, slack, lineSlack, report, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, lineSlack, report, cap, ...measureDeps])
 
   return (
     <div
