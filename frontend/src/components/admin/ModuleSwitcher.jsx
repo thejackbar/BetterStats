@@ -3,7 +3,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { dashboardTiles } from '../../lib/modules'
 import { moduleBrand } from '../../lib/moduleBrand'
 import { IS_AFL } from '../../lib/sport'
-import { ASSOCIATION_HOME, isAssociationWorkspace } from './AssociationLayout'
+import { ASSOCIATION_HOME, associationModuleLink, isAssociationWorkspace } from './AssociationLayout'
 
 // Quick module switcher — one pill per Better module the club can reach, each in
 // that module's own brand colour with its logo, the current module highlighted.
@@ -95,6 +95,9 @@ export default function ModuleSwitcher({ className = '', wrap = false, compact =
       mod.built && (mod.alwaysOpen || (mod.isGroup ? mod.members.some(m => hasModule(m.key)) : hasModule(mod.key)))
     )
 
+  // Super admins see BetterAssociation with the rest (football has none).
+  const assoc = IS_AFL ? null : associationModuleLink(user)
+
   return (
     <div className={`items-center gap-1 ${wrap ? 'flex-wrap' : 'overflow-x-auto pb-no-scrollbar'} ${className}`}>
       <Pill to={CORE.to} brand={moduleBrand(CORE.key)} label={IS_AFL ? 'Football' : suffixOf(CORE.name)}
@@ -107,6 +110,11 @@ export default function ModuleSwitcher({ className = '', wrap = false, compact =
           label={suffixOf(tile.name)} active={pathIsActive(pathname, tile.paths || tilePaths(tile))}
           title={tile.name} onNavigate={onNavigate} forceLabel={wrap} compact={compact} />
       ))}
+      {assoc && (
+        <Pill to={assoc.to} brand={moduleBrand('association')} label="Association"
+          active={pathIsActive(pathname, assoc.paths)} title="BetterAssociation: open a workspace"
+          onNavigate={onNavigate} forceLabel={wrap} compact={compact} />
+      )}
     </div>
   )
 }

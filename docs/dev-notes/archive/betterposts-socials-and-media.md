@@ -1669,3 +1669,10 @@ Asked for (November 2026, a club's own results graphic as the reference): a Resu
 - Round Tracker: "Pull a weekend" fills a round already on that weekend, or starts a new one (a tracked weekend is never overwritten), names it "Round 5 · Sat 7 Nov" (or "Weekend of Sat 7 Nov" when rounds differ), dates it the Saturday and pulls each grade by its weekend link.
 - Undefined `btn-secondary`, `btn-quiet` and `btn-sm` classes on the tracker rendered as unstyled text; replaced with `btn-ghost` and sized `btn-primary`.
 - Verification: `backend/verification/verify_association_rounds.py` 55 pass; the previous commit fails 46 and passes 9 (gate, round-id reads), no crash. `verify_performance_tracker.py` 69 and `verify_association_socials.py` 99 still pass. `frontend/verification/verify_association_module_browser.mjs` 50 pass; `verify_association_socials_browser.mjs` 63 pass. Route audit passes.
+
+## v9.174.0.1: BetterAssociation in the Modules list (2026-12-14)
+
+- `AssociationLayout.associationModuleLink(user)`: `/admin/association` inside a workspace, `/admin/super/association-socials` for a super admin in a club, else null. `AdminLayout`'s Modules list renders it after `dashboardTiles()` (`data-testid="module-association"`), and `ModuleSwitcher` adds an Association pill after the club tiles. Both skip it on football (`IS_AFL`).
+- In a workspace the Modules list drops the club tiles and shows only BetterAssociation (Branding is the only club-layout screen a workspace opens).
+- The super admin workspace list's open button now lands on `admin/association` ("Open BetterAssociation").
+- `verify_association_module_browser.mjs`: 60 pass (10 new: the list and switcher for a super admin in a club, none for a club admin, workspace shows only its own module, opening a workspace lands on the module).

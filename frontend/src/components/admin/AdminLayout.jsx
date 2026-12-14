@@ -4,6 +4,8 @@ import { useAuth } from '../../contexts/AuthContext'
 import { CAP } from '../../lib/capabilities'
 import { dashboardTiles } from '../../lib/modules'
 import { moduleBrand } from '../../lib/moduleBrand'
+import { associationModuleLink } from './AssociationLayout'
+import { IS_AFL } from '../../lib/sport'
 import BookmarkButton from './BookmarkButton'
 import { api } from '../../lib/api'
 import { SITE_VERSION } from '../../version'
@@ -606,7 +608,8 @@ export default function AdminLayout({ children }) {
                 that unlocks them); BetterIQ shows "Soon". */}
             <div className="pb-2 mb-1 border-b pb-hairline-b">
               <div className="pb-1 px-2 font-mono text-[10px] tracking-wide3 text-pb-faint uppercase">Modules</div>
-              {dashboardTiles().map(mod => {
+              {/* A workspace's only module is BetterAssociation; a club's tiles mean nothing there. */}
+              {(user?.workspace_kind === 'association' ? [] : dashboardTiles()).map(mod => {
                 // Core (BetterStats) being live is a hard prerequisite for the
                 // whole platform: when it's not, EVERYTHING locks — including the
                 // alwaysOpen tiles (BetterStats itself and the BetterSocials hub,
@@ -651,6 +654,23 @@ export default function AdminLayout({ children }) {
                   </div>
                 )
               })}
+              {(() => {
+                // BetterAssociation sits with the other modules: inside a
+                // workspace it is home; a super admin in a club opens the
+                // workspace list (Super Admin only for now).
+                const assoc = IS_AFL ? null : associationModuleLink(user)
+                if (!assoc) return null
+                const brand = moduleBrand('association')
+                return (
+                  <Link to={assoc.to} onClick={() => setMobileOpen(false)} data-testid="module-association"
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded transition-colors font-display font-bold text-[13px] text-pb-text ${
+                      isActive(assoc.to) ? 'bg-pb-surface2' : 'hover:bg-pb-surface2'
+                    }`}>
+                    <img src={brand.logo} alt="" className="w-4 h-4 rounded shrink-0" />
+                    <span className="truncate">Better<span style={{ color: brand.accent }}>Association</span></span>
+                  </Link>
+                )
+              })()}
             </div>
 
             {visibleSections.map((section, i) => (

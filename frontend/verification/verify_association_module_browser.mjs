@@ -103,7 +103,10 @@ async function open(path, viewport = { width: 1600, height: 1000 }, opts = {}) {
     if (/\/auth\/me/.test(p)) return route.fulfill(json({
       id: 'u1', username: 'staff', role: 'super_admin', club_id: 'ws-1', club_slug: null, club_name: 'WASTCA', workspace_kind: 'association',
       acting_as_club: true, home_club_name: 'BetterCricket', can_switch_clubs: true, entitlements: { modules: ['socials'], status: 'active' },
+      ...(opts.me || {}),
     }))
+    if (p.endsWith('/auth/switch-club')) return route.fulfill(json({ ok: true, club_slug: null }))
+    if (/super\/association-workspaces/.test(p)) return route.fulfill(json({ workspaces: [{ id: 'ws-1', name: 'WASTCA', short_name: 'WASTCA', logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', archived_at: null }] }))
     if (p.endsWith('/admin/association/sources') && m === 'GET') return route.fulfill(json({ sources }))
     if (p.endsWith('/admin/association/sources') && m === 'POST') {
       const body = JSON.parse(req.postData() || '{}')
@@ -327,6 +330,54 @@ async function pickerReady(page) {
   ck('tracker: dated the Saturday', body.round_date === '2026-11-07', body.round_date)
   ck('tracker: one competition per grade, each with its pull', comps.length === 2 && comps.every((c) => c.pull?.kind === 'round'), JSON.stringify(comps.map((c) => [c.name, c.link, c.pull?.kind])))
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tracker-weekend.png` })
+  await ctx.close()
+}
+
+// ── BetterAssociation sits with the other modules ───────────────────────────
+const CLUB_ME = { club_id: 'c-1', club_slug: 'subiaco', club_name: 'Subiaco', workspace_kind: null, acting_as_club: false, entitlements: { modules: ['socials', 'select'], status: 'active' } }
+{
+  const { ctx, page, calls } = await open('/admin/super/association-socials', { width: 1600, height: 1000 }, { me: CLUB_ME })
+  const tile = page.getByTestId('module-association')
+  const shown = await waitFor(tile)
+  ck('club, super admin: BetterAssociation is in the Modules list', shown)
+  ck('club, super admin: it sits after the club modules', shown && await page.evaluate(() => {
+    const a = document.querySelector('[data-testid="module-association"]')
+    const prev = a?.previousElementSibling
+    return !!prev && /Better/.test(prev.textContent || '') && a.parentElement.firstElementChild?.textContent === 'Modules'
+  }))
+  ck('club, super admin: it opens the workspace list', (await tile.getAttribute('href', { timeout: 3000 }).catch(() => null)) === '/admin/super/association-socials')
+  ck('club, super admin: BetterSelect is still listed beside it', await seen(page.getByRole('link', { name: /BetterSelect/ })))
+  await press(page.getByRole('button', { name: /Open BetterAssociation/ }))
+  await page.waitForURL(/\/admin\/association$/, { timeout: 10000 }).catch(() => {})
+  const sw = calls.find((c) => c.method === 'POST' && c.path.endsWith('/auth/switch-club'))
+  ck('opening a workspace switches into it and lands on BetterAssociation', sw && JSON.parse(sw.body || '{}').club_id === 'ws-1' && /\/admin\/association$/.test(page.url()), `${sw?.body} ${page.url()}`)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/club-modules.png` })
+  await ctx.close()
+}
+{
+  // A module's own sidebar (BetterSelect here) carries the switcher in its footer.
+  const { ctx, page } = await open('/admin/betterselect', { width: 1600, height: 1000 }, { me: CLUB_ME })
+  await waitFor(page.locator('a[title="BetterSelect"]'), 20000)
+  const pill = page.locator('a[title^="BetterAssociation"]')
+  ck('club, super admin: the module switcher has an Association pill', (await pill.count()) > 0 && (await pill.first().getAttribute('href')) === '/admin/super/association-socials')
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/bettersocials', { width: 1600, height: 1000 }, { me: { ...CLUB_ME, role: 'club_admin' } })
+  await waitFor(page.getByRole('link', { name: /BetterSelect/ }), 20000)
+  ck('club admin: the Modules list is there', await seen(page.getByRole('link', { name: /BetterSelect/ })))
+  ck('club admin: no BetterAssociation (super admin only)', !(await seen(page.getByTestId('module-association'))))
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/settings')
+  const tile = page.getByTestId('module-association')
+  ck('workspace: Branding lists BetterAssociation as its module', await waitFor(tile) && (await tile.getAttribute('href')) === '/admin/association')
+  const beside = await page.evaluate(() => {
+    const a = document.querySelector('[data-testid="module-association"]')
+    return a ? [...a.parentElement.querySelectorAll('a, [title]')].filter((e) => e !== a).map((e) => e.textContent.trim()) : null
+  })
+  ck('workspace: no club modules beside it', Array.isArray(beside) && beside.length === 0, JSON.stringify(beside))
   await ctx.close()
 }
 

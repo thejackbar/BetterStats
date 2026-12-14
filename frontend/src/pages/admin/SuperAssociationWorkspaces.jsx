@@ -84,10 +84,10 @@ export default function SuperAssociationWorkspaces() {
                   <div className="font-mono text-[10px] text-pb-faint">{w.archived_at ? 'Archived' : (w.short_name || 'No short name')}</div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button onClick={() => open(w.id, 'admin/social-post')} disabled={!!opening || !!w.archived_at}
+                  <button onClick={() => open(w.id, 'admin/association')} disabled={!!opening || !!w.archived_at}
                     className="px-3 py-1.5 rounded text-xs font-mono tracking-wide2 disabled:opacity-50"
                     style={{ background: 'var(--pb-accent)', color: 'var(--pb-bg)' }}>
-                    {opening === w.id ? 'Opening…' : 'Open BetterPosts'}
+                    {opening === w.id ? 'Opening…' : 'Open BetterAssociation'}
                   </button>
                   <button onClick={() => open(w.id, 'admin/settings')} disabled={!!opening || !!w.archived_at}
                     className="px-3 py-1.5 rounded border pb-hairline text-xs font-mono tracking-wide2 text-pb-text disabled:opacity-50">
