@@ -73,11 +73,8 @@ async def main(slug: str) -> None:
             shipped = agg._GRID_CHUNK
             for label, size in ((f"grid matches, chunks of {shipped}", shipped), ("grid matches, one chunk", max(1, len(ids)))):
                 agg._GRID_CACHE.clear()
-                agg._GRID_CHUNK = size
-                try:
-                    out = await step(f"{label} ({len(ids)} players)", agg.grid_matches_for_players(db, str(club.id), ids, None, None))
-                finally:
-                    agg._GRID_CHUNK = shipped
+                out = await step(f"{label} ({len(ids)} players)",
+                                 agg.grid_matches_for_players(db, str(club.id), ids, None, None, chunk=size))
                 if out is not None:
                     print(f"   totals checksum {sum(out.values())} over {len(out)} players", flush=True)
     await engine.dispose()

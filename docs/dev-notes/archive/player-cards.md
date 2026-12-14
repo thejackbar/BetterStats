@@ -418,3 +418,10 @@ Asked for: Ryan Carmody (Applecross) has the third most keeper catches and the m
 - **Cause.** `GET /player-cards/settings` built `club_snapshot(fresh=True)` on every open, a full cold build each time, and the overview and activity requests wait for it.
 - **Change.** `_payload(..., fresh=False)` on the GET. Writes (`save_settings`, `set_hidden`, specials) already call `forget(org)`, so the payload after a change is still built fresh. Safe because the backend runs one uvicorn process (`scripts/start.sh`); the cache is per process.
 - **Verified.** `verify_player_cards.py` 764 passed. Scratch check: two GETs build once (control: twice); a hide still shows at once. A cold build (first open after an hour or a restart) is still slow; `app/scripts/profile_player_cards_admin.py <slug>` times its steps on the server.
+
+## v9.174.3.4: the card snapshot reads the Analysis grid in one pass
+
+- **Measured on production** (Applecross, 1,671 players, `app/scripts/profile_player_cards_admin.py`, JIT off as the app runs): a cold `club_snapshot` took 49 s. `_FIGURES_SQL` 7 s, `held_topup` three reads of about 2.8 s, and `grid_matches_for_players` about 30 s in six chunks of 300. Each chunk carries a fixed cost from the views (a chunk of 70 still took 2.8 s).
+- **Change.** `grid_matches_for_players(..., chunk=)` takes a per-call chunk size; `_raise_to_profile` passes `len(ids)`. Measured there: 12.1 s in one pass against 23.5 s in chunks of 300, totals checksum identical (45265 over 1,671 players). Other callers keep `_GRID_CHUNK`.
+- **Profiling note.** The first production timings (105 s) came from a script on a bare engine with JIT on; `models/db.py` turns JIT off for the app. The script now uses the app's engine and prints `jit`. A plain `psql` EXPLAIN also runs with JIT on: `SET jit = off` first to see what the app sees.
+- **Verified.** `verify_player_cards.py` 764 passed, `verify_card_figures_match_profile.py` 24 passed, and grid totals agree at chunk 1, 300 and all on both suites' clubs.

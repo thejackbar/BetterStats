@@ -68,6 +68,8 @@
 
 - **Never load a club's whole player list as full `Player` rows** (v9.174.3.1): the three photo blobs come with them. Wrap the select in `player_cards.without_photo_blobs`, or select the columns you need.
 
+- **Profile on the app engine** (v9.174.3.4): time card work with `app/scripts/profile_player_cards_admin.py <slug>`, which uses the app's engine (JIT off). The snapshot reads the Analysis grid in one pass (`chunk=len(ids)`): each chunk carries a fixed cost from the views.
+
 ## Open follow-ups
 
 - Club record special cards; an email or push for a swap request; a season rollover rule for banked packs; figures are not raised to held scorecards. Swaps rest on the PIN, so a club that wants trading to carry weight needs real sign-in first.

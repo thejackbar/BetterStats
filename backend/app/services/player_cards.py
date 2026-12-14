@@ -523,7 +523,8 @@ async def _raise_to_profile(db: AsyncSession, org_id, figs: dict) -> None:
         f["bowl_avg"] = _bowl_avg(f.get("conceded", 0), f["wickets"])
         f["dismissals"] = f["catches"] + f["run_outs"] + f["stumpings"]
     try:
-        grid = await grid_matches_for_players(db, str(org_id), ids, None, None)
+        # One pass over the whole club: each chunk costs the same fixed read of the views (see the function).
+        grid = await grid_matches_for_players(db, str(org_id), ids, None, None, chunk=len(ids))
     except Exception:  # noqa: BLE001
         logger.exception("player cards: grid matches failed for %s", org_id)
         await rollback_keeping(db)
