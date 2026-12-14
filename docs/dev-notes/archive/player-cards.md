@@ -411,3 +411,10 @@ Asked for: Ryan Carmody (Applecross) has the third most keeper catches and the m
 - **Cause.** `GET /player-cards/settings` (`_payload`) and `club_snapshot`'s `_club_players` each ran `select(Player)` for the whole club, which loads `photo_data`, `hero_photo_data` and `action_photo_data` (up to 8 MB each) for every player. `/settings` builds the snapshot `fresh=True`, so every open pulled the blobs twice; the overview waits on settings, so the whole page hung.
 - **Change.** `player_cards.without_photo_blobs(stmt)` defers the three blob columns with `raiseload=True`; both reads use it. Nothing on these paths reads the bytes, only the URLs.
 - **Verified.** `verify_player_cards.py` 764 passed. A scratch check put 6 MB in each blob on the Cards CC players and called `_payload`: fixed, 0 SELECTs touch a blob column, 0.24 s, 150 MB RSS; control on the previous commit, 2 such SELECTs, 1.75 s, 424 MB RSS for 13 players. It grows with each player's photos.
+
+## v9.174.3.3: Player Cards admin opens on the cached snapshot
+
+- **Symptom.** After v9.174.3.1 the page loaded but was very slow.
+- **Cause.** `GET /player-cards/settings` built `club_snapshot(fresh=True)` on every open, a full cold build each time, and the overview and activity requests wait for it.
+- **Change.** `_payload(..., fresh=False)` on the GET. Writes (`save_settings`, `set_hidden`, specials) already call `forget(org)`, so the payload after a change is still built fresh. Safe because the backend runs one uvicorn process (`scripts/start.sh`); the cache is per process.
+- **Verified.** `verify_player_cards.py` 764 passed. Scratch check: two GETs build once (control: twice); a hide still shows at once. A cold build (first open after an hour or a restart) is still slow; `app/scripts/profile_player_cards_admin.py <slug>` times its steps on the server.

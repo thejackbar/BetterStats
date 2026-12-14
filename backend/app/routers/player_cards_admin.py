@@ -114,8 +114,11 @@ class HiddenBody(BaseModel):
     hidden: bool
 
 
-async def _payload(db: AsyncSession, club: Organisation) -> dict:
-    snap = await cards.club_snapshot(db, club, fresh=True)
+async def _payload(db: AsyncSession, club: Organisation, *, fresh: bool = True) -> dict:
+    # Every write here calls `cards.forget`, so after a change the snapshot is rebuilt either way. Opening the page
+    # (`fresh=False`) takes the cached one: forcing a rebuild costs seconds to minutes on a club with a long history,
+    # and the overview and activity requests wait on this one.
+    snap = await cards.club_snapshot(db, club, fresh=fresh)
     settings = snap["settings"]
     hidden = await cards.hidden_ids(db, club.id)
     players = (await db.execute(cards.without_photo_blobs(
@@ -179,7 +182,7 @@ async def get_settings(
     if not club.availability_link_token:
         club.availability_link_token = secrets.token_urlsafe(24)
         await db.commit()
-    return await _payload(db, club)
+    return await _payload(db, club, fresh=False)
 
 
 @router.patch("/settings")
