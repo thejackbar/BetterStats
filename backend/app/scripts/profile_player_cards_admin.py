@@ -58,10 +58,28 @@ async def main(slug: str) -> None:
         await step("snapshot: junior lookup", cards._junior_only(db, club.id))
         cards.forget(club.id)
         snap = await step("snapshot: whole build (fresh)", cards.club_snapshot(db, club, fresh=True))
-        await step("opening the page: settings (cached snapshot)", route._payload(db, club, fresh=False))
+        import inspect
+        if "fresh" in inspect.signature(route._payload).parameters:
+            await step("opening the page: settings (cached snapshot)", route._payload(db, club, fresh=False))
+        else:
+            print("-- opening the page: skipped, the running code predates v9.174.3.3 (deploy it)", flush=True)
         if snap is not None:
             await step("overview", insight.overview(db, club, snap))
             await step("activity", insight.activity(db, club, snap))
+        if snap is not None:
+            # The Analysis grid step on its own, read in the shipped chunk size and then in one pass, each from cold.
+            from app.services import aggregations as agg
+            ids = list(snap["figs"])
+            shipped = agg._GRID_CHUNK
+            for label, size in ((f"grid matches, chunks of {shipped}", shipped), ("grid matches, one chunk", max(1, len(ids)))):
+                agg._GRID_CACHE.clear()
+                agg._GRID_CHUNK = size
+                try:
+                    out = await step(f"{label} ({len(ids)} players)", agg.grid_matches_for_players(db, str(club.id), ids, None, None))
+                finally:
+                    agg._GRID_CHUNK = shipped
+                if out is not None:
+                    print(f"   totals checksum {sum(out.values())} over {len(out)} players", flush=True)
     await engine.dispose()
 
 
