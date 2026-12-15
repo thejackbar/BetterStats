@@ -22,6 +22,7 @@
 //   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
 //     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
+//   * Duplicate (running or ended) POSTs once, opens the new draft on Setup and says nothing is sent until it is activated;
 //   * A running campaign's Setup is editable: Save changes asks first and explains what happens to clubs in it, the entry
 //     segment choice reaches the wire, steps keep their ids; Pause POSTs /pause and the campaign stays editable;
 //   * End campaign asks first, then POSTs /end;
@@ -57,7 +58,7 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [] }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0 }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -171,6 +172,12 @@ const routes = (page) => page.route('**/api/**', async (route) => {
         const live = ['active', 'paused'].includes(SEQS[0].status)
         return json(live ? { ...SEQS[0], impact: { clubs_in_campaign: 3, clubs_moved: 1, clubs_finishing: 0, enrolled_now: 0, notes: [] } } : SEQS[0])
       }
+    }
+    if (/\/duplicate$/.test(path)) {
+      sent.dup++
+      const copy = baseSeq({ id: 'seq-dup', name: `${SEQS[0].name} (copy)`, status: 'draft', entry_segment_id: SEQS[0].entry_segment_id, steps: SEQS[0].steps })
+      SEQS = [...SEQS, copy]
+      return json(copy)
     }
     if (/\/preview$/.test(path)) { sent.preview++; return json(PREVIEW) }
     if (/\/activate$/.test(path)) {
@@ -563,6 +570,32 @@ const run = async () => {
     await page.waitForTimeout(900)
     check('confirming End POSTs /end', sent.end === 1)
     check('no page errors on the pause and end run', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+
+  // ── Duplicate: a running campaign becomes a new draft, opened for editing ─────
+  {
+    SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    sent.dup = 0
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    check('a running campaign has a Duplicate button', (await page.locator('button:has-text("Duplicate")').count()) === 1)
+    await page.locator('button:has-text("Duplicate")').click().catch(() => {})
+    await page.waitForTimeout(1200)
+    let t = await text(page)
+    check('Duplicate POSTs to the duplicate route once', sent.dup === 1, String(sent.dup))
+    check('it opens the new copy (the URL is the copy\'s id)', /\/admin\/comms\/campaigns\/seq-dup$/.test(page.url()), page.url())
+    check('the toast says it is a new draft and nothing is sent until it is activated', /Duplicated/.test(t) && /Nothing is sent until you activate it/.test(t), t.slice(0, 300))
+    check('the copy opens as an editable draft on Setup', /1\. NAME AND GOAL/i.test(t) && /Preview and activate/.test(t) && /Save draft/.test(t), t.slice(0, 300))
+    const rail = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('both the original and the copy are in the list', /Trial onboarding \(copy\)/.test(rail) && /Trial onboarding\b/.test(rail), rail.slice(0, 200))
+    check('no page errors when duplicating', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+  {
+    SEQS = [baseSeq({ status: 'ended', activated_at: '2026-12-01T20:00:00+00:00', ended_at: '2026-12-05T20:00:00+00:00', entry_segment_id: 'seg-trial', steps: [] })]
+    const { ctx, page } = await open(browser, '/admin/comms/campaigns/seq-1')
+    check('an ended campaign can be duplicated too', (await page.locator('button:has-text("Duplicate")').count()) === 1)
     await ctx.close()
   }
 

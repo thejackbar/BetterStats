@@ -226,6 +226,48 @@ async def create_sequence(body: SequenceIn, ctx=_require, db: AsyncSession = Dep
     return _out(q)
 
 
+async def _unique_copy_name(db: AsyncSession, org_id, base: str) -> str:
+    """``comms_sequences`` is unique on (org, name): "Trial onboarding (copy)", then "(copy 2)", "(copy 3)" ..."""
+    taken = set((await db.execute(select(CommsSequence.name).where(CommsSequence.organisation_id == org_id))).scalars().all())
+    first = f"{base} (copy)"
+    if first not in taken:
+        return first
+    for n in range(2, 1000):
+        cand = f"{base} (copy {n})"
+        if cand not in taken:
+            return cand
+    return f"{base} (copy {uuid.uuid4().hex[:6]})"
+
+
+@router.post("/{sequence_id}/duplicate")
+async def duplicate_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """A new DRAFT with the same setup: goal, entry segment, who receives each email, schedule, time zone and every
+    email step (templates, segment rows, timing). Works on a campaign in any state, ended ones included.
+
+    What it never copies is anything the campaign DID: no clubs, no enrolments, no baseline of clubs left alone, no
+    history, no run state. The copy starts clean and has to be previewed and activated like any new campaign. It
+    shares the segments and templates it points at; it does not copy them. Step ids are minted fresh, since an id
+    only means something inside one campaign."""
+    user, org = ctx
+    src = await _get(db, org, sequence_id)
+    steps = eng.clean_steps([{k: v for k, v in st.items() if k != "id"} for st in (src.steps or [])])
+    name = await _unique_copy_name(db, org.id, src.name)
+    copy = CommsSequence(
+        organisation_id=org.id, created_by=user.id, status="draft", name=name, description=src.description,
+        goal_kind=src.goal_kind, goal_label=src.goal_label, goal_segment_id=src.goal_segment_id,
+        entry_segment_id=src.entry_segment_id, recipient_mode=src.recipient_mode,
+        recipient_roles=list(src.recipient_roles or []), schedule_mode=src.schedule_mode,
+        recurrence=dict(src.recurrence or {}), send_time=src.send_time, timezone=src.timezone, steps=steps)
+    db.add(copy)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Another copy was made at the same moment. Try again.")
+    await db.refresh(copy)
+    return _out(copy)
+
+
 @router.get("/segment-summary")
 async def segment_summary(segment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
     """Clubs and contacts a saved segment would qualify as an entry segment, for the Setup screen."""

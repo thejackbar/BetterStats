@@ -1299,7 +1299,7 @@ function StepResults({ seq }) {
 
 /* ── One campaign, in the detail pane ───────────────────────────────── */
 
-function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
+function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setToast }) {
   const [seq, setSeq] = useState(null)
   const [ov, setOv] = useState(null)
   const [tab, setTab] = useState(null)
@@ -1355,6 +1355,18 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       {status === 'active' && <Button size="sm" disabled={busy} icon="pause" onClick={() => act(() => api.commsSeqPause(id), { title: 'Paused', body: 'Nothing will send until you resume.' })}>Pause</Button>}
       {status === 'paused' && <Button size="sm" variant="primary" disabled={busy} icon="play" onClick={() => act(() => api.commsSeqResume(id), { title: 'Resumed', body: 'The campaign picks up where it left off.' })}>Resume</Button>}
       {(status === 'active' || status === 'paused') && <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirmEnd(true)}>End campaign</Button>}
+      <Button size="sm" disabled={busy} title="A new draft with the same setup. It starts with no clubs and no history."
+        onClick={async () => {
+          setBusy(true)
+          try {
+            const copy = await api.commsSeqDuplicate(id)
+            setToast({ title: 'Duplicated', body: `"${copy.name}" is a new draft with the same setup. Nothing is sent until you activate it.` })
+            onDuplicated(copy)
+          } catch (e) {
+            setToast({ title: 'Could not duplicate', body: e.message })
+            setBusy(false)
+          }
+        }}>Duplicate</Button>
       {status === 'draft' && !everRan && (
         <Button size="sm" variant="quiet-danger" disabled={busy} onClick={async () => {
           if (!window.confirm('Delete this draft campaign?')) return
@@ -1475,7 +1487,8 @@ export default function CommsSequences() {
           {error && <Note toneKey="block" className="mb-4">{error}</Note>}
           {id
             ? <CampaignDetail key={id} id={id} options={options} setToast={setToast} onChanged={reload}
-                onDeleted={() => { reload(); navigate('/admin/comms/campaigns', { replace: true }) }} />
+                onDeleted={() => { reload(); navigate('/admin/comms/campaigns', { replace: true }) }}
+                onDuplicated={copy => { reload(); navigate(`/admin/comms/campaigns/${copy.id}`) }} />
             : <Empty>{rows && rows.length === 0 ? 'No campaigns yet. Start one with New campaign.' : 'Pick a campaign, or start a new one.'}</Empty>}
         </DetailPane>
       </CrudPanes>
