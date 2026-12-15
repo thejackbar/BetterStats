@@ -88,7 +88,7 @@ const rowPastKey = (r, mode) => (mode === 'form'
 import { MilestoneCards, MilestoneBoard, MILESTONE_MAX } from '../../social/milestone-templates'
 import { ReviewWrap, ReviewPerformers, ReviewPlayer, ReviewMatch, ReviewResults, ReviewLeaders, ReviewMilestones, ReviewLadder, ReviewFixtures } from '../../social/round-review-templates'
 import { reviewPost } from '../../social/roundReviewPost'
-import RoundReviewControls from '../../components/admin/socialpost/RoundReviewControls'
+import RoundReviewControls, { RoundReviewCorner, CORNER_KEYS } from '../../components/admin/socialpost/RoundReviewControls'
 import {
   DEFAULT_MILESTONE_WINDOW, achievedMilestones, defaultPicks, milestoneUnit, milestoneValueText, formatMilestoneDate,
 } from '../../social/milestoneItems'
@@ -3410,7 +3410,9 @@ export default function AdminSocialPost() {
     try {
       const r = await api.performanceRound(id)
       // The first round opened keeps what the link asked for; another round starts clean.
-      setReview(s => ({ ...s, round: r, status: '', season: null, opts: s.round ? {} : s.opts }))
+      // The top-right corner choices (Content step) are the post's, not the round's: they stay.
+      const keepCorner = (o) => Object.fromEntries(CORNER_KEYS.filter(k => o[k] !== undefined).map(k => [k, o[k]]))
+      setReview(s => ({ ...s, round: r, status: '', season: null, opts: s.round ? keepCorner(s.opts) : s.opts }))
       // Leaderboards and season and career milestones, for the layouts that show them.
       api.performanceSeason(id).then((d) => setReview(s => (s.round && s.round.id === id ? { ...s, season: d } : s))).catch(() => {})
     } catch (e) {
@@ -5217,6 +5219,10 @@ export default function AdminSocialPost() {
           </div>
           <RoundReviewControls layout={templateId} season={review.season} rounds={review.rounds} round={review.round} status={review.status} opts={review.opts}
             onPickRound={openReviewRound} onOpts={patchReviewOpts} />
+          <div className="pt-3 border-t pb-hairline">
+            <span className="font-mono text-[10px] tracking-wide2 text-pb-faint block mb-2">TOP RIGHT CORNER</span>
+            <RoundReviewCorner opts={review.opts} onOpts={patchReviewOpts} defaultName={team.fullName || team.name} />
+          </div>
         </div>
       ),
     } : activeTab === 'milestones' ? {
@@ -6715,6 +6721,12 @@ export default function AdminSocialPost() {
             </>)}
 
             {tool === 'content' && (<>
+            {activeTab === 'review' && (
+              <section className="pb-card p-4" data-testid="rv-corner-card">
+                <h2 className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-3">Top right corner</h2>
+                <RoundReviewCorner opts={review.opts} onOpts={patchReviewOpts} defaultName={team.fullName || team.name} />
+              </section>
+            )}
             {isBlankTab && (
               <div className="pb-card p-4">
                 <p className="text-[11px] text-pb-dim leading-relaxed">

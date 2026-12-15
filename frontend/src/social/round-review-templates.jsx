@@ -47,7 +47,11 @@ function empty(pal, text) {
 }
 
 // Plain function returning its root `div`, called inline, so it takes a z-index.
-function masthead({ pal, team, kicker, title1, title2, width, big, parts }) {
+// The top-right corner is the workspace's name and crest. The Content step can
+// switch it off (`cornerOff`) or retype the name (`cornerText`); both live on the
+// review object (social/roundReviewPost.js), so every layout reads the same.
+function masthead({ pal, team, review = {}, kicker, title1, title2, width, big, parts }) {
+  const cornerName = String(review.cornerText || '').trim() || team.fullName || team.name
   return (
     <div data-layer="Masthead" style={{
       position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`,
@@ -59,10 +63,12 @@ function masthead({ pal, team, kicker, title1, title2, width, big, parts }) {
           {up(title1)}{title2 ? <span style={{ color: pc(parts, 'title2Color', pal.accent) }}>{` ${up(title2)}`}</span> : null}
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
-        <div style={{ fontFamily: DISPLAY, fontSize: 26, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 230, textAlign: 'right', color: pc(parts, 'clubColor', undefined) }}>{team.fullName || team.name}</div>
-        <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={100} shape="shield" />
-      </div>
+      {review.cornerOff ? null : (
+        <div data-testid="rv-corner" style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
+          {cornerName && !review.cornerNameOff ? <div style={{ fontFamily: DISPLAY, fontSize: 26, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 230, textAlign: 'right', color: pc(parts, 'clubColor', undefined) }}>{cornerName}</div> : null}
+          {review.cornerCrestOff ? null : <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={100} shape="shield" />}
+        </div>
+      )}
     </div>
   )
 }
@@ -82,7 +88,7 @@ export function ReviewWrap({ palette: pal, width = 1080, height = 1080, team = {
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.035} gap={28} angle={45} />
-      {masthead({ pal, team, kicker: kickerOf({ ...review, round: '' }, review.comps || 'ROUND WRAP'), title1: review.title || review.round || 'ROUND', title2: review.title ? '' : 'WRAP', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      {masthead({ pal, team, review, kicker: kickerOf({ ...review, round: '' }, review.comps || 'ROUND WRAP'), title1: review.title || review.round || 'ROUND', title2: review.title ? '' : 'WRAP', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
       <div data-layer="Headlines" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', borderTop: `3px solid ${pc(parts, 'ruleColor', pal.accent)}` }}>
           {n === 0 ? empty(pal, 'PULL THE ROUND IN THE TRACKER') : null}
@@ -144,7 +150,7 @@ export function ReviewPerformers({ palette: pal, width = 1080, height = 1080, te
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'TOP', title2: review.title ? '' : 'PERFORMERS', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      {masthead({ pal, team, review, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'TOP', title2: review.title ? '' : 'PERFORMERS', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
       <div data-layer="Stats" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: side ? 'row' : 'column', gap: side ? 36 : 30 }}>
         <StatList label="Top scores" rows={scores} pal={pal} parts={parts} rowH={rowH} nameMax={nameMax} figMax={figMax} crest={crest} />
         <StatList label="Best bowling" rows={bowling} pal={pal} parts={parts} rowH={rowH} nameMax={nameMax} figMax={figMax} crest={crest} />
@@ -167,7 +173,7 @@ export function ReviewPlayer({ palette: pal, width = 1080, height = 1080, team =
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.035} gap={28} angle={45} />
-      {masthead({ pal, team, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'PLAYER OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 70, portrait: 80, story: 92 }), parts })}
+      {masthead({ pal, team, review, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'PLAYER OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 70, portrait: 80, story: 92 }), parts })}
       <div data-layer="Player" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10 }}>
         {!p ? empty(pal, 'PICK THE PLAYER OF THE ROUND') : (
           <>
@@ -214,7 +220,7 @@ export function ReviewMatch({ palette: pal, width = 1080, height = 1080, team = 
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker: kickerOf({ ...review, round: review.nextRound || 'NEXT ROUND', date: '' }, 'COMING UP'), title1: review.title || 'MATCH OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      {masthead({ pal, team, review, kicker: kickerOf({ ...review, round: review.nextRound || 'NEXT ROUND', date: '' }, 'COMING UP'), title1: review.title || 'MATCH OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
       <div data-layer="Matches" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
         {games.length === 0 ? empty(pal, 'PULL THE ROUND IN THE TRACKER') : null}
         {games.map((g, i) => (
@@ -308,7 +314,7 @@ function listFrame({ pal, width, height, team, review, parts, kicker, title1, ti
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker, title1: review.title || title1, title2: review.title ? '' : title2, width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      {masthead({ pal, team, review, kicker, title1: review.title || title1, title2: review.title ? '' : title2, width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
       <div data-layer={layer} style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: R.length < 4 ? 'center' : 'flex-start' }}>
         {header ? <div style={{ height: headH, flexShrink: 0, display: 'flex', alignItems: 'flex-end', paddingBottom: 6, borderBottom: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`, fontFamily: MONO, fontSize: 13, letterSpacing: 2, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{header}</div> : null}
         {R.length === 0 ? empty(pal, emptyText) : null}

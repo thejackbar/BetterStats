@@ -350,6 +350,11 @@ class Settings(BaseSettings):
     meta_campaign_id: str = "120251284365570121"  # BC_AU_Trial_CBO_Sep2026, renamed in Meta to "November 2026 Trial Campaign" on 10 Nov 2026 (prev BC_AU_Trials_CBO_Aug2026: 120250149119070121; BC_AU_SelfServe_Aug2026: 120249890918010121; early-bird: 120249237210710121). Only the default: a campaign picked in the HQ dropdown is stored in platform_settings and wins.
     meta_api_version: str = "v21.0"
 
+    # Read-only token for the Meta Ads HQ phone widget's feed (routers/hq_widget.py), sent
+    # as the X-Widget-Token header by the hourly task that refreshes the widget. Blank, or
+    # under 32 characters, and the feed answers 404 to everyone. Reads that one feed only.
+    hq_widget_token: str = ""
+
     @property
     def meta_ads_configured(self) -> bool:
         return bool(self.meta_access_token and self.meta_ad_account_id)

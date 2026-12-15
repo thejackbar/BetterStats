@@ -1784,3 +1784,23 @@ Verification. `verify_trial_summary.py` 27 to 54 against a real Postgres: a club
 - The copied ad keeps the original creative's `url_tags`, so its utm_content is `check_out_your_club_v2` like the main ad set's. On-site funnel figures cannot split the two audiences; compare them in Meta's ad set figures. Ad sets cannot be duplicated through the Meta tools on this account yet, so the test ad set was rebuilt by hand.
 - Meta's `lead` count is not people: the wizard fires a Lead pixel (and a CAPI Lead) on every successful club prepare, so one visitor who picks three clubs is three leads. Read lead-to-sign-up as a floor, and use the HQ registration funnel (distinct visitors per step) for drop-off.
 - Checks: `verify_meta_ads_new_campaign.py` 38 passed; control against main fails exactly the 3 new checks.
+
+## v9.174.9: a read-only feed for the Meta Ads HQ phone widget (15 Dec 2026)
+
+Asked for: an iPhone widget of the Meta Ads HQ page, branded, with its stats, a few of its filters and the last 3 registered clubs, refreshed every hour.
+
+- The HQ routes take only the signed-in session cookie, and a phone widget cannot sign in or hold a login. So `GET /hq-widget/meta-ads` answers to one long-lived header token (`X-Widget-Token` against `settings.hq_widget_token`, env `HQ_WIDGET_TOKEN`). An hourly scheduled task in the owner's Claude account reads it, with the token injected by its environment's network proxy, and publishes the result to the widget. The token reads this one feed and nothing else.
+- One read returns every period button (24 hours, 7, 14 and 30 days, whole campaign, the page's `PERIODS`) under both scopes, so the widget's filters switch with no further call. Keys are letters and digits only (`d7All`, `h24Camp`, `costPerTrial`), because the widget's data file allows nothing else, and a figure that cannot be given (cost per trial when withheld) is left out rather than sent as null. Each view: Meta visitors (`get_onsite_traffic`), clubs listed, Completed, Reached terms, Selected, and the 3 newest Completed clubs with where they came from. Clubs flagged as tests are left out, as the page leaves them out by default. The headline is the strip's spend, trial signups, cost per trial (withheld by `computeKpis`' two rules) and paid clubs, from the same snapshot and the same `ad_signups` route body.
+- No contact email, no admin name: a widget can show on a locked phone.
+- Unset, or under 32 characters, the route is a 404 to everyone, so a server that never set it shows nothing. The route-access audit counts it as public (it has no user dependency); the token is its gate.
+- Checks: `backend/verification/verify_hq_widget_feed.py`, 31 against a real Postgres through the shipped route over ASGI, comparing the feed with the page's own `mergeClubs` run in Node on the same service results. The control on the previous commit reports 29 failing with no crash (the 2 that pass are the 404s for no token and a wrong token). The harness builds only the tables the feed reads, taking their DDL from `main.py` and the `*_ddl` modules (a fresh database cannot run the full lifespan: it expects tables only an old production database has). `audit_route_access` passes.
+- To switch on: set `HQ_WIDGET_TOKEN` (`openssl rand -hex 32`) in the backend's environment on the server and deploy.
+
+## v9.174.9.1: the phone widget feed builds in the background
+
+First live read with the right token came back as nginx's "System refreshing" 503 after 60.5 seconds. The frontend nginx gives `/api/` 60 seconds and maps an upstream timeout to that page. The feed works out ten views (five periods, two scopes), about forty reads, and on the live data that runs past a minute.
+
+`routers/hq_widget.py` now builds the feed in `build_feed` on its own session (`async_session_maker`), started as one background task at a time, and keeps the last good copy in memory. A copy under 10 minutes old is served as it is. Otherwise a read starts a build and waits up to 45 seconds for it; past that it gets the last good copy, whose `at` says when it was worked out. With no copy yet it answers its own 503 ("still being built"), which nginx passes through because `proxy_intercept_errors` is off. A failed build is logged and keeps the last copy.
+
+Proof: `verification/verify_hq_widget_feed.py`, 36 checks, all pass. Five are new: a fresh copy is served without rebuilding, a slow build returns the old copy at once and then replaces it, no copy plus a slow build is a quick 503, a failed build keeps the old copy. Control against v9.174.9: 31 pass, exactly those 5 fail. Trap met in the harness: `time.monotonic()` in a fresh container can be under 600, so "built at 0" is not stale; the checks use `-inf`.
+

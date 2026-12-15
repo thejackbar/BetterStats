@@ -156,6 +156,12 @@ export function reviewPost(round, opts = {}, library, season) {
     comps: v.comps.map(c => c.name).join(' · '),
     title: opts.title || '',
     cta: opts.cta || '',
+    // The masthead's top-right corner: the workspace name and crest unless the
+    // Content step turned it off or retyped the name.
+    cornerOff: !!opts.cornerOff,
+    cornerNameOff: !!opts.cornerNameOff,
+    cornerCrestOff: !!opts.cornerCrestOff,
+    cornerText: opts.cornerText || '',
     headlines: Array.isArray(opts.headlines) ? opts.headlines.filter(Boolean) : defaultHeadlines(round, keys),
     scores: applyRows('scores', L.scores, opts),
     bowling: applyRows('bowling', L.bowling, opts),
