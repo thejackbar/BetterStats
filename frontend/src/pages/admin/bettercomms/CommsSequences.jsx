@@ -342,6 +342,16 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
   const base = useRef(JSON.stringify(formFrom(seq)))
   const dirty = JSON.stringify(form) !== base.current
   const set = patch => setForm(f => ({ ...f, ...patch }))
+  // The name can also be changed from the title above. Follow it here, but only if this box has not been edited, and
+  // never restart the form: that would drop whatever else has been typed and not saved.
+  const shownName = useRef(seq.name)
+  useEffect(() => {
+    if (seq.name === shownName.current) return
+    const was = shownName.current
+    shownName.current = seq.name
+    setForm(f => (f.name === was ? { ...f, name: seq.name } : f))
+    base.current = JSON.stringify({ ...JSON.parse(base.current), name: seq.name })
+  }, [seq.name])
 
   // What the chosen entry segment qualifies right now, so the choice is never made blind.
   const [entrySummary, setEntrySummary] = useState(null)
@@ -1308,6 +1318,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
   const [openEnrolment, setOpenEnrolment] = useState(null)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [title, setTitle] = useState('')   // the editable heading; saved when you press Enter or click away
 
   const loadSeq = useCallback(async () => {
     const s = await api.commsSeqGet(id)
@@ -1326,6 +1337,23 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
     loadOverview()
     return () => { live = false }
   }, [id, loadOverview])
+
+  useEffect(() => { if (seq) setTitle(seq.name) }, [seq?.name])   // eslint-disable-line react-hooks/exhaustive-deps
+  const commitTitle = async () => {
+    if (!seq) return
+    const next = title.trim()
+    if (next === seq.name) { setTitle(seq.name); return }
+    if (!next) { setTitle(seq.name); setToast({ title: 'Give the campaign a name', body: 'The name was left as it was.' }); return }
+    try {
+      const saved = await api.commsSeqRename(id, next)
+      setSeq(saved)
+      onChanged()
+      setToast({ title: 'Renamed', body: `The campaign is now called "${saved.name}".` })
+    } catch (e) {
+      setTitle(seq.name)
+      setToast({ title: 'Could not rename', body: e.message })
+    }
+  }
 
   const act = async (fn, done) => {
     setBusy(true)
@@ -1386,7 +1414,8 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
   return (
     <>
       <RecordTitleRow
-        readOnly name={seq.name}
+        name={title} onName={setTitle} placeholder="Name this campaign" ariaLabel="Campaign name"
+        onSubmit={() => document.activeElement?.blur()} onBlur={commitTitle}
         blurb={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
         actions={actions}
       />

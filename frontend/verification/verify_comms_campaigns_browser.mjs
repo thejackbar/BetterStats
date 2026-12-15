@@ -22,6 +22,8 @@
 //   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
 //     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
+//   * The title is editable in any state: Enter or clicking away sends one rename request, an empty name is put back, a taken
+//     name shows the server's message, and the Setup name box follows without dropping other unsaved edits;
 //   * Duplicate (running or ended) POSTs once, opens the new draft on Setup and says nothing is sent until it is activated;
 //   * A running campaign's Setup is editable: Save changes asks first and explains what happens to clubs in it, the entry
 //     segment choice reaches the wire, steps keep their ids; Pause POSTs /pause and the campaign stays editable;
@@ -57,8 +59,9 @@ const OPTIONS = {
 }
 let SEQS = []
 let ROLE = 'super_admin'
+let RENAME_CONFLICT = false
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0 }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [] }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -172,6 +175,13 @@ const routes = (page) => page.route('**/api/**', async (route) => {
         const live = ['active', 'paused'].includes(SEQS[0].status)
         return json(live ? { ...SEQS[0], impact: { clubs_in_campaign: 3, clubs_moved: 1, clubs_finishing: 0, enrolled_now: 0, notes: [] } } : SEQS[0])
       }
+    }
+    if (/\/name$/.test(path) && method === 'PATCH') {
+      const nm = JSON.parse(body).name
+      sent.rename.push(nm)
+      if (RENAME_CONFLICT) return json({ detail: 'A campaign with that name already exists.' }, 409)
+      SEQS[0] = { ...SEQS[0], name: nm.trim() }
+      return json(SEQS[0])
     }
     if (/\/duplicate$/.test(path)) {
       sent.dup++
@@ -527,10 +537,10 @@ const run = async () => {
     let t = await text(page)
     check('a running campaign can be edited: Setup says so and offers Save changes (no Preview and activate)',
       /you can change any part of it/i.test(t) && /Save changes/.test(t) && !/Preview and activate/.test(t) && !/cannot be edited/.test(t), t.slice(0, 300))
-    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]').isEnabled().catch(() => false))
+    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]:not([aria-label="Campaign name"])').isEnabled().catch(() => false))
     // Rename, add an email, remove the existing one's template row: the confirm says what will happen.
     sent.updates = []
-    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v2').catch(() => {})
+    await page.fill('input[value="Trial onboarding"]:not([aria-label="Campaign name"])', 'Trial onboarding v2').catch(() => {})
     check('Save changes waits until something changed', !(await page.locator('button:has-text("Save changes")').first().isDisabled()))
     await clickIf(page, 'button:has-text("Add an email")', 300)
     await clickIf(page, 'button:has-text("Save changes")', 500)
@@ -570,6 +580,57 @@ const run = async () => {
     await page.waitForTimeout(900)
     check('confirming End POSTs /end', sent.end === 1)
     check('no page errors on the pause and end run', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+
+  // ── Rename from the title, in any state ──────────────────────────────────────
+  {
+    SEQS = [baseSeq({ name: 'Trial Nurturing (copy)', status: 'draft', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    sent.rename = []; sent.updates = []; RENAME_CONFLICT = false
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    const title = page.locator('input[aria-label="Campaign name"]')
+    check('the campaign title is editable', (await title.count()) === 1 && await title.isEditable(), String(await title.count()))
+    check('it shows the current name', (await title.inputValue()) === 'Trial Nurturing (copy)')
+    // Something typed in Setup and not yet saved must survive a rename from the title.
+    await page.locator('textarea').first().fill('keep this note').catch(() => {})
+    await title.fill('Trial Nurturing - Group1')
+    check('typing in the title sends nothing yet', sent.rename.length === 0)
+    await title.press('Enter')
+    await page.waitForTimeout(900)
+    check('Enter saves the new name with one request carrying just the name', sent.rename.length === 1 && sent.rename[0] === 'Trial Nurturing - Group1' && sent.updates.length === 0, JSON.stringify(sent.rename))
+    let t = await text(page)
+    check('a toast says it was renamed', /Renamed/.test(t) && /Trial Nurturing - Group1/.test(t), t.slice(0, 300))
+    const rail = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('the list on the left shows the new name', /Trial Nurturing - Group1/.test(rail) && !/\(copy\)/.test(rail), rail.slice(0, 160))
+    check('the name box in Setup follows the title', (await page.locator('input[value="Trial Nurturing - Group1"]').count()) >= 2, String(await page.locator('input[value="Trial Nurturing - Group1"]').count()))
+    check('and a note typed in Setup and not saved is still there', (await page.locator('textarea').first().inputValue()) === 'keep this note')
+    // Clicking away saves too; an empty name is put back, with no request.
+    sent.rename = []
+    await title.fill('   ')
+    await page.locator('h1, body').first().click({ position: { x: 5, y: 5 } }).catch(() => {})
+    await page.locator('button:has-text("Duplicate")').focus().catch(() => {})
+    await page.waitForTimeout(700)
+    check('an empty name is put back and nothing is sent', sent.rename.length === 0 && (await title.inputValue()) === 'Trial Nurturing - Group1', `${sent.rename.length} ${await title.inputValue()}`)
+    // A name that is taken is refused with the server's words, and the old name returns.
+    RENAME_CONFLICT = true
+    await title.fill('Taken name')
+    await title.press('Enter')
+    await page.waitForTimeout(800)
+    t = await text(page)
+    check('a taken name says so and the old name comes back', /already exists/.test(t) && (await title.inputValue()) === 'Trial Nurturing - Group1', await title.inputValue())
+    check('no page errors when renaming', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+  for (const [status, extra] of [['active', { activated_at: '2026-12-08T20:00:00+00:00' }], ['ended', { activated_at: '2026-12-01T20:00:00+00:00', ended_at: '2026-12-05T20:00:00+00:00' }]]) {
+    SEQS = [baseSeq({ name: 'Old name', status, entry_segment_id: 'seg-trial', steps: [], ...extra })]
+    sent.rename = []; RENAME_CONFLICT = false
+    const { ctx, page } = await open(browser, '/admin/comms/campaigns/seq-1')
+    const title = page.locator('input[aria-label="Campaign name"]')
+    await title.fill('New name')
+    await title.press('Enter')
+    await page.waitForTimeout(800)
+    check(`a ${status} campaign can be renamed from its title`, sent.rename.length === 1 && sent.rename[0] === 'New name', JSON.stringify(sent.rename))
     await ctx.close()
   }
 
@@ -613,7 +674,7 @@ const run = async () => {
       check(`${tab} has no horizontal page overflow at 390px`, (await overflow(page)) <= 1, String(await overflow(page)))
     }
     await clickIf(page, 'button:has-text("Setup")', 600)
-    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v3').catch(() => {})
+    await page.fill('input[value="Trial onboarding"]:not([aria-label="Campaign name"])', 'Trial onboarding v3').catch(() => {})
     await clickIf(page, 'button:has-text("Add an email")', 300)
     await clickIf(page, 'button:has-text("Save changes")', 600)
     check('the running-campaign save confirmation shows at 390px', (await page.locator('[data-testid="live-save-confirm"]').count()) === 1)

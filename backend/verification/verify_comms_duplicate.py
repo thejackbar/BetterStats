@@ -1,10 +1,11 @@
-"""Campaigns: Duplicate an existing campaign.
+"""Campaigns: Duplicate an existing campaign, and rename one in any state.
 
 The copy is a new DRAFT with the same setup (goal, entry segment, who receives each email, schedule, time zone, every
 email step) and nothing the original did: no clubs, enrolments, baseline, history or run state. The original is untouched.
 
     python -m verification.verify_comms_duplicate
     VERIFY_CONTROL=no_duplicate python -m verification.verify_comms_duplicate   # no duplicate route: must FAIL
+    VERIFY_CONTROL=no_rename python -m verification.verify_comms_duplicate      # no rename route: must FAIL
 """
 from __future__ import annotations
 
@@ -64,6 +65,8 @@ class _NoTask:
 
 if CONTROL == "no_duplicate" and hasattr(rt, "duplicate_sequence"):
     delattr(rt, "duplicate_sequence")
+if CONTROL == "no_rename" and hasattr(rt, "rename_sequence"):
+    delattr(rt, "rename_sequence")
 async def main() -> int:
     engine = create_async_engine(DB_URL)
     async with engine.begin() as conn:
@@ -203,6 +206,43 @@ async def main() -> int:
         n_copy = await db.scalar(_s(func.count(E.id)).where(E.sequence_id == cid))
         n_orig = await db.scalar(_s(func.count(E.id)).where(E.sequence_id == uuid.UUID(sid)))
         check("activated, the copy enrols its own clubs and the original's enrolments are unchanged", n_copy >= 2 and n_orig == 0, (n_copy, n_orig))
+
+
+        print("\n── Renaming, in any state ──")
+        if not hasattr(rt, "rename_sequence"):
+            check("the rename route exists", False, "absent")
+            print(f"\n{len(PASS)} passed, {len(FAIL)} failed (control run: the rename checks depend on the route)")
+            return 1
+        db.expunge_all()
+        draft_id = cp2["id"]                        # a draft
+        running_id = cp["id"]                       # activated above, so it is running
+        ended_id = sid                              # ended above
+        before_run = await rt.get_sequence(running_id, ctx=ctx, db=db)
+        r1 = await rt.rename_sequence(draft_id, rt.RenameIn(name="  Trial Nurturing - Group1  "), ctx=ctx, db=db)
+        check("a draft can be renamed (surrounding spaces trimmed)", r1["name"] == "Trial Nurturing - Group1", r1["name"])
+        r2 = await rt.rename_sequence(running_id, rt.RenameIn(name="Trial Nurturing - Group2"), ctx=ctx, db=db)
+        after_run = await rt.get_sequence(running_id, ctx=ctx, db=db)
+        check("a RUNNING campaign can be renamed, and stays running with the same steps",
+              r2["name"] == "Trial Nurturing - Group2" and after_run["status"] == "active" and after_run["steps"] == before_run["steps"], (after_run["status"],))
+        check("renaming does not move updated_at (the Setup form restarts when it does)", after_run["updated_at"] == before_run["updated_at"], (before_run["updated_at"], after_run["updated_at"]))
+        db.expunge_all()
+        n_after = await db.scalar(_s(func.count(E.id)).where(E.sequence_id == uuid.UUID(running_id)))
+        check("renaming touches no club", n_after >= 2, n_after)
+        r3 = await rt.rename_sequence(ended_id, rt.RenameIn(name="Trial onboarding (ended)"), ctx=ctx, db=db)
+        check("an ended campaign can be renamed too", r3["name"] == "Trial onboarding (ended)" and r3["status"] == "ended", (r3["name"], r3["status"]))
+        same = await rt.rename_sequence(draft_id, rt.RenameIn(name="Trial Nurturing - Group1"), ctx=ctx, db=db)
+        check("saving the same name is fine and changes nothing", same["name"] == "Trial Nurturing - Group1")
+        for label, rid, nm, code in (("a name another campaign already has is a 409", draft_id, "Trial Nurturing - Group2", 409),
+                                     ("an empty name is a 422", draft_id, "   ", 422),
+                                     ("a very long name is a 422", draft_id, "x" * 201, 422),
+                                     ("an unknown campaign is a 404", str(uuid.uuid4()), "Anything", 404)):
+            try:
+                await rt.rename_sequence(rid, rt.RenameIn(name=nm), ctx=ctx, db=db)
+                check(label, False, "no error")
+            except HTTPException as e:
+                check(label, e.status_code == code, e.status_code)
+        still = await rt.get_sequence(draft_id, ctx=ctx, db=db)
+        check("a refused rename leaves the name as it was", still["name"] == "Trial Nurturing - Group1", still["name"])
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     return 1 if FAIL else 0

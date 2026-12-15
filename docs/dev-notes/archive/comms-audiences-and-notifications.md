@@ -1138,3 +1138,10 @@ Asked for: "the ability to Duplicate an existing Campaign". Modelled on Duplicat
 
 - **Proof.** `backend/verification/verify_comms_duplicate.py` (14 checks on a running campaign with a baseline and send history: setup and steps equal bar ids, fresh step ids, no enrolments, events, baseline or run state, original untouched, "(copy 2)" and copy-of-a-copy names, an ended campaign can be copied, 404 on an unknown id, the copy previews, activates and enrols its own clubs while the original is unchanged; `VERIFY_CONTROL=no_duplicate` fails). Browser checks in `verify_comms_campaigns_browser.mjs` (one POST, opens the copy on Setup, toast, both in the list, ended campaigns too).
 
+## Rename a campaign from its title (v9.174.8.1)
+
+Reported straight after Duplicate shipped: the copy is called "Trial Nurturing (copy)" and the heading, the one thing people try to click, was read-only. The name box in Setup was editable but needs "Save draft" at the bottom, which is easy to miss. The heading is now editable in place and saves on Enter or on clicking away, for any status including ended.
+
+- **Why a separate endpoint.** The full save validates the whole definition, and on a running campaign remaps clubs. Renaming a campaign whose setup is momentarily invalid, or an ended one, should still work, and should touch nothing else.
+- **Proof.** 11 new checks in `backend/verification/verify_comms_duplicate.py` (draft, running, ended; trimmed; same name; 409, 422 twice, 404; `updated_at`, steps, status and enrolments unchanged; `VERIFY_CONTROL=no_rename` fails) and 13 in `verify_comms_campaigns_browser.mjs` (editable title in every state, one request with just the name, the Setup box follows, an unsaved note survives, empty name put back, taken name refused).
+

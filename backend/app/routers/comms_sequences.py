@@ -239,6 +239,33 @@ async def _unique_copy_name(db: AsyncSession, org_id, base: str) -> str:
     return f"{base} (copy {uuid.uuid4().hex[:6]})"
 
 
+class RenameIn(BaseModel):
+    name: str
+
+
+@router.patch("/{sequence_id}/name")
+async def rename_sequence(sequence_id: str, body: RenameIn, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Change only the name, in any state (a running or ended campaign too). A name is a label, not part of the setup,
+    so this does not go through the full-definition save, does not need the campaign to be sendable, touches no club,
+    and leaves ``updated_at`` alone (the Setup screen restarts its form when that moves, which would drop edits)."""
+    _, org = ctx
+    q = await _get(db, org, sequence_id)
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Give the campaign a name.")
+    if len(name) > 200:
+        raise HTTPException(status_code=422, detail="Keep the name to 200 characters or fewer.")
+    if name != q.name:
+        q.name = name
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
+        await db.refresh(q)
+    return _out(q)
+
+
 @router.post("/{sequence_id}/duplicate")
 async def duplicate_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
     """A new DRAFT with the same setup: goal, entry segment, who receives each email, schedule, time zone and every

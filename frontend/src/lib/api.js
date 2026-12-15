@@ -4551,6 +4551,9 @@ export const api = {
     request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   // A new draft with the same setup and none of the original's clubs or history.
   commsSeqDuplicate: (id) => request(`/club-admin/comms/sequences/${id}/duplicate`, { method: 'POST' }),
+  // Rename only, in any state. Not the full-definition save.
+  commsSeqRename: (id, name) =>
+    request(`/club-admin/comms/sequences/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
   commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
   commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),

@@ -120,7 +120,7 @@ export function DetailPane({ children }) {
 //
 // `readOnly` is for a record that can no longer be renamed — a sent email is
 // the club's record of what went out, so its name is history, not a field.
-export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = false, actions, inputRef, onSubmit }) {
+export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = false, actions, inputRef, onSubmit, onBlur, ariaLabel }) {
   return (
     <div className="flex items-start gap-3.5 flex-wrap">
       <div className="flex-1 min-w-[220px]">
@@ -132,6 +132,7 @@ export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = fa
           <TextInput
             ref={inputRef}
             value={name} onChange={e => onName(e.target.value)} placeholder={placeholder}
+            onBlur={onBlur} aria-label={ariaLabel}
             // Only where the record is little more than its name — pressing
             // Enter there used to be how a list got created.
             onKeyDown={onSubmit ? (e => { if (e.key === 'Enter') { e.preventDefault(); onSubmit() } }) : undefined}
