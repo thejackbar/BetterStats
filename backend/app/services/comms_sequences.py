@@ -258,7 +258,8 @@ def _local_instant(day: date, at: time, tz: ZoneInfo) -> datetime:
 def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, object]:
     """When one step is due. ``("at", datetime)`` or ``("skip", reason)``.
 
-    ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
+    An enrolment-anchored step with 0 days goes out at the send time on the day the club joined, or the next day
+    if that time has already passed. ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
     trial extended after enrolment moves them; they are never written down.
     """
     tz = _tz(seq.timezone)
@@ -270,7 +271,17 @@ def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, obj
         base = _aware(enrol.enrolled_at)
         if anchor == "previous_step" and enrol.last_step_at is not None:
             base = _aware(enrol.last_step_at)
+        if offset == 0 and anchor == "enrolment":
+            # The first email, "0 days after the club joins": at the campaign's send time on the day the club
+            # joined if that time is still ahead, otherwise at the send time the next day. It never goes out at a
+            # time of day the campaign was not set to send at.
+            day = base.astimezone(tz).date()
+            cand = _local_instant(day, at, tz)
+            if cand <= base:
+                cand = _local_instant(day + timedelta(days=1), at, tz)
+            return "at", cand
         if offset == 0:
+            # "0 days after the previous email": straight after it, as before.
             return "at", base
         day = base.astimezone(tz).date() + timedelta(days=offset)
         return "at", _local_instant(day, at, tz)

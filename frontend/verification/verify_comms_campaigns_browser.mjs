@@ -60,8 +60,9 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let RENAME_CONFLICT = false
+let ONLY_NEW_FALLBACK = false   // no start-of-day record for the segment: everyone qualifying now is left alone
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [] }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [] }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -110,7 +111,7 @@ const OVERVIEW = {
   enrolled: 3, unique_clubs: 3, active: 2, completed: 0, goal_reached: 1, stopped: 0, held: 0,
   unique_contacts_emailed: 3, clubs_emailed: 3, emails_sent: 7, emails_failed: 1, emails_skipped: 1, emails_in_flight: 0, delivered: 5, bounced: 1,
 }
-const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
+const PREVIEW = { only_new: false, enrol_basis: null, left_alone: 0, clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
   contacts_first_email: 10, trial_ended_clubs: 4,
   step_plan: [
     { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, recipient_mode: 'primary_admin', recipient_roles: [], clubs: 10, contacts: 10, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 1, skip_reasons: [],
@@ -136,6 +137,16 @@ const LOG = {
       template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'sent' },
   ],
 }
+
+// "Only new clubs meeting the criteria": one club started qualifying today, ten were already qualifying at the start of today.
+const PREVIEW_ONLY = { only_new: true, enrol_basis: 'start_of_today', left_alone: 10, clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 1,
+  clubs_with_recipients: 1, clubs_without_recipients: 0, contacts_first_email: 1, trial_ended_clubs: 0,
+  step_plan: [
+    { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, recipient_mode: 'primary_admin', recipient_roles: [], clubs: 1, contacts: 1, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 0, skip_reasons: [],
+      dates: [{ date: '2026-12-09', first_at: '2026-12-09T09:30:00+00:00', clubs: 1, contacts: 1 }], templates: [{ template: 'Trial welcome', clubs: 1, contacts: 1 }] },
+  ], shown: 1, problem: null, blocking: [],
+  rows: [{ unit_key: 'club:2', club: 'Bravo CC', already_enrolled: false, recipients: [{ name: 'Bob Admin', email: 'bob@bravo.test' }],
+    not_emailable: [], note: null, send_at: '2026-12-09T09:30:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
 const routes = (page) => page.route('**/api/**', async (route) => {
   const req = route.request()
@@ -189,7 +200,12 @@ const routes = (page) => page.route('**/api/**', async (route) => {
       SEQS = [...SEQS, copy]
       return json(copy)
     }
-    if (/\/preview$/.test(path)) { sent.preview++; return json(PREVIEW) }
+    if (/\/preview$/.test(path)) {
+      const onlyNew = new URL(url).searchParams.get('only_new') === 'true'
+      sent.preview++; sent.previewModes.push(onlyNew ? 'only' : 'all')
+      if (onlyNew && ONLY_NEW_FALLBACK) return json({ ...PREVIEW_ONLY, enrol_basis: 'activation_moment', clubs_to_enrol: 0, left_alone: 11, contacts_first_email: 0, step_plan: [], rows: [] })
+      return json(onlyNew ? PREVIEW_ONLY : PREVIEW)
+    }
     if (/\/activate$/.test(path)) {
       sent.activate = JSON.parse(body)
       SEQS[0] = { ...SEQS[0], status: 'active', activated_at: '2026-12-08T20:00:00+00:00' }
@@ -344,16 +360,25 @@ const run = async () => {
     // ── Preview and activate ────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Preview and activate")', 1200)
     t = await text(page)
-    check('the safe choice is pre-selected: only new clubs meeting the criteria, and nobody is enrolled now',
-      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked())
-        && /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 300))
+    check('the safe choice is pre-selected: only new clubs meeting the criteria',
+      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked()), t.slice(0, 300))
+    check('opening the preview asks the server for both views: every club, and only the clubs that started qualifying today',
+      sent.previewModes.includes('all') && sent.previewModes.includes('only') && sent.preview === 2, JSON.stringify(sent.previewModes))
+    check('by default it shows only the club that started qualifying today, and how many were already qualifying',
+      /1\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /10 already qualifying before today left alone/i.test(t) && /12\s*\n?\s*CLUBS QUALIFY/i.test(t), t.slice(0, 500))
+    check('the choice says who joins: the clubs that started qualifying today, and the ones already qualifying at the start of today are left alone',
+      /The 1 club that started qualifying today starts the sequence\. The 10 already qualifying at the start of today are left alone/.test(await page.locator('[data-testid="only-new-text"]').innerText().then(x => x.replace(/\n/g, ' '))), t.slice(0, 500))
+    check('only the new club is listed, with its first send at the send time, and the others are not listed',
+      /Bravo CC/.test(t) && !/Alpha CC/.test(t) && /10 clubs were already qualifying at the start of today and are left alone\. They are not listed/.test(t.replace(/\n/g, ' ')), t.slice(0, 600))
+    check('the step plan says it is for the clubs that started qualifying today',
+      /For the clubs that started qualifying today:/.test(t) && (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '1', t.slice(0, 600))
     await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
     await page.waitForTimeout(300)
     t = await text(page)
-    check('Preview POSTs /preview and shows the three figures',
-      sent.preview === 1 && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
+    check('choosing "any club" shows everyone who qualifies and no left-alone note',
+      /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t) && !/left alone\. They are not listed/.test(t.replace(/\n/g, ' ')), t.slice(0, 400))
     check('the preview names the club, recipient, template and send date', /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Trial welcome/.test(t))
-    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on/.test(t))
+    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on\.<\/strong>/.test(t))
     check('the preview warns that clubs with a finished trial would be emailed',
       /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
     check('the preview shows, per email step, how many clubs and contacts get it and the dates',
@@ -362,24 +387,10 @@ const run = async () => {
     check('each step in the preview says who it goes to',
       /To: The Primary Club Admin/.test(await page.locator('[data-testid="plan-to-0"]').innerText()) && /To: contacts with the role Treasurer/.test(await page.locator('[data-testid="plan-to-1"]').innerText()))
     check('a step says how many clubs skip it and why', /2 clubs skip this step: This step was for 7 days left/.test(t))
-    await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
-    await page.waitForTimeout(300)
-    t = await text(page)
-    check('choosing "only from now on" drops the per-step dates and says each later club gets its own',
-      (await page.locator('[data-testid="plan-clubs-0"]').count()) === 0 && /No club is enrolled today\. Each club that qualifies later gets this email on its own date/.test(t)
-        && !/Wed, 9 Dec 2026/.test(t))
+    check('the first email is timed in words: at the send time on the day the club joins, the next day if it has passed',
+      /At the send time on the day the club joins \(the next day if it has passed\)/.test(t) && !/As soon as the club joins/.test(t) && !/As soon as you activate/.test(t), t.slice(0, 500))
     check('each step states its timing in words, and the section says dates move per club',
-      /3 days before the trial ends|7 days before the trial ends/.test(t) && /As soon as the club joins/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
-    check('choosing "only from now on" shows nothing enrolled now and no first emails (the figures follow the choice)',
-      /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /0\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
-    check('the club list is marked as left alone and dimmed', /would be left alone/i.test(t)
-      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) < 1)
-    await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
-    await page.waitForTimeout(300)
-    t = await text(page)
-    check('choosing "include them" brings the figures back and removes the dimming',
-      /11\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && !/would be left alone/i.test(t)
-      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) === '1', t.slice(0, 400))
+      /3 days before the trial ends|7 days before the trial ends/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await clickIf(page, 'button:has-text("Activate campaign")', 1200)
     check('choosing "only from now on" sends include_existing:false', sent.activate && sent.activate.include_existing === false, JSON.stringify(sent.activate))
@@ -580,6 +591,22 @@ const run = async () => {
     await page.waitForTimeout(900)
     check('confirming End POSTs /end', sent.end === 1)
     check('no page errors on the pause and end run', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+
+  // ── No start-of-day record: the safe fallback is said out loud ───────────────
+  {
+    SEQS = [baseSeq({ status: 'draft', entry_segment_id: 'seg-trial',
+      steps: [{ id: 's1', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    ONLY_NEW_FALLBACK = true
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    await clickIf(page, 'button:has-text("Preview and activate")', 1200)
+    const t = (await text(page)).replace(/\n/g, ' ')
+    check('with no start-of-day record it says so, and that clubs qualifying now are left alone',
+      /There is no start-of-day record for this segment yet, so the clubs that qualify now are left alone/.test(t) && /0\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 600))
+    check('and the list says nobody is enrolled today', /No club qualifies today|No club started qualifying today/.test(t), t.slice(0, 600))
+    check('no page errors in the fallback view', errors.length === 0, errors.join(' | '))
+    ONLY_NEW_FALLBACK = false
     await ctx.close()
   }
 

@@ -43,6 +43,9 @@ from app.services import club_trial_window  # noqa: E402
 from app.services import comms_segments  # noqa: E402
 from app.services import comms_sequence_reports as reports  # noqa: E402
 from app.services import comms_sequences as eng  # noqa: E402
+from verification._legacy_timing import immediate_first_email  # noqa: E402
+immediate_first_email(eng)  # these suites are not about when the first email goes out
+
 from app.routers import comms_sequences as rt  # noqa: E402
 from app.routers import comms as comms_router  # noqa: E402
 
@@ -109,7 +112,8 @@ async def main() -> int:
         await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS innings_totals JSONB"))
         from app.services.club_teaser_ddl import STATEMENTS as TEASER_DDL
         from app.services.comms_sequence_ddl import STATEMENTS as SEQ_DDL
-        for stmt in TEASER_DDL + SEQ_DDL:
+        from app.services.comms_entry_snapshot_ddl import STATEMENTS as ENTRY_SNAP_DDL
+        for stmt in TEASER_DDL + SEQ_DDL + ENTRY_SNAP_DDL:
             await conn.execute(text(stmt))
         # Lifespan table the sending limits read (main.py), which create_all never makes.
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS platform_settings (

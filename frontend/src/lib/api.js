@@ -4556,7 +4556,9 @@ export const api = {
     request(`/club-admin/comms/sequences/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
   commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
-  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  // onlyNew: what activating with "only new clubs meeting the criteria" would do (clubs that started qualifying today).
+  commsSeqPreview: (id, { onlyNew = false } = {}) =>
+    request(`/club-admin/comms/sequences/${id}/preview${onlyNew ? '?only_new=true' : ''}`, { method: 'POST' }),
   commsSeqActivate: (id, includeExisting) =>
     request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
   commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),

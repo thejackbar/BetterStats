@@ -351,7 +351,7 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
 
 # ─── preview before activation ───────────────────────────────────────────────
 
-async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[datetime] = None) -> dict:
+async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[datetime] = None, only_new: bool = False) -> dict:
     """What activating this campaign would do right now: how many clubs qualify, how many contacts
     would get the first email, and per club the recipients, send date and template."""
     now = now or datetime.now(timezone.utc)
@@ -362,6 +362,16 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
     keys = list(units)
     at_goal, gproblem = await eng.goal_units(s, org, seq, [(k, units[k].club_id) for k in keys], cache)
     qualifying = [k for k in keys if k not in at_goal]
+    # "Only new clubs meeting the criteria": the clubs that started qualifying today. Those already qualifying at the
+    # start of today are left alone; with no trustworthy start-of-day record, everyone who qualifies now is.
+    basis = None
+    left_alone = 0
+    if only_new and seq.schedule_mode == "rolling":
+        from app.services import comms_entry_snapshots as snaps
+        base_keys, basis = await snaps.baseline_for(s, seq, units, now)
+        left_set = set(base_keys)
+        left_alone = sum(1 for k in qualifying if k in left_set)
+        qualifying = [k for k in qualifying if k not in left_set]
     already = set()
     if getattr(seq, "id", None) is not None and seq.schedule_mode == "rolling":
         already = set((await s.execute(select(E.unit_key).where(E.sequence_id == seq.id, E.cycle == ""))).scalars().all())
@@ -410,6 +420,9 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         "trial_ended_clubs": trial_ended,
         "clubs_with_recipients": len(qualifying) - no_recipient, "clubs_without_recipients": no_recipient,
         "contacts_first_email": contacts_total, "step_plan": step_plan,
+        # Which clubs "only new" would join: "start_of_today" (the clubs that started qualifying today), or
+        # "activation_moment" when there is no start-of-day record for this segment and everyone qualifying is left alone.
+        "only_new": bool(only_new), "enrol_basis": basis, "left_alone": left_alone,
         "shown": len(rows), "rows": rows, "problem": gproblem,
     }
 

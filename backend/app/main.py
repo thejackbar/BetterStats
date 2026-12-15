@@ -5020,6 +5020,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _CONTACT_OPTOUT_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 423: a once-a-day record of who is already in each campaign entry segment at the start of the day
+        # (services/comms_entry_snapshot_ddl.STATEMENTS, also run by alembic's 423).
+        from app.services.comms_entry_snapshot_ddl import STATEMENTS as _ENTRY_SNAPSHOT_DDL
+        for _stmt in _ENTRY_SNAPSHOT_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 298: the crawl re-reads an existing club's associations.
         # The enrichment frontier was "associations IS NULL", so a club's
         # associations were fetched once and then frozen — a club that moved

@@ -28,6 +28,7 @@ from app.models.db import (
     CommsTemplate, Organisation, User, get_db,
 )
 from app.routers.auth import get_current_club, require_super_admin
+from app.services import comms_entry_snapshots as snapshots
 from app.services import comms_sequence_reports as reports
 from app.services import comms_sequences as eng
 from app.services.marketing_org import org_is_outreach
@@ -381,7 +382,10 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
         q.last_scan_at = None if include else q.last_scan_at
         if not include:
             units = await eng.segment_units(db, org, q.entry_segment_id, {})
-            for k in (units or {}):
+            # A segment that has just been changed has no trustworthy start-of-day record, so this leaves everyone
+            # who qualifies now alone, exactly as before.
+            keys, _basis = await snapshots.baseline_for(db, q, units or {}, now)
+            for k in keys:
                 db.add(CommsSequenceBaseline(sequence_id=q.id, unit_key=k))
             impact["notes"].append("Clubs that already qualify under the new settings were left alone; only clubs that qualify from now on are enrolled.")
         else:
@@ -419,13 +423,14 @@ async def delete_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Dep
 # ─── lifecycle ───────────────────────────────────────────────────────────────
 
 @router.post("/{sequence_id}/preview")
-async def preview_sequence(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+async def preview_sequence(sequence_id: str, only_new: bool = False, ctx=_require, db: AsyncSession = Depends(get_db)):
     """How many clubs qualify, how many contacts would get the first email, and per club the
-    recipients, send date and template. Changes nothing."""
+    recipients, send date and template. Changes nothing. With ``only_new`` it shows what activating with "only new
+    clubs meeting the criteria" would do: only the clubs that started qualifying today."""
     _, org = ctx
     q = await _get(db, org, sequence_id)
     errs = eng.validate_definition(_out(q)) + await _check_references(db, org, q)
-    res = await reports.preview(db, org, q)
+    res = await reports.preview(db, org, q, only_new=only_new)
     res["blocking"] = errs
     return res
 
@@ -441,22 +446,26 @@ async def activate_sequence(sequence_id: str, body: ActivateIn, ctx=_require, db
         raise HTTPException(status_code=422, detail=" ".join(errs))
     now = datetime.now(timezone.utc)
     first = q.status == "draft"
+    enrol_basis: dict = {}
     if first:
         q.activated_at = now
         q.activated_by = user.id
         q.include_existing = body.include_existing
         if not body.include_existing and q.schedule_mode == "rolling":
-            # Everyone who qualifies right now is left alone until they stop qualifying.
+            # "Only new clubs": the clubs that were already qualifying at the start of today are left alone until they
+            # stop qualifying. A club that started qualifying today is new, and is enrolled by the pass below.
             units = await eng.segment_units(db, org, q.entry_segment_id, {})
-            for k in (units or {}):
+            keys, basis = await snapshots.baseline_for(db, q, units or {}, now)
+            for k in keys:
                 db.add(CommsSequenceBaseline(sequence_id=q.id, unit_key=k))
+            enrol_basis = {"basis": basis, "left_alone": len(keys), "new_today": len(units or {}) - len(keys)}
     q.status = "active"
     q.last_scan_at = None
     await db.commit()
     task = asyncio.create_task(eng.run_sequence(q.id, force_scan=True))
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)
-    return {"status": "active", "include_existing": q.include_existing}
+    return {"status": "active", "include_existing": q.include_existing, **enrol_basis}
 
 
 @router.post("/{sequence_id}/pause")

@@ -180,7 +180,7 @@ function describeStepTiming(step, i) {
   if (step.anchor === 'trial_end') return n === 0 ? 'On the day the trial ends' : `${days} before the trial ends`
   if (step.anchor === 'trial_end_after') return n === 0 ? 'On the day the trial ended' : `${days} after the trial ended`
   if (step.anchor === 'previous_step') return i === 0 ? 'After the previous email' : `${days} after the previous email`
-  return n === 0 ? 'As soon as the club joins' : `${days} after the club joins`
+  return n === 0 ? 'At the send time on the day the club joins (the next day if it has passed)' : `${days} after the club joins`
 }
 
 /* ── The campaign list ───────────────────────────────────────────────── */
@@ -638,7 +638,7 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
                 <Caption>Clubs that already qualify</Caption>
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input type="radio" name="live-existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> Clubs that started qualifying today join. Clubs already qualifying at the start of today are left alone (when the entry segment has just been changed, every club that qualifies now is left alone).</span>
                 </label>
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input type="radio" name="live-existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
@@ -660,18 +660,25 @@ const PREVIEW_COLS = 'minmax(180px,1.2fr) minmax(220px,1.6fr) minmax(150px,1fr) 
 const PREVIEW_MIN = 760
 
 function PreviewModal({ seq, onClose, onActivated }) {
-  const [data, setData] = useState(null)
+  // Two views of the same campaign: every club that qualifies now ("any club"), and only the clubs that started
+  // qualifying today ("only new"). The screen shows the one that is chosen and quotes both in the choices.
+  const [views, setViews] = useState({ all: null, only: null })
   const [error, setError] = useState('')
   const [includeExisting, setIncludeExisting] = useState(false) // the default: only new clubs meeting the criteria
   const [busy, setBusy] = useState(false)
+  const rolling = seq.schedule_mode === 'rolling'
   useEffect(() => {
     let live = true
-    api.commsSeqPreview(seq.id).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
+    const all = api.commsSeqPreview(seq.id)
+    const only = rolling ? api.commsSeqPreview(seq.id, { onlyNew: true }) : Promise.resolve(null)
+    Promise.all([all, only])
+      .then(([a, o]) => { if (live) setViews({ all: a, only: o }) })
+      .catch(e => { if (live) setError(e.message) })
     return () => { live = false }
-  }, [seq.id])
+  }, [seq.id, rolling])
 
+  const data = rolling && !includeExisting ? (views.only || views.all) : views.all
   const blocking = data?.blocking || []
-  const rolling = seq.schedule_mode === 'rolling'
   const activate = async () => {
     setBusy(true)
     setError('')
@@ -683,8 +690,10 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
-  // "Only new clubs meeting the criteria" leaves today's qualifying clubs alone, so nothing is enrolled now.
-  const enrolNow = !rolling || includeExisting
+  // Whether any club would start today under the chosen option. "Only new" can legitimately enrol nobody today.
+  const enrolNow = !rolling || (data?.clubs_to_enrol || 0) > 0
+  const onlyView = views.only
+  const everyone = views.all ? Math.max(0, (views.all.clubs_qualify || 0) - (views.all.already_at_goal || 0)) : 0
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
     <Modal
@@ -709,14 +718,15 @@ function PreviewModal({ seq, onClose, onActivated }) {
             <Note toneKey="warn" className="mb-3">
               {data.trial_ended_clubs} of the clubs that qualify today have a trial that has already ended. {includeExisting || !rolling
                 ? 'If you activate with them included, they get the first email.'
-                : 'They are left alone because you chose only clubs that qualify from now on, but a club whose trial has ended would still join if it newly matched the entry segment.'}
+                : 'Under only new clubs, a club that started qualifying today would still join even if its trial has ended.'}
               {' '}If this campaign is for clubs trialling now, add a rule such as Trial status is in trial to the entry segment.
             </Note>
           )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <StatCard value={data.clubs_qualify} label="Clubs qualify" />
-            <StatCard value={enrolNow ? data.clubs_to_enrol : 0} label="Would be enrolled now" detail={!enrolNow ? 'Only clubs that qualify later are added' : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
-            <StatCard value={enrolNow ? data.contacts_first_email : 0} label="Contacts get the first email" />
+            <StatCard value={data.clubs_to_enrol} label="Would be enrolled now"
+              detail={data.only_new && data.left_alone > 0 ? `${data.left_alone} already qualifying before today left alone` : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
+            <StatCard value={data.contacts_first_email} label="Contacts get the first email" />
             <StatCard value={data.clubs_without_recipients} label="Clubs with nobody to email" ink={data.clubs_without_recipients ? '#f5b542' : undefined} />
           </div>
           {rolling && (
@@ -724,11 +734,15 @@ function PreviewModal({ seq, onClose, onActivated }) {
               <Caption>Clubs that already qualify</Caption>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {data.clubs_to_enrol} {data.clubs_to_enrol === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
+                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {everyone} {everyone === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
               </label>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                <span data-testid="only-new-text"><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong>{' '}
+                  {onlyView?.enrol_basis === 'start_of_today'
+                    ? <>The {onlyView.clubs_to_enrol} {onlyView.clubs_to_enrol === 1 ? 'club' : 'clubs'} that started qualifying today {onlyView.clubs_to_enrol === 1 ? 'starts' : 'start'} the sequence. The {onlyView.left_alone} already qualifying at the start of today {onlyView.left_alone === 1 ? 'is' : 'are'} left alone.</>
+                    : 'There is no start-of-day record for this segment yet, so the clubs that qualify now are left alone. Only clubs that qualify from now on join.'}
+                </span>
               </label>
             </div>
           )}
@@ -741,7 +755,6 @@ function PreviewModal({ seq, onClose, onActivated }) {
               </div>
               <div className="space-y-2">
                 {data.step_plan.map(p => {
-                  const first = p.anchor === 'enrolment' && !p.offset_days
                   return (
                     <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -762,7 +775,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                         {enrolNow ? (
                           <>
                             <div className="text-[11.5px] text-pb-faint">
-                              {p.clubs > 0 ? 'For the clubs that qualify today:' : ''}{' '}
+                              {p.clubs > 0 ? (data.only_new ? 'For the clubs that started qualifying today:' : 'For the clubs that qualify today:') : ''}{' '}
                               <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{p.clubs}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
                               {' · '}
                               <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{p.contacts}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
@@ -770,7 +783,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                             {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step today.</div>}
                             {p.dates.slice(0, 4).map(d => (
                               <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
-                                <span>{first ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
+                                <span>{fmtDay(d.first_at, seq.timezone)}</span>
                                 <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
                               </div>
                             ))}
@@ -778,7 +791,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                           </>
                         ) : (
                           <div className="text-[11.5px] text-pb-faint">
-                            No club is enrolled today. Each club that qualifies later gets this email on its own date.
+                            No club is enrolled today. Each club that qualifies later gets this email on its own date: at the send time that day if it is still ahead, otherwise the next day.
                           </div>
                         )}
                         {enrolNow && p.clubs_skipped > 0 && (
@@ -797,14 +810,14 @@ function PreviewModal({ seq, onClose, onActivated }) {
           {!rolling && (
             <Note className="mb-4">This campaign picks its audience afresh on each scheduled run. The table shows who would be picked today.</Note>
           )}
-          {data.rows.length === 0 ? <Empty>No club qualifies today.</Empty> : (
+          {data.rows.length === 0 ? <Empty>{data.only_new && data.left_alone > 0 ? `No club started qualifying today. The ${data.left_alone} already qualifying are left alone.` : 'No club qualifies today.'}</Empty> : (
             <>
-              {!enrolNow && (
+              {data.only_new && data.left_alone > 0 && (
                 <Note className="mb-2" toneKey="calm">
-                  These clubs qualify today and would be left alone. They are listed so you can check the entry segment. Nothing is sent to them.
+                  {data.left_alone} {data.left_alone === 1 ? 'club was' : 'clubs were'} already qualifying at the start of today and {data.left_alone === 1 ? 'is' : 'are'} left alone. They are not listed.
                 </Note>
               )}
-              <div className={enrolNow ? '' : 'opacity-50'} data-testid="preview-rows">
+              <div data-testid="preview-rows">
               <TableWrap>
                 <TableHead cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
                   <Cell head first>Club</Cell>

@@ -821,6 +821,20 @@ async def webinar_upkeep():
         logger.error(f"Webinar reminder sweep failed: {e}")
 
 
+async def comms_entry_snapshots_tick():
+    """Once a day per time zone, just after local midnight: record who is already in each campaign's entry segment, so
+    "only new clubs meeting the criteria" can mean clubs that started qualifying today (services/comms_entry_snapshots).
+    Runs hourly and only acts in the first hour of a campaign's local day."""
+    from app.services import comms_entry_snapshots
+    try:
+        async with async_session_maker() as session:
+            stats = await comms_entry_snapshots.take_all(session)
+        if stats.get("taken"):
+            logger.info("Campaign entry snapshots: %s", stats)
+    except Exception as e:
+        logger.error(f"Campaign entry snapshots failed: {e}")
+
+
 async def comms_campaigns_tick():
     """BetterComms Campaigns: one pass over every active campaign. Enrols clubs that now qualify and
     sends whatever is due. Each campaign is isolated, and a pass acts only on what is due, so a missed
@@ -1286,6 +1300,16 @@ def start_scheduler():
         trigger="cron",
         minute="3,13,23,33,43,53",
         id="comms_campaigns_tick",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Campaign entry-segment record, just after each campaign's local midnight (see comms_entry_snapshots_tick).
+    scheduler.add_job(
+        comms_entry_snapshots_tick,
+        trigger="cron",
+        minute=7,
+        id="comms_entry_snapshots_tick",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
