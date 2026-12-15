@@ -145,7 +145,7 @@ export function SegmentListPane({ segments, sizes, selId, onSelect, emptyText, c
 // being stranded at the foot of a scroll. Save is the one primary; Email is a
 // secondary route out, so it reads as a plain button beside the rest.
 export function SegmentTitleRow({
-  draft, setDraft, placeholder, blurb, busy, total, actions,
+  draft, setDraft, placeholder, blurb, busy, total, reachable, actions,
   onSave, saveLabel, onDelete, deleteLabel = 'Delete', onDuplicate, onEmail,
 }) {
   return (
@@ -161,9 +161,10 @@ export function SegmentTitleRow({
           <Button size="sm" variant="danger" onClick={onDelete} disabled={busy}>{deleteLabel}</Button>
         )}
         {draft.id && <Button size="sm" onClick={onDuplicate} disabled={busy}>Duplicate</Button>}
-        <Button size="sm" onClick={onEmail} disabled={!draft.id || !total}
+        {/* Only the people who can be emailed: a segment also lists those who opted out, and they get nothing. */}
+        <Button size="sm" onClick={onEmail} disabled={!draft.id || !(reachable ?? total)}
           title={draft.id ? '' : 'Save the segment first'}>
-          Email these {total} now
+          Email these {reachable ?? total} now
         </Button>
       </>}
     />
@@ -359,7 +360,13 @@ export function useSegments({ defs, presets = {}, presetFrom = () => null }) {
   // the figures being sent.
   const reachable = resolved?.reachable ?? contacts.filter(c => reachability(c).key === 'email').length
   const otherRoute = resolved?.other_route ?? contacts.filter(c => reachability(c).key === 'guardian').length
-  const clubs = resolved?.clubs ?? clubCount(contacts)
+  // The clubs the segment SPANS (clubs_matching), so a club whose contacts have all opted out still shows. The older
+  // `clubs` (where an email would land) is the fallback for a server that predates the figure.
+  const clubs = resolved?.clubs_matching ?? resolved?.clubs ?? clubCount(contacts)
+  // People who match but cannot be emailed (opted out, bounced, complained, suppressed). A segment lists them so
+  // they can still be found; only `reachable` of the `total` would receive an email.
+  const notEmailable = resolved?.not_emailable ?? 0
+  const unsubscribed = resolved?.unsubscribed ?? 0
   // The "not in this segment" tile: the whole sendable population minus who is
   // in. The server sends both so they are drawn from one universe and add up.
   const universe = resolved?.universe ?? null
@@ -429,7 +436,7 @@ export function useSegments({ defs, presets = {}, presetFrom = () => null }) {
 
   return {
     segments, sizes, opts, selId, setSelId, draft, setDraft,
-    contacts, total, reachable, otherRoute, clubs, universe, outCount, memberIds, counting,
+    contacts, total, reachable, otherRoute, clubs, notEmailable, unsubscribed, universe, outCount, memberIds, counting,
     busy, error, toast, setToast,
     save, duplicate, remove, startNew, emailThese,
     // Static (frozen hand-picked) set + the current definition, for the Static

@@ -1123,3 +1123,12 @@ Asked after "how do you exclude all of the contacts of one or more clubs from al
 - **Proof.** `backend/verification/verify_comms_optout.py` (20 checks, real Postgres, real engine and route bodies; `VERIFY_CONTROL=noop` opts out nobody and fails 9, including "a campaign still emails the old contacts") and `frontend/verification/verify_segment_optout_browser.mjs` (15 checks: preview request, count and who, nothing applied before confirm, reason and count on the wire, stale 409, nothing-to-do, club screen has no button, 390px). The browser control is the missing button.
 - **Not built.** A "live" club block that follows criteria. Say if it is wanted for clubs that must never be emailed regardless of who sits on the committee.
 
+## A segment keeps listing contacts who have unsubscribed (v9.174.5)
+
+Reported straight after v9.174.3 went out: a "Specific club" segment showed 1 club and 3 contacts, then 0 and 0 once "Unsubscribe these" had been confirmed, so the contacts could not be found again.
+
+- **Cause.** Every segment query started from `sendable_where`, so an opted-out person stopped matching the segment at all. Right for sending, wrong for showing who is in it. The screen already had the Unsubscribed badge, the "reachable by email" figure and an `isSendable` mirror, so it was built for this; only the server withheld the people.
+- **Fix.** A `sendable_only` switch (default True) on `build_query` / `resolve_contacts` / `count`, passed False by the three display endpoints only, plus the figures and screen changes in guide rule 58a. The CSV export deliberately stays sendable-only, because a file can leave the system and be mailed from elsewhere.
+- **Older suites that encoded the old rule.** `verify_audience_clubs` asserts `clubs` means "where an email would land" and that the resolve route passes the FULL audience: kept, with a new `clubs_matching` beside it and the source-text guard updated to the new call. `verify_comms_segments_merge` asserted an unsubscribed contact is never counted "in"; its three counts moved by exactly one (the unsubscribed contact in its fixture) and now also assert `reachable`, which equals the old figure. `out_count` and the send-gate checks are unchanged.
+- **Proof.** `backend/verification/verify_comms_segment_shows_optouts.py` (14 checks on the user's own scenario, a club rule, opt out, show again; `VERIFY_CONTROL=sendable_only` brings back the 0 and 0 and fails 6), the six older segment suites above, and 8 new browser checks in `verify_segment_optout_browser.mjs`.
+

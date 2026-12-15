@@ -779,14 +779,19 @@ async def section_andor_universe(engine, Session):
         payload = await comms_router.resolve_segment(
             data=comms_router.SegmentIn(name="x", definition=and_def), _=None, club=club, db=db)
         check("resolve payload carries the universe", payload.get("universe") == 4, str(payload.get("universe")))
-        check("resolve count is the in-segment total", payload.get("count") == 1, str(payload.get("count")))
-        check("out_count is universe minus in", payload.get("out_count") == 3, str(payload.get("out_count")))
+        # A segment screen lists everyone who MATCHES, including the unsubscribed one, and says how many of them
+        # can be emailed (`reachable`, the old "in" figure). The "not in" tile still comes from the sendable
+        # population, so out_count = universe minus the sendable members.
+        check("resolve count is everyone who matches, the unsubscribed contact included", payload.get("count") == 2, str(payload.get("count")))
+        check("reachable is the number who can be emailed", payload.get("reachable") == 1 and payload.get("not_emailable") == 1 and payload.get("unsubscribed") == 1,
+              str((payload.get("reachable"), payload.get("not_emailable"), payload.get("unsubscribed"))))
+        check("out_count is universe minus the sendable members", payload.get("out_count") == 3, str(payload.get("out_count")))
 
         or_payload = await comms_router.resolve_segment(
             data=comms_router.SegmentIn(name="x", definition=or_def), _=None, club=club, db=db)
-        check("switching AND→OR moves the tiles (in 1→3, out 3→1)",
-              or_payload.get("count") == 3 and or_payload.get("out_count") == 1,
-              f"in={or_payload.get('count')} out={or_payload.get('out_count')}")
+        check("switching AND→OR moves the tiles (matching 2→4, reachable 1→3, out 3→1)",
+              or_payload.get("count") == 4 and or_payload.get("reachable") == 3 and or_payload.get("out_count") == 1,
+              f"in={or_payload.get('count')} reachable={or_payload.get('reachable')} out={or_payload.get('out_count')}")
 
         # A hand-picked contact (D matches no rule) joins the IN tile and leaves
         # the OUT tile, live — the union the tiles are meant to show.
@@ -794,8 +799,8 @@ async def section_andor_universe(engine, Session):
             data=comms_router.SegmentIn(name="x", definition=and_def, static_member_ids=[str(D)]),
             _=None, club=club, db=db)
         check("a hand-picked non-matching contact lifts the in tile and lowers out",
-              with_static.get("count") == 2 and with_static.get("out_count") == 2,
-              f"in={with_static.get('count')} out={with_static.get('out_count')}")
+              with_static.get("count") == 3 and with_static.get("reachable") == 2 and with_static.get("out_count") == 2,
+              f"in={with_static.get('count')} reachable={with_static.get('reachable')} out={with_static.get('out_count')}")
 
 
 async def main() -> int:
