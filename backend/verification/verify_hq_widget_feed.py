@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 
 TOKEN = "t" * 40
@@ -238,6 +239,61 @@ async def main() -> int:
                   ok.status_code == 200 and "null" not in ok.text and "costPerTrial" not in head and "spend" in head, str(head))
             check("no contact email anywhere in the feed", ok.status_code == 200 and "@" not in ok.text, "an @ is in the payload")
             check("small enough for the widget (under 16 KB)", ok.status_code == 200 and len(ok.content) < 16000, str(len(ok.content)))
+
+            print("slow builds (nginx gives an API call 60 seconds)")
+            from app.routers import hq_widget as hw
+            cache = getattr(hw, "_cache", None)
+            has_cache = isinstance(cache, dict) and hasattr(hw, "build_feed")
+            # Presence-safe: on the old build there is no cache and these report failing.
+            if has_cache:
+                calls = []
+                real_build = hw.build_feed
+
+                async def counting(db):
+                    calls.append(1)
+                    return await real_build(db)
+
+                hw.build_feed = counting
+                again = await get(TOKEN)
+                check("a fresh copy is served without building again",
+                      again.status_code == 200 and not calls and again.json().get("at") == feed.get("at"), f"builds {len(calls)}")
+
+                async def slow(db):
+                    await asyncio.sleep(3)
+                    return {"version": 1, "at": "new", "headline": {}, "views": {}}
+
+                hw.build_feed, hw.WAIT_SECONDS = slow, 0.5
+                cache["built"] = float("-inf")  # make the copy stale
+                t0 = time.monotonic()
+                stale = await get(TOKEN)
+                waited = time.monotonic() - t0
+                check("a slow build: the last good copy goes out at once, with its own age",
+                      stale.status_code == 200 and stale.json().get("at") == feed.get("at") and waited < 2,
+                      f"{stale.status_code} {waited:.1f}s")
+                await hw._build_task
+                check("...and the build carries on and replaces it", cache["body"].get("at") == "new", str(cache["body"].get("at")))
+                cache["body"], cache["built"] = None, float("-inf")
+                first = await get(TOKEN)
+                check("no copy yet and the build is slow: our own 503 that says so, quickly",
+                      first.status_code == 503 and "being built" in first.text, f"{first.status_code} {first.text[:80]}")
+                await hw._build_task
+
+                async def broken(db):
+                    raise RuntimeError("boom")
+
+                hw.build_feed = broken
+                cache["built"] = float("-inf")
+                kept = await get(TOKEN)
+                check("a failed build keeps the last good copy", kept.status_code == 200 and kept.json().get("at") == "new",
+                      f"{kept.status_code} {kept.text[:80]}")
+                hw.build_feed = real_build
+            else:
+                for name in ("a fresh copy is served without building again",
+                             "a slow build: the last good copy goes out at once, with its own age",
+                             "...and the build carries on and replaces it",
+                             "no copy yet and the build is slow: our own 503 that says so, quickly",
+                             "a failed build keeps the last good copy"):
+                    check(name, False, "no background build in this version")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     return 1 if FAIL else 0

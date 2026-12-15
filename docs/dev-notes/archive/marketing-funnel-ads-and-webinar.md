@@ -1796,3 +1796,11 @@ Asked for: an iPhone widget of the Meta Ads HQ page, branded, with its stats, a 
 - Checks: `backend/verification/verify_hq_widget_feed.py`, 31 against a real Postgres through the shipped route over ASGI, comparing the feed with the page's own `mergeClubs` run in Node on the same service results. The control on the previous commit reports 29 failing with no crash (the 2 that pass are the 404s for no token and a wrong token). The harness builds only the tables the feed reads, taking their DDL from `main.py` and the `*_ddl` modules (a fresh database cannot run the full lifespan: it expects tables only an old production database has). `audit_route_access` passes.
 - To switch on: set `HQ_WIDGET_TOKEN` (`openssl rand -hex 32`) in the backend's environment on the server and deploy.
 
+## v9.174.9.1: the phone widget feed builds in the background
+
+First live read with the right token came back as nginx's "System refreshing" 503 after 60.5 seconds. The frontend nginx gives `/api/` 60 seconds and maps an upstream timeout to that page. The feed works out ten views (five periods, two scopes), about forty reads, and on the live data that runs past a minute.
+
+`routers/hq_widget.py` now builds the feed in `build_feed` on its own session (`async_session_maker`), started as one background task at a time, and keeps the last good copy in memory. A copy under 10 minutes old is served as it is. Otherwise a read starts a build and waits up to 45 seconds for it; past that it gets the last good copy, whose `at` says when it was worked out. With no copy yet it answers its own 503 ("still being built"), which nginx passes through because `proxy_intercept_errors` is off. A failed build is logged and keeps the last copy.
+
+Proof: `verification/verify_hq_widget_feed.py`, 36 checks, all pass. Five are new: a fresh copy is served without rebuilding, a slow build returns the old copy at once and then replaces it, no copy plus a slow build is a quick 503, a failed build keeps the old copy. Control against v9.174.9: 31 pass, exactly those 5 fail. Trap met in the harness: `time.monotonic()` in a fresh container can be under 600, so "built at 0" is not stale; the checks use `-inf`.
+

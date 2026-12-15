@@ -18,14 +18,17 @@ Rules this route keeps:
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
+import logging
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
-from app.models.db import get_db
+from app.models.db import async_session_maker
 from app.services import meta_ads
 
 router = APIRouter(prefix="/hq-widget", tags=["hq-widget"])
@@ -39,6 +42,16 @@ MIN_TOKEN_LENGTH = 32
 PERIODS = (("h24", 1), ("d7", 7), ("d14", 14), ("d30", 30), ("whole", 730))
 SCOPES = (("Camp", "campaign"), ("All", "all"))
 LATEST_COMPLETED = 3
+
+# Ten views is about forty reads, which takes longer than the 60 seconds nginx gives an API
+# call. So the feed is built in the background on its own session and the last good copy is
+# kept. A request waits up to WAIT_SECONDS for a fresh build; past that it gets the last
+# good copy, whose "at" says how old it is. A copy younger than FRESH_SECONDS is served as is.
+FRESH_SECONDS = 10 * 60
+WAIT_SECONDS = 45
+_cache: dict = {"built": 0.0, "body": None}
+_build_task: asyncio.Task | None = None
+log = logging.getLogger(__name__)
 
 # metaAdsClubs.js STAGES and ORIGINS, in the same order.
 _STAGE_RANK = {"searched": 1, "viewed": 2, "selected": 3, "terms": 4, "completed": 5}
@@ -169,9 +182,8 @@ def headline_from(summary: dict, signup_rows: list[dict] | None) -> dict | None:
     return {k: v for k, v in out.items() if v is not None}
 
 
-@router.get("/meta-ads")
-async def meta_ads_feed(db: AsyncSession = Depends(get_db), _: None = Depends(require_widget_token)):
-    """Everything the phone widget draws, for every period and both scopes, in one read."""
+async def build_feed(db: AsyncSession) -> dict:
+    """Everything the phone widget draws, for every period and both scopes."""
     from app.routers.meta_ads import ad_signups
 
     summary = await meta_ads.get_latest_summary(db)
@@ -191,3 +203,37 @@ async def meta_ads_feed(db: AsyncSession = Depends(get_db), _: None = Depends(re
         "headline": headline_from(summary, (signups or {}).get("rows")),
         "views": views,
     }
+
+
+async def _rebuild() -> None:
+    """Background build on its own session. Never raises: a failed build keeps the last copy."""
+    try:
+        async with async_session_maker() as db:
+            body = await build_feed(db)
+        _cache["body"] = body
+        _cache["built"] = time.monotonic()
+    except Exception:  # noqa: BLE001
+        log.exception("hq_widget: feed build failed; keeping the last good copy")
+
+
+def _start_build() -> asyncio.Task:
+    global _build_task
+    if _build_task is None or _build_task.done():
+        _build_task = asyncio.create_task(_rebuild())
+    return _build_task
+
+
+@router.get("/meta-ads")
+async def meta_ads_feed(_: None = Depends(require_widget_token)):
+    """The last good copy of the feed, rebuilt when it is more than ten minutes old."""
+    fresh = _cache["body"] is not None and time.monotonic() - _cache["built"] < FRESH_SECONDS
+    if not fresh:
+        task = _start_build()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            pass  # still building: the copy we have, if any, goes out now
+    if _cache["body"] is None:
+        # Our own 503 (nginx passes it through): the first build is still running.
+        raise HTTPException(status_code=503, detail="The feed is still being built. Try again in a few minutes.")
+    return _cache["body"]
