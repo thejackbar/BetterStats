@@ -135,6 +135,45 @@ function RowsEditor({ list, label, max, rows, pick, onPick }) {
   )
 }
 
+// The masthead's top-right corner on every Round Review layout: the workspace's
+// name and crest. Shown in the Content step. Off, retyped or crest-only lasts
+// for this editor session, across rounds and layouts.
+export const CORNER_KEYS = ['cornerOff', 'cornerNameOff', 'cornerCrestOff', 'cornerText']
+
+export function RoundReviewCorner({ opts, onOpts, defaultName }) {
+  const on = !opts.cornerOff
+  return (
+    <div className="flex flex-col gap-2" data-testid="rv-corner-controls">
+      <label className="flex items-center gap-2 text-sm text-pb-text">
+        <input type="checkbox" className="w-4 h-4" checked={on} onChange={(e) => onOpts({ cornerOff: !e.target.checked })} />
+        Show the name and crest in the top right
+      </label>
+      {on && (
+        <>
+          <label className="flex items-center gap-2 text-sm text-pb-text">
+            <input type="checkbox" className="w-4 h-4" checked={!opts.cornerNameOff} onChange={(e) => onOpts({ cornerNameOff: !e.target.checked })} />
+            Show the name
+          </label>
+          {!opts.cornerNameOff && (
+            <>
+              <label className="min-w-0"><span className={LABEL}>TOP RIGHT TEXT</span>
+                <input className={INPUT} value={opts.cornerText || ''} placeholder={defaultName || 'Workspace name'} aria-label="Top right text"
+                  onChange={(e) => onOpts({ cornerText: e.target.value })} />
+              </label>
+              <span className="text-[11px] text-pb-faint">Leave blank for {defaultName ? `“${defaultName}”` : 'the workspace name'}.</span>
+            </>
+          )}
+          <label className="flex items-center gap-2 text-sm text-pb-text">
+            <input type="checkbox" className="w-4 h-4" checked={!opts.cornerCrestOff} onChange={(e) => onOpts({ cornerCrestOff: !e.target.checked })} />
+            Show the crest
+          </label>
+        </>
+      )}
+      {!on && <span className="text-[11px] text-pb-faint">The top right is empty on every Round Review layout until you tick this again.</span>}
+    </div>
+  )
+}
+
 export default function RoundReviewControls({ layout, rounds, round, status, opts, season, onPickRound, onOpts }) {
   if (rounds === null) return <p className="text-[11px] text-pb-dim">Reading your tracked rounds…</p>
   if (!rounds.length) {
