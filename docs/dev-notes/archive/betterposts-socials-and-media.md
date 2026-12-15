@@ -1704,3 +1704,25 @@ v9.174.1 limited BetterAssociation to nominated super admins. The ask now: add s
 - `verify_association_access.py` 53/0 on Postgres 16. Control on v9.174.1: 24 fail, 29 pass, no crash (the passes are the earlier super admin checks plus two guards that hold either way). The harness now runs `club_link_ddl` and creates `audit_logs` column for column, because login reads `club_links` and the create writes an audit entry; without the latter the swallowed audit error aborted the transaction.
 - `verify_association_rounds.py` 55/0, `verify_association_socials.py` 99/0 (its three logged harness-table warnings are identical on the previous commit), `verify_performance_tracker.py` 69/0, `verify_club_links` 81/0, route audit PASS.
 - `verify_association_module_browser.mjs` 91/0 in Chromium: the add form's request body, the invite banner, the new row; a real login on `/login` landing on `/admin/association` with the picker listing both workspaces and switching posts the second; the Modules tile; the locked card; 390px on the home and the add form. Control on the v9.174.1 build: 12 fail, 79 pass, no crash. The login landing passes on the old frontend because the old backend was what refused these users, which the backend control covers.
+
+## Squad Cards, DL30 (v9.174.4)
+
+A lineup layout built from a club's own FIRST XI poster (`social/squad-cards-template.jsx`). The side name across the top (every word but the last in the accent, the last in white, `dl30Heading` overrides the Headline), the crest in the top right corner, one card per player, then an optional stream line (`dl30Stream`, blank draws nothing), the match in three centred lines (two on a square) and the sponsor row with no panel.
+
+**Cards.** Measured off the 1598 x 2000 reference: card 282 x 343 (`CARD_RATIO`), name bar a fifth of the card (`BAR`), head room 13% (`POP`), gap under a row 11.5% (`ROW_GAP`). `cardRows(n, A)` shares the players into rows of up to four with the longer rows on top (11 is 4, 4, 3; 13 is 4, 3, 3, 3, never a lone card), five a row on a square past twelve. Cards are sized by the tighter of width and height; a tall post spends spare height between rows (at most 22% of a card) before above and below the grid.
+
+**Photos.** A cut-out (both top corners of an 8 x 8 read are see-through, `useCutout`, cached per address so the canvas and the export node agree) stands on the name bar with the head out of the card. Anything else, or a picture that cannot be read, is cropped inside the card (`cover`, `center top`), because a square photo standing out of the card shows its own backdrop. No photo draws the club crest. Photos go through `FramedImage`, so the layout photo look reaches them.
+
+**Shirt numbers.** `GET /club-admin/players` now carries `shirt_number`; `playerToTemplatePlayer` adds `number` only when one is recorded, so every other layout's player object is unchanged when the club has none. A player without one gets no number on the card.
+
+**Colours.** The ground runs from one club colour to the other: `clubColours` (settings `primary_color`, `accent_color`, `theme_config.accent`) is passed for DL30 only, and `groundTopOf` uses the club colour that is not the palette accent when the palette accent is one of the club's (the Club palette), else the palette's own background. The title keeps the accent unless its contrast with the ground is under 1.5 (the reference is blue on maroon, which `readable`'s 2.2 would have turned white). Eight parts: heading, stream line, title, name bars, card top and bottom, background top and foot.
+
+**AutoFitText group fix (shared).** `FitLine group` rows did not actually draw at one size on screen. The measuring loop writes `font-size` straight onto the node; when the group's minimum changed, React drew the capped size, then the effect ran again (its `report` changes with the group context) and left the node at its own fitted size, and React never rewrote a style it thought unchanged. Measured in the editor with four names in one group: 34, 36, 36, 36 before; 34 on all four after. `fit()` now finishes by writing the capped size, and `cap` is in the effect's deps. The full text-fit audit (`LONG=both`, every fixture) stays at zero flags.
+
+**Lists.** DL30 is in `HEADLINE_TEMPLATES`, `WATCH_TEMPLATES` (the badge in the name bar, no strip), `TAB_MAP`, `PARTS_FAMILY` (LINEUP) and `sponsorSlots.js`. Not in the hero, debut or past-results lists.
+
+**Verification.**
+- `check_text_fit.mjs` whole (`LONG=both`): 0 problems. `PINCH=1 LONG=both` on DL30, DL30n13, DL30n15: 0.
+- `probe_layout_parts.mjs` baseline then check on the three DL30 fixtures: 1681 passed, 0 failed (every part wired).
+- `shoot_sponsor_slots.mjs DL30` at `SPONSORS=1|3|6`: no `OVERLAP` at any size.
+- `shoot_templates.mjs DL30` with the cut-out fixture, the Club palette in maroon and blue, eleven picked: read at square, portrait and story. The script now takes `N=` (how many to pick), `PRIMARY=`, `ACCENT=` and `STYLE=` (a `socials_style` JSON), and its stub players carry shirt numbers.

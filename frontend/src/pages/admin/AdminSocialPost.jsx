@@ -47,6 +47,7 @@ import { GiantType } from '../../social/giant-type-template'
 import { MatchDayV, GamedayEcho, GameDayCard, SquadCollage, COLLAGE_MAX, FinalScoreV, FixturesEcho, ResultsEcho, ColourPopSpotlight, ColourPopAnnounce, DESIGN_PANEL_ALIAS } from '../../social/design-templates'
 import { DesignLadder, HeadToHead, StatLeaders } from '../../social/design-templates-3'
 import { CleanMatchDay, CleanFinal, CleanSpotlight, CleanPlayerOfMatch, CleanFixtures, CleanResults, DESIGN_PANEL_ALIAS_MIN } from '../../social/minimal-templates'
+import { SquadCards } from '../../social/squad-cards-template'
 import StandingsControls from '../../components/admin/socialpost/StandingsControls'
 import { SignedStamp, QuoteCard, Birthday, SquadUpdate, Countdown, StatHero, CoinToss, BigNumber, TheOval, SplitFinal, NumberedList, DESIGN_PANEL_ALIAS_2 } from '../../social/design-templates-2'
 // Which built-in layout's Content panel (and props) each design layout shares.
@@ -158,6 +159,7 @@ const ALL_TEMPLATES = [
   { id: 'DL8', name: 'Game Day Card',  component: GameDayCard,        desc: 'Duotone photo, GAME DAY with the player breaking out', maxPlayers: LINEUP_MAX },
   { id: 'DL9', name: 'Squad Collage',  component: SquadCollage,       desc: 'Up to seven players stacked on a torn poster', maxPlayers: LINEUP_MAX },
   { id: 'DL20', name: 'Numbered List', component: NumberedList,       desc: 'Outlined numbers, names stacked, duotone hero', maxPlayers: LINEUP_MAX },
+  { id: 'DL30', name: 'Squad Cards',   component: SquadCards,         desc: 'A photo card per player, heads out of the cards, shirt numbers', maxPlayers: LINEUP_MAX },
   // Minimal layouts (minimal-templates.jsx): one photo, one big word, quiet type. Made for the Club Colour backgrounds.
   { id: 'DL24', name: 'Clean Match Day', component: CleanMatchDay,    desc: 'Minimal: the player big, the opponent big, the details small', maxPlayers: LINEUP_MAX },
   { id: 'C1', name: 'Announcement',    component: C1_CaptainAnnounce, desc: 'Captain / debut / award',         maxPlayers: 1 },
@@ -278,11 +280,11 @@ const DEBUT_TEMPLATE_NAMES = { T1: 'Hero List', T3: 'Side Numbered', T10: 'Team 
 // gold badge beside a player close to a milestone, and every one with a hero photo leads
 // with that player when the Hero Player is left on Auto (DL2 and DL8 print no list, so
 // the photo is all they take from it). The watch is on by default.
-const WATCH_TEMPLATES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T8', 'T9', 'T10', 'T11', 'T12', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24']
+const WATCH_TEMPLATES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T8', 'T9', 'T10', 'T11', 'T12', 'DL1', 'DL2', 'DL8', 'DL20', 'DL24', 'DL30']
 const WATCH_TEMPLATE_NAMES = {
   T1: 'Hero List', T2: 'Card Grid', T3: 'Side Numbered', T4: 'Batting Order', T5: 'Brutalist', T6: 'Diagonal Poster',
   T8: 'Mosaic', T9: 'Flyer', T10: 'Team Sheet', T11: 'Split Poster', T12: 'Match Day Card',
-  DL1: 'Match Day V', DL2: 'Gameday Echo', DL8: 'Game Day Card', DL20: 'Numbered List', DL24: 'Clean Match Day',
+  DL1: 'Match Day V', DL2: 'Gameday Echo', DL8: 'Game Day Card', DL20: 'Numbered List', DL24: 'Clean Match Day', DL30: 'Squad Cards',
 }
 // Of those, the ones with room for the MILESTONE WATCH strip as well as the badges.
 const WATCH_STRIP_TEMPLATES = ['T1', 'T2', 'T3', 'T10', 'T11', 'T12']
@@ -294,7 +296,7 @@ const matchDayIso = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(
 const TAB_MAP = {
   T1: 'lineup', T2: 'lineup', T3: 'lineup', T4: 'lineup', T5: 'lineup',
   T6: 'lineup', T7: 'lineup', T8: 'lineup', T9: 'lineup', T10: 'lineup', T11: 'lineup', T12: 'lineup', T13: 'lineup',
-  DL1: 'lineup', DL2: 'lineup', DL8: 'lineup', DL9: 'lineup', DL20: 'lineup', DL24: 'lineup', DL3: 'result', DL19: 'result', DL25: 'result',
+  DL1: 'lineup', DL2: 'lineup', DL8: 'lineup', DL9: 'lineup', DL20: 'lineup', DL24: 'lineup', DL30: 'lineup', DL3: 'result', DL19: 'result', DL25: 'result',
   DL10: 'announcement', DL11: 'announcement', DL12: 'announcement', DL13: 'announcement', DL14: 'announcement',
   DL15: 'motm', DL16: 'toss', DL17: 'milestones', DL18: 'totw',
   DL21: 'standings', DL22: 'standings', DL23: 'standings', DL4: 'fixtures', DL5: 'results', DL6: 'motm', DL7: 'announcement',
@@ -585,7 +587,7 @@ function readEventDraft() {
 // the round-ups, results and toss posts are not named by a side. Every layout
 // prints the Competition except Round Cover and Giant Type (a round number and a
 // figure are their headlines). A field the open layout ignores says so on screen.
-const HEADLINE_TEMPLATES = ['T1', 'T2', 'T3', 'T5', 'T8', 'T9', 'T10', 'T11', 'T12', 'T13', ...CUSTOM_LAYOUT_IDS]
+const HEADLINE_TEMPLATES = ['T1', 'T2', 'T3', 'T5', 'T8', 'T9', 'T10', 'T11', 'T12', 'T13', 'DL30', ...CUSTOM_LAYOUT_IDS]
 const NO_COMPETITION_TEMPLATES = ['T13', 'C5', 'RR8', 'DL3', 'DL6', 'DL7']
 const ROLE_OPTIONS = IS_AFL ? ['', 'FB', 'HB', 'C', 'W', 'MID', 'RUCK', 'HF', 'FF', 'UTIL'] : ['BAT', 'BOWL', 'AR', 'WK']
 const ROLE_LONG = IS_AFL
@@ -605,6 +607,9 @@ function playerToTemplatePlayer(p, { captain = false, viceCaptain = false, keepe
     // The club milestone this player is about to reach (lineup posts only), or null.
     milestone,
     headshot: p.photo_url ? `${BASE_URL}/images/players/${p.id}/photo` : null,
+    // The shirt number from the player's profile, only when the club has one
+    // recorded (Squad Cards prints it; a player without one gets no number).
+    ...(p.shirt_number ? { number: String(p.shirt_number) } : null),
     // An association workspace's player has no photo here: their club's crest
     // (Team of the Week). Null for every club player.
     crest: p.crest || null,
@@ -4590,6 +4595,8 @@ export default function AdminSocialPost() {
     extraProps.homeColour = orgAccent(settings)
     if (awayCrest.logo === oppData.logo && awayCrest.hex) extraProps.awayColour = awayCrest.hex
   }
+  // Squad Cards runs its ground from one club colour to the other.
+  if (templateId === 'DL30') extraProps.clubColours = [settings?.primary_color, settings?.accent_color, settings?.theme_config?.accent].filter((c) => /^#[0-9a-f]{6}$/i.test(c || ''))
   if (templateId === 'DL9') extraProps.heroes = collagePlayers.filter((p) => !collage.off.includes(String(p._id))).slice(0, COLLAGE_MAX)
   const matchData = {
     competition: match.competition || 'COMPETITION',

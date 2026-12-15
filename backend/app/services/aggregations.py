@@ -2450,6 +2450,7 @@ async def grid_matches_for_players(
     season_id: Optional[str] = None,
     scope: Optional[GradeScope] = None,
     rels: Optional[dict] = None,
+    chunk: Optional[int] = None,
 ) -> dict:
     """``{player_id: the by-grade grid's matches total}`` for several players.
 
@@ -2458,8 +2459,10 @@ async def grid_matches_for_players(
     the board's M column and the profile's MATCHES cannot disagree. Same loader
     and same attribution as `get_player_team_breakdown`.
 
-    Done in chunks of `_GRID_CHUNK` ids, and for a roster-sized request remembered
-    briefly (see `_GRID_CACHE_TTL`).
+    Done in chunks of `_GRID_CHUNK` ids (or `chunk`, for a caller that measured a better size), and for a
+    roster-sized request remembered briefly (see `_GRID_CACHE_TTL`). Each chunk carries a fixed cost from
+    the views it reads: the player cards read a whole club in one pass (Applecross, 1,671 players: 12 s in
+    one chunk against 23 s in chunks of 300, same totals).
     """
     ids = list(dict.fromkeys(str(p) for p in (player_ids or [])))
     if not org_id or not ids:
@@ -2477,8 +2480,9 @@ async def grid_matches_for_players(
     missing = [i for i in ids if i not in totals]
     if missing:
         gc = await _grid_clauses(session, org_id, season_id, scope)
-        for i in range(0, len(missing), _GRID_CHUNK):
-            inputs = await _grid_inputs(session, missing[i:i + _GRID_CHUNK], org_id, gc, rels)
+        size = max(1, int(chunk or _GRID_CHUNK))
+        for i in range(0, len(missing), size):
+            inputs = await _grid_inputs(session, missing[i:i + size], org_id, gc, rels)
             for pid, gi in inputs.items():
                 cells, _unknown, unattributed, _left = _attribute_cells(gi)
                 totals[pid] = (sum(sum(c.values()) for c in cells.values()) + sum(unattributed.values())

@@ -259,6 +259,8 @@ async def list_players(
             "hero_photo_url": p.hero_photo_url,
             "action_photo_url": p.action_photo_url,
             "hero_source": p.hero_source,
+            # Squad Cards prints each player's shirt number.
+            "shirt_number": p.shirt_number,
             "gender": p.gender,
             "is_player": p.is_player,
             "player_role": p.player_role,

@@ -34,7 +34,9 @@ mkdirSync(OUT, { recursive: true })
 
 const SETTINGS = {
   id: 'org-1', name: 'Applecross Cricket Club', short_name: 'ACC', slug: 'applecross',
-  logo_url: null, primary_color: '#0b1530', accent_color: '#ffc233', theme_config: null,
+  logo_url: null, primary_color: process.env.PRIMARY || '#0b1530', accent_color: process.env.ACCENT || '#ffc233', theme_config: null,
+  // STYLE='{"palette":"club"}' shoots in the club's own colours.
+  ...(process.env.STYLE ? { socials_style: JSON.parse(process.env.STYLE) } : null),
 }
 const PLAYERS = Array.from({ length: 13 }, (_, i) => ({
   id: `p${i + 1}`, name: `Player ${i + 1} Surname${i + 1}`, display_name: `Player ${i + 1} Surname${i + 1}`,
@@ -42,7 +44,11 @@ const PLAYERS = Array.from({ length: 13 }, (_, i) => ({
   // branch these layouts are really about; with no photo every one of them
   // falls back to the club crest and the shots show the wrong thing.
   status: 'active', photo_url: `/api/images/players/p${i + 1}/photo`,
+  // Squad Cards (DL30) prints the shirt number.
+  shirt_number: String([35, 33, 26, 34, 20, 19, 68, 1, 14, 22, 16, 7, 9][i]),
 }))
+// N=11 picks a full side instead of all thirteen.
+const PICK_N = Number(process.env.N || 13)
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC',
@@ -115,7 +121,7 @@ async function fillLineup() {
   const content = page.getByRole('button', { name: 'Content', exact: true })
   if (await content.count()) await content.first().click().catch(() => {})
   await page.waitForTimeout(200)
-  for (let i = 1; i <= 13; i++) {
+  for (let i = 1; i <= PICK_N; i++) {
     const b = page.getByRole('button', { name: new RegExp(`^Player ${i} Surname${i}\\b`) })
     if (await b.count()) await b.first().click().catch(() => {})
   }

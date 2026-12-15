@@ -1,4 +1,4 @@
-// Fixtures for the Design layouts (DL1 to DL29) and the Round Review layouts (RV1 to RV9), which had none,
+// Fixtures for the Design layouts (DL1 to DL30) and the Round Review layouts (RV1 to RV9), which had none,
 // so check_text_fit.mjs never rendered them. Each reuses the data its kind already has in the other fixture
 // files (a lineup, an announcement, a player of the match, a toss, a single result, a fixtures or results
 // roundup, a milestone set, a team of the week) and adds what only it needs: standings and a round review.
@@ -15,6 +15,7 @@ import { MatchDayV, GamedayEcho, GameDayCard, SquadCollage, FinalScoreV, Fixture
 import { SignedStamp, QuoteCard, Birthday, SquadUpdate, Countdown, StatHero, CoinToss, BigNumber, TheOval, SplitFinal, NumberedList } from '../../src/social/design-templates-2.jsx'
 import { DesignLadder, HeadToHead, StatLeaders } from '../../src/social/design-templates-3.jsx'
 import { CleanMatchDay, CleanFinal, CleanSpotlight, CleanPlayerOfMatch, CleanFixtures, CleanResults } from '../../src/social/minimal-templates.jsx'
+import { SquadCards } from '../../src/social/squad-cards-template.jsx'
 import { ReviewWrap, ReviewPerformers, ReviewPlayer, ReviewMatch, ReviewResults, ReviewLeaders, ReviewMilestones, ReviewLadder, ReviewFixtures } from '../../src/social/round-review-templates.jsx'
 void React
 
@@ -74,6 +75,10 @@ export const FIXTURES = {
   DL9n6: [SquadCollage, { ...lineup, heroes: heroes.slice(0, 6) }],
   DL20: [NumberedList, lineup],
   DL24: [CleanMatchDay, lineup],
+  // Shirt numbers on every card; a squad of thirteen (rows of 4, 3, 3, 3) and of fifteen (five a row on a square).
+  DL30: [SquadCards, { ...lineup, clubColours: ['#741048', pal.accent], headline: '1ST XI', players: lineup.players.map((p, i) => ({ ...p, number: String([35, 33, 26, 34, 20, 19, 68, 1, 14, 22, 16, 7, 9, 4, 3][i]) })) }],
+  DL30n13: [SquadCards, { ...lineup, players: Array.from({ length: 13 }, (_, i) => ({ ...lineup.players[i % lineup.players.length], _id: `y${i}` })) }],
+  DL30n15: [SquadCards, { ...lineup, players: Array.from({ length: 15 }, (_, i) => ({ ...lineup.players[i % lineup.players.length], _id: `x${i}`, number: String(i + 1) })) }],
   DL6: [ColourPopSpotlight, motm],
   DL7: [ColourPopAnnounce, announce],
   DL10: [SignedStamp, announce],

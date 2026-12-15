@@ -27,7 +27,7 @@ from app.auth.capabilities import MANAGE_PLAYERS, MANAGE_SETTINGS, require_cap
 from app.auth.modules import MODULE_SELECT, org_has_module
 from app.models.db import Organisation, Player, User, get_db
 from app.routers.auth import get_current_club
-from app.routers.availability import active_self_service_players, local_now, phone_last4
+from app.routers.availability import active_self_service_players, local_now, phone_coverage
 from app.services import player_dashboard, player_dashboard_custom as custom_svc, player_registration as reg_svc
 from app.services.player_audit import user_label
 
@@ -53,7 +53,6 @@ async def _payload(db: AsyncSession, club: Organisation, tz: Optional[str] = Non
     players = await active_self_service_players(db, club)
     today = custom_svc.today_for(local_now(tz))
     custom_rows = await custom_svc.list_rows(db, club.id)
-    with_phone = sum(1 for p in players if phone_last4(p.phone))
     return {
         "enabled": player_dashboard.dashboard_live(club),
         # With BetterSelect the same link also carries availability and votes, on their own switch.
@@ -64,7 +63,7 @@ async def _payload(db: AsyncSession, club: Organisation, tz: Optional[str] = Non
         "dashboard_modules": player_dashboard.catalogue_for(club),
         "token": club.availability_link_token,
         "path": f"/playerdash/{club.availability_link_token}" if club.availability_link_token else None,
-        "phone_coverage": {"with_phone": with_phone, "total": len(players)},
+        "phone_coverage": phone_coverage(players),
         "registration_enabled": reg_svc.registration_open(club),
         "registrations_pending": (await db.execute(text(
             "SELECT count(*) FROM player_registrations WHERE organisation_id = :o AND status = 'pending'"
