@@ -1726,3 +1726,11 @@ A lineup layout built from a club's own FIRST XI poster (`social/squad-cards-tem
 - `probe_layout_parts.mjs` baseline then check on the three DL30 fixtures: 1681 passed, 0 failed (every part wired).
 - `shoot_sponsor_slots.mjs DL30` at `SPONSORS=1|3|6`: no `OVERLAP` at any size.
 - `shoot_templates.mjs DL30` with the cut-out fixture, the Club palette in maroon and blue, eleven picked: read at square, portrait and story. The script now takes `N=` (how many to pick), `PRIMARY=`, `ACCENT=` and `STYLE=` (a `socials_style` JSON), and its stub players carry shirt numbers.
+
+## v9.174.7: Round Review rows (pick, retype, add)
+
+**Why.** An association user wanted a blank milestones template: take each milestone the round wrap found, drop some, and edit the rest. RV7 only had scope and stat chips, and the top eight were drawn as read.
+
+**What.** `social/roundReviewPost.js` splits the list building into `baseLists` and runs each list through `applyRows(list, rows, opts)`: rows in `opts.rows[list].hide` are dropped, `edits[key]` is spread over the row, and `added` rows (with any field typed) go on the end with `own: true`. `reviewLists` gives the Data step the same keyed lists. `RowsEditor` in `RoundReviewControls.jsx` shows a checkbox per row, an Edit panel with the list's `ROW_FIELDS`, Clear all, Show all, Undo typing, Add a row, and "n of max spaces" with a warning past the layout's cap. Keys are `KEY_OF[list]` joined, with `#n` for repeats. The phone quick-post reuses the same component.
+
+**Verification.** `frontend/verification/verify_round_review_rows_browser.mjs` (production build, API stubbed, synthetic one-grade round, reads the export node): 22 passed. Against the previous commit the two control checks pass and the run stops at the first row-list check (the list does not exist there), so that control crashes rather than reporting each check.
