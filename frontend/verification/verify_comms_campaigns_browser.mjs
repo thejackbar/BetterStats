@@ -517,6 +517,14 @@ const run = async () => {
       const a = list.getBoundingClientRect(), b = detail && detail.getBoundingClientRect()
       return b ? { listLeft: a.left, listRight: a.right, detailLeft: b.left, sameRow: Math.abs(a.top - b.top) < 4 } : null
     })
+    const leads = await page.evaluate(() => Array.from(document.querySelectorAll('.ch-listpane [data-testid="row-lead"]')).map(e => ({ t: e.innerText.trim().toLowerCase(), c: getComputedStyle(e).color, w: getComputedStyle(e).fontWeight })))
+    const green = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return !!m && +m[2] > +m[1] + 30 && +m[2] > +m[3] + 20 }
+    const amber = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return !!m && +m[1] > 200 && +m[2] > 140 && +m[3] < 120 }
+    const run = leads.find(l => l.t === 'running'), pau = leads.find(l => l.t === 'paused'), dra = leads.find(l => l.t === 'draft')
+    if (process.env.SHOTS) await page.locator('.ch-listpane').screenshot({ path: `${process.env.SHOTS}/campaigns-rail-status.png` })
+    check('in the list a RUNNING campaign is green and bold, so it cannot be mistaken for a draft', !!run && green(run.c) && +run.w >= 600, JSON.stringify(leads))
+    check('a paused campaign is amber', !!pau && amber(pau.c), JSON.stringify(leads))
+    check('a draft is not coloured like a running one', !!dra && !green(dra.c) && !amber(dra.c), JSON.stringify(leads))
     check('the detail pane sits to the right of the rail on the same row', layout && layout.sameRow && layout.detailLeft >= layout.listRight - 1, JSON.stringify(layout))
     let t = await text(page)
     check('the selected campaign shows in the detail pane', /Trial onboarding/.test(t) && /Overview/.test(t))

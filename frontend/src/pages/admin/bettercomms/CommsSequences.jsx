@@ -26,6 +26,9 @@ const ZONES = [
 
 const STATUS_TONE = { draft: 'calm', active: 'ok', paused: 'warn', ended: 'calm' }
 const STATUS_LABEL = { draft: 'Draft', active: 'Running', paused: 'Paused', ended: 'Ended' }
+// In the campaign list the state word is coloured, so a live campaign is not mistaken for a draft: green while it is running,
+// amber while it is paused. Draft and ended stay quiet.
+const STATUS_LEAD_COLOR = { active: 'var(--pb-positive-ink)', paused: '#f5b542' }
 
 const GOAL_OPTIONS = [
   { key: 'none', label: 'No goal. The sequence just runs to the end.' },
@@ -1500,7 +1503,9 @@ export default function CommsSequences() {
   const items = (rows || []).map(r => ({
     id: r.id,
     name: r.name,
-    sub: `${STATUS_LABEL[r.status] || r.status} · ${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
+    lead: STATUS_LABEL[r.status] || r.status,
+    leadColor: STATUS_LEAD_COLOR[r.status],
+    sub: `${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
   }))
   const running = (rows || []).filter(r => r.status === 'active').length
 

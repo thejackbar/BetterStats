@@ -81,7 +81,7 @@ export function RecordListPane({
   items, groups, selId, onSelect, emptyText, loading = false, avatar = false, children, query = '',
 }) {
   const q = query.trim().toLowerCase()
-  const keep = it => !q || [it.name, it.sub].some(v => v && String(v).toLowerCase().includes(q))
+  const keep = it => !q || [it.name, it.sub, it.lead].some(v => v && String(v).toLowerCase().includes(q))
   const sections = (groups || [{ items: items || [] }])
     .map(g => ({ ...g, items: (g.items || []).filter(keep) }))
   const nothing = sections.every(g => !(g.items || []).length)
@@ -96,7 +96,7 @@ export function RecordListPane({
             <div className="px-1 pb-1 text-[12.5px] text-pb-faint leading-[1.5]">{g.emptyText}</div>
           ) : g.items.map(it => (
             <ListRow
-              key={it.id} name={it.name} sub={it.sub} figure={it.figure} flag={it.flag}
+              key={it.id} name={it.name} sub={it.sub} lead={it.lead} leadColor={it.leadColor} figure={it.figure} flag={it.flag}
               avatar={avatar} selected={it.id === selId} onClick={() => onSelect(it.id)}
             />
           ))}
