@@ -40,6 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.modules import org_entitled_modules
+from app.services import trial_email_stop
 from app.config.settings import settings as app_settings
 from app.models.db import Organisation, async_session_maker
 from app.services import email_service, milestone_scan
@@ -582,6 +583,12 @@ async def scan_org(session: AsyncSession, org: Organisation) -> dict:
     club_settings = await notif.club_settings(session, org.id)
     if not club_settings.get("enabled", True):
         return stats
+    if await trial_email_stop.is_trial_club(session, org.id):
+        # A club on a trial is not emailed by the system (see services/trial_email_stop). The bell still gets
+        # everything, so the notification is recorded and shown in the app; only the email channel is closed, which
+        # means no email delivery row is created to be sent later.
+        club_settings = {**club_settings, "email_enabled": False}
+        stats["email_held_for_trial"] = True
     rules = await notif.club_rules(session, org.id)
     entitled = org_entitled_modules(org)
 
@@ -737,6 +744,18 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
     stats = {"emails_sent": 0, "deliveries_sent": 0, "failed": 0}
     club_settings = await notif.club_settings(session, org.id)
     if not club_settings.get("enabled", True):
+        return stats
+    if await trial_email_stop.is_trial_club(session, org.id):
+        # Close out anything queued for email before the club was held. Marked skipped, not left pending, so a club
+        # that subscribes later is not sent a digest of everything that came up during its trial.
+        res = await session.execute(text("""
+            UPDATE notification_deliveries d
+               SET status = 'skipped', error = :why
+              FROM notifications n
+             WHERE n.id = d.notification_id AND n.organisation_id = :org
+               AND d.channel = :channel AND d.status IN ('pending', 'failed')
+        """), {"org": str(org.id), "channel": ev.CHANNEL_EMAIL, "why": trial_email_stop.SKIPPED_REASON})
+        stats["skipped_for_trial"] = res.rowcount or 0
         return stats
     if not _should_email_today(club_settings, date.today()):
         return stats

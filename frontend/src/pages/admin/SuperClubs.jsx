@@ -880,15 +880,11 @@ export default function SuperClubs() {
                 <p className="font-mono text-[10px] tracking-wide3 text-pb-faint uppercase mb-1">
                   Trial nudges
                 </p>
-                <label className="flex items-center gap-2 font-mono text-[10px] text-pb-faint">
-                  <input type="checkbox" checked={!!settingsForm.trial_nudges_enabled}
-                    onChange={e => setSettingsForm(f => ({ ...f, trial_nudges_enabled: e.target.checked }))} />
-                  Trial lifecycle nudge emails enabled
-                </label>
-                <p className="font-mono text-[10px] text-pb-faintest">
-                  Daily scan (08:00 UTC) that emails a trialling club's own admin when a
-                  module trial starts, is about to end, has ended, or converts, plus onboarding
-                  nudges (no historical data imported, a trialled module never opened).
+                <p className="font-mono text-[10px] text-pb-dim" data-testid="trial-emails-stopped">
+                  Stopped. The trial lifecycle emails (trial started, ending soon, ended, converted, no historical
+                  data, module never opened) are no longer sent, whatever this page says. A club on a trial is
+                  also not emailed its notification digest; it still sees notifications in the app. The way to
+                  talk to a trial club is a BetterAdmin Campaign.
                 </p>
               </div>
 

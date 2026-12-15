@@ -614,6 +614,10 @@ async def send_trial_lifecycle_nudges():
     super-admin-managed flag, not an env var."""
     from app.services import platform_settings as ps
     from app.services import trial_lifecycle
+    from app.services import trial_email_stop
+    if trial_email_stop.LIFECYCLE_EMAILS_STOPPED:
+        logger.info("Trial lifecycle nudge scan skipped: trial emails are stopped")
+        return
     async with async_session_maker() as session:
         try:
             if not await ps.get_trial_nudges_enabled(session):
@@ -1088,18 +1092,9 @@ def start_scheduler():
         id="daily_engagement_rescore",
         replace_existing=True,
     )
-    # Self-serve trial onboarding, Phase 16 — daily scan for trial lifecycle
-    # events and onboarding nudges, emailed straight to the club's own admin.
-    # Right after the engagement rescore since it's conceptually adjacent (both read
-    # org_module_subscriptions). No-op unless a super admin has turned it on.
-    scheduler.add_job(
-        send_trial_lifecycle_nudges,
-        trigger="cron",
-        hour=8,
-        minute=0,
-        id="daily_trial_lifecycle_nudges",
-        replace_existing=True,
-    )
+    # Self-serve trial onboarding, Phase 16 — the daily trial lifecycle and onboarding nudge emails
+    # (daily_trial_lifecycle_nudges) are STOPPED and no longer scheduled. See services/trial_email_stop:
+    # nothing automated is emailed to a trial club except a BetterAdmin Campaign.
     # Member self-service portal — daily qualification-expiry + fee-owing
     # reminder emails. Right after the trial nudge job for the same reason
     # (adjacent, low-traffic scans); no-op for every club until a super
