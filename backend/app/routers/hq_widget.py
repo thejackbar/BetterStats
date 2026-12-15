@@ -34,9 +34,10 @@ router = APIRouter(prefix="/hq-widget", tags=["hq-widget"])
 FEED_VERSION = 1
 MIN_TOKEN_LENGTH = 32
 
-# The HQ page's period buttons (SuperMetaAds.jsx PERIODS) and its two scopes.
-PERIODS = (("24h", 1), ("7d", 7), ("14d", 14), ("30d", 30), ("campaign", 730))
-SCOPES = ("campaign", "all")
+# The HQ page's period buttons (SuperMetaAds.jsx PERIODS) and its two scopes. A view's key is
+# the two joined ("d7All", "h24Camp"): letters and digits only, as the widget's data file needs.
+PERIODS = (("h24", 1), ("d7", 7), ("d14", 14), ("d30", 30), ("whole", 730))
+SCOPES = (("Camp", "campaign"), ("All", "all"))
 LATEST_COMPLETED = 3
 
 # metaAdsClubs.js STAGES and ORIGINS, in the same order.
@@ -155,14 +156,17 @@ def headline_from(summary: dict, signup_rows: list[dict] | None) -> dict | None:
     withheld = pre_cutoff > 0 or spend_mismatch
     cost = trial.get("cost_per_result") if trial else None
     trials = int(trial.get("results") or 0) if trial else None
-    return {
+    out = {
         "spend": round(float(campaign.get("spend") or 0), 2),
         "trials": trials,
-        "cost_per_trial": cost if (not withheld and cost is not None) else None,
-        "cost_withheld": withheld,
+        "costPerTrial": cost if (not withheld and cost is not None) else None,
+        "costWithheld": withheld,
         "converted": sum(1 for r in rows if r.get("converted_to_paid")) if rows is not None else None,
-        "snapshot_at": summary.get("last_updated"),
+        "snapshotAt": summary.get("last_updated"),
     }
+    # A figure we cannot give is left out, never sent as null: the widget's data file holds
+    # numbers and texts only, and the widget reads a missing figure as a dash.
+    return {k: v for k, v in out.items() if v is not None}
 
 
 @router.get("/meta-ads")
@@ -173,14 +177,14 @@ async def meta_ads_feed(db: AsyncSession = Depends(get_db), _: None = Depends(re
     summary = await meta_ads.get_latest_summary(db)
     signups = await ad_signups(db=db, _=None)
     views: dict[str, dict] = {}
-    for scope in SCOPES:
+    for scope_key, scope in SCOPES:
         for label, days in PERIODS:
             selected = await meta_ads.get_selected_clubs(db, days, scope)
             searched = await meta_ads.get_searched_clubs(db, days, scope)
             season = await meta_ads.get_season_page_clubs(db, days, scope)
             onsite = await meta_ads.get_onsite_traffic(db, min(days, 365), scope)
             visitors = int(((onsite or {}).get("meta") or {}).get("visitors") or 0)
-            views[f"{label}:{scope}"] = view_from(merge_clubs(selected, searched, season), visitors)
+            views[label + scope_key] = view_from(merge_clubs(selected, searched, season), visitors)
     return {
         "version": FEED_VERSION,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

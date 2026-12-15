@@ -192,17 +192,19 @@ async def main() -> int:
                 return [c.get("name") for c in (views.get(key) or {}).get("latest") or []]
 
             print("the views")
-            want = {f"{p}:{s}" for p in ("24h", "7d", "14d", "30d", "campaign") for s in ("campaign", "all")}
+            want = {p + s for p in ("h24", "d7", "d14", "d30", "whole") for s in ("Camp", "All")}
             check("every period and both scopes, as on the page", set(views) == want, str(sorted(views)))
+            check("every key is letters and digits only (the widget's data file)",
+                  bool(views) and all(k.isalnum() for k in list(views) + list(feed.get("headline") or {})), str(sorted(views)))
             check("7 days, all traffic: the 3 newest completed clubs, newest first",
-                  latest("7d:all") == ["Alpha CC", "Foxtrot CC", "Bravo CC"], str(latest("7d:all")))
+                  latest("d7All") == ["Alpha CC", "Foxtrot CC", "Bravo CC"], str(latest("d7All")))
             check("a club flagged as test is never listed", bool(views) and all("Delta CC" not in latest(k) for k in views), "")
             check("a club that only reached Terms is not a registration", bool(views) and all("Terms Only CC" not in latest(k) for k in views), "")
-            check("24 hours narrows it", latest("24h:all") == ["Alpha CC", "Foxtrot CC"], str(latest("24h:all")))
+            check("24 hours narrows it", latest("h24All") == ["Alpha CC", "Foxtrot CC"], str(latest("h24All")))
             check("this campaign leaves out direct registrations",
-                  latest("7d:campaign") == ["Alpha CC", "Bravo CC"], str(latest("7d:campaign")))
-            check("...and a longer period brings an older one back", "Echo CC" in latest("14d:campaign"), str(latest("14d:campaign")))
-            v7 = views.get("7d:all") or {}
+                  latest("d7Camp") == ["Alpha CC", "Bravo CC"], str(latest("d7Camp")))
+            check("...and a longer period brings an older one back", "Echo CC" in latest("d14Camp"), str(latest("d14Camp")))
+            v7 = views.get("d7All") or {}
             check("completed count leaves the test club out", v7.get("completed") == 4, str(v7.get("completed")))
             check("the Terms-only club is counted as Terms", v7.get("terms") == 1, str(v7.get("terms")))
             alpha = next((c for c in v7.get("latest") or [] if c.get("name") == "Alpha CC"), {})
@@ -217,11 +219,11 @@ async def main() -> int:
                     b = await meta_ads.get_searched_clubs(db, days, scope)
                     c = await meta_ads.get_season_page_clubs(db, days, scope)
                 rows = [x for x in page_merge(a, b, c) if not x["hidden"]]
-                label = {1: "24h", 7: "7d", 730: "campaign"}[days]
+                label = {1: "h24", 7: "d7", 730: "whole"}[days] + {"all": "All", "campaign": "Camp"}[scope]
                 page_latest = [x["name"] for x in rows if x["stage"] == "completed"][:3]
-                v = views.get(f"{label}:{scope}") or {}
-                check(f"{label} {scope}: the page's own merge lists the same 3 clubs", page_latest == latest(f"{label}:{scope}"),
-                      f"page {page_latest} feed {latest(f'{label}:{scope}')}")
+                v = views.get(label) or {}
+                check(f"{label} {scope}: the page's own merge lists the same 3 clubs", page_latest == latest(label),
+                      f"page {page_latest} feed {latest(label)}")
                 check(f"{label} {scope}: and the same club and Completed counts",
                       (len(rows), sum(1 for x in rows if x["stage"] == "completed")) == (v.get("clubs"), v.get("completed")),
                       f"page {(len(rows), sum(1 for x in rows if x['stage'] == 'completed'))} feed {(v.get('clubs'), v.get('completed'))}")
@@ -232,6 +234,8 @@ async def main() -> int:
             head = feed.get("headline") or {}
             check("spend from the stored snapshot", head.get("spend") == 412.5, str(head))
             check("trial signups and paid clubs are numbers", isinstance(head.get("trials"), int) and isinstance(head.get("converted"), int), str(head))
+            check("a figure that cannot be given is left out, never null (no cost per signup in this seed)",
+                  ok.status_code == 200 and "null" not in ok.text and "costPerTrial" not in head and "spend" in head, str(head))
             check("no contact email anywhere in the feed", ok.status_code == 200 and "@" not in ok.text, "an @ is in the payload")
             check("small enough for the widget (under 16 KB)", ok.status_code == 200 and len(ok.content) < 16000, str(len(ok.content)))
 
