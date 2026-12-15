@@ -1784,3 +1784,15 @@ Verification. `verify_trial_summary.py` 27 to 54 against a real Postgres: a club
 - The copied ad keeps the original creative's `url_tags`, so its utm_content is `check_out_your_club_v2` like the main ad set's. On-site funnel figures cannot split the two audiences; compare them in Meta's ad set figures. Ad sets cannot be duplicated through the Meta tools on this account yet, so the test ad set was rebuilt by hand.
 - Meta's `lead` count is not people: the wizard fires a Lead pixel (and a CAPI Lead) on every successful club prepare, so one visitor who picks three clubs is three leads. Read lead-to-sign-up as a floor, and use the HQ registration funnel (distinct visitors per step) for drop-off.
 - Checks: `verify_meta_ads_new_campaign.py` 38 passed; control against main fails exactly the 3 new checks.
+
+## v9.174.9: a read-only feed for the Meta Ads HQ phone widget (15 Dec 2026)
+
+Asked for: an iPhone widget of the Meta Ads HQ page, branded, with its stats, a few of its filters and the last 3 registered clubs, refreshed every hour.
+
+- The HQ routes take only the signed-in session cookie, and a phone widget cannot sign in or hold a login. So `GET /hq-widget/meta-ads` answers to one long-lived header token (`X-Widget-Token` against `settings.hq_widget_token`, env `HQ_WIDGET_TOKEN`). An hourly scheduled task in the owner's Claude account reads it, with the token injected by its environment's network proxy, and publishes the result to the widget. The token reads this one feed and nothing else.
+- One read returns every period button (24 hours, 7, 14 and 30 days, whole campaign, the page's `PERIODS`) under both scopes, so the widget's filters switch with no further call. Each view: Meta visitors (`get_onsite_traffic`), clubs listed, Completed, Reached terms, Selected, and the 3 newest Completed clubs with where they came from. Clubs flagged as tests are left out, as the page leaves them out by default. The headline is the strip's spend, trial signups, cost per trial (withheld by `computeKpis`' two rules) and paid clubs, from the same snapshot and the same `ad_signups` route body.
+- No contact email, no admin name: a widget can show on a locked phone.
+- Unset, or under 32 characters, the route is a 404 to everyone, so a server that never set it shows nothing. The route-access audit counts it as public (it has no user dependency); the token is its gate.
+- Checks: `backend/verification/verify_hq_widget_feed.py`, 29 against a real Postgres through the shipped route over ASGI, comparing the feed with the page's own `mergeClubs` run in Node on the same service results. The control on the previous commit reports 27 failing with no crash. The harness builds only the tables the feed reads, taking their DDL from `main.py` and the `*_ddl` modules (a fresh database cannot run the full lifespan: it expects tables only an old production database has). `audit_route_access` passes.
+- To switch on: set `HQ_WIDGET_TOKEN` (`openssl rand -hex 32`) in the backend's environment on the server and deploy.
+
