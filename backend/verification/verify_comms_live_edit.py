@@ -7,6 +7,7 @@ itself, and a campaign that cannot send is not saved.
 Drives the shipped engine and route bodies against a real Postgres. Time is passed in as the engine's ``now``.
 
     python -m verification.verify_comms_live_edit
+    VERIFY_CONTROL=no_refresh python -m verification.verify_comms_live_edit   # stored next-due times not refreshed on save: must FAIL
     VERIFY_CONTROL=by_position python -m verification.verify_comms_live_edit   # clubs tracked by position: must FAIL
 """
 from __future__ import annotations
@@ -68,6 +69,10 @@ class _NoTask:
         pass
 
 
+if CONTROL == "no_refresh":
+    async def _no_refresh(*a, **k):
+        return 0
+    eng.refresh_due_times = _no_refresh
 if CONTROL == "by_position":
     eng.remap_next_step = lambda old, new, i, had=frozenset(): i
 
@@ -313,6 +318,40 @@ async def main() -> int:
         check("an old campaign's steps read as legacy ids", [x["id"] for x in old["steps"]] == ["legacy-0", "legacy-1"], [x["id"] for x in old["steps"]])
         r = await rt.update_sequence(sid, body_of(old["steps"], name="Legacy"), ctx=ctx, db=db)
         check("saving an old campaign keeps every club where it was", r["impact"]["clubs_moved"] == 0 and [x["id"] for x in r["steps"]] == ["legacy-0", "legacy-1"], r["impact"])
+
+
+        print("\n── A new send time is reported at once ──")
+        PERTH = dt.timezone(dt.timedelta(hours=8))
+        ctime = await rt.create_sequence(body_of([step("A", 0, "One"), step("B", 3, "Two")], name="Timing edit"), ctx=ctx, db=db)
+        sidt = ctime["id"]
+        await rt.activate_sequence(sidt, rt.ActivateIn(include_existing=True), ctx=ctx, db=db)
+        pt = FakeProvider()
+        await db.commit()
+        await go(sidt, provider=pt, now=now0)
+        sent_at_setup = len(pt.sent)
+        ov0 = await rt.overview(sidt, ctx=ctx, db=db)
+        t0 = dt.datetime.fromisoformat(ov0["next_activity_at"].replace("Z", "+00:00")).astimezone(PERTH)
+        check("set up: the next email is due at the campaign's send time, 09:00", (t0.hour, t0.minute) == (9, 0), t0)
+        cur = await rt.get_sequence(sidt, ctx=ctx, db=db)
+        r = await rt.update_sequence(sidt, body_of(cur["steps"], name="Timing edit", send_time="10:00"), ctx=ctx, db=db)
+        ov1 = await rt.overview(sidt, ctx=ctx, db=db)
+        t1 = dt.datetime.fromisoformat(ov1["next_activity_at"].replace("Z", "+00:00")).astimezone(PERTH)
+        check("after changing the send time to 10:00 the Overview reports 10:00 straight away (no wait for a background pass)", (t1.hour, t1.minute) == (10, 0) and t1.date() == t0.date(), (t0, t1))
+        check("the save says it recalculated the clubs' next email time", r["impact"].get("rescheduled", 0) >= 2, r["impact"])
+        db.expunge_all()
+        rows_t = (await db.execute(_s(E).where(E.sequence_id == uuid.UUID(sidt)))).scalars().all()
+        check("every waiting club carries the new time (what Recipients shows)", rows_t and all(x.next_due_at == t1.astimezone(dt.timezone.utc) for x in rows_t), [x.next_due_at for x in rows_t])
+        r2 = await rt.update_sequence(sidt, body_of(cur["steps"], name="Timing edit", send_time="10:00", timezone="Australia/Adelaide"), ctx=ctx, db=db)
+        ov2 = await rt.overview(sidt, ctx=ctx, db=db)
+        t2 = dt.datetime.fromisoformat(ov2["next_activity_at"].replace("Z", "+00:00")).astimezone(dt.timezone(dt.timedelta(hours=10, minutes=30)))
+        check("changing the time zone is reported at once too (10:00 Adelaide)", (t2.hour, t2.minute) == (10, 0), t2)
+        # Changing the step's own delay moves the time at once as well.
+        steps_b = [dict(cur["steps"][0]), {**cur["steps"][1], "offset_days": 5}]
+        r3 = await rt.update_sequence(sidt, body_of(steps_b, name="Timing edit", send_time="10:00", timezone="Australia/Adelaide"), ctx=ctx, db=db)
+        ov3 = await rt.overview(sidt, ctx=ctx, db=db)
+        t3 = dt.datetime.fromisoformat(ov3["next_activity_at"].replace("Z", "+00:00"))
+        check("none of these saves sent an email", len(pt.sent) == sent_at_setup and sent_at_setup > 0, (len(pt.sent), sent_at_setup))
+        check("changing a step's delay from 3 days to 5 moves the reported time two days later at once", (t3 - dt.datetime.fromisoformat(ov2["next_activity_at"].replace("Z", "+00:00"))) == dt.timedelta(days=2), (ov2["next_activity_at"], ov3["next_activity_at"]))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     return 1 if FAIL else 0

@@ -366,12 +366,20 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
         to = eng.remap_next_step(old["ids"], new_ids, e.next_step, frozenset(had.get(e.id, ())))
         if to != e.next_step:
             e.next_step = to
-            e.next_due_at = None          # worked out afresh by the next pass against the new step
             impact["clubs_moved"] += 1
         if to >= len(new_ids):
             impact["clubs_finishing"] += 1
     if impact["clubs_finishing"]:
         impact["notes"].append(f"{impact['clubs_finishing']} club{'s' if impact['clubs_finishing'] != 1 else ''} had nothing left to receive and will be marked finished.")
+
+    # 1b. What the Overview and Recipients report is the stored next due time, which the background pass only refreshes
+    # every ten minutes. Recompute it now, against the new setup (send time, time zone, step timing and steps), so the
+    # screen is right the moment the save returns.
+    await db.flush()
+    impact["rescheduled"] = await eng.refresh_due_times(db, q, now)
+    if impact["rescheduled"]:
+        n_r = impact["rescheduled"]
+        impact["notes"].append(f"The next email time was recalculated for {n_r} club{'s' if n_r != 1 else ''}.")
 
     # 2. A new entry segment, or a return to rolling, must not enrol everyone who qualifies by surprise.
     rolling = q.schedule_mode == "rolling"

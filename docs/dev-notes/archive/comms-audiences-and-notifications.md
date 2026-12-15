@@ -1158,3 +1158,11 @@ Logic confirmed with the user before building. Their answers: "Only new clubs" m
 
 **Correction the same day.** The first cut of the rule sent the email at the NEXT day's send time when the send time had already passed (the user's first wording, and the default taken for the points they did not answer). The user corrected it: if the send time is earlier than the time the campaign launches, clubs that meet the criteria today must be emailed today, as soon as the data the email needs (for example the home page picture) is available, and not delayed until tomorrow. `compute_due` now returns the enrolment instant in that case, and the existing picture hold (`club_page_images.should_hold`, 24 hours from the due time) is what makes "as soon as the data is ready" true. `verify_comms_first_email_timing` grew to 37 checks, including a club held at 18:00 for a picture that is then drawn at 18:20 (sent that evening) and one whose picture never arrives (sent without it after the 24 hour limit); `VERIFY_CONTROL=next_day` (the first version of the rule) fails 9.
 
+## A new send time was not reflected in the Overview (v9.174.11.2)
+
+Reported: the send time of a running campaign was changed from 17:30 to 10:00 in Setup, and the Overview kept saying the next emails go out tomorrow at 17:30.
+
+Two causes, both needed fixing. (1) The server: the Overview reads the stored `next_due_at` of each active enrolment, which only the background pass rewrites (every 10 minutes), and a live save cleared it only for clubs whose step had moved. Now `update_sequence` recomputes it for every active enrolment through `refresh_due_times`. (2) The screen: the campaign detail loaded the Overview once, so even correct data would not show until a refresh; it now reloads on opening the tab and after a Setup save.
+
+Proof: `verify_comms_live_edit.py` (7 new checks: the Overview reports 10:00 at once after a send time change, every waiting club carries the new time, a time zone change and a step delay change move it at once, nothing is sent; `VERIFY_CONTROL=no_refresh` fails 4) and 3 browser checks (a Setup save reads the Overview again and shows the new time without a page refresh).
+

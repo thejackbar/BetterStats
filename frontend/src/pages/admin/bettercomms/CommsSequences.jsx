@@ -1355,6 +1355,9 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
   }, [id, loadOverview])
 
   useEffect(() => { if (seq) setTitle(seq.name) }, [seq?.name])   // eslint-disable-line react-hooks/exhaustive-deps
+  // The Overview's figures (next email due, clubs enrolled) change as the campaign runs and as its setup is edited, so they are read
+  // again each time the tab is opened, not only when the page loads.
+  useEffect(() => { if (tab === 'overview') loadOverview() }, [tab, loadOverview])
   const commitTitle = async () => {
     if (!seq) return
     const next = title.trim()
@@ -1444,7 +1447,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
         <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable} live={live}
-          onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
+          onSaved={s => { setSeq(s); onChanged(); loadOverview() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 
       {previewing && (

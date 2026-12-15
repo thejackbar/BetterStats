@@ -60,9 +60,10 @@ const OPTIONS = {
 let SEQS = []
 let ROLE = 'super_admin'
 let RENAME_CONFLICT = false
+let NEXT_AT = null   // the stubbed 'next email due', changed to stand for the server recalculating it
 let ONLY_NEW_FALLBACK = false   // no start-of-day record for the segment: everyone qualifying now is left alone
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [] }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [], overview: 0 }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -213,7 +214,7 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     }
     if (/\/pause$/.test(path)) { sent.pause++; SEQS[0] = { ...SEQS[0], status: 'paused' }; return json({ status: 'paused' }) }
     if (/\/end$/.test(path)) { sent.end++; SEQS[0] = { ...SEQS[0], status: 'ended' }; return json({ status: 'ended' }) }
-    if (/\/overview$/.test(path)) return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft' })
+    if (/\/overview$/.test(path)) { sent.overview++; return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft', next_activity_at: NEXT_AT || OVERVIEW.next_activity_at }) }
     if (/\/log\.csv$/.test(path)) {
       sent.csv.push(Object.fromEntries(new URL(url).searchParams))
       return route.fulfill({ status: 200, contentType: 'text/csv', headers: { 'content-disposition': 'attachment; filename="trial-onboarding-log.csv"' }, body: 'Date,Time\n2026-12-09,09:00\n' })
@@ -615,6 +616,30 @@ const run = async () => {
     check('and the list says nobody is enrolled today', /No club qualifies today|No club started qualifying today/.test(t), t.slice(0, 600))
     check('no page errors in the fallback view', errors.length === 0, errors.join(' | '))
     ONLY_NEW_FALLBACK = false
+    await ctx.close()
+  }
+
+  // ── The Overview follows a change made in Setup, without a refresh ────────────
+  {
+    NEXT_AT = null
+    SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    let t = await text(page)
+    check('the Overview shows the next email time the server reports', /Next email due: 15 Dec 2026, 6:00 am/.test(t), t.slice(0, 300))
+    const before = sent.overview
+    await clickIf(page, 'button:has-text("Setup")', 600)
+    await page.fill('input[value="09:00"]', '10:00').catch(() => {})
+    NEXT_AT = '2026-12-16T02:00:00+00:00'           // 10:00 Perth, as the server now reports after the save
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    check('saving in Setup reads the Overview again', sent.overview > before, `${before} -> ${sent.overview}`)
+    await clickIf(page, 'button:has-text("Overview")', 800)
+    t = await text(page)
+    check('the Overview then shows the new next email time (10:00 am), with no page refresh', /Next email due: 16 Dec 2026, 10:00 am/.test(t), t.slice(0, 400))
+    check('no page errors when the setup changes', errors.length === 0, errors.join(' | '))
+    NEXT_AT = null
     await ctx.close()
   }
 

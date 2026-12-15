@@ -677,6 +677,36 @@ async def _enrol(s: AsyncSession, org, seq, units: dict, keys: list, cycle: str,
     return n, skipped
 
 
+async def refresh_due_times(s: AsyncSession, seq, now: Optional[datetime] = None) -> int:
+    """Recompute ``next_due_at`` for every active enrolment against the campaign's CURRENT setup, and return how many
+    changed. The Overview and the Recipients tab read this stored time, and the background pass only refreshes it every
+    ten minutes, so a live save (a new send time, time zone, step timing) calls this to make what the screen reports
+    true at once. It changes only the stored time; it sends nothing and moves no club between steps."""
+    now = now or datetime.now(timezone.utc)
+    steps = seq.steps or []
+    enrols = (await s.execute(select(CommsSequenceEnrolment).where(
+        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.status == "active"))).scalars().all()
+    if not enrols:
+        return 0
+    windows = await _windows_for_units(s, [e.marketing_club_id for e in enrols], now)
+    club_ids = [e.marketing_club_id for e in enrols if e.marketing_club_id]
+    org_of = {}
+    if club_ids:
+        org_of = {cid: oid for cid, oid in (await s.execute(
+            select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    changed = 0
+    for e in enrols:
+        if e.next_step >= len(steps):
+            new = None
+        else:
+            kind, val = compute_due(seq, steps[e.next_step], e, windows.get(org_of.get(e.marketing_club_id)), now)
+            new = val if kind == "at" else None
+        if new != e.next_due_at:
+            e.next_due_at = new
+            changed += 1
+    return changed
+
+
 async def _windows_for_units(s: AsyncSession, club_ids, now: datetime) -> dict:
     """``existing_org_id -> TrialWindow`` for the given directory clubs, batched."""
     ids = [c for c in set(club_ids) if c]
