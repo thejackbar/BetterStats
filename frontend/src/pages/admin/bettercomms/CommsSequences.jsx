@@ -180,7 +180,7 @@ function describeStepTiming(step, i) {
   if (step.anchor === 'trial_end') return n === 0 ? 'On the day the trial ends' : `${days} before the trial ends`
   if (step.anchor === 'trial_end_after') return n === 0 ? 'On the day the trial ended' : `${days} after the trial ended`
   if (step.anchor === 'previous_step') return i === 0 ? 'After the previous email' : `${days} after the previous email`
-  return n === 0 ? 'At the send time on the day the club joins (the next day if it has passed)' : `${days} after the club joins`
+  return n === 0 ? 'At the send time on the day the club joins, or straight away if that time has passed' : `${days} after the club joins`
 }
 
 /* ── The campaign list ───────────────────────────────────────────────── */
@@ -791,7 +791,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                           </>
                         ) : (
                           <div className="text-[11.5px] text-pb-faint">
-                            No club is enrolled today. Each club that qualifies later gets this email on its own date: at the send time that day if it is still ahead, otherwise the next day.
+                            No club is enrolled today. Each club that qualifies later gets this email on its own date: at the send time that day if it is still ahead, otherwise straight away that day.
                           </div>
                         )}
                         {enrolNow && p.clubs_skipped > 0 && (

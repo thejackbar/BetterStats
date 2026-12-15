@@ -10,6 +10,7 @@ Runs the shipped engine, report and route bodies against a real Postgres. Time i
 
     python -m verification.verify_comms_first_email_timing
     VERIFY_CONTROL=old_timing python -m verification.verify_comms_first_email_timing   # offset 0 is immediate: must FAIL
+    VERIFY_CONTROL=next_day python -m verification.verify_comms_first_email_timing     # after the send time wait until tomorrow: must FAIL
     VERIFY_CONTROL=no_snapshot python -m verification.verify_comms_first_email_timing  # no start-of-day record: must FAIL
 """
 from __future__ import annotations
@@ -79,6 +80,17 @@ if CONTROL == "old_timing":
             return "at", enrol.enrolled_at
         return _orig_due(seq, step, enrol, window, now)
     eng.compute_due = _old_due
+if CONTROL == "next_day":      # the first version of the rule: after the send time, wait for the next day's send time
+    _orig_due2 = eng.compute_due
+
+    def _next_day_due(seq, step, enrol, window, now):
+        kind, val = _orig_due2(seq, step, enrol, window, now)
+        if kind == "at" and (step.get("anchor") or "enrolment") == "enrolment" and int(step.get("offset_days") or 0) == 0 and val == enrol.enrolled_at:
+            tz = eng._tz(seq.timezone)
+            at_ = eng.parse_send_time(seq.send_time)
+            return "at", eng._local_instant(enrol.enrolled_at.astimezone(tz).date() + dt.timedelta(days=1), at_, tz)
+        return kind, val
+    eng.compute_due = _next_day_due
 if CONTROL == "no_snapshot":
     async def _none(session, seq, now=None):
         return None
@@ -176,17 +188,19 @@ async def main() -> int:
         check("enrolled 10:00: the email goes at 17:30 the same day", due("enrolment", 0, at(D, 10)) == at(D, 17, 30), due("enrolment", 0, at(D, 10)))
         check("enrolled 00:00: still 17:30 the same day", due("enrolment", 0, at(D, 0)) == at(D, 17, 30))
         check("enrolled 17:29:59: 17:30 the same day", due("enrolment", 0, at(D, 17, 29, 59)) == at(D, 17, 30))
-        check("enrolled exactly 17:30: the time is not ahead, so tomorrow 17:30", due("enrolment", 0, at(D, 17, 30)) == at(D + dt.timedelta(days=1), 17, 30))
-        check("enrolled 17:45: tomorrow 17:30", due("enrolment", 0, at(D, 17, 45)) == at(D + dt.timedelta(days=1), 17, 30))
-        check("enrolled 23:59: tomorrow 17:30", due("enrolment", 0, at(D, 23, 59)) == at(D + dt.timedelta(days=1), 17, 30))
-        check("tomorrow includes a Saturday and a Sunday: no weekdays are skipped",
-              due("enrolment", 0, at(dt.date(2026, 12, 18), 18)) == at(dt.date(2026, 12, 19), 17, 30) and due("enrolment", 0, at(dt.date(2026, 12, 19), 18)) == at(dt.date(2026, 12, 20), 17, 30))
+        check("enrolled exactly 17:30: the time is not ahead, so it is due straight away, today", due("enrolment", 0, at(D, 17, 30)) == at(D, 17, 30))
+        check("enrolled 17:45: due straight away, today (not tomorrow)", due("enrolment", 0, at(D, 17, 45)) == at(D, 17, 45))
+        check("enrolled 23:59: still today, straight away", due("enrolment", 0, at(D, 23, 59)) == at(D, 23, 59))
+        check("a weekend makes no difference: after the send time it is due straight away on that day",
+              due("enrolment", 0, at(dt.date(2026, 12, 19), 18)) == at(dt.date(2026, 12, 19), 18) and due("enrolment", 0, at(dt.date(2026, 12, 20), 18)) == at(dt.date(2026, 12, 20), 18))
         check("the campaign's own time zone decides the day (Adelaide)",
               due("enrolment", 0, at(D, 9, tz=ZoneInfo("Australia/Adelaide")), tz="Australia/Adelaide") == at(D, 17, 30, tz=ZoneInfo("Australia/Adelaide")))
         syd = ZoneInfo("Australia/Sydney")
         dst_eve = dt.date(2026, 10, 3)          # clocks go forward the next morning
-        got = due("enrolment", 0, at(dst_eve, 18, tz=syd), tz="Australia/Sydney").astimezone(syd)
-        check("across a daylight saving change it is still 17:30 local the next day", (got.date(), got.hour, got.minute) == (dt.date(2026, 10, 4), 17, 30), got)
+        got = due("enrolment", 0, at(dst_eve, 9, tz=syd), tz="Australia/Sydney").astimezone(syd)
+        check("on the day before a daylight saving change the send time is still 17:30 local", (got.date(), got.hour, got.minute) == (dst_eve, 17, 30), got)
+        got2 = due("enrolment", 0, at(dst_eve, 18, tz=syd), tz="Australia/Sydney").astimezone(syd)
+        check("and after it, the club is due that same evening", (got2.date(), got2.hour) == (dst_eve, 18), got2)
         prev = at(D, 11, 7)
         check("0 days after the PREVIOUS email stays immediate", due("previous_step", 0, at(D, 9), last_step=prev) == prev, due("previous_step", 0, at(D, 9), last_step=prev))
         check("steps with days still use the send time on that day", due("enrolment", 3, at(D, 10)) == at(D + dt.timedelta(days=3), 17, 30))
@@ -225,15 +239,50 @@ async def main() -> int:
         p2 = FakeProvider()
         await db.commit()
         await go(c2["id"], provider=p2, now=at(D, 18), force_scan=True)
-        await go(c2["id"], provider=p2, now=at(D, 18, 10))
-        check("activated at 18:00 nothing goes out that evening", p2.sent == [])
-        db.expunge_all()
-        rows2 = (await db.execute(_s(E).where(E.sequence_id == uuid.UUID(c2["id"])))).scalars().all()
-        check("the clubs are enrolled now and due tomorrow at 17:30", len(rows2) == 2 and all(r.next_due_at == at(D + dt.timedelta(days=1), 17, 30) for r in rows2), [r.next_due_at for r in rows2])
-        await go(c2["id"], provider=p2, now=at(D + dt.timedelta(days=1), 17, 25))
-        check("tomorrow at 17:25 still nothing", p2.sent == [])
+        check("activated at 18:00, after the 17:30 send time, both clubs are emailed that same evening",
+              sorted(m.to_email for m in p2.sent) == ["primary.alpha@club.test", "primary.bravo@club.test"], [m.to_email for m in p2.sent])
         await go(c2["id"], provider=p2, now=at(D + dt.timedelta(days=1), 17, 35))
-        check("tomorrow after 17:30 both clubs are emailed", len(p2.sent) == 2, len(p2.sent))
+        check("and nothing is sent a second time the next day", len(p2.sent) == 2, len(p2.sent))
+
+        print("\n── After the send time, the email waits for the data it needs, today, and not for tomorrow ──")
+        from app.services import club_page_images
+        picture = {"ready": False}
+        _orig_vars = club_page_images.vars_by_club_ids
+
+        async def fake_vars(session, ids):
+            return {i: {"club_page_url": "https://betterat.cricket/club", "club_page_image_url": ("https://x/pic.png" if picture["ready"] else "")} for i in ids}
+        club_page_images.vars_by_club_ids = fake_vars
+        pic_tpl = CommsTemplate(id=uuid.uuid4(), organisation_id=outreach.id, name="With picture", subject="Your club page",
+                                html='<p>Look</p><img src="{{club_page_image_url}}">')
+        db.add(pic_tpl)
+        await db.commit()
+        body_p = rt.SequenceIn(name="With picture", goal_kind="none", entry_segment_id=str(everyone.id), recipient_mode="primary_admin",
+                               schedule_mode="rolling", send_time="17:30", timezone="Australia/Perth",
+                               steps=[{"name": "Welcome", "anchor": "enrolment", "offset_days": 0, "recipient_mode": None, "recipient_roles": [],
+                                       "variants": [{"template_id": str(pic_tpl.id)}]}])
+        cpic = await rt.create_sequence(body_p, ctx=ctx, db=db)
+        await rt.activate_sequence(cpic["id"], rt.ActivateIn(include_existing=True), ctx=ctx, db=db)
+        pp = FakeProvider()
+        await db.commit()
+        await go(cpic["id"], provider=pp, now=at(D, 18), force_scan=True)
+        check("at 18:00, with the home page picture not drawn yet, nothing goes out", pp.sent == [], [m.to_email for m in pp.sent])
+        db.expunge_all()
+        held = (await db.execute(_s(E).where(E.sequence_id == uuid.UUID(cpic["id"])))).scalars().all()
+        check("the clubs are held for the picture, not rescheduled for tomorrow", len(held) == 2 and all(r.hold_reason and "picture" in r.hold_reason for r in held)
+              and all(r.next_due_at == at(D, 18) for r in held), [(r.hold_reason, r.next_due_at) for r in held])
+        picture["ready"] = True
+        await go(cpic["id"], provider=pp, now=at(D, 18, 20))
+        check("the moment the picture exists it goes out, the same evening", len(pp.sent) == 2 and all("pic.png" in m.html for m in pp.sent), [m.to_email for m in pp.sent])
+        # And if the picture never arrives, the existing 24 hour limit still lets it go.
+        picture["ready"] = False
+        cpic2 = await rt.create_sequence(rt.SequenceIn(**{**body_p.model_dump(), "name": "With picture 2"}), ctx=ctx, db=db)
+        await rt.activate_sequence(cpic2["id"], rt.ActivateIn(include_existing=True), ctx=ctx, db=db)
+        pp2 = FakeProvider()
+        await db.commit()
+        await go(cpic2["id"], provider=pp2, now=at(D, 18), force_scan=True)
+        await go(cpic2["id"], provider=pp2, now=at(D, 18) + dt.timedelta(hours=club_page_images.WAIT_HOURS, minutes=5))
+        check("a picture that never arrives holds it for the usual limit and then it goes without", len(pp2.sent) == 2, len(pp2.sent))
+        club_page_images.vars_by_club_ids = _orig_vars
 
         print("\n── A club that newly qualifies later gets the same rule ──")
         c3 = await make_campaign("Rolling")

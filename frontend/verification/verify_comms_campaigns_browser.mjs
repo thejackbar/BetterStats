@@ -387,8 +387,8 @@ const run = async () => {
     check('each step in the preview says who it goes to',
       /To: The Primary Club Admin/.test(await page.locator('[data-testid="plan-to-0"]').innerText()) && /To: contacts with the role Treasurer/.test(await page.locator('[data-testid="plan-to-1"]').innerText()))
     check('a step says how many clubs skip it and why', /2 clubs skip this step: This step was for 7 days left/.test(t))
-    check('the first email is timed in words: at the send time on the day the club joins, the next day if it has passed',
-      /At the send time on the day the club joins \(the next day if it has passed\)/.test(t) && !/As soon as the club joins/.test(t) && !/As soon as you activate/.test(t), t.slice(0, 500))
+    check('the first email is timed in words: at the send time on the day the club joins, or straight away if it has passed',
+      /At the send time on the day the club joins, or straight away if that time has passed/.test(t) && !/As soon as the club joins/.test(t) && !/As soon as you activate/.test(t), t.slice(0, 500))
     check('each step states its timing in words, and the section says dates move per club',
       /3 days before the trial ends|7 days before the trial ends/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})

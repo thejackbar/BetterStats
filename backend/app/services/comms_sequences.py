@@ -258,8 +258,8 @@ def _local_instant(day: date, at: time, tz: ZoneInfo) -> datetime:
 def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, object]:
     """When one step is due. ``("at", datetime)`` or ``("skip", reason)``.
 
-    An enrolment-anchored step with 0 days goes out at the send time on the day the club joined, or the next day
-    if that time has already passed. ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
+    An enrolment-anchored step with 0 days goes out at the send time on the day the club joined, or straight away
+    the same day if that time has already passed. ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
     trial extended after enrolment moves them; they are never written down.
     """
     tz = _tz(seq.timezone)
@@ -273,13 +273,13 @@ def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, obj
             base = _aware(enrol.last_step_at)
         if offset == 0 and anchor == "enrolment":
             # The first email, "0 days after the club joins": at the campaign's send time on the day the club
-            # joined if that time is still ahead, otherwise at the send time the next day. It never goes out at a
-            # time of day the campaign was not set to send at.
+            # joined if that time is still ahead. If the send time has already passed, the club still gets it TODAY,
+            # straight away (the next pass), and a step whose email needs data that is not ready yet, such as the
+            # picture of the club's home page, is held for that data rather than pushed to tomorrow
+            # (``club_page_images.should_hold``, which counts from this due time).
             day = base.astimezone(tz).date()
             cand = _local_instant(day, at, tz)
-            if cand <= base:
-                cand = _local_instant(day + timedelta(days=1), at, tz)
-            return "at", cand
+            return "at", (cand if cand > base else base)
         if offset == 0:
             # "0 days after the previous email": straight after it, as before.
             return "at", base
