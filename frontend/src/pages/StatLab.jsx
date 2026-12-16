@@ -306,6 +306,7 @@ const PRESET_GROUPS = [
     key: 'partnerships', label: 'Partnerships', defaultOpen: false,
     items: [
       { type: 'preset', label: 'Top partnerships',               target: 'partnership_list', sortBy: 'runs', sortDir: 'desc', filters: [], context: {} },
+      { type: 'preset', label: 'Partnerships of 0',              target: 'partnership_list', sortBy: 'played_at', sortDir: 'desc', limit: 500, filters: [{ field: 'runs', op: 'eq', value: '0' }], context: {} },
       { type: 'derived', key: 'top_partnerships_by_wicket',      label: 'Top partnerships by wicket',  description: 'Best partnership at each wicket position.' },
       { type: 'derived', key: 'partnership_aggregates_pair',     label: 'Top partnership aggregates',  description: 'Total partnership runs per pair of batters.' },
       { type: 'derived', key: 'century_partnerships_pair',       label: 'Most century partnerships by pair', description: 'Count of 100+ partnerships per pair.' },
@@ -669,6 +670,13 @@ function ensureTreeIds(node) {
   return withId
 }
 
+// A leaf with a metric picked but no number typed is left out of the query (cleanTree drops it).
+function treeEmptyLeafCount(node) {
+  if (!node) return 0
+  if (node.type === 'leaf') return (node.field && (node.value === '' || node.value == null)) ? 1 : 0
+  return (node.clauses || []).reduce((n, c) => n + treeEmptyLeafCount(c), 0)
+}
+
 function treeLeafCount(node) {
   if (!node) return 0
   if (node.type === 'leaf') return (node.field && node.value !== '' && node.value != null) ? 1 : 0
@@ -758,6 +766,19 @@ function treeFields(node) {
   }
   walk(node)
   return [...out]
+}
+
+// The sort direction in words. A date reads newest/oldest; anything else highest/lowest.
+function dirLabel(sortBy, dir) {
+  if (sortBy === 'played_at') return dir === 'desc' ? 'Newest first' : 'Oldest first'
+  return dir === 'desc' ? 'Highest first' : 'Lowest first'
+}
+
+// The limit says which end of the list it keeps: the top 100 when highest first, the bottom 100 when
+// lowest first, and the first 100 for a date.
+function limitLabel(sortBy, dir, n) {
+  if (sortBy === 'played_at') return `First ${n}`
+  return dir === 'asc' ? `Bottom ${n}` : `Top ${n}`
 }
 
 // Strip null/empty leaves so the backend / saved JSON never carries placeholder rows.
@@ -1477,9 +1498,11 @@ function FilterLeaf({ leaf, categories, onChange, onRemove }) {
       </select>
       <input
         type="number"
-        className={inputCls + ' w-20'}
-        value={leaf.value}
-        placeholder="0"
+        className={`${inputCls} w-20 ${leaf.field && (leaf.value === '' || leaf.value == null) ? '!border-pb-amber' : ''}`}
+        value={leaf.value ?? ''}
+        placeholder="number"
+        aria-label="Filter value"
+        title={leaf.field && (leaf.value === '' || leaf.value == null) ? 'Type a number. Until then this filter is left out.' : undefined}
         onChange={e => onChange({ ...leaf, value: e.target.value })}
       />
       <button
@@ -1577,6 +1600,7 @@ function FilterGroup({ node, categories, onChange, onRemove, depth = 0 }) {
 
 function FilterBar({ tree, categories, onChange, onClear }) {
   const count = treeLeafCount(tree)
+  const empty = treeEmptyLeafCount(tree)
   return (
     <div className="pb-card p-3 mb-5">
       <FilterGroup
@@ -1586,6 +1610,12 @@ function FilterBar({ tree, categories, onChange, onClear }) {
         onRemove={() => {}}
         depth={0}
       />
+      {empty > 0 && (
+        <p data-testid="empty-filter-note" className="mt-2 text-[11.5px] text-pb-amber font-sans normal-case tracking-normal">
+          {empty === 1 ? 'One filter has' : `${empty} filters have`} no number yet, so {empty === 1 ? 'it is' : 'they are'} left
+          out of the results. Type a number, 0 included, to use {empty === 1 ? 'it' : 'them'}.
+        </p>
+      )}
       {count > 0 && (
         <div className="flex justify-end pt-2 mt-2 pb-hairline-t">
           <button onClick={onClear} className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-text">Clear all filters</button>
@@ -1855,7 +1885,7 @@ export default function StatLab() {
       target: preset.target,
       sortBy: preset.sortBy,
       sortDir: preset.sortDir,
-      limit: DEFAULT_QUERY.limit,
+      limit: preset.limit || DEFAULT_QUERY.limit,
       filterTree: flatToTree(preset.filters || []),
       context: { ...(preset.context || {}) },
     }
@@ -2263,11 +2293,13 @@ export default function StatLab() {
                     </div>
                     <div>
                       <Label>Direction</Label>
-                      <div className="flex gap-1 mt-1">
+                      <div className="flex gap-1 mt-1" role="group" aria-label="Sort direction">
                         {['desc','asc'].map(d => (
                           <button key={d} onClick={() => setQuery(q => ({ ...q, sortDir: d }))}
-                            className={`px-2.5 py-1.5 font-mono text-[10px] tracking-wide2 rounded border transition ${query.sortDir === d ? 'text-pb-text bg-pb-surface2 border-pb-hairline2' : 'text-pb-faint border-pb-hairline hover:border-pb-hairline2'}`}>
-                            {d === 'desc' ? '↓' : '↑'}
+                            aria-pressed={query.sortDir === d}
+                            title={dirLabel(query.sortBy, d)}
+                            className={`px-2.5 py-1.5 font-mono text-[10px] tracking-wide2 rounded border transition whitespace-nowrap ${query.sortDir === d ? 'text-pb-text bg-pb-surface2 border-pb-hairline2' : 'text-pb-faint border-pb-hairline hover:border-pb-hairline2'}`}>
+                            {d === 'desc' ? '↓' : '↑'} {dirLabel(query.sortBy, d)}
                           </button>
                         ))}
                       </div>
@@ -2285,8 +2317,8 @@ export default function StatLab() {
                     )}
                     <div>
                       <Label>Limit</Label>
-                      <select className={selectCls + ' mt-1 w-24'} value={query.limit} onChange={e => setQuery(q => ({ ...q, limit: Number(e.target.value) }))}>
-                        {[25, 50, 100, 200, 500].map(n => <option key={n} value={n}>Top {n}</option>)}
+                      <select aria-label="Limit" className={selectCls + ' mt-1 w-28'} value={query.limit} onChange={e => setQuery(q => ({ ...q, limit: Number(e.target.value) }))}>
+                        {[25, 50, 100, 200, 500].map(n => <option key={n} value={n}>{limitLabel(query.sortBy, query.sortDir, n)}</option>)}
                       </select>
                     </div>
                   </div>
@@ -2382,7 +2414,7 @@ export default function StatLab() {
                         desc = openReport.description || ''
                       } else if (activePreset) {
                         const sortLabel = (METRIC_LABELS[query.sortBy]?.label || query.sortBy).toLowerCase()
-                        desc = `Sorted by ${sortLabel} ${query.sortDir === 'asc' ? 'ascending' : 'descending'}.`
+                        desc = `Sorted by ${sortLabel}, ${dirLabel(query.sortBy, query.sortDir).toLowerCase()}.`
                       }
                       if (!desc) return null
                       return (

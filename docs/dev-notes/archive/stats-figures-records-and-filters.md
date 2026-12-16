@@ -3227,3 +3227,13 @@ The de-dup now matches a pair by player ids, exact names, or surname plus first 
 Not changed: the CSV import's own duplicate check (`club_admin.py`, partnership records import) still compares typed names to typed names and needs a grade name match to see a synced stand, so the typed row stays stored. It is the club's hand-typed data and is left alone; it is now hidden only where it repeats a scorecard stand.
 
 Check: `backend/verification/verify_records_partnership_name_variant_dedup.py` (9 pass; control on the previous commit fails the three duplicate checks with the reported two rows).
+
+## StatLab: a filter with no number says so, Bottom N, partnerships of 0 (v9.174.18)
+
+Reported with a screenshot: Partnerships with "Runs exactly 0" still listed 254, 244 and so on, and the badge read "No filters". The backend always handled 0 (the control run's "runs equal 0 returns only zeros" passed on the old code). The value box's placeholder was "0", so an empty box looked typed, and `treeLeafCount` correctly left the empty leaf out of the request.
+
+- `FilterLeaf` placeholder is now "number" with `aria-label="Filter value"`; a leaf with a metric and no value gets an amber border, and `FilterBar` shows `empty-filter-note` ("One filter has no number yet, so it is left out of the results...").
+- `dirLabel`/`limitLabel`: direction buttons read "Highest first"/"Lowest first" ("Newest"/"Oldest" for a date sort), the Limit select reads "Top N", "Bottom N" when ascending, "First N" for a date sort. The preset description reads "Sorted by X, highest first."
+- `partnership_list` gains `sort_extra: ("played_at",)`; `query_partnership_list` orders `{sort} NULLS LAST, runs DESC, played_at DESC, partnership_row_id`. New quick start "Partnerships of 0" (date, newest first, 500 rows, runs eq 0). Presets can now carry `limit`. `frontend/verification/fixtures/statlab_schema.json` regenerated (only that sort changed).
+
+Checks: `frontend/verification/verify_statlab_zero_partnerships_browser.mjs` 19/0 (control build 7/12, failing on the placeholder 0, the wording and the missing quick start), `backend/verification/verify_dismissal_overrides_statlab.py` section 2.

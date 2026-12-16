@@ -4856,6 +4856,11 @@ async def lifespan(app: FastAPI):
         from app.services.match_corrections_ddl import STATEMENTS as _MATCH_CORRECTIONS_DDL
         for _stmt in _MATCH_CORRECTIONS_DDL:
             await conn.execute(text(_stmt))
+        # Migration 425: how a batter was out, typed by the club for a synced match
+        # (dismissal_overrides_ddl). Same one-copy rule as 419.
+        from app.services.dismissal_overrides_ddl import STATEMENTS as _DISMISSAL_OVERRIDES_DDL
+        for _stmt in _DISMISSAL_OVERRIDES_DDL:
+            await conn.execute(text(_stmt))
         # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
         # Same one-copy rule: this and alembic's 420 both run the one list.
         from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL

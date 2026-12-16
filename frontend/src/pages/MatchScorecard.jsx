@@ -14,6 +14,7 @@ import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
 import ExtrasEditor from '../components/ExtrasEditor'
+import DismissalEditor from '../components/DismissalEditor'
 import HatTrickPanel from '../components/HatTrickPanel'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
 import HiddenFillInNames from '../components/admin/HiddenFillInNames'
@@ -530,6 +531,9 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                   </td>
                   <td className="py-2 pr-5 font-mono text-[12px] whitespace-nowrap max-sm:hidden" style={{ color: 'var(--pb-faint)' }}>
                     {row.not_out ? 'not out' : fmtDismissal(row.dismissal_type, row.caught_behind)}
+                    {row.dismissal_corrected && (
+                      <span className="text-pb-faintest ml-1.5" title="Entered by the club from its scorebook">(club)</span>
+                    )}
                   </td>
                   <td className="py-2 px-3 text-right w-12">
                     <span
@@ -1015,6 +1019,7 @@ export default function MatchScorecard() {
   const canEditFow = hasCapability(CAP.MANAGE_MANUAL_ENTRIES)
   const [editingFow, setEditingFow] = useState(false)
   const [editingExtras, setEditingExtras] = useState(false)
+  const [editingDismissals, setEditingDismissals] = useState(false)
   const [notPlayedKey, setNotPlayedKey] = useState(0)
   const [premiersKey, setPremiersKey] = useState(0)
   const [claimTarget, setClaimTarget] = useState(null)
@@ -1186,6 +1191,17 @@ export default function MatchScorecard() {
           </div>
         )}
 
+        {/* A how-out the synced card left blank or has wrong, typed from the club's scorebook. */}
+        {canEditFow && !game.is_manual && innings.length > 0 && (
+          <p className="mt-3 text-[12px] text-pb-dim" data-testid="edit-dismissals-line">
+            How-out blank or wrong on the card?{' '}
+            <button type="button" onClick={() => setEditingDismissals(true)} data-testid="edit-dismissals"
+              className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-accent transition-colors">
+              EDIT HOW OUT
+            </button>
+          </p>
+        )}
+
         <FieldingSection fielding={game.fielding ?? []} fmtName={fmtName} />
         <HatTrickPanel
           gameId={gameId}
@@ -1222,6 +1238,17 @@ export default function MatchScorecard() {
           onClose={() => setEditingExtras(false)}
           onSaved={() => {
             setEditingExtras(false)
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
+          }}
+        />
+      )}
+
+      {editingDismissals && (
+        <DismissalEditor
+          gameId={gameId}
+          onClose={() => setEditingDismissals(false)}
+          onSaved={() => {
+            setEditingDismissals(false)
             api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />

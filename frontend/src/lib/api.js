@@ -601,6 +601,13 @@ export const api = {
   resetExtras: (gameId, innings) =>
     request(`/games/${gameId}/extras/${innings}`, { method: 'DELETE' }),
   // Hat-tricks recorded against a match, ticked per bowler.
+  // A club types how one of its batters was out where the synced card is blank or wrong.
+  getDismissalEditor: (gameId) => request(`/games/${gameId}/dismissals`),
+  // body: { method, fielder_name?, bowler_name?, caught_behind? }
+  saveDismissal: (gameId, innings, position, body) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetDismissal: (gameId, innings, position) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'DELETE' }),
   getHatTricks: (gameId) => request(`/games/${gameId}/hat-tricks`),
   setHatTrick: (gameId, playerId, on) =>
     request(`/games/${gameId}/hat-tricks/${playerId}`, { method: 'PUT', body: JSON.stringify({ hat_trick: on }) }),
