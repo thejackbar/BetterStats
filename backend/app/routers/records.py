@@ -1763,20 +1763,48 @@ async def build_records(
     def _name_key(name: str | None) -> tuple:
         return tuple(sorted(t for t in re.split(r"[\s,]+", (name or "").strip().lower()) if t))
 
+    def _loose_name_key(name: str | None) -> tuple:
+        # Surname plus first initial, so "Matt Campbell", "Matthew Campbell" and
+        # "Campbell, M" are the same batter. A hand-typed record often spells a
+        # player differently from the scorecard.
+        raw = (name or "").strip().lower()
+        if "," in raw:
+            surname, _, first = raw.partition(",")
+        else:
+            parts = raw.split()
+            first = parts[0] if len(parts) > 1 else ""
+            surname = parts[-1] if parts else ""
+        surname = re.sub(r"[^a-z'-]", "", surname)
+        first = re.sub(r"[^a-z]", "", first)
+        return (surname, first[:1])
+
     def dedup_partnerships(rows: list[dict]) -> list[dict]:
+        # One stand can reach the list twice: from a scorecard and from a hand-typed
+        # (or imported) record of the same stand. Rows are the same stand when runs,
+        # wicket, grade and season agree and the pair matches by player ids, by exact
+        # names or by surname and first initial. A typed record linked to a match is
+        # the same stand as that match's row. Earlier rows win, and scorecard rows come
+        # before manual ones, so the kept row links to its match.
         seen: set = set()
         out: list[dict] = []
         for r in rows:
-            key = (
-                frozenset((_name_key(r.get("player1_name")), _name_key(r.get("player2_name")))),
+            base = (
                 r.get("runs"),
                 r.get("wicket_number"),
                 (r.get("grade_name") or "").strip().lower(),
                 _season_year_key(r.get("season_name")),
             )
-            if key in seen:
+            keys = {
+                ("name", frozenset((_name_key(r.get("player1_name")), _name_key(r.get("player2_name"))))) + base,
+                ("loose", frozenset((_loose_name_key(r.get("player1_name")), _loose_name_key(r.get("player2_name"))))) + base,
+            }
+            if r.get("player1_id") and r.get("player2_id"):
+                keys.add(("ids", frozenset((r["player1_id"], r["player2_id"]))) + base)
+            if r.get("game_id"):
+                keys.add(("game", r["game_id"], r.get("runs"), r.get("wicket_number")))
+            if keys & seen:
                 continue
-            seen.add(key)
+            seen |= keys
             out.append(r)
         return out
 
