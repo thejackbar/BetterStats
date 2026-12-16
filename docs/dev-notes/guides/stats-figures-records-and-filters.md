@@ -22,7 +22,7 @@
 7. Overs are cricket notation (10.2): convert to balls before summing or dividing.
 8. Per-innings SR is derived on read (`rc.innings_strike_rate_sql`), never stored or backfilled.
 9. Coverage mark is a dagger, never an asterisk; notes only where the figure is short and shown.
-10. StatLab family targets re-derive from covered halves and publish no coverage pair. Scout and `iq._their_key_players` stay on aggregates.
+10. StatLab family targets re-derive from covered halves and publish no coverage pair. Scout and `iq._their_key_players` stay on aggregates. Every `v_effective_*` read in a family target carries `player_id = ANY(CAST(:fam_pids AS uuid[]))` from `_family_member_ids`; a join to `players` alone reads every club's rows and runs past nginx's 60s ("System refreshing"). Check: `verify_statlab_family_speed.py`.
 
 **Dismissals and matches played**
 11. `services/dismissal.py` is the one rule, whole-phrase, never `LIKE 'retired%'`. CA ids: 0 DNB, 1 Not Out, 8 Retired Hurt, 13 Retired, 14 Retired Not Out, 15 Absent. 14 (Law 25.4.2) and 8 are not dismissals; 13 (25.4.3) is.

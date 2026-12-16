@@ -2220,6 +2220,24 @@ async def query_player_grade(
 # Family-aggregate SUM/derivation SQL shared by all three targets. Takes the
 # group_cols / select_extra / join_extra / order_extra placeholders that
 # differentiate career / season / grade.
+async def _family_member_ids(session: AsyncSession, org_id: str) -> list:
+    """Every player in one of the club's families, once, to bind as an array.
+
+    The family targets join the ``v_effective_*`` views to ``players`` by
+    ``player_id``. A join is not pushed into the views, so each request read
+    every club's season rows and innings on the platform, which ran past the
+    60s nginx gives ``/api/`` and showed "System refreshing" (CLAUDE.md rule 11).
+    ``= ANY(CAST(:fam_pids AS uuid[]))`` is pushed down. Not scoped by
+    ``players.organisation_id`` here: each query keeps its own scoping, and this
+    list only has to hold every id those queries could match.
+    """
+    return (await session.execute(
+        text("""SELECT array_agg(DISTINCT fm.player_id)
+                  FROM family_members fm JOIN families f ON f.id = fm.family_id
+                 WHERE f.organisation_id = CAST(:o AS UUID)"""),
+        {"o": str(org_id)})).scalar() or []
+
+
 def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: str = "") -> str:
     """Per-family covered halves of the two rates, from the members' scorecards.
 
@@ -2247,7 +2265,8 @@ def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: st
             JOIN players p ON p.id = fm.player_id AND p.organisation_id = :org_id
             JOIN v_effective_batting_innings bi ON bi.player_id = p.id
             JOIN v_effective_games g ON g.id = bi.game_id
-            WHERE f.organisation_id = :org_id{scope_bat}{sf}
+            WHERE f.organisation_id = :org_id
+              AND bi.player_id = ANY(CAST(:fam_pids AS uuid[])){scope_bat}{sf}
             GROUP BY {grp}
         ),
         fam_cov_bowl AS (
@@ -2258,7 +2277,8 @@ def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: st
             JOIN players p ON p.id = fm.player_id AND p.organisation_id = :org_id
             JOIN v_effective_bowling_spells bs ON bs.player_id = p.id
             JOIN v_effective_games g ON g.id = bs.game_id
-            WHERE f.organisation_id = :org_id{scope_bowl}{sf}
+            WHERE f.organisation_id = :org_id
+              AND bs.player_id = ANY(CAST(:fam_pids AS uuid[])){scope_bowl}{sf}
             GROUP BY {grp}
         )"""
 
@@ -2339,6 +2359,7 @@ async def query_family_career(
 
     metric_clause_sql, metric_params = _compile_metric_clause(metric_filters, filter_tree, FAMILY_AGG_METRICS)
     params = {"org_id": org_id, "limit": limit, "offset": offset, **metric_params}
+    params["fam_pids"] = await _family_member_ids(session, org_id)
     where_sql = (f"WHERE {metric_clause_sql}" if metric_clause_sql else "")
 
     select_cols = _family_agg_select_cols()
@@ -2363,6 +2384,9 @@ async def query_family_career(
             -- (see query_player_career's own note). A career-level residual
             -- has no season_id at all and must still be kept.
             LEFT JOIN v_effective_player_season_stats pss ON pss.player_id = p.id
+                -- The bound array is what reaches inside the view; the join
+                -- alone reads every club's season rows (_family_member_ids).
+                AND pss.player_id = ANY(CAST(:fam_pids AS uuid[]))
                 -- Only this org's seasons (shared cross-club GUID guard, migration 060)
                 AND (pss.season_id IS NULL OR EXISTS (
                     SELECT 1 FROM seasons s
@@ -2401,6 +2425,7 @@ async def query_family_season(
 
     metric_clause_sql, metric_params = _compile_metric_clause(metric_filters, filter_tree, FAMILY_AGG_METRICS)
     params = {"org_id": org_id, "limit": limit, "offset": offset, **metric_params}
+    params["fam_pids"] = await _family_member_ids(session, org_id)
 
     season_filter = _pss_season_filter(context, params, "ctx_fs_")
     # Same aggregate-only scope as family_career above — see its note.
@@ -2424,6 +2449,7 @@ async def query_family_season(
             -- career-level residual has no season_id and is naturally
             -- excluded by the INNER JOIN to seasons below, same as before.
             JOIN v_effective_player_season_stats pss ON pss.player_id = p.id
+                AND pss.player_id = ANY(CAST(:fam_pids AS uuid[]))
             JOIN seasons s ON s.id = pss.season_id
             LEFT JOIN fam_cov_bat cb ON cb.family_id = f.id AND cb.season_id = s.id
             LEFT JOIN fam_cov_bowl cw ON cw.family_id = f.id AND cw.season_id = s.id
