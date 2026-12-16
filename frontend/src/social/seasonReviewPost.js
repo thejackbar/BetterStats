@@ -18,7 +18,7 @@ export const SLIDES = [
   { key: 'knocks', id: 'SR7', name: 'Best Knocks', desc: 'Highest scores' },
   { key: 'spells', id: 'SR8', name: 'Best Spells', desc: 'Best bowling figures' },
   { key: 'pulse', id: 'SR9', name: 'Season Pulse', desc: 'Runs and wickets month by month' },
-  { key: 'star', id: 'SR10', name: 'Player of the Half', desc: 'One player, their season in rings' },
+  { key: 'star', id: 'SR10', name: 'Standout Player', desc: 'One player, their season in figures' },
   { key: 'milestones', id: 'SR11', name: 'Milestones', desc: 'Career marks reached this season' },
 ]
 export const SLIDE_IDS = SLIDES.map(s => s.id)
@@ -30,6 +30,79 @@ export const slideByKey = (key) => SLIDES.find(s => s.key === key)
 export const ROWS_MIN = 3
 export const ROWS_MAX = 10
 export const ROWS_DEFAULT = 5
+// The slides that are a list and take a row count of their own.
+export const ROW_SLIDES = ['batting', 'bowling', 'fielding', 'knocks', 'spells', 'milestones']
+
+// Each slide can be drawn more than one way; the first look is the default.
+export const LOOKS = {
+  cover: [['stack', 'Stacked title'], ['figures', 'Three big numbers']],
+  numbers: [['tiles', 'Tiles'], ['hero', 'One big number']],
+  grades: [['rings', 'Win rings'], ['table', 'Ladder table']],
+  batting: [['bars', 'Bars'], ['podium', 'Podium']],
+  bowling: [['bars', 'Bars'], ['podium', 'Podium']],
+  fielding: [['bars', 'Bars'], ['podium', 'Podium']],
+  knocks: [['cards', 'Cards'], ['podium', 'Podium']],
+  spells: [['cards', 'Cards'], ['podium', 'Podium']],
+  pulse: [['columns', 'Columns'], ['line', 'Line']],
+  star: [['rings', 'Rings'], ['wall', 'Stat wall']],
+  milestones: [['rows', 'Rows'], ['grid', 'Grid']],
+}
+export const lookOf = (key, look) => ((LOOKS[key] || []).some(([k]) => k === look) ? look : (LOOKS[key] || [[null]])[0][0])
+
+// Grades on the post: by the club's own grade order, or best win rate first.
+export const GRADE_SORTS = [['grade', 'By grade'], ['win', 'By win rate']]
+
+// What the period is, for titles that would read wrong otherwise ("the half" is
+// only right for a season so far).
+export function periodKind(period) {
+  if (!period?.start) return 'season'
+  if (period.end) return 'custom'
+  if (period.season_start && period.start === period.season_start) return 'season'
+  if (/^\d{4}-01-01$/.test(period.start)) return 'year'
+  return 'custom'
+}
+
+// Heading for each slide, in two parts (the second in the accent colour).
+export function defaultTitle(key, period) {
+  const kind = periodKind(period)
+  const year = String(period?.start || '').slice(0, 4)
+  switch (key) {
+    case 'cover': return kind === 'season' ? ['Mid season', 'Review'] : kind === 'year' ? [year, 'So far'] : ['Season', 'Review']
+    case 'star': return kind === 'season' ? ['Player of', 'the season'] : kind === 'year' ? ['Player of', year] : ['Standout', 'player']
+    default: return {
+      numbers: ['By the', 'numbers'], grades: ['Results by', 'grade'], batting: ['Run', 'makers'], bowling: ['Wicket', 'takers'],
+      fielding: ['Safe', 'hands'], knocks: ['Best', 'knocks'], spells: ['Best', 'spells'], pulse: ['Season', 'pulse'], milestones: ['Milestones', 'reached'],
+    }[key] || ['', '']
+  }
+}
+
+const NAT = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+export function sortGrades(grades, how) {
+  const list = [...(grades || [])]
+  if (how === 'win') {
+    return list.sort((a, b) => (b.win_pct ?? -1) - (a.win_pct ?? -1) || b.played - a.played || NAT.compare(a.name, b.name))
+  }
+  const other = (g) => (g.name === 'Other games' ? 1 : 0)
+  return list.sort((a, b) => other(a) - other(b) || (a.order ?? 1e9) - (b.order ?? 1e9) || (a.junior ? 1 : 0) - (b.junior ? 1 : 0) || NAT.compare(a.name, b.name))
+}
+
+// One slide's settings: what the club saved for it (notes.slides), over the
+// editor's defaults. Rows only matter on a list slide.
+export function slideSettings(notes, key, rowsDefault = ROWS_DEFAULT, period = null) {
+  const own = ((notes || {}).slides || {})[key] || {}
+  const rows = Number(own.rows)
+  const [d1, d2] = defaultTitle(key, period)
+  const legacyCover = key === 'cover' && String((notes || {}).title || '').trim()
+  return {
+    rows: rows >= ROWS_MIN && rows <= ROWS_MAX ? rows : rowsDefault,
+    ownRows: rows >= ROWS_MIN && rows <= ROWS_MAX,
+    look: lookOf(key, own.look),
+    sort: own.sort === 'win' ? 'win' : 'grade',
+    t1: typeof own.t1 === 'string' ? own.t1 : (legacyCover || d1),
+    t2: typeof own.t2 === 'string' ? own.t2 : (legacyCover ? '' : d2),
+    d1, d2,
+  }
+}
 
 // The lists a club can take a row off (the page and the Data step), keyed by player
 // for leaders and by player and date for a single performance.
@@ -86,7 +159,7 @@ export const monthLabel = (ym) => {
 export const fmt = (n) => (n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('en-AU'))
 
 // One number that says how much a player gave the side: runs, twenty a wicket, ten
-// a dismissal in the field. Only used to suggest the Player of the Half; the club
+// a dismissal in the field. Only used to suggest the standout player; the club
 // picks whoever it likes and the page says how the suggestion was made.
 export const IMPACT_RULE = 'Runs, plus 20 a wicket and 10 a catch, stumping or run out'
 export function impactRanking(data) {
@@ -139,17 +212,19 @@ export function seasonPost(data, notes = {}, opts = {}) {
     runShare: club.runs ? (starRow.bat?.runs || 0) / club.runs : 0,
     wicketShare: club.wickets ? (starRow.bowl?.wickets || 0) / club.wickets : 0,
   } : null
-  const top = (list, rows) => kept(list, rows || [], notes).slice(0, n)
+  const slides = Object.fromEntries(SLIDES.map(sl => [sl.key, slideSettings(notes, sl.key, n, data.period)]))
+  const top = (list, rows) => kept(list, rows || [], notes).slice(0, slides[list].rows)
   const gradeNames = grades.map(g => g.name)
   return {
     rows: n,
+    slides,
     title: String(notes.title || '').trim(),
     headline: String(notes.headline || '').trim(),
     period: data.period || {},
     periodText: periodText(data.period),
     scope: picked.size ? gradeNames.join(' · ') : 'All grades',
     club, players: data.players || 0,
-    grades,
+    grades: sortGrades(grades, slides.grades.sort),
     batting: top('batting', data.batting),
     bowling: top('bowling', data.bowling),
     fielding: top('fielding', data.fielding),

@@ -28,6 +28,7 @@ import { geo, slotOf, joinDot, upper, readable, Paths, resolver, keptLook, FONT,
 import { PastStrip, hasPast } from './pastMeetings'
 import { FitLine } from './kit'
 import { EDGE, creditSize, designCrest } from './postTokens'
+import { Hollow } from './hollowText'
 
 const Credit = ({ g, ink }) => (
   <div data-layer="Platform credit" style={{ position: 'absolute', right: 30, bottom: g.bottom, pointerEvents: 'none' }}><CreditMark ink={ink} h={creditSize(g.f)} /></div>
@@ -265,7 +266,7 @@ export function StatHero({ width = 1080, height = 1080, team = {}, palette = {},
       <div data-layer="Big figure" style={{ position: 'absolute', left: 20, right: 20, top: figTop, textAlign: 'center', fontSize: figFs, lineHeight: 0.85, letterSpacing: -6, color: big }}>{upper(lead.value)}</div>
       <Picture src={heroSrcOf(motm.player)} x={width * 0.15} y={g.top + Math.round(120 * f)} w={width * 0.7} h={g.slotY - Math.round(250 * f) - g.top - Math.round(120 * f)} resolve={resolve} team={team} ink={ink}
         fx={{ outline: { width: Math.round(5 * f), color: 'white' }, shadow: { x: 0, y: 20, blur: 40, opacity: 60 } }} />
-      <div data-layer="Big figure outline" style={{ position: 'absolute', left: 20, right: 20, top: figTop, textAlign: 'center', fontSize: figFs, lineHeight: 0.85, letterSpacing: -6, color: 'transparent', WebkitTextStroke: `${Math.round(3 * f)}px ${big}`, pointerEvents: 'none' }}>{upper(lead.value)}</div>
+      <Hollow data-layer="Big figure outline" color={big} width={Math.round(3 * f)} style={{ position: 'absolute', left: 20, right: 20, top: figTop, textAlign: 'center', fontSize: figFs, lineHeight: 0.85, letterSpacing: -6, pointerEvents: 'none' }}>{upper(lead.value)}</Hollow>
       <div data-layer="Name and figures" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.slotY - Math.round(230 * f), textAlign: 'center' }}>
         <div style={{ fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 4, color: big }}>{upper(pt(parts, 'dlChip', 'PLAYER OF THE MATCH'))}{lead.label ? ` · ${upper(lead.label)}` : ''}</div>
         <AutoFitText text={[first, last].filter(Boolean).join(' ') || '—'} max={Math.round(96 * f)} min={32} lines={1} measureDeps={[first, last, width]} style={{ lineHeight: 1.05 }} />
@@ -492,7 +493,7 @@ export function NumberedList({ width = 1080, height = 1080, team = {}, opponent 
       <div data-layer="Team list" style={{ position: 'absolute', left: EDGE, top, width: width * 0.62 }}>
         {players.map((p, i) => (
           <div key={p._id || i} style={{ height: rowH, display: 'flex', alignItems: 'center', gap: Math.round(16 * f), ...heroRowMark(isHeroRow(p, hero, markHero), accent, { bleed: 10 }) }}>
-            <span style={{ width: Math.round(rowH * 1.1), fontSize: Math.round(rowH * 0.95), lineHeight: 1, color: 'transparent', WebkitTextStroke: `${Math.max(1.5, Math.round(2 * f))}px ${accent}`, textAlign: 'right' }}>{String(i + 1).padStart(2, '0')}</span>
+            <Hollow as="span" color={accent} width={Math.max(1.5, Math.round(2 * f))} style={{ width: Math.round(rowH * 1.1), fontSize: Math.round(rowH * 0.95), lineHeight: 1, textAlign: 'right' }}>{String(i + 1).padStart(2, '0')}</Hollow>
             <FitLine group="name" size={Math.round(rowH * 0.58)} style={{ flex: 1, minWidth: 0, lineHeight: 1 }}>
               {upper(p.first)} <span style={{ color: accent }}>{upper(p.last)}</span>{p.captain ? ' (C)' : ''}{p.keeper ? ' (WK)' : ''}
             </FitLine>

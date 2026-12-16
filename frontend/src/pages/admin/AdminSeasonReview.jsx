@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 import BetterSocialsLayout from '../../components/admin/BetterSocialsLayout'
+import { SlideSettings } from '../../components/admin/socialpost/SeasonReviewControls'
 import {
   SLIDES, LISTS, ROWS_MIN, ROWS_MAX, ROWS_DEFAULT, IMPACT_RULE, periodChoices, periodKey, seasonStart,
   seasonPost, impactRanking, postLink, fmt, monthLabel, dayText, milestoneText,
@@ -9,7 +10,7 @@ import {
 
 // Mid Season Review (BetterSocials, clubs). The club's season so far, read live from
 // its own games (routers/season_review.py): results by grade, leaders, best knocks and
-// spells, the month-by-month pulse, a player of the half and the milestones reached.
+// spells, the month-by-month pulse, a standout player and the milestones reached.
 // Built like the Round Tracker: one period and one grade filter that every section
 // follows, each section folds away, and each has a Make post button that opens the
 // matching Mid Season Review slide in BetterPosts on this period and these grades.
@@ -29,7 +30,7 @@ function readFolded() {
 
 // ── Pieces (module level: a component declared in render remounts) ───────────
 
-function Section({ id, title, summary, folded, onFold, slide, onPost, children, note }) {
+function Section({ id, title, summary, folded, onFold, slide, onPost, children, note, settings }) {
   const open = !folded
   return (
     <section className="mb-3 rounded border pb-hairline bg-pb-surface" data-testid={`section-${id}`}>
@@ -46,6 +47,12 @@ function Section({ id, title, summary, folded, onFold, slide, onPost, children, 
       {open && (
         <div className="px-4 pb-4 border-t pb-hairline">
           {note ? <p className="text-xs text-pb-faint pt-3">{note}</p> : <div className="h-3" />}
+          {settings ? (
+            <div className="mb-3 p-3 rounded border pb-hairline">
+              <div className="font-mono text-[10px] tracking-wide2 uppercase text-pb-faint mb-2">On the post</div>
+              {settings}
+            </div>
+          ) : null}
           {children}
         </div>
       )}
@@ -162,6 +169,26 @@ export default function AdminSeasonReview() {
       setSaved(e?.message || 'Could not save')
     }
   }
+  // One slide's look, heading, rows or order, saved in the period's notes (the
+  // editor's Data step edits the same). Typing saves after a pause.
+  const slideTimer = useRef(null)
+  const patchSlide = (slideKey, patch) => {
+    const slides = { ...(notes.slides || {}) }
+    const cur = { ...(slides[slideKey] || {}), ...patch }
+    for (const k of Object.keys(cur)) if (cur[k] === null || cur[k] === undefined) delete cur[k]
+    if (Object.keys(cur).length) slides[slideKey] = cur
+    else delete slides[slideKey]
+    setNotes(n => ({ ...n, slides }))
+    setSaved('Saving…')
+    clearTimeout(slideTimer.current)
+    slideTimer.current = setTimeout(() => {
+      api.saveSeasonReviewNotes(key, { slides: Object.keys(slides).length ? slides : null })
+        .then(() => setSaved('Saved'))
+        .catch(e => setSaved(`Not saved: ${e?.message || 'the server said no'}`))
+    }, 600)
+  }
+  const settingsFor = (slideKey) => (post.slides ? <SlideSettings slideKey={slideKey} cfg={post.slides[slideKey]} rowsDefault={rows} onSlide={patchSlide} testid={`settings-${slideKey}`} /> : null)
+  const inPost = (list) => (post.slides ? post.slides[list].rows : rows)
   const toggleRow = (list, rowKey) => {
     const hide = { ...(notes.hide || {}) }
     const cur = hide[list] || []
@@ -242,12 +269,9 @@ export default function AdminSeasonReview() {
 
         {data ? (
           <>
-            <Section id="words" title="Headline and notes" summary={saved} folded={folded.words} onFold={() => fold('words')}
-              note="Saved for this period. The heading and headline go on the cover slide; the notes are for you (a caption, say).">
+            <Section id="words" title="Cover, headline and notes" summary={saved} folded={folded.words} onFold={() => fold('words')} slide="cover" onPost={makePost}
+              note="Saved for this period. The headline goes on the cover; the notes are for you (a caption, say)." settings={settingsFor('cover')}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-sm text-pb-dim flex flex-col gap-1">Cover heading (leave blank for MID SEASON REVIEW)
-                  <input className={INPUT} defaultValue={notes.title || ''} key={`t-${key}-${notes.title || ''}`} onBlur={e => save({ title: e.target.value.trim() || null })} data-testid="title-input" />
-                </label>
                 <label className="text-sm text-pb-dim flex flex-col gap-1">Headline on the cover
                   <input className={INPUT} defaultValue={notes.headline || ''} key={`h-${key}-${notes.headline || ''}`} onBlur={e => save({ headline: e.target.value.trim() || null })} placeholder="Top of the table in three grades" data-testid="headline-input" />
                 </label>
@@ -257,7 +281,7 @@ export default function AdminSeasonReview() {
               </div>
             </Section>
 
-            <Section id="numbers" title="By the numbers" summary={`${fmt(c.games)} games · ${post.scope}`} folded={folded.numbers} onFold={() => fold('numbers')} slide="numbers" onPost={makePost}>
+            <Section id="numbers" title="By the numbers" summary={`${fmt(c.games)} games · ${post.scope}`} folded={folded.numbers} onFold={() => fold('numbers')} slide="numbers" onPost={makePost} settings={settingsFor('numbers')}>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Tile label="Games" value={fmt(c.games)} accent />
                 <Tile label="Win rate" value={c.win_pct === null || c.win_pct === undefined ? '–' : `${c.win_pct}%`} accent />
@@ -275,7 +299,7 @@ export default function AdminSeasonReview() {
               <p className="text-xs text-pb-faint mt-2">Win rate is wins out of games won or lost; draws, ties and no results are left out of it.</p>
             </Section>
 
-            <Section id="grades" title="Results by grade" summary={`${post.grades.length} grades`} folded={folded.grades} onFold={() => fold('grades')} slide="grades" onPost={makePost}>
+            <Section id="grades" title="Results by grade" summary={`${post.grades.length} grades`} folded={folded.grades} onFold={() => fold('grades')} slide="grades" onPost={makePost} settings={settingsFor('grades')}>
               {post.grades.length ? (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -299,38 +323,38 @@ export default function AdminSeasonReview() {
               ) : <p className="text-sm text-pb-dim">No games in this period yet.</p>}
             </Section>
 
-            <Section id="batting" title="Run makers" summary={data.batting[0] ? `${data.batting[0].name} ${fmt(data.batting[0].runs)}` : ''} folded={folded.batting} onFold={() => fold('batting')} slide="batting" onPost={makePost}>
-              <RowList list="batting" rows={data.batting.slice(0, 20)} hidden={hidden('batting')} onToggle={toggleRow} inPost={rows}
+            <Section id="batting" title="Run makers" summary={data.batting[0] ? `${data.batting[0].name} ${fmt(data.batting[0].runs)}` : ''} folded={folded.batting} onFold={() => fold('batting')} slide="batting" onPost={makePost} settings={settingsFor('batting')}>
+              <RowList list="batting" rows={data.batting.slice(0, 20)} hidden={hidden('batting')} onToggle={toggleRow} inPost={inPost('batting')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Inns', get: r => r.innings, num: true }, { label: 'Runs', get: r => fmt(r.runs), num: true },
                   { label: 'Avg', get: r => r.average ?? '–', num: true }, { label: 'SR', get: r => r.strike_rate ?? '–', num: true }, { label: 'HS', get: r => `${r.hs}${r.hs_not_out ? '*' : ''}`, num: true }]} />
             </Section>
 
-            <Section id="bowling" title="Wicket takers" summary={data.bowling[0] ? `${data.bowling[0].name} ${data.bowling[0].wickets}` : ''} folded={folded.bowling} onFold={() => fold('bowling')} slide="bowling" onPost={makePost}>
-              <RowList list="bowling" rows={data.bowling.slice(0, 20)} hidden={hidden('bowling')} onToggle={toggleRow} inPost={rows}
+            <Section id="bowling" title="Wicket takers" summary={data.bowling[0] ? `${data.bowling[0].name} ${data.bowling[0].wickets}` : ''} folded={folded.bowling} onFold={() => fold('bowling')} slide="bowling" onPost={makePost} settings={settingsFor('bowling')}>
+              <RowList list="bowling" rows={data.bowling.slice(0, 20)} hidden={hidden('bowling')} onToggle={toggleRow} inPost={inPost('bowling')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Overs', get: r => r.overs, num: true }, { label: 'Wkts', get: r => r.wickets, num: true },
                   { label: 'Avg', get: r => r.average ?? '–', num: true }, { label: 'Econ', get: r => r.economy ?? '–', num: true }, { label: 'Best', get: r => r.best ?? '–', num: true }]} />
             </Section>
 
-            <Section id="fielding" title="Safe hands" summary={data.fielding[0] ? `${data.fielding[0].name} ${data.fielding[0].dismissals}` : ''} folded={folded.fielding} onFold={() => fold('fielding')} slide="fielding" onPost={makePost}>
-              <RowList list="fielding" rows={data.fielding.slice(0, 20)} hidden={hidden('fielding')} onToggle={toggleRow} inPost={rows}
+            <Section id="fielding" title="Safe hands" summary={data.fielding[0] ? `${data.fielding[0].name} ${data.fielding[0].dismissals}` : ''} folded={folded.fielding} onFold={() => fold('fielding')} slide="fielding" onPost={makePost} settings={settingsFor('fielding')}>
+              <RowList list="fielding" rows={data.fielding.slice(0, 20)} hidden={hidden('fielding')} onToggle={toggleRow} inPost={inPost('fielding')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Ct', get: r => r.catches, num: true }, { label: 'St', get: r => r.stumpings, num: true },
                   { label: 'RO', get: r => r.run_outs, num: true }, { label: 'Total', get: r => r.dismissals, num: true }]} />
             </Section>
 
-            <Section id="knocks" title="Best knocks" summary={data.top_scores[0] ? `${data.top_scores[0].name} ${data.top_scores[0].runs}${data.top_scores[0].not_out ? '*' : ''}` : ''} folded={folded.knocks} onFold={() => fold('knocks')} slide="knocks" onPost={makePost}>
-              <RowList list="knocks" rows={data.top_scores} hidden={hidden('knocks')} onToggle={toggleRow} inPost={rows}
+            <Section id="knocks" title="Best knocks" summary={data.top_scores[0] ? `${data.top_scores[0].name} ${data.top_scores[0].runs}${data.top_scores[0].not_out ? '*' : ''}` : ''} folded={folded.knocks} onFold={() => fold('knocks')} slide="knocks" onPost={makePost} settings={settingsFor('knocks')}>
+              <RowList list="knocks" rows={data.top_scores} hidden={hidden('knocks')} onToggle={toggleRow} inPost={inPost('knocks')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Score', get: r => `${r.runs}${r.not_out ? '*' : ''}`, num: true }, { label: 'Balls', get: r => r.balls ?? '–', num: true },
                   { label: 'Against', get: r => r.opp || '–' }, { label: 'Grade', get: r => r.grade || '–' }, { label: 'Date', get: r => dayText(r.date) }]} />
             </Section>
 
-            <Section id="spells" title="Best spells" summary={data.best_bowling[0] ? `${data.best_bowling[0].name} ${data.best_bowling[0].wickets}/${data.best_bowling[0].runs}` : ''} folded={folded.spells} onFold={() => fold('spells')} slide="spells" onPost={makePost}>
-              <RowList list="spells" rows={data.best_bowling} hidden={hidden('spells')} onToggle={toggleRow} inPost={rows}
+            <Section id="spells" title="Best spells" summary={data.best_bowling[0] ? `${data.best_bowling[0].name} ${data.best_bowling[0].wickets}/${data.best_bowling[0].runs}` : ''} folded={folded.spells} onFold={() => fold('spells')} slide="spells" onPost={makePost} settings={settingsFor('spells')}>
+              <RowList list="spells" rows={data.best_bowling} hidden={hidden('spells')} onToggle={toggleRow} inPost={inPost('spells')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Figures', get: r => `${r.wickets}/${r.runs}`, num: true }, { label: 'Overs', get: r => r.overs ?? '–', num: true },
                   { label: 'Against', get: r => r.opp || '–' }, { label: 'Grade', get: r => r.grade || '–' }, { label: 'Date', get: r => dayText(r.date) }]} />
             </Section>
 
-            <Section id="pulse" title="Season pulse" summary={`${post.months.length} months`} folded={folded.pulse} onFold={() => fold('pulse')} slide="pulse" onPost={makePost}
-              note="Runs and wickets by month. The post shows the last eight months of the period.">
+            <Section id="pulse" title="Season pulse" summary={`${post.months.length} months`} folded={folded.pulse} onFold={() => fold('pulse')} slide="pulse" onPost={makePost} settings={settingsFor('pulse')}
+              note="Runs and wickets by month. The columns design shows the last eight months of the period, the line up to twelve.">
               {post.months.length ? (
                 <div className="flex items-end gap-3 h-40" data-testid="pulse-chart">
                   {post.months.map(m => {
@@ -347,7 +371,7 @@ export default function AdminSeasonReview() {
               ) : <p className="text-sm text-pb-dim">No games in this period yet.</p>}
             </Section>
 
-            <Section id="star" title="Player of the half" summary={post.star ? `${post.star.name}${post.star.picked ? ' (your pick)' : ' (suggested)'}` : ''} folded={folded.star} onFold={() => fold('star')} slide="star" onPost={makePost}
+            <Section id="star" title="Standout player" summary={post.star ? `${post.star.name}${post.star.picked ? ' (your pick)' : ' (suggested)'}` : ''} folded={folded.star} onFold={() => fold('star')} slide="star" onPost={makePost} settings={settingsFor('star')}
               note={`Suggested from: ${IMPACT_RULE}. Pick whoever you like; your pick is saved for this period.`}>
               {ranking.length ? (
                 <div className="flex flex-col gap-2">
@@ -362,9 +386,9 @@ export default function AdminSeasonReview() {
               ) : <p className="text-sm text-pb-dim">No player figures in this period yet.</p>}
             </Section>
 
-            <Section id="milestones" title="Milestones" summary={`${(data.milestones || []).length} reached`} folded={folded.milestones} onFold={() => fold('milestones')} slide="milestones" onPost={makePost}
+            <Section id="milestones" title="Milestones" summary={`${(data.milestones || []).length} reached`} folded={folded.milestones} onFold={() => fold('milestones')} slide="milestones" onPost={makePost} settings={settingsFor('milestones')}
               note="Career milestones your players reached in the period, as on Admin › Milestones. They are career marks, so the grade filter does not narrow them.">
-              <RowList list="milestones" rows={data.milestones || []} hidden={hidden('milestones')} onToggle={toggleRow} inPost={rows}
+              <RowList list="milestones" rows={data.milestones || []} hidden={hidden('milestones')} onToggle={toggleRow} inPost={inPost('milestones')}
                 columns={[{ label: 'Player', get: r => r.name, wide: true }, { label: 'Milestone', get: r => { const t = milestoneText(r); return `${t.value} ${t.unit}` } }, { label: 'Date', get: r => dayText(r.date) }]} />
             </Section>
 

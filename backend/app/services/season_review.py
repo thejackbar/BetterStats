@@ -77,6 +77,16 @@ async def season_review(db: AsyncSession, club, start: date, end: Optional[date]
         if g.is_own or g.key not in name_of:
             name_of[g.key] = g.name
     junior_ids = {str(x) for x in hiding.grade_ids} if hiding.active else set()
+    # The club's own reading order (Merge Grades, Order) for the grades slide's
+    # "by grade" sort. A grade with none set sorts by name after the ordered ones.
+    order_of: dict[str, int] = {}
+    for gid, o in (await db.execute(text("""
+        SELECT g.id::text, g.display_order FROM grades g JOIN seasons s ON s.id = g.season_id
+        WHERE s.organisation_id = CAST(:org AS UUID) AND g.display_order IS NOT NULL
+    """), {"org": org})).all():
+        k = key_of.get(gid)
+        if k is not None:
+            order_of[k] = min(order_of.get(k, o), o)
 
     params = {"club_org": org, "start": start, "last": last}
     jh = junior_hiding.game_clause(hiding, "g.grade_id")
@@ -111,6 +121,7 @@ async def season_review(db: AsyncSession, club, start: date, end: Optional[date]
         game_info[r["id"]] = {"grade": gk, "opp": theirs or r["opp_club_name"] or "", "date": r["played_at"]}
         g = all_keys.setdefault(gk, {
             "key": gk, "name": name_of.get(gk, "Other games") if gk != NO_GRADE else "Other games",
+            "order": order_of.get(gk),
             "junior": any(gid in junior_ids for gid, k in key_of.items() if k == gk),
             "played": 0, "won": 0, "lost": 0, "drawn": 0, "tied": 0, "no_result": 0, "undecided": 0, "form": [],
         })

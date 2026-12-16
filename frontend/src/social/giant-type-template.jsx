@@ -22,6 +22,7 @@ import { cornerLine, glowDisc, hatch, niceName, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
 import { EDGE, creditSize } from './postTokens'
+import { Hollow } from './hollowText'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -102,12 +103,11 @@ export function GiantType({
       )}
 
       {/* The same word again, outline only, over the player. */}
-      <div data-layer="Giant type outline" style={{
+      <Hollow data-layer="Giant type outline" color={`${pc(parts, 'c5OutlineColor', ink)}b8`} width={Math.max(2, Math.round(3 * f))} style={{
         position: 'absolute', left: 40, right: 40, top: g.wordTop, height: wordBoxH, pointerEvents: 'none',
-        color: 'transparent', WebkitTextStroke: `${Math.max(2, Math.round(3 * f))}px ${pc(parts, 'c5OutlineColor', ink)}b8`,
       }}>
         <AutoFitText text={word || '—'} max={g.wordMax} min={80} lines={1} measureDeps={[width, height, word]} style={wordStyle} />
-      </div>
+      </Hollow>
 
       <div data-layer="Name shade" style={{
         position: 'absolute', left: 0, right: 0, bottom: 0, height: height - g.photoBottomY + Math.round(80 * f), pointerEvents: 'none',

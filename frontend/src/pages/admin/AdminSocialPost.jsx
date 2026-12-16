@@ -3472,6 +3472,24 @@ export default function AdminSocialPost() {
     if (settings && isAssoc && TAB_MAP[templateId] === 'season') setTemplateId(LINEUP_DEFAULT)
   }, [settings, isAssoc, templateId])
   const patchSeasonRv = (patch) => setSeasonRv(s => ({ ...s, ...patch }))
+  // One slide's look, heading, rows or order (seasonReviewPost.slideSettings),
+  // kept in the period's notes so the review page and other admins see it too.
+  // Typing saves after a pause; a failed save says so under the controls.
+  const seasonSaveTimer = useRef(null)
+  const patchSeasonSlide = (key, patch) => {
+    const slides = { ...(seasonRv.notes?.slides || {}) }
+    const cur = { ...(slides[key] || {}), ...patch }
+    for (const k of Object.keys(cur)) if (cur[k] === null || cur[k] === undefined) delete cur[k]
+    if (Object.keys(cur).length) slides[key] = cur
+    else delete slides[key]
+    const pkey = seasonPeriodKey(seasonRv.start, seasonRv.end)
+    setSeasonRv(s => ({ ...s, notes: { ...(s.notes || {}), slides }, saveError: null }))
+    clearTimeout(seasonSaveTimer.current)
+    seasonSaveTimer.current = setTimeout(() => {
+      api.saveSeasonReviewNotes(pkey, { slides: Object.keys(slides).length ? slides : null })
+        .catch(e => setSeasonRv(s => ({ ...s, saveError: `Not saved: ${e?.message || 'the server said no'}. The post still shows your change.` })))
+    }, 600)
+  }
   // Picking a slide's layout under Design shows that slide of the carousel. The
   // deck arrives after the first read, so a linked slide (?template=SR5) is
   // matched again once it lands.
@@ -6202,6 +6220,8 @@ export default function AdminSocialPost() {
                 {activeTab === 'season' && (
                   <div className="pb-card p-4">
                     <SeasonReviewControls sr={seasonRv} post={seasonData}
+                      slideKey={seasonPagesOn ? seasonDeck[seasonIdx] : seasonSlideOf(templateId).key}
+                      onSlide={patchSeasonSlide} saveError={seasonRv.saveError}
                       onPeriod={({ start, end, custom }) => patchSeasonRv({ start, end: end || '', custom: !!custom })}
                       onGrades={(grades) => patchSeasonRv({ grades })}
                       onRows={(n) => patchSeasonRv({ rows: Math.max(SR_ROWS_MIN, Math.min(SR_ROWS_MAX, n)) })}

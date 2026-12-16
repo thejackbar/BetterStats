@@ -20,6 +20,7 @@ import { pickHero } from '../lib/playerShots'
 import { realComp as realCompOf, tileCode } from './postText'
 import { FitLine } from './kit'
 import { EDGE, CREDIT_H } from './postTokens'
+import { Hollow } from './hollowText'
 
 // The BetterCricket credit mark used in every template's footer — the real
 // brand logo (black on a light footer, white on a dark one), no wordmark text.
@@ -1131,13 +1132,12 @@ export function T3_SideNumbered({ width = 1080, height = 1080, team, opponent, m
       </div>
       {/* Anchored to the middle of the canvas rather than a fixed 540, so the
           word still runs up the centre of the seam on a taller post. */}
-      <div style={{
+      <Hollow color={pc(parts, 't3SpineColor', palette.accent)} width={2} style={{
         position: 'absolute', left: strip - 20, top: Math.round(height / 2),
         transform: 'rotate(-90deg)', transformOrigin: 'left top',
         fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: spineSize, letterSpacing: 4,
-        color: 'transparent', WebkitTextStroke: `2px ${pc(parts, 't3SpineColor', palette.accent)}`,
         whiteSpace: 'nowrap', lineHeight: 0.8,
-      }}>{spine}</div>
+      }}>{spine}</Hollow>
       <div style={{ position: 'absolute', left: strip + 80, top: 50, right: 40, bottom: 40, display: 'flex', flexDirection: 'column' }}>
         <div style={{ textAlign: 'center', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, letterSpacing: 2, color: pc(parts, 'clubColor', palette.ink), lineHeight: 1, marginBottom: 14 }}>{(team.fullName || team.name).toUpperCase()}</div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 26, marginBottom: 24 }}>

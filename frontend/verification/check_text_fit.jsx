@@ -72,6 +72,8 @@ window.__audit = (which) => {
     const cs0 = getComputedStyle(el)
     const fill = cs0.webkitTextFillColor || cs0.color
     if (/rgba\(.*,\s*0\)$|transparent/.test(fill) || /rgba\(.*,\s*0\)$|transparent/.test(cs0.color)) continue
+    // Outline-only type (hollowText.jsx) is painted solid and cut to an outline by a filter: the same role.
+    if (el.closest('[data-hollow]')) continue
     if (text.length <= 2 && !/[A-Za-z0-9]/.test(text) && parseFloat(cs0.fontSize) >= 60) continue
     const range = document.createRange(); range.selectNodeContents(t)
     const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)

@@ -3,7 +3,7 @@
 import React from 'react'
 import { pal, club } from './base.jsx'
 import { SEASON_COMPONENTS } from '../../src/social/season-review-templates.jsx'
-import { seasonPost } from '../../src/social/seasonReviewPost.js'
+import { seasonPost, LOOKS, SLIDES } from '../../src/social/seasonReviewPost.js'
 void React
 
 const NAMES = ['Sam Smith', 'Jo Jones', 'Alex Pemberton-Whitlock', 'Chris Ng', 'Dale Ray', 'Eli Moss', 'Finn Hart', 'Gus Lee', 'Hugo Park', 'Ian Bell', 'Jack Quinn', 'Kai Tran']
@@ -30,5 +30,13 @@ const DATA = {
 const season = seasonPost(DATA, { headline: 'Top four in two grades and a hundred at Lathlain' }, { rows: 10 })
 const team = { name: club.name, logo: club.logo, mono: club.mono }
 
-export const FIXTURES = Object.fromEntries(Object.entries(SEASON_COMPONENTS).map(([id, C], i, all) =>
-  [id, [C, { palette: pal, team, season, templateId: id, page: i, pages: all.length }]]))
+// Every slide in its default look under its own id, and in each other look under
+// `<id>~<look>` (SR4~podium), the second designs a club can pick under Data.
+const base = Object.entries(SEASON_COMPONENTS).map(([id, C], i, all) =>
+  [id, [C, { palette: pal, team, season, templateId: id, page: i, pages: all.length }]])
+const alts = SLIDES.flatMap(sl => (LOOKS[sl.key] || []).slice(1).map(([look]) => {
+  const C = SEASON_COMPONENTS[sl.id]
+  const own = { ...season, slides: { ...season.slides, [sl.key]: { ...season.slides[sl.key], look } } }
+  return [`${sl.id}~${look}`, [C, { palette: pal, team, season: own, templateId: sl.id, page: 0, pages: 11 }]]
+}))
+export const FIXTURES = Object.fromEntries([...base, ...alts])

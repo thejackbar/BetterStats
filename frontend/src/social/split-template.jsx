@@ -17,6 +17,7 @@ import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, text
 import { usePostLook } from './postLook'
 import { realComp } from './postText'
 import { CREDIT_H } from './postTokens'
+import { Hollow } from './hollowText'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const NAME_FONT = "'Hanken Grotesk', 'Inter', sans-serif"
@@ -202,10 +203,9 @@ export function SplitPoster({
               style={{ fontFamily: DISPLAY, lineHeight: 1, letterSpacing: 1, color: pc(parts, 'title1Color', '#ffffff') }} />
           </div>
         </div>
-        <div data-layer="Outlined XI" style={{
-          flexShrink: 0, fontFamily: DISPLAY, fontSize: 210, lineHeight: 0.86, letterSpacing: -2, paddingRight: 4,
-          color: 'transparent', WebkitTextStroke: `3px ${pc(parts, 'title2Color', accent)}`, whiteSpace: 'nowrap',
-        }}>{pt(parts, 'title2', 'XI')}</div>
+        <Hollow data-layer="Outlined XI" color={pc(parts, 'title2Color', accent)} width={3} style={{
+          flexShrink: 0, fontFamily: DISPLAY, fontSize: 210, lineHeight: 0.86, letterSpacing: -2, paddingRight: 4, whiteSpace: 'nowrap',
+        }}>{pt(parts, 'title2', 'XI')}</Hollow>
       </div>
 
       {/* The XI. */}

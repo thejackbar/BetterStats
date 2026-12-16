@@ -15,8 +15,11 @@
 // a fixed row height, so turning the row count up or switching to a shorter post
 // still fits; a story gets taller rows, not more air. Colours come from the club
 // palette, type from the club display font, textures follow the post's look.
-// Charts are plain divs and SVG strokes (no filters, no backdrop-filter), which the
-// PNG export paints exactly as the canvas does.
+// Charts are plain divs and SVG strokes (no backdrop-filter), which the PNG export
+// paints exactly as the canvas does. Outline type is hollowText.jsx, never a stroke.
+//
+// Each slide has more than one look (seasonReviewPost.LOOKS) and its own heading
+// and row count, all from `season.slides[key]`.
 import { GrainSVG as Grain, Halftone, ClubLogo } from './cricket-templates'
 import { aspectOf, pick, grow } from './postAspect'
 import { LayerRoot } from './postLayers'
@@ -26,7 +29,8 @@ import { FitLine } from './kit'
 import { EDGE } from './postTokens'
 import { FONT, WEIGHT, MONO, readable } from './design-templates'
 import { glowColor } from './card-kit'
-import { SLIDES, SLIDE_IDS, slideOf, slideByKey, fmt, monthLabel, dayText, milestoneText } from './seasonReviewPost'
+import { SLIDES, SLIDE_IDS, slideOf, slideByKey, fmt, monthLabel, dayText, milestoneText, defaultTitle, lookOf } from './seasonReviewPost'
+import { Hollow } from './hollowText'
 
 const BODY = "'Inter', sans-serif"
 const up = (s) => String(s ?? '').toUpperCase()
@@ -91,9 +95,9 @@ function masthead({ pal, F, width, title1, title2, season, page, pages, parts, k
         <FitLine size={16} style={{ fontFamily: MONO, letterSpacing: 3, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{`// ${up(kicker || 'Mid season review')}`}</FitLine>
         {count ? <div data-testid="sr-count" style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 2, color: pal.ink, opacity: 0.75, flexShrink: 0, whiteSpace: 'nowrap' }}>{count}</div> : null}
       </div>
-      <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: big, lineHeight: 0.9, letterSpacing: -1, marginTop: 10, color: pc(parts, 'title1Color', pal.ink), whiteSpace: 'nowrap', overflow: 'hidden' }}>
-        {up(title1)}{title2 ? <span style={{ color: pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink)) }}>{` ${up(title2)}`}</span> : null}
-      </div>
+      <FitLine size={big} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.9, letterSpacing: -1, marginTop: 10, color: pc(parts, 'title1Color', pal.ink) }}>
+        {up(title1)}{title2 ? <span style={{ color: pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink)) }}>{`${title1 ? ' ' : ''}${up(title2)}`}</span> : null}
+      </FitLine>
       <FitLine size={18} style={{ fontFamily: MONO, letterSpacing: 1.5, marginTop: 12, color: pal.ink, opacity: 0.7 }}>{up([season.scope, season.periodText].filter(Boolean).join('  ·  '))}</FitLine>
     </div>
   )
@@ -149,7 +153,7 @@ FormChips.displayName = 'SeasonFormChips'
 
 // ── Slides ────────────────────────────────────────────────────────────────
 
-function CoverBody({ s, pal, F, width, glow, parts, team }) {
+function CoverBody({ s, pal, F, width, glow, parts, team, cfg }) {
   const c = s.club || {}
   const ringSize = pick(F.A, { square: 300, portrait: 360, story: 420 })
   const giant = pick(F.A, { square: 168, portrait: 188, story: 210 })
@@ -158,8 +162,10 @@ function CoverBody({ s, pal, F, width, glow, parts, team }) {
     <>
       <div data-layer="Cover title" style={{ position: 'absolute', left: EDGE, right: EDGE, top: headTop }}>
         <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 4, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{up(`// ${s.periodText || 'the season so far'}`)}</div>
-        <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: giant, lineHeight: 0.84, letterSpacing: -2, marginTop: 18, color: pc(parts, 'title1Color', pal.ink) }}>{up(s.title || 'Mid season')}</div>
-        <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: giant, lineHeight: 0.84, letterSpacing: -2, color: 'transparent', WebkitTextStroke: `3px ${pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink))}` }}>{s.title ? '' : 'REVIEW'}</div>
+        {cfg.t1 ? <FitLine size={giant} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.84, letterSpacing: -2, marginTop: 18, color: pc(parts, 'title1Color', pal.ink) }}>{up(cfg.t1)}</FitLine> : null}
+        {cfg.t2 ? (
+          <Hollow color={pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink))} width={3} style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: giant, lineHeight: 0.84, letterSpacing: -2, whiteSpace: 'nowrap' }}>{up(cfg.t2)}</Hollow>
+        ) : null}
         <FitLine size={22} style={{ fontFamily: MONO, letterSpacing: 2, marginTop: 18, color: pal.ink, opacity: 0.75 }}>{up(s.scope)}</FitLine>
       </div>
       <div data-layer="Win ring" style={{ position: 'absolute', right: EDGE, bottom: F.bottom + F.footH + pick(F.A, { square: 34, portrait: 80, story: 120 }) }}>
@@ -179,7 +185,7 @@ function CoverBody({ s, pal, F, width, glow, parts, team }) {
         ))}
       </div>
       {s.headline ? (
-        <div data-layer="Headline band" style={{ position: 'absolute', left: EDGE, right: EDGE, top: headTop + giant * 1.68 + 110, display: 'flex' }}>
+        <div data-layer="Headline band" style={{ position: 'absolute', left: EDGE, right: EDGE, top: headTop + giant * ((cfg.t1 ? 0.84 : 0) + (cfg.t2 ? 0.84 : 0)) + 110, display: 'flex' }}>
           <div style={{ background: pc(parts, 'bandBg', pal.accent), color: pc(parts, 'bandInk', readable(pal.primary, pal.accent, '#000')), fontFamily: FONT, fontWeight: WEIGHT, fontSize: 30, letterSpacing: 1, padding: '10px 18px', lineHeight: 1.05, maxWidth: '100%', boxSizing: 'border-box' }}>{up(s.headline)}</div>
         </div>
       ) : null}
@@ -399,11 +405,278 @@ function MilestonesBody({ s, pal, F, parts, glow }) {
   )
 }
 
+
+// ── Second looks ──────────────────────────────────────────────────────────
+
+// Cover, three big numbers: the title small at the top, then games, runs and
+// wickets each across the full width with a rule between.
+function CoverFiguresBody({ s, pal, F, width, glow, parts, cfg }) {
+  const c = s.club || {}
+  const titleSize = pick(F.A, { square: 96, portrait: 110, story: 124 })
+  const top = F.top + pick(F.A, { square: 40, portrait: 60, story: 50 })
+  const figTop = top + titleSize * 0.9 + 70 + (s.headline ? 70 : 0)
+  const figBottom = F.bottom + F.footH + pick(F.A, { square: 26, portrait: 40, story: 60 })
+  const items = [['Games', c.games, c.win_pct !== null && c.win_pct !== undefined ? `${c.win_pct}% won` : ''], ['Runs', c.runs, c.hundreds ? `${c.hundreds} hundreds` : `${fmt(c.sixes || 0)} sixes`], ['Wickets', c.wickets, c.five_fors ? `${c.five_fors} five-fors` : `${fmt(c.maidens || 0)} maidens`]]
+  return (
+    <>
+      <div data-layer="Cover title" style={{ position: 'absolute', left: EDGE, right: EDGE, top }}>
+        <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 4, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{up(`// ${s.periodText || 'the season so far'}  ·  ${s.scope}`)}</div>
+        <FitLine size={titleSize} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.9, letterSpacing: -1, marginTop: 14, color: pc(parts, 'title1Color', pal.ink) }}>
+          {up(cfg.t1)}{cfg.t2 ? <span style={{ color: pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink)) }}>{`${cfg.t1 ? ' ' : ''}${up(cfg.t2)}`}</span> : null}
+        </FitLine>
+        {s.headline ? (
+          <div data-layer="Headline band" style={{ display: 'flex', marginTop: 18 }}>
+            <div style={{ background: pc(parts, 'bandBg', pal.accent), color: readable(pal.primary, pal.accent, '#000'), fontFamily: FONT, fontWeight: WEIGHT, fontSize: 28, letterSpacing: 1, padding: '8px 16px', lineHeight: 1.05, maxWidth: '100%', boxSizing: 'border-box' }}>{up(s.headline)}</div>
+          </div>
+        ) : null}
+      </div>
+      <div data-layer="Big numbers" style={{ position: 'absolute', left: EDGE, right: EDGE, top: figTop, bottom: figBottom, display: 'flex', flexDirection: 'column' }}>
+        {items.map(([k, v, note], i) => (
+          <div key={k} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 24, borderTop: i ? `2px solid ${pal.ink}22` : 'none' }}>
+            <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+              <FitLine size={pick(F.A, { square: 150, portrait: 180, story: 220 })} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.86, letterSpacing: -2, color: i === 1 ? pc(parts, 'barColor', pal.accent) : pal.ink }}>{fmt(v || 0)}</FitLine>
+            </div>
+            <div style={{ flexShrink: 0, textAlign: 'right' }}>
+              <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: 40, lineHeight: 1, color: pal.ink }}>{up(k)}</div>
+              {note ? <div style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 2, marginTop: 6, color: pc(parts, 'statColor', pal.accent), whiteSpace: 'nowrap' }}>{up(note)}</div> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+// By the numbers, one big number: runs as the hero, the rest in a strip.
+function NumbersHeroBody({ s, pal, F, parts, glow }) {
+  const c = s.club || {}
+  const heroH = Math.round(F.bodyH * 0.5)
+  const rest = [['Games', c.games], ['Win rate', c.win_pct === null || c.win_pct === undefined ? '–' : `${c.win_pct}%`], ['Wickets', c.wickets], ['Hundreds', c.hundreds], ['Five-fors', c.five_fors], ['Catches', c.catches]]
+  const gap = 12
+  const cellH = (F.bodyH - heroH - 24 - gap) / 2
+  return (
+    <>
+      <div data-layer="Hero number" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: heroH, borderRadius: 22, overflow: 'hidden', background: `linear-gradient(135deg, ${pc(parts, 'barColor', pal.accent)}, ${glow})`, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '0 34px', boxSizing: 'border-box' }}>
+        <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 3, fontWeight: 700, color: readable(pal.primary, pal.accent, '#000'), opacity: 0.85 }}>RUNS SCORED</div>
+        <FitLine size={Math.round(heroH * 0.62)} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.86, letterSpacing: -3, color: readable(pal.primary, pal.accent, '#000') }}>{fmt(c.runs || 0)}</FitLine>
+        <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 2, color: readable(pal.primary, pal.accent, '#000'), opacity: 0.85, whiteSpace: 'nowrap' }}>{up(`${fmt(c.fours || 0)} fours · ${fmt(c.sixes || 0)} sixes · ${fmt(c.fifties || 0)} fifties`)}</div>
+      </div>
+      <div data-layer="Number tiles" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop + heroH + 24, height: F.bodyH - heroH - 24, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridAutoRows: cellH, gap }}>
+        {rest.map(([k, v]) => (
+          <div key={k} style={{ borderLeft: `4px solid ${pc(parts, 'barColor', pal.accent)}`, padding: '0 16px', display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
+            <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: clamp(Math.round(cellH * 0.5), 32, 96), lineHeight: 0.92, color: pal.ink, whiteSpace: 'nowrap' }}>{typeof v === 'number' ? fmt(v) : (v ?? '–')}</div>
+            <div style={{ fontFamily: MONO, fontSize: clamp(Math.round(cellH * 0.12), 12, 18), letterSpacing: 2, color: pc(parts, 'statColor', pal.accent), whiteSpace: 'nowrap' }}>{up(k)}</div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+// Results by grade as a ladder table: P W L D/NR and a win-rate bar.
+function GradesTableBody({ s, pal, F, parts, glow }) {
+  const list = s.grades.slice(0, 10)
+  if (!list.length) return emptyBox(pal, F, 'No games in this period yet')
+  const headH = 40
+  const R = fitRows(list.length, F.bodyH - headH - 8, 8)
+  const num = clamp(Math.round(R.rowH * 0.42), 22, 52)
+  const col = Math.round(num * 1.5)
+  const barW = Math.round(num * 4.2)
+  const cell = { width: col, flexShrink: 0, textAlign: 'center', whiteSpace: 'nowrap' }
+  return (
+    <div data-layer="Grade rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: F.bodyH, display: 'flex', flexDirection: 'column', gap: R.gap }}>
+      <div style={{ height: headH, display: 'flex', alignItems: 'center', gap: 10, padding: '0 18px', fontFamily: MONO, fontSize: 15, letterSpacing: 2, color: pc(parts, 'statColor', pal.accent), borderBottom: `2px solid ${pal.ink}33` }}>
+        <div style={{ flex: '1 1 auto' }}>GRADE</div>
+        <div style={cell}>P</div><div style={cell}>W</div><div style={cell}>L</div><div style={cell}>D/NR</div>
+        <div style={{ width: barW, flexShrink: 0, textAlign: 'right' }}>WIN RATE</div>
+      </div>
+      {list.map((g, i) => (
+        <div key={g.key} style={{ height: R.rowH, display: 'flex', alignItems: 'center', gap: 10, padding: '0 18px', borderRadius: 12, background: i % 2 ? 'transparent' : `${pal.ink}0b`, minWidth: 0, boxSizing: 'border-box' }}>
+          <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+            <FitLine group="grade" size={R.name} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(g.name)}</FitLine>
+          </div>
+          {[g.played, g.won, g.lost, (g.drawn || 0) + (g.tied || 0) + (g.no_result || 0)].map((v, k) => (
+            <div key={k} style={{ ...cell, fontFamily: FONT, fontWeight: WEIGHT, fontSize: num, lineHeight: 1, color: k === 1 ? pc(parts, 'statColor', pal.accent) : pal.ink }}>{v}</div>
+          ))}
+          <div style={{ width: barW, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1, height: Math.round(num * 0.36), borderRadius: 99, background: `${pal.ink}1f`, overflow: 'hidden' }}>
+              <div style={{ width: `${clamp(g.win_pct ?? 0, 0, 100)}%`, height: '100%', borderRadius: 99, background: `linear-gradient(90deg, ${pc(parts, 'barColor', pal.accent)}, ${glow})` }} />
+            </div>
+            <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: Math.round(num * 0.8), color: pal.ink, minWidth: Math.round(num * 1.7), textAlign: 'right', whiteSpace: 'nowrap' }}>{g.win_pct === null || g.win_pct === undefined ? '–' : `${g.win_pct}%`}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// A podium for any list: first, second and third as steps, the rest below.
+function PodiumBody({ rows, pal, F, parts, glow, figure, sub, unit, empty }) {
+  if (!rows.length) return emptyBox(pal, F, empty)
+  const podium = rows.slice(0, 3)
+  const rest = rows.slice(3)
+  const podH = rest.length ? Math.round(F.bodyH * (rest.length > 4 ? 0.56 : 0.64)) : F.bodyH
+  const order = podium.length === 3 ? [1, 0, 2] : podium.length === 2 ? [1, 0] : [0]
+  const steps = [1, 0.78, 0.62]
+  const gap = 16
+  const restRows = Math.ceil(rest.length / 2)
+  const R = restRows ? fitRows(restRows, F.bodyH - podH - 24, 10) : null
+  return (
+    <>
+      <div data-layer="Podium" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: podH, display: 'flex', alignItems: 'flex-end', gap }}>
+        {order.map(i => {
+          const r = podium[i]
+          const blockH = Math.round(podH * 0.62 * steps[i])
+          const lead = i === 0
+          return (
+            <div key={i} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
+              <div style={{ textAlign: 'center', padding: '0 6px', marginBottom: 12 }}>
+                <FitLine group="podname" size={lead ? 40 : 32} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink), textAlign: 'center' }}>{up(r.name)}</FitLine>
+                <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: lead ? clamp(Math.round(podH * 0.2), 60, 140) : clamp(Math.round(podH * 0.15), 46, 104), lineHeight: 0.95, color: lead ? pc(parts, 'statColor', readable(pal.accent, pal.primary, pal.ink)) : pal.ink, whiteSpace: 'nowrap', marginTop: 6 }}>{figure(r)}</div>
+                {sub(r) ? <FitLine group="podsub" size={16} style={{ fontFamily: MONO, letterSpacing: 1, color: pal.ink, opacity: 0.75, textAlign: 'center', marginTop: 4 }}>{up(sub(r))}</FitLine> : null}
+              </div>
+              <div style={{ height: blockH, borderRadius: '18px 18px 0 0', background: lead ? `linear-gradient(180deg, ${glow}, ${pc(parts, 'barColor', pal.accent)})` : `linear-gradient(180deg, ${pal.ink}30, ${pal.ink}10)`, display: 'grid', placeItems: 'center' }}>
+                <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: Math.round(blockH * 0.5), lineHeight: 1, color: lead ? readable(pal.primary, pal.accent, '#000') : pal.ink, opacity: lead ? 1 : 0.7 }}>{i + 1}</div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {R ? (
+        <div data-layer="Leader bars" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop + podH + 24, height: F.bodyH - podH - 24, display: 'grid', gridTemplateColumns: '1fr 1fr', gridAutoRows: R.rowH, columnGap: 24, rowGap: R.gap, gridAutoFlow: 'column', gridTemplateRows: `repeat(${restRows}, ${R.rowH}px)` }}>
+          {rest.map((r, k) => (
+            <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, borderBottom: `1px solid ${pal.ink}22` }}>
+              <div style={{ fontFamily: MONO, fontWeight: 700, fontSize: clamp(R.sub + 2, 13, 20), color: pal.ink, opacity: 0.6, flexShrink: 0 }}>{String(k + 4).padStart(2, '0')}</div>
+              <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+                <FitLine group="restname" size={clamp(Math.round(R.rowH * 0.42), 18, 34)} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(r.name)}</FitLine>
+              </div>
+              <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: clamp(Math.round(R.rowH * 0.5), 20, 44), color: pal.ink, whiteSpace: 'nowrap', flexShrink: 0 }}>{figure(r)}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {unit ? <div data-layer="Unit" style={{ position: 'absolute', right: EDGE, top: F.bodyTop - 4, fontFamily: MONO, fontSize: 14, letterSpacing: 2, color: pc(parts, 'statColor', pal.accent) }}>{up(unit)}</div> : null}
+    </>
+  )
+}
+
+// Season pulse as a line: runs as a filled line, wickets as a second, dashed.
+function PulseLineBody({ s, pal, F, width, parts, glow }) {
+  const months = s.months.slice(-12)
+  if (!months.length) return emptyBox(pal, F, 'No games in this period yet')
+  const W = width - EDGE * 2
+  const labelH = 54
+  const top = 110
+  const H = F.bodyH - top - labelH
+  const maxR = Math.max(1, ...months.map(m => m.runs))
+  const maxW = Math.max(1, ...months.map(m => m.wickets))
+  const n = months.length
+  const x = (i) => (n === 1 ? W / 2 : 40 + (i * (W - 80)) / (n - 1))
+  const yR = (v) => H - (H * 0.86 * v) / maxR
+  const yW = (v) => H - (H * 0.86 * v) / maxW
+  const line = months.map((m, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yR(m.runs).toFixed(1)}`).join(' ')
+  const area = `${line} L${x(n - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z`
+  const wline = months.map((m, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yW(m.wickets).toFixed(1)}`).join(' ')
+  const best = months.reduce((a, m) => (m.runs > a.runs ? m : a), months[0])
+  const stroke = pc(parts, 'barColor', pal.accent)
+  const gid = 'srpulse'
+  return (
+    <>
+      <div data-layer="Pulse summary" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, display: 'flex', gap: 40 }}>
+        {[['Runs', s.club.runs], ['Wickets', s.club.wickets], ['Best month', `${monthLabel(best.month)}`]].map(([k, v]) => (
+          <div key={k}>
+            <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: 54, lineHeight: 0.9, color: pal.ink, whiteSpace: 'nowrap' }}>{typeof v === 'number' ? fmt(v) : up(v)}</div>
+            <div style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 2, color: pc(parts, 'statColor', pal.accent) }}>{up(k)}</div>
+          </div>
+        ))}
+      </div>
+      <div data-layer="Month chart" style={{ position: 'absolute', left: EDGE, top: F.bodyTop + top, width: W, height: H + labelH }}>
+        <svg width={W} height={H} style={{ display: 'block', overflow: 'visible' }}>
+          <defs>
+            <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={stroke} stopOpacity="0.55" />
+              <stop offset="100%" stopColor={stroke} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[0.25, 0.5, 0.75, 1].map(t => <line key={t} x1="0" x2={W} y1={H - H * 0.86 * t} y2={H - H * 0.86 * t} stroke={pal.ink} strokeOpacity="0.12" strokeWidth="1" />)}
+          <path d={area} fill={`url(#${gid})`} />
+          <path d={line} fill="none" stroke={stroke} strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" />
+          <path d={wline} fill="none" stroke={pal.ink} strokeOpacity="0.7" strokeWidth="3" strokeDasharray="10 10" strokeLinejoin="round" />
+          {months.map((m, i) => <circle key={m.month} cx={x(i)} cy={yR(m.runs)} r={m === best ? 14 : 9} fill={pal.primary} stroke={stroke} strokeWidth="5" />)}
+        </svg>
+        {months.map((m, i) => (
+          <div key={m.month} style={{ position: 'absolute', left: x(i), top: yR(m.runs) - 56, transform: 'translateX(-50%)', fontFamily: FONT, fontWeight: WEIGHT, fontSize: n > 8 ? 22 : 30, color: pal.ink, whiteSpace: 'nowrap' }}>{fmt(m.runs)}</div>
+        ))}
+        {months.map((m, i) => (
+          <div key={`l${m.month}`} style={{ position: 'absolute', left: x(i), top: H + 14, transform: 'translateX(-50%)', fontFamily: MONO, fontSize: 18, letterSpacing: 2, color: pal.ink, opacity: 0.8, whiteSpace: 'nowrap' }}>{up(monthLabel(m.month))}</div>
+        ))}
+      </div>
+      <div data-layer="Chart key" style={{ position: 'absolute', right: EDGE, top: F.bodyTop + 8, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, fontFamily: MONO, fontSize: 14, letterSpacing: 1.5, color: pal.ink, opacity: 0.85 }}>
+        <span style={{ color: stroke }}>━ RUNS</span><span>┅ WICKETS</span>
+      </div>
+    </>
+  )
+}
+
+// The standout player as a stat wall: the name huge, then the figures with no boxes.
+function StarWallBody({ s, pal, F, width, parts, glow }) {
+  const p = s.star
+  if (!p) return emptyBox(pal, F, 'No player figures in this period yet')
+  const nameSize = pick(F.A, { square: 150, portrait: 170, story: 190 })
+  const cells = [
+    ['Runs', fmt(p.runs)], ['Wickets', fmt(p.wickets)], ['Dismissals', fmt(p.dismissals)],
+    ['Average', p.average ?? '–'], ['Best score', p.hs ?? '–'], ['Best bowling', p.best ?? '–'],
+  ]
+  const wallTop = F.bodyTop + nameSize * 1.45 + 60
+  return (
+    <>
+      <div data-layer="Player name" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop }}>
+        <FitLine size={Math.round(nameSize * 0.42)} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.95, color: pal.ink, opacity: 0.85 }}>{up(p.first)}</FitLine>
+        <FitLine size={nameSize} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 0.88, letterSpacing: -2, color: pc(parts, 'title2Color', readable(pal.accent, pal.primary, pal.ink)) }}>{up(p.last)}</FitLine>
+        <div style={{ fontFamily: MONO, fontSize: 18, letterSpacing: 2, color: pal.ink, opacity: 0.8, marginTop: 14, whiteSpace: 'nowrap' }}>{up(`${Math.round((p.runShare || 0) * 100)}% of the club's runs · ${Math.round((p.wicketShare || 0) * 100)}% of its wickets`)}</div>
+      </div>
+      <div data-layer="Player figures" style={{ position: 'absolute', left: EDGE, right: EDGE, top: wallTop, bottom: F.bottom + F.footH + 24, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridTemplateRows: 'auto auto', alignContent: 'start', rowGap: pick(F.A, { square: 28, portrait: 44, story: 64 }) }}>
+        {cells.map(([k, v], i) => (
+          <div key={k} style={{ borderTop: `3px solid ${i < 3 ? pc(parts, 'barColor', pal.accent) : `${pal.ink}33`}`, padding: '14px 10px 0 0', minWidth: 0, minHeight: 0 }}>
+            <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: pick(F.A, { square: 76, portrait: 92, story: 108 }), lineHeight: 0.9, color: pal.ink, whiteSpace: 'nowrap' }}>{v}</div>
+            <div style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 2, color: pc(parts, 'statColor', pal.accent), marginTop: 6, whiteSpace: 'nowrap' }}>{up(k)}</div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+// Milestones as a two-column grid of cards.
+function MilestonesGridBody({ s, pal, F, parts, glow }) {
+  const rows = s.milestones
+  if (!rows.length) return emptyBox(pal, F, 'No career milestones in this period yet')
+  const lines = Math.ceil(rows.length / 2)
+  const R = fitRows(lines, F.bodyH, 14)
+  return (
+    <div data-layer="Milestone rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: F.bodyH, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: `repeat(${lines}, ${R.rowH}px)`, gap: R.gap }}>
+      {rows.map((m, i) => {
+        const t = milestoneText(m)
+        const lead = i === 0
+        return (
+          <div key={i} style={{ borderRadius: 18, padding: `0 ${Math.round(R.rowH * 0.16)}px`, display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, boxSizing: 'border-box',
+            background: lead ? `linear-gradient(135deg, ${pc(parts, 'barColor', pal.accent)}, ${glow})` : `${pal.ink}0f`, border: lead ? 'none' : `1px solid ${pal.ink}22` }}>
+            <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: clamp(Math.round(R.rowH * 0.36), 30, 110), lineHeight: 0.9, color: lead ? readable(pal.primary, pal.accent, '#000') : pc(parts, 'statColor', readable(pal.accent, pal.primary, pal.ink)), whiteSpace: 'nowrap' }}>{t.value}</div>
+            <FitLine group="msunit" size={clamp(Math.round(R.rowH * 0.1), 12, 20)} style={{ fontFamily: MONO, letterSpacing: 1.5, color: lead ? readable(pal.primary, pal.accent, '#000') : pal.ink, opacity: 0.8, marginTop: 4 }}>{up(`${t.unit} · ${dayText(m.date)}`)}</FitLine>
+            <FitLine group="msname" size={clamp(Math.round(R.rowH * 0.2), 18, 52)} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, marginTop: 6, color: lead ? readable(pal.primary, pal.accent, '#000') : pc(parts, 'nameColor', pal.ink) }}>{up(m.name)}</FitLine>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 // ── The layout ────────────────────────────────────────────────────────────
-const TITLES = {
-  numbers: ['By the', 'numbers'], grades: ['Results by', 'grade'], batting: ['Run', 'makers'], bowling: ['Wicket', 'takers'],
-  fielding: ['Safe', 'hands'], knocks: ['Best', 'knocks'], spells: ['Best', 'spells'], pulse: ['Season', 'pulse'],
-  star: ['Player of', 'the half'], milestones: ['Milestones', 'reached'],
+// The heading and look of one slide: the club's own (season.slides) or the default.
+function slideCfg(s, key) {
+  const own = (s.slides || {})[key] || {}
+  const [d1, d2] = defaultTitle(key, s.period)
+  return { look: lookOf(key, own.look), t1: typeof own.t1 === 'string' ? own.t1 : d1, t2: typeof own.t2 === 'string' ? own.t2 : d2 }
 }
 
 export function SeasonReview({ palette: pal = {}, width = 1080, height = 1080, team = {}, season = {}, slide, templateId, page = 0, pages = 1, parts }) {
@@ -412,27 +685,38 @@ export function SeasonReview({ palette: pal = {}, width = 1080, height = 1080, t
   const F = frame(width, height)
   const glow = glowColor(pal, mix)
   const s = { scope: '', periodText: '', club: {}, grades: [], batting: [], bowling: [], fielding: [], knocks: [], spells: [], milestones: [], months: [], ...season }
-  const [t1, t2] = TITLES[key] || ['', '']
-  const common = { s, pal, F, width, height, glow, parts, team }
+  const cfg = slideCfg(s, key)
+  const { t1, t2, look: lk } = cfg
+  const common = { s, pal, F, width, height, glow, parts, team, cfg }
+  const LIST = {
+    batting: { rows: s.batting, value: r => r.runs, unit: 'runs', empty: 'No runs in this period yet',
+      sub: r => [`${r.innings} inns`, r.average !== null && r.average !== undefined ? `avg ${r.average}` : 'no outs', `hs ${r.hs}${r.hs_not_out ? '*' : ''}`].join(' · ') },
+    bowling: { rows: s.bowling, value: r => r.wickets, unit: 'wickets', empty: 'No wickets in this period yet',
+      sub: r => [`${r.overs} ov`, r.average !== null && r.average !== undefined ? `avg ${r.average}` : null, r.best ? `best ${r.best}` : null].filter(Boolean).join(' · ') },
+    fielding: { rows: s.fielding, value: r => r.dismissals, unit: 'dismissals', empty: 'No catches in this period yet',
+      sub: r => [`${r.catches} ct`, r.stumpings ? `${r.stumpings} st` : null, r.run_outs ? `${r.run_outs} ro` : null].filter(Boolean).join(' · ') },
+    knocks: { rows: s.knocks, empty: 'No innings in this period yet',
+      figure: r => `${r.runs}${r.not_out ? '*' : ''}`, line: r => [r.balls ? `${r.balls} balls` : null, r.opp ? `v ${r.opp}` : null, r.grade, dayText(r.date)].filter(Boolean).join(' · ') },
+    spells: { rows: s.spells, empty: 'No wickets in this period yet',
+      figure: r => `${r.wickets}/${r.runs}`, line: r => [r.overs ? `${r.overs} ov` : null, r.opp ? `v ${r.opp}` : null, r.grade, dayText(r.date)].filter(Boolean).join(' · ') },
+  }
   let body
-  switch (key) {
-    case 'cover': body = CoverBody(common); break
-    case 'numbers': body = NumbersBody(common); break
-    case 'grades': body = GradesBody(common); break
-    case 'batting': body = BarsBody({ ...common, rows: s.batting, value: r => r.runs, unit: 'runs', empty: 'No runs in this period yet',
-      sub: r => [`${r.innings} inns`, r.average !== null && r.average !== undefined ? `avg ${r.average}` : 'no outs', `hs ${r.hs}${r.hs_not_out ? '*' : ''}`].join(' · ') }); break
-    case 'bowling': body = BarsBody({ ...common, rows: s.bowling, value: r => r.wickets, unit: 'wickets', empty: 'No wickets in this period yet',
-      sub: r => [`${r.overs} ov`, r.average !== null && r.average !== undefined ? `avg ${r.average}` : null, r.best ? `best ${r.best}` : null].filter(Boolean).join(' · ') }); break
-    case 'fielding': body = BarsBody({ ...common, rows: s.fielding, value: r => r.dismissals, unit: 'dismissals', empty: 'No catches in this period yet',
-      sub: r => [`${r.catches} ct`, r.stumpings ? `${r.stumpings} st` : null, r.run_outs ? `${r.run_outs} ro` : null].filter(Boolean).join(' · ') }); break
-    case 'knocks': body = CardsBody({ ...common, rows: s.knocks, empty: 'No innings in this period yet',
-      figure: r => `${r.runs}${r.not_out ? '*' : ''}`, line: r => [r.balls ? `${r.balls} balls` : null, r.opp ? `v ${r.opp}` : null, r.grade, dayText(r.date)].filter(Boolean).join(' · ') }); break
-    case 'spells': body = CardsBody({ ...common, rows: s.spells, empty: 'No wickets in this period yet',
-      figure: r => `${r.wickets}/${r.runs}`, line: r => [r.overs ? `${r.overs} ov` : null, r.opp ? `v ${r.opp}` : null, r.grade, dayText(r.date)].filter(Boolean).join(' · ') }); break
-    case 'pulse': body = PulseBody(common); break
-    case 'star': body = StarBody(common); break
-    case 'milestones': body = MilestonesBody(common); break
-    default: body = null
+  if (LIST[key]) {
+    const L = LIST[key]
+    const figure = L.figure || (r => fmt(L.value(r)))
+    if (lk === 'podium') body = PodiumBody({ ...common, ...L, figure, sub: L.sub || L.line })
+    else if (L.figure) body = CardsBody({ ...common, ...L })
+    else body = BarsBody({ ...common, ...L })
+  } else {
+    switch (key) {
+      case 'cover': body = lk === 'figures' ? CoverFiguresBody(common) : CoverBody(common); break
+      case 'numbers': body = lk === 'hero' ? NumbersHeroBody(common) : NumbersBody(common); break
+      case 'grades': body = lk === 'table' ? GradesTableBody(common) : GradesBody(common); break
+      case 'pulse': body = lk === 'line' ? PulseLineBody(common) : PulseBody(common); break
+      case 'star': body = lk === 'wall' ? StarWallBody(common) : StarBody(common); break
+      case 'milestones': body = lk === 'grid' ? MilestonesGridBody(common) : MilestonesBody(common); break
+      default: body = null
+    }
   }
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
@@ -463,6 +747,7 @@ const P_HEAD = 'Heading'
 const P_BODY = 'Figures'
 // Each slide lists only the colours it draws: a control that changes nothing is a bug report waiting.
 const NAMED = new Set(['grades', 'batting', 'bowling', 'fielding', 'knocks', 'spells', 'milestones'])
+// bandBg: the cover's headline band (both cover looks).
 const parts = (key) => [
   colorPart('roundColor', 'Small lines (labels)', P_HEAD, (p) => p.accent),
   colorPart('title1Color', 'Heading', P_HEAD, (p) => p.ink),

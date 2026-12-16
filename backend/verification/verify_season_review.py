@@ -75,6 +75,9 @@ async def seed() -> None:
             await ex("INSERT INTO seasons (id, organisation_id, name, year) VALUES (:i, :o, '2026-27', 2026)", i=sid, o=org)
         for gid, sid, nm in ((G_A, S_OURS, 'A Grade'), (G_B, S_OURS, 'B Grade'), (G_SUBI_A, S_SUBI, 'A Grade')):
             await ex("INSERT INTO grades (id, season_id, name) VALUES (:i, :s, :n)", i=gid, s=sid, n=nm)
+        # The lifespan's own ALTER (main.py): the club's reading order, B before A here.
+        await ex("ALTER TABLE grades ADD COLUMN IF NOT EXISTS display_order INTEGER")
+        await ex("UPDATE grades SET display_order = CASE id WHEN :b THEN 1 WHEN :a THEN 2 END WHERE id IN (:a, :b)", a=G_A, b=G_B)
         for pid, org, nm, pub in ((P_SAM, ORG, 'Sam Smith', True), (P_JO, ORG, 'Jo Jones', True),
                                   (P_HID, ORG, 'Hidden Harry', False), (P_SUBI, SUBI, 'Subi Steve', True)):
             await ex("INSERT INTO players (id, name, organisation_id, is_public) VALUES (:i, :n, :o, :p)", i=pid, n=nm, o=org, p=pub)
@@ -157,6 +160,7 @@ async def main() -> None:
     a = by(grades, "key", "a grade") or {}
     b = by(grades, "key", "b grade") or {}
     check("two grades listed, named by the club", {g.get("name") for g in grades} == {"A Grade", "B Grade"}, str([g.get("name") for g in grades]))
+    check("each grade carries the club's own order (B first, A second)", (b.get("order"), a.get("order")) == (1, 2), str((b.get("order"), a.get("order"))))
     check("A Grade: the shared fixture in Subiaco's season counts, two played", a.get("played") == 2, str(a))
     check("A Grade: both wins, re-read from winning_team (their result word said LOSS)", a.get("won") == 2 and a.get("lost") == 0, str(a))
     check("B Grade: one loss", b.get("played") == 1 and b.get("lost") == 1, str(b))

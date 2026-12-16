@@ -26,9 +26,9 @@ const pid = (i) => `00000000-0000-0000-0000-${String(i + 1).padStart(12, '0')}`
 const DATA = {
   period: { start: '2026-09-01', end: null, last: '2026-12-16', key: '2026-09-01:now', season_start: '2026-09-01' },
   grades: [
-    { key: 'a grade', name: 'A Grade', junior: false, played: 8, won: 6, lost: 2, drawn: 0, tied: 0, no_result: 0, undecided: 0, form: ['W', 'W', 'L', 'W', 'W', 'W'], win_pct: 75 },
-    { key: 'b grade', name: 'B Grade', junior: false, played: 7, won: 3, lost: 3, drawn: 1, tied: 0, no_result: 0, undecided: 0, form: ['L', 'W', 'D', 'L', 'W', 'W'], win_pct: 50 },
-    { key: 'c grade', name: 'C Grade Saturday Turf Competition', junior: false, played: 6, won: 1, lost: 5, drawn: 0, tied: 0, no_result: 0, undecided: 0, form: ['L', 'L', 'W', 'L', 'L', 'L'], win_pct: 17 },
+    { key: 'a grade', name: 'A Grade', order: 2, junior: false, played: 8, won: 6, lost: 2, drawn: 0, tied: 0, no_result: 0, undecided: 0, form: ['W', 'W', 'L', 'W', 'W', 'W'], win_pct: 75 },
+    { key: 'b grade', name: 'B Grade', order: 1, junior: false, played: 7, won: 3, lost: 3, drawn: 1, tied: 0, no_result: 0, undecided: 0, form: ['L', 'W', 'D', 'L', 'W', 'W'], win_pct: 50 },
+    { key: 'c grade', name: 'C Grade Saturday Turf Competition', order: 3, junior: false, played: 6, won: 1, lost: 5, drawn: 0, tied: 0, no_result: 0, undecided: 0, form: ['L', 'L', 'W', 'L', 'L', 'L'], win_pct: 17 },
   ],
   picked: [], juniors_hidden: false,
   club: { games: 21, won: 10, lost: 10, drawn: 1, tied: 0, no_result: 0, win_pct: 50, runs: 6123, fours: 640, sixes: 88, fifties: 19, hundreds: 3, wickets: 290, maidens: 61, five_fors: 4, catches: 120, stumpings: 9, run_outs: 14 },
@@ -76,7 +76,11 @@ async function open(path, { viewport = { width: 1600, height: 1000 }, settings =
       }
       return route.fulfill(json({ key: u.searchParams.get('key'), data: NOTES }))
     }
-    if (u.pathname.endsWith('/admin/season-review')) return route.fulfill(json(DATA))
+    // Like the real route, the reading names the period it was asked for.
+    if (u.pathname.endsWith('/admin/season-review')) {
+      const start = u.searchParams.get('start') || DATA.period.start
+      return route.fulfill(json({ ...DATA, period: { ...DATA.period, start, key: `${start}:now` } }))
+    }
     if (/\/admin\/social\/crests/.test(url)) return route.fulfill(json({ crests: [] }))
     if (/\/admin\/social\/templates|\/admin\/social\/media/.test(url)) return route.fulfill(json([]))
     if (/\/club-admin\/settings/.test(url)) return route.fulfill(json(settings))
@@ -87,6 +91,11 @@ async function open(path, { viewport = { width: 1600, height: 1000 }, settings =
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' })
   return { ctx, page, errors, wire }
 }
+
+// A control the page may not have yet: a missing one is a FAIL, not a crash, so a
+// run against older code reports everything it lacks.
+const act = async (name, fn) => { try { await fn(); return true } catch (e) { ck(`${name} (control present)`, false, String(e.message || e).split('\n')[0]); return false } }
+const val = (loc) => loc.inputValue({ timeout: 3000 }).catch(() => '(missing)')
 
 const settle = (page, ms = 500) => page.waitForTimeout(ms)
 const holderText = (page) => page.evaluate(() => {
@@ -141,13 +150,44 @@ const exportPages = (page) => page.evaluate(() => {
   const g = wire.filter(w => w.method === 'GET' && w.path.endsWith('/admin/season-review')).pop()
   ck('page: a grade pick is on the wire', !!g && /g=a\+grade|g=a%20grade/.test(g.search), g && g.search)
 
+  // Grades on the post: the club's own order by default, or best win rate first.
+  const gradeRows = async () => (await page.getByTestId('section-grades').locator('tbody tr').allInnerTexts()).map(t => t.split('\t')[0].trim())
+  ck('page: grades in the club\'s own order (B, A, C)', (await gradeRows()).join('|') === 'B Grade|A Grade|C Grade Saturday Turf Competition', (await gradeRows()).join('|'))
+  await act('page: By win rate', () => page.getByTestId('section-grades').getByRole('button', { name: 'By win rate' }).click({ timeout: 3000 }))
+  await page.waitForTimeout(900)
+  const putSort = wire.filter(w => w.method === 'PUT').pop()
+  ck('page: By win rate saves slides.grades.sort', !!putSort && JSON.parse(putSort.body).slides?.grades?.sort === 'win', putSort && putSort.body)
+  ck('page: and the grades reorder, best win rate first (A, B, C)', (await gradeRows()).join('|') === 'A Grade|B Grade|C Grade Saturday Turf Competition', (await gradeRows()).join('|'))
+
+  // Rows for one list only.
+  await act('page: rows on Wicket Takers', () => page.getByRole('button', { name: 'More rows on Wicket Takers' }).click({ timeout: 3000 }))
+  await page.waitForTimeout(900)
+  const putRows = wire.filter(w => w.method === 'PUT').pop()
+  ck('page: a slide\'s own rows save under slides.bowling.rows', !!putRows && JSON.parse(putRows.body).slides?.bowling?.rows === 6 && JSON.parse(putRows.body).slides?.grades?.sort === 'win', putRows && putRows.body)
+  const bowl = await page.getByTestId('section-bowling').innerText()
+  const bat2 = await page.getByTestId('section-batting').innerText()
+  ck('page: Wicket Takers now has six on the post, Run Makers still five', (bowl.match(/YES(?=Hide)/g) || []).length === 6 && (bat2.match(/YES(?=Hide)/g) || []).length === 5,
+    `${(bowl.match(/YES(?=Hide)/g) || []).length} / ${(bat2.match(/YES(?=Hide)/g) || []).length}`)
+
+  // A heading of the club's own, where the default would read wrong.
+  const starT = page.getByTestId('settings-star-t2')
+  const starV = await val(starT)
+  ck('page: the standout heading defaults to the season, not "the half"', starV === 'the season', starV)
+  await act('page: standout heading box', () => starT.fill('the first half', { timeout: 3000 }))
+  await page.waitForTimeout(900)
+  const putT = wire.filter(w => w.method === 'PUT').pop()
+  ck('page: a typed heading saves under slides.star.t2', !!putT && JSON.parse(putT.body).slides?.star?.t2 === 'the first half', putT && putT.body)
+
   await page.getByRole('button', { name: 'From a date' }).click()
   await page.getByTestId('period-start').fill('2026-10-01')
   await settle(page)
   const d = wire.filter(w => w.method === 'GET' && w.path.endsWith('/admin/season-review')).pop()
   ck('page: a picked start date is on the wire', !!d && /start=2026-10-01/.test(d.search), d && d.search)
+  await page.waitForTimeout(600)
+  const st = [await val(page.getByTestId('settings-star-t1')), await val(page.getByTestId('settings-star-t2'))]
+  ck('page: from a picked date the standout heading reads "Standout player"', st.join(' ') === 'Standout player', st.join(' '))
 
-  await page.getByRole('button', { name: 'More rows' }).click()
+  await page.getByRole('button', { name: 'More rows', exact: true }).click()
   await page.getByTestId('section-bowling').getByRole('button', { name: 'Make post' }).click()
   await page.waitForURL(/social-post/, { timeout: 10000 })
   const url = new URL(page.url())
@@ -189,11 +229,23 @@ const exportPages = (page) => page.evaluate(() => {
   ck('post: the long grade name is drawn', grades.text.includes('C GRADE'))
   const pulse = pages.find(p => p.text.includes('PULSE')) || { text: '' }
   ck('post: the pulse names its biggest month', /BIGGEST MONTH:\s*OCT/.test(pulse.text), pulse.text.slice(0, 200))
-  const star = pages.find(p => p.text.includes('THE HALF')) || { text: '' }
-  ck('post: player of the half is the impact leader with ring shares', star.text.includes('SMITH') && /8\s*%/.test(star.text), star.text.slice(0, 300))
+  const star = pages.find(p => p.text.includes('PLAYER OF')) || { text: '' }
+  ck('post: the standout slide is titled for the period (season, not "the half")', star.text.includes('PLAYER OF THE SEASON') && !all.includes('THE HALF'), star.text.slice(0, 120))
+  ck('post: the standout player is the impact leader with ring shares', star.text.includes('SMITH') && /8\s*%/.test(star.text), star.text.slice(0, 300))
+  const gOrder = ['B GRADE', 'A GRADE', 'C GRADE'].map(n => grades.text.indexOf(n))
+  ck('post: grades in the club\'s own order on the slide', gOrder.every(i => i >= 0) && gOrder[0] < gOrder[1] && gOrder[1] < gOrder[2], JSON.stringify(gOrder))
+  // Outline type is drawn by the filter, never by a stroke (which draws the font's inner joins).
+  const outline = await page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+    const els = [...h.querySelectorAll('*')]
+    return { hollow: h.querySelectorAll('[data-hollow]').length, stroked: els.filter(e => parseFloat(getComputedStyle(e).webkitTextStrokeWidth) > 0).length,
+      review: [...h.querySelectorAll('[data-hollow]')].map(e => e.innerText).join('|') }
+  })
+  ck('post: the cover\'s REVIEW is outline type through the filter', outline.hollow >= 1 && /REVIEW/.test(outline.review), JSON.stringify(outline))
+  ck('post: no text stroke anywhere on the carousel', outline.stroked === 0, JSON.stringify(outline))
 
   // Rows per list: ten fits, and the list grows.
-  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'More rows' }).click().catch(() => {})
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'More rows', exact: true }).click().catch(() => {})
   await settle(page, 800)
   pages = await exportPages(page)
   const run10 = pages.find(p => p.text.includes('MAKERS')) || { text: '' }
@@ -255,6 +307,48 @@ const exportPages = (page) => page.evaluate(() => {
   const strip = (await page.locator('body').innerText()).match(/PAGE \d+ OF \d+ · CAROUSEL/)
   ck('link: the canvas opens on the Wicket Takers page of the carousel', !!strip && strip[0].startsWith('PAGE 5 OF 11'), strip && strip[0])
   ck('link: no page errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+
+// One slide's own design and rows, in the editor.
+{
+  const { ctx, page, errors, wire } = await open('/admin/social-post?template=SR4')
+  await page.getByRole('button', { name: /SLIDES|DOWNLOAD PNG/ }).first().waitFor({ timeout: 25000 })
+  await page.waitForTimeout(1200)
+  await page.getByRole('button', { name: 'Data' }).first().click().catch(() => {})
+  const panel = page.getByTestId('slide-settings')
+  ck('slide: the Data step shows this slide\'s settings (Run Makers)', (await page.getByTestId('season-controls').innerText()).includes('Run Makers'))
+  await act('slide: Podium design', () => panel.getByRole('button', { name: 'Podium' }).click({ timeout: 3000 }))
+  await act('slide: rows on Run Makers', () => page.getByRole('button', { name: 'More rows on Run Makers' }).click({ timeout: 3000 }))
+  await page.waitForTimeout(1200)
+  const pages = await exportPages(page)
+  const run = pages.find(p => p.text.includes('MAKERS')) || { text: '' }
+  const bowl = pages.find(p => p.text.includes('WICKET TAKERS')) || { text: '' }
+  const podium = await page.evaluate(() => {
+    const h = [...document.querySelectorAll('div')].find((d) => d.style.left === '-9999px' && d.style.position === 'absolute')
+    return [...h.children].map(p => !!p.querySelector('[data-layer="Podium"]'))
+  })
+  ck('slide: Run Makers is drawn as a podium, the other slides are not', podium.filter(Boolean).length === 1, JSON.stringify(podium))
+  ck('slide: six on Run Makers, five on Wicket Takers', run.text.includes('FINN HART') && !run.text.includes('GUS LEE') && bowl.text.includes('DALE RAY') && !bowl.text.includes('ELI MOSS'), run.text.slice(0, 300))
+  ck('slide: the podium rows sit above the footer', pages.every(p => p.rowOut === 0 && p.sideOut === 0), JSON.stringify(pages.map(p => [p.rowOut, p.sideOut])))
+  const put = wire.filter(w => w.method === 'PUT').pop()
+  ck('slide: saved once, after the pause, with both changes', !!put && JSON.parse(put.body).slides?.batting?.look === 'podium' && JSON.parse(put.body).slides?.batting?.rows === 6 && wire.filter(w => w.method === 'PUT').length === 1, put && put.body)
+  ck('slide: no page errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+
+// The BetterSocials menu lists the page.
+{
+  const { ctx, page } = await open('/admin/bettersocials')
+  await page.getByText('BetterPosts').first().waitFor({ timeout: 25000 })
+  const link = page.locator('a[href="/admin/season-review"]')
+  const listed = (await link.count()) === 1
+  ck('menu: BetterSocials lists Mid Season Review', listed && (await link.innerText()).includes('Mid Season Review'))
+  if (listed) {
+    await link.click()
+    await page.waitForURL(/season-review/, { timeout: 10000 })
+    ck('menu: and it opens the page', /\/admin\/season-review$/.test(new URL(page.url()).pathname))
+  } else ck('menu: and it opens the page', false, 'no link')
   await ctx.close()
 }
 
