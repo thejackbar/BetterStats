@@ -183,6 +183,7 @@
 - Grid drops on the default view for a junior-programme club: rule 30. Stray notes: rule 31. Records 15s: rule 38.
 - `CREATE OR REPLACE VIEW` cannot drop a column (266 downgrade drops and recreates; 169's has the same latent defect).
 - Harness tables: build from ORM models, copy lifespan DDL exactly (`bowling_spells.runs`, `audit_logs.org_id`; a swallowed failure aborts the transaction).
+- Harness views: `verification/_view_ddl.view_statements()` lays `services/superseded_ddl.STATEMENTS` (its tables and columns first, then each view in place of the migration copy) over the migration literals, as the lifespan does, so a column the module adds without a migration literal (`sub_only`, `is_unbroken`) reaches every suite. Never patch a view inside a suite; fix `_view_ddl`. StatLab also needs the lifespan table `venue_aliases` (`venue_alias_ddl.STATEMENTS`), which `_view_ddl` does not make.
 - Milestone `--apply` when the dry run REMOVE list is mostly juniors-turned-seniors: that is scope, not a fix.
 
 ## How to verify a change here

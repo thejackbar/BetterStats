@@ -2,7 +2,10 @@
 
 Retyping a view into a harness is how a suite ends up proving something about
 SQL the app doesn't run. Each view is taken from the LAST migration that
-defines it, applied in migration order.
+defines it, applied in migration order, and then the views the lifespan builds
+in Python (`services/superseded_ddl.STATEMENTS`, re-run on every boot after
+every migration copy) replace those definitions, so a harness reads the views
+production reads. See `_with_shipped_views`.
 """
 from __future__ import annotations
 
@@ -122,28 +125,48 @@ def view_statements() -> list[tuple[str, str]]:
         m = re.search(r"CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(\w+)\s+AS", stmt, re.I)
         if m:
             views.append((m.group(1), stmt))
-    # Migration 389 added `is_unbroken` to `v_effective_partnerships` through services/superseded_ddl (which owns the
-    # view and which the lifespan re-issues on every boot), not as a literal, so the definition read above lacks it.
-    # Append the column to both branches, the way the live view carries it, when the module says it is there (a
-    # control run on an earlier commit keeps the old list). The rest of the definition is left as the suites knew it.
+    return _with_shipped_views(views)
+
+
+_ANY_VIEW = re.compile(r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(\w+)\s+AS", re.I)
+
+
+def _with_shipped_views(views: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Put the views the lifespan builds in Python over the migration literals.
+
+    `main.py`'s lifespan runs `services/superseded_ddl.STATEMENTS` on every boot, after every migration-era copy of
+    the eight `v_effective_*` views, so what the app reads is THAT definition, not the last migration literal. A
+    column the module adds without a literal (`is_unbroken` in 389, `sub_only` in 424, the club's stat exclusion in
+    401) was missing here, and every reader of it failed in a harness while working in production: StatLab's
+    `column fs.sub_only does not exist`.
+
+    So the module's statements go in, in its own order:
+      * its tables, columns and indexes FIRST, under placeholder names (no relation carries them, and every harness
+        runs `DROP VIEW IF EXISTS <name>` before the statement), so every view after can read them;
+      * each view it owns REPLACES the migration definition where that view already sits in the list, so a view
+        that depends on it (`v_game_roles`, a suite's own) is still built after it;
+      * a view only it defines (`v_club_sourced_seasons`, `v_stat_excluded_seasons`) goes in after the tables,
+        before the views that read it.
+    A control run on a commit without the module keeps the migration list as it is.
+    """
     try:
-        from app.services.superseded_ddl import PER_INNINGS_VIEWS
-        has_unbroken = any("v_effective_partnerships " in v and "t.is_unbroken" in v for v in PER_INNINGS_VIEWS)
+        from app.services.superseded_ddl import STATEMENTS as shipped
     except ImportError:
-        has_unbroken = False
-    if has_unbroken:
-        views = [(n, re.sub(r"batter2_name(\s+FROM\s+(?:manual_)?partnerships\b)", r"batter2_name, is_unbroken\1", sql)
-                  if n == "v_effective_partnerships" and "is_unbroken" not in sql else sql)
-                 for n, sql in views]
-    # Migration 401: the scorecard reads `v_card_fall_of_wickets` and `v_card_partnerships`, the effective views
-    # without a club's stat exclusion. The harness's effective views are read from migration literals and carry
-    # no exclusion, so here the card copies are those views as they stand. Last, so their sources exist.
-    try:
-        from app.services.superseded_ddl import CARD_VIEWS
-    except ImportError:
-        CARD_VIEWS = ()
-    for stmt in CARD_VIEWS:
-        m = re.search(r"VIEW\s+(v_card_\w+)\s+AS", stmt)
+        return views
+    owned: dict[str, str] = {}
+    prereq: list[str] = []
+    for stmt in shipped:
+        m = _ANY_VIEW.match(stmt)
         if m:
-            views.append((m.group(1), f"CREATE VIEW {m.group(1)} AS SELECT * FROM {m.group(1).replace('v_card_', 'v_effective_')}"))
-    return views
+            owned[m.group(1)] = stmt
+        else:
+            prereq.append(stmt)
+    placed = {n for n, _ in views}
+    already = {sql for _, sql in views}
+    head = [(f"_harness_superseded_{i}", st) for i, st in enumerate(prereq) if st not in already]
+    head += [(n, sql) for n, sql in owned.items() if n not in placed]
+    body = [(n, owned.get(n, sql)) for n, sql in views]
+    # Keep the stat-exclusion table placeholders (already first) ahead of everything.
+    lead = [(n, sql) for n, sql in body if n.startswith("_harness_")]
+    rest = [(n, sql) for n, sql in body if not n.startswith("_harness_")]
+    return lead + head + rest
