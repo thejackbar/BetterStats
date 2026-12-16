@@ -104,7 +104,7 @@ def _appearances_sql(match_grade_filter: str, season_clause: str, finals_clause:
               "_club_bs bs", "bs")
         + "\n                UNION"
         + arm("fs.player_id, fs.game_id, gr.season_id",
-              "_club_fs fs", "fs")
+              "_club_fs fs", "fs", "\n                  AND NOT fs.sub_only")
         + "\n                UNION\n                -- Named in the side and did nothing measurable in it: still a\n"
           "                -- match played.\n"
         + arm("ga.player_id, ga.game_id, gr.season_id",
@@ -1478,7 +1478,7 @@ async def build_records(
                     WHERE bs.game_id IN (SELECT game_id FROM grade_scoped_games)
                     UNION
                     SELECT fs.player_id, fs.game_id FROM _club_fs fs
-                    WHERE fs.game_id IN (SELECT game_id FROM grade_scoped_games)
+                    WHERE fs.game_id IN (SELECT game_id FROM grade_scoped_games) AND NOT fs.sub_only
                     UNION
                     SELECT gap.player_id, gap.game_id FROM _club_ga gap
                     WHERE gap.game_id IN (SELECT game_id FROM grade_scoped_games)
@@ -1607,6 +1607,7 @@ async def build_records(
                   {_match_grade_filter}
                   {_gw_season}
                   {finals_clause}
+                  AND NOT fs.sub_only
             )
             SELECT p.id::text AS player_id, COALESCE(p.display_name_override, p.name) AS name,
                    COUNT(DISTINCT ap.season_id) AS seasons,

@@ -42,9 +42,12 @@ SUBSTITUTE FIELDERS
 Tristram Fletcher (Applecross) read 318 games against Play Cricket's 315. Play Cricket does not
 count a game a player only fielded in as a sub, and CA's scorecard has no sub marker to read. The
 club marks the game with the reason "Substitute fielder", and a club setting
-(`organisations.count_sub_fielder_games`, off by default) decides what that mark does: off takes
-the game and the catch off the player, as any other mark; on counts both, and the mark stays only
-as a label on the team list. `game_exclusion_ddl.in_force_sql` is the one copy of that rule, and
+(`organisations.count_sub_fielder_games`, off by default) decides whether the GAME counts: off takes it
+off the player; on counts it, and the mark stays only as a label on the team list. The CATCH is the
+sub's either way (v9.174.14): the fielding view keeps the line and flags it `sub_only`, and every reader
+that counts a fielding line as a game played leaves a `sub_only` line out. Any other reason with a
+fielding line takes the line off as before (`game_exclusion_ddl.takes_fielding_sql`).
+`game_exclusion_ddl.in_force_sql` is the one copy of "does the game come off", and
 `apply_sub_fielder_setting` writes the flags again when the club changes it.
 """
 from __future__ import annotations

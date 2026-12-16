@@ -173,7 +173,7 @@ played_games AS (
      WHERE bs.player_id = ANY(CAST(:pids AS uuid[]))
     UNION
     SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-     WHERE fs.player_id = ANY(CAST(:pids AS uuid[]))
+     WHERE fs.player_id = ANY(CAST(:pids AS uuid[])) AND NOT fs.sub_only
 ),
 evidence AS (
     SELECT pg.player_id, g.season_id, g.grade_id

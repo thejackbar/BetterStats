@@ -13,7 +13,7 @@ const BTN_PRIMARY = 'px-4 py-2 rounded bg-pb-accent text-white text-sm font-semi
 
 const STATUS = {
   played: { label: 'Played', tone: 'text-pb-faint', note: 'Batted or bowled, so the game counts.' },
-  fielded: { label: 'Counted', tone: 'text-pb-text', note: 'Fielded only (a catch, stumping or run out). If they were a substitute fielder, mark them as one.' },
+  fielded: { label: 'Counted', tone: 'text-pb-text', note: 'Fielded only (a catch, stumping or run out). If they were a substitute fielder, mark them as one: the game comes off, the catch stays.' },
   named: { label: 'Counted', tone: 'text-pb-text', note: 'Named in the side with nothing recorded. Counted as a game played.' },
   marked: { label: 'Not counted', tone: 'text-pb-accent', note: null },
   sub_counted: { label: 'Counted', tone: 'text-pb-text', note: null },
@@ -23,6 +23,7 @@ const STATUS = {
 }
 
 export function statusNote(row) {
+  if (row.status === 'marked' && row.reason === 'sub_fielder') return `Substitute fielder: the game is off their games played, the catch stays theirs${row.note ? `. ${row.note}` : ''}`
   if (row.status === 'marked') return `Marked by the club: ${row.reason_label || 'did not play'}${row.note ? `. ${row.note}` : ''}`
   if (row.status === 'sub_counted') return `Marked as a substitute fielder. Your club counts those games (Settings, Stats)${row.note ? `. ${row.note}` : ''}`
   return STATUS[row.status]?.note || ''

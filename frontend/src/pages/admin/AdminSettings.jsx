@@ -704,8 +704,9 @@ export default function AdminSettings() {
             <label className={LABEL}>Substitute fielders</label>
             <p className="font-mono text-[10px] text-pb-faintest mb-3">
               Cricket Australia's scorecard can't tell a substitute fielder from a player in the side, so a sub's
-              game and catch count until you mark it. Mark the game from the match page or from Adjustments, with
-              the reason Substitute fielder. This decides what that mark does. Play Cricket does not count them.
+              game counts until you mark it. Mark the game from the match page or from Adjustments, with the
+              reason Substitute fielder. Any catch, run out or stumping they took always stays theirs. This
+              decides whether the game counts as one of their games. Play Cricket does not count them.
             </p>
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input type="checkbox" checked={!!form.count_sub_fielder_games}
@@ -713,7 +714,7 @@ export default function AdminSettings() {
                 className="accent-pb-accent mt-0.5 shrink-0" data-testid="count-sub-fielder-games" />
               <span className="leading-tight">
                 <span className="text-pb-text text-sm">Count games as a substitute fielder</span>
-                <span className="font-mono text-[10px] text-pb-faintest block">Off takes the game and any catch off the player, as Play Cricket does</span>
+                <span className="font-mono text-[10px] text-pb-faintest block">Off takes the game off their games played, as Play Cricket does. The catch stays either way</span>
               </span>
             </label>
           </div>

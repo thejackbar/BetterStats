@@ -3530,14 +3530,18 @@ async def lifespan(app: FastAPI):
                 id, game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'api'::text AS source,
-                player_name
+                player_name,
+                -- services/game_exclusion_ddl.SUB_ONLY: superseded_ddl re-issues this view with the real
+                -- value later in the lifespan; the column must already be here or that replace fails.
+                FALSE AS sub_only
             FROM fielding_stats
             UNION ALL
             SELECT
                 id, manual_game_id AS game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'manual'::text AS source,
-                player_name
+                player_name,
+                FALSE AS sub_only
             FROM manual_fielding_stats
         """))
         # Trial lifecycle notifications + onboarding nudges dedupe ledger

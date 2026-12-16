@@ -70,6 +70,32 @@ async def catches(key) -> tuple:
     return f.get("total_catches"), f.get("games")
 
 
+async def career_catches(key) -> tuple:
+    """The profile's whole-career fielding figure: (catches, fielding games)."""
+    from app.routers.players import get_player_stats
+    async with Session() as s:
+        d = await get_player_stats(player_id=str(P[key]), db=s, season_id=None, grade_id=None, last_n_games=None,
+                                   start_date=None, end_date=None, categories=None, formats=None, competitions=None,
+                                   grades=None)
+    f = d["career_fielding"] or {}
+    return f.get("total_catches"), f.get("games")
+
+
+async def fielding_board(key) -> tuple:
+    """The fielding leaderboard's (games, catches) for the player, after a rebuild of the kept rows."""
+    from app.routers.leaderboard import fielding_leaderboard
+    from app.services import leaderboard_cache
+    leaderboard_cache.schedule_rebuild(ORG)
+    await leaderboard_cache.wait_idle(ORG)
+    async with Session() as s:
+        rows = await fielding_leaderboard(org_id=str(ORG), season_id=None, grade_id=None, grade_name=None,
+                                          sort_by="total_dismissals", limit=50, finals_only=None, captain_only=None,
+                                          gender=None, overseas=None, categories=None, formats=None,
+                                          competitions=None, db=s, viewer=None)
+    r = next((r for r in rows if str(r["player_id"]) == str(P[key])), {})
+    return r.get("games"), r.get("total_catches")
+
+
 async def fee_day(game, key) -> bool:
     async with Session() as s:
         rows = await fees_svc._stat_line_appearances(s, [game])
@@ -105,6 +131,8 @@ async def main() -> None:
     check("the team list offers the reason Substitute fielder", "sub_fielder" in reasons, sorted(reasons))
     before = (await header("SUB"), await catches("SUB"), await fee_day(GAMES["sub_final"], "SUB"))
     check("before: 4 games, 4 catches in 4 games, and the final is a fee match day", before == (4, (4, 4), True), before)
+    board_before = await fielding_board("SUB")
+    check("before: the fielding board reads 4 games", board_before[0] == 4, board_before)
     if "sub_fielder" in reasons:
         out = await as_admin(gx_routes.mark_not_played, game_id=str(GAMES["sub_final"]),
                              data=gx_routes.NotPlayedIn(player_id=str(P["SUB"]), reason="sub_fielder"))
@@ -113,8 +141,14 @@ async def main() -> None:
               and "substitute fielder" in out["summary"], out)
         h, t, g = await everywhere("SUB")
         check("off by default (Play Cricket's way): header, season table and grid read 3", (h, t, g) == (3, 3, 3), (h, t, g))
-        check("and the catch comes off with the game (3 catches in 3 games)", await catches("SUB") == (3, 3),
+        check("but the catch stays theirs: 4 catches in 3 games (last 10 games)", await catches("SUB") == (4, 3),
               await catches("SUB"))
+        check("and over the whole career: 4 catches in 3 games", await career_catches("SUB") == (4, 3),
+              await career_catches("SUB"))
+        check("the batting board reads 3 games", await base.board("SUB") == 3, await base.board("SUB"))
+        # The board's catches come from CA's season totals where it has them, so compare with before the mark.
+        check("the fielding board reads 3 games, its catches unchanged by the mark",
+              await fielding_board("SUB") == (3, board_before[1]), (await fielding_board("SUB"), board_before))
         check("and fees do not charge the final", not await fee_day(GAMES["sub_final"], "SUB"))
 
     print("\n-- 2. THE CLUB SETTING: COUNT GAMES AS A SUBSTITUTE FIELDER --")
@@ -133,7 +167,9 @@ async def main() -> None:
               and row.get("reason") == "sub_fielder", row)
         h, t, g = await everywhere("SUB")
         check("on: header, season table and grid read 4", (h, t, g) == (4, 4, 4), (h, t, g))
-        check("on: the catch is theirs again (4 in 4)", await catches("SUB") == (4, 4), await catches("SUB"))
+        check("on: 4 catches in 4 games", await catches("SUB") == (4, 4), await catches("SUB"))
+        check("on: the fielding board reads 4 games, catches unchanged", await fielding_board("SUB") == (4, board_before[1]),
+              await fielding_board("SUB"))
         check("on: fees charge the final", await fee_day(GAMES["sub_final"], "SUB"))
         # The boot heal and sync's reapply must not take it off again while the box is on.
         async with engine.begin() as conn:
@@ -150,7 +186,7 @@ async def main() -> None:
 
         await set_counting(False)
         h, t, g = await everywhere("SUB")
-        check("off again: back to 3 everywhere, and the catch off", (h, t, g, await catches("SUB")) == (3, 3, 3, (3, 3)),
+        check("off again: back to 3 games everywhere, the catch still theirs", (h, t, g, await catches("SUB")) == (3, 3, 3, (4, 3)),
               (h, t, g, await catches("SUB")))
 
         await set_counting(True)

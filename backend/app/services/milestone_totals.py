@@ -130,7 +130,7 @@ async def _scoped(session: AsyncSession, org_id, pids: list[str],
              WHERE bs.player_id = ANY({_PIDS})
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-             WHERE fs.player_id = ANY({_PIDS})
+             WHERE fs.player_id = ANY({_PIDS}) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
             JOIN games ag ON ag.id = ga.game_id
@@ -229,7 +229,7 @@ async def played_grade_names(session: AsyncSession, org_id, pids: Iterable) -> d
              WHERE bs.player_id = ANY({_PIDS})
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-             WHERE fs.player_id = ANY({_PIDS})
+             WHERE fs.player_id = ANY({_PIDS}) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
              WHERE ga.player_id = ANY({_PIDS})

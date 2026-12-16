@@ -898,7 +898,7 @@ async def player_categories(session: AsyncSession, player_id, org_id) -> set[str
                  WHERE bs.player_id = CAST(:pid AS UUID)
                 UNION
                 SELECT fs.game_id FROM v_effective_fielding_stats fs
-                 WHERE fs.player_id = CAST(:pid AS UUID)
+                 WHERE fs.player_id = CAST(:pid AS UUID) AND NOT fs.sub_only
                 UNION
                 SELECT ga.game_id FROM game_appearances ga
                  WHERE ga.player_id = CAST(:pid AS UUID)

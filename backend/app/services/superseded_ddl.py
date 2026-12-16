@@ -57,11 +57,21 @@ from app.services.stat_exclusion_ddl import (  # noqa: E402
 # the fielding view, and with it the game from every count that reads a fielding line as played.
 # A club that counts substitute fielder games (organisations.count_sub_fielder_games) keeps the row:
 # `in_force_sql` is the one copy of that rule.
-from app.services.game_exclusion_ddl import ORG_COLUMN as _GX_ORG_COLUMN, in_force_sql as _gx_in_force  # noqa: E402
+from app.services.game_exclusion_ddl import (  # noqa: E402
+    ORG_COLUMN as _GX_ORG_COLUMN, in_force_sql as _gx_in_force, sub_only_sql as _gx_sub_only,
+    takes_fielding_sql as _gx_takes_fielding,
+)
 
 _NOT_A_SUB = ("NOT EXISTS (SELECT 1 FROM game_exclusions _gx "
               "WHERE _gx.game_id = {t}.game_id AND _gx.player_id = {t}.player_id AND "
               + _gx_in_force("_gx").replace("{", "{{").replace("}", "}}") + ")")
+# The fielding VIEW keeps a substitute fielder's line (the catch is theirs) and flags it `sub_only`, so
+# readers that count a fielding line as a game played can leave it out (game_exclusion_ddl.fielded_game_sql).
+# Any other mark still takes the line off. `_NOT_A_SUB` above stays the test for "did they play" probes.
+_KEEPS_FIELDING = ("NOT EXISTS (SELECT 1 FROM game_exclusions _gx "
+                   "WHERE _gx.game_id = t.game_id AND _gx.player_id = t.player_id AND "
+                   + _gx_takes_fielding("_gx") + ")")
+_SUB_ONLY_COL = {"synced": ", " + _gx_sub_only("t") + " AS sub_only", "manual": ", FALSE AS sub_only"}
 
 STATEMENTS: tuple[str, ...] = (
     # A RESERVE: named on the team sheet and only that, a 12th man or substitute fielder who
@@ -1217,7 +1227,7 @@ _MANUAL_SOURCE_JOIN = """
 def _per_innings(view: str, synced_table: str, manual_table: str,
                  synced_cols: str, manual_cols: str, *,
                  filtered: bool = True, synced_where: str = "",
-                 excluded_by: tuple[str, ...] = ()) -> str:
+                 excluded_by: tuple[str, ...] = (), extra_cols: dict | None = None) -> str:
     """One per-innings view, with the source rule or without it.
 
     `filtered=False` is what DOWNGRADE emits — the same column list with the
@@ -1243,6 +1253,9 @@ def _per_innings(view: str, synced_table: str, manual_table: str,
         manual_tail = (manual_tail.replace("WHERE mg.superseded_by_game_id IS NULL OR mg.pair_prefers_import",
                                            "WHERE (mg.superseded_by_game_id IS NULL OR mg.pair_prefers_import)")
                        .rstrip("\n") + "".join(f"\n      AND {w}" for w in manual_extra) + "\n")
+    if extra_cols:
+        # Appended LAST: CREATE OR REPLACE VIEW can only add columns at the end.
+        synced_cols, manual_cols = synced_cols + extra_cols["synced"], manual_cols + extra_cols["manual"]
     return (
         f"CREATE OR REPLACE VIEW {view} AS\n"
         f"    SELECT {synced_cols}\n"
@@ -1333,8 +1346,9 @@ _EXCLUDED_BY: dict[str, tuple[str, ...]] = {
 }
 
 PER_INNINGS_VIEWS: tuple[str, ...] = tuple(
-    _per_innings(*spec, synced_where=_NOT_A_SUB.format(t="t") if spec[0] == "v_effective_fielding_stats" else "",
-                 excluded_by=_EXCLUDED_BY.get(spec[0], ()))
+    _per_innings(*spec, synced_where=_KEEPS_FIELDING if spec[0] == "v_effective_fielding_stats" else "",
+                 excluded_by=_EXCLUDED_BY.get(spec[0], ()),
+                 extra_cols=_SUB_ONLY_COL if spec[0] == "v_effective_fielding_stats" else None)
     for spec in _PER_INNINGS_SPECS)
 PER_INNINGS_ORIGINALS: tuple[str, ...] = tuple(
     _per_innings(*spec, filtered=False) for spec in _PER_INNINGS_SPECS)

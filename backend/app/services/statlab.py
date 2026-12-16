@@ -468,7 +468,7 @@ _MATCH_PLAYER_CLAUSE = (
     "SELECT ga.game_id::text FROM game_appearances ga WHERE ga.player_id = CAST(:ctx_player_id AS UUID) "
     "UNION SELECT bi.game_id::text FROM v_effective_batting_innings bi WHERE bi.player_id = CAST(:ctx_player_id AS UUID) "
     "UNION SELECT bs.game_id::text FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:ctx_player_id AS UUID) "
-    "UNION SELECT fs.game_id::text FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:ctx_player_id AS UUID))"
+    "UNION SELECT fs.game_id::text FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:ctx_player_id AS UUID) AND NOT fs.sub_only)"
 )
 
 
@@ -1618,7 +1618,7 @@ def _player_agg_innings_cte(
                 SELECT gu.game_id, fs.player_id
                 FROM game_universe gu
                 JOIN v_effective_fielding_stats fs ON fs.game_id = gu.game_id
-                WHERE fs.player_id IS NOT NULL
+                WHERE fs.player_id IS NOT NULL AND NOT fs.sub_only
                 UNION
                 SELECT gu.game_id, gap0.player_id
                 FROM game_universe gu
@@ -5039,7 +5039,7 @@ async def _games_together_rows(
             UNION
             SELECT fs.game_id, fs.player_id
             FROM game_universe gu JOIN v_effective_fielding_stats fs ON fs.game_id = gu.game_id
-            WHERE fs.player_id IS NOT NULL
+            WHERE fs.player_id IS NOT NULL AND NOT fs.sub_only
             UNION
             SELECT gap0.game_id, gap0.player_id
             FROM game_universe gu JOIN game_appearances gap0 ON gap0.game_id = gu.game_id

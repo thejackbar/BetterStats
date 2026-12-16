@@ -142,6 +142,13 @@ async def build_schema() -> None:
         for name, sql in view_statements():
             await conn.execute(text(f"DROP VIEW IF EXISTS {name} CASCADE"))
             await conn.execute(text(sql.replace("OR REPLACE ", "")))
+        # Production re-applies services/superseded_ddl LAST on every boot, so that is the view the app reads.
+        # The fielding view's `sub_only` column (v9.174.14) exists only there.
+        from app.services import superseded_ddl
+        await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS ca_called_off BOOLEAN"))
+        await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS round_name TEXT"))
+        for stmt in superseded_ddl.STATEMENTS:
+            await conn.execute(text(stmt))
 
 
 async def seed() -> None:

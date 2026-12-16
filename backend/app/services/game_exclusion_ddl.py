@@ -57,6 +57,32 @@ def in_force_sql(alias: str) -> str:
             f"WHERE _gxo.id = {alias}.organisation_id AND _gxo.count_sub_fielder_games))")
 
 
+def takes_fielding_sql(alias: str) -> str:
+    """TRUE when the mark `alias` also takes the player's fielding line in that game off their figures.
+
+    A substitute fielder took the catch, so a `sub_fielder` mark never does: only the game comes off
+    (and only while the club does not count sub games). Any other mark with a fielding line does.
+    """
+    return f"({alias}.reason <> '{SUB_FIELDER}' AND {in_force_sql(alias)})"
+
+
+# `v_effective_fielding_stats.sub_only`: the line is a substitute fielder's, in a game that is not one of
+# their games. The catch counts; the line is NOT evidence of a game played.
+SUB_ONLY = "sub_only"
+
+
+def sub_only_sql(t: str) -> str:
+    """For a raw `fielding_stats` row `t`: a substitute fielder's line in a game that does not count."""
+    return (f"EXISTS (SELECT 1 FROM game_exclusions _gxs WHERE _gxs.game_id = {t}.game_id "
+            f"AND _gxs.player_id = {t}.player_id AND _gxs.reason = '{SUB_FIELDER}' AND {in_force_sql('_gxs')})")
+
+
+def fielded_game_sql(fs: str) -> str:
+    """For a row `fs` of `v_effective_fielding_stats` (or a copy of it): does this fielding line make the
+    game one the player played? Every reader that counts a fielding line as a game played ANDs this."""
+    return f"NOT COALESCE({fs}.{SUB_ONLY}, FALSE)"
+
+
 STATEMENTS: list[str] = [
     """CREATE TABLE IF NOT EXISTS game_exclusions (
         id SERIAL PRIMARY KEY,
