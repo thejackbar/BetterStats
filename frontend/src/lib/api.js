@@ -291,6 +291,16 @@ export const api = {
   associationGrades: (id, season) => request(`/admin/association/sources/${id}/grades${season ? `?season=${encodeURIComponent(season)}` : ''}`),
   associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
+  // Mid Season Review (clubs): the season so far, read live, and the club's saved words.
+  seasonReview: ({ start, end, grades = [] } = {}) => {
+    const q = new URLSearchParams()
+    if (start) q.set('start', start)
+    if (end) q.set('end', end)
+    for (const g of grades) q.append('g', g)
+    return request(`/admin/season-review?${q.toString()}`)
+  },
+  seasonReviewNotes: (key) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`),
+  saveSeasonReviewNotes: (key, patch) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }),
   performanceCreateRound: () => request('/admin/performance/rounds', { method: 'POST' }),
   performanceRound: (id) => request(`/admin/performance/rounds/${id}`),
   performanceSaveRound: (id, fields) => request(`/admin/performance/rounds/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),

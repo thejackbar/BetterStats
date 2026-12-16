@@ -19,6 +19,7 @@ from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
+from app.routers import season_review as season_review_router
 from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
@@ -4861,6 +4862,10 @@ async def lifespan(app: FastAPI):
         from app.services.dismissal_overrides_ddl import STATEMENTS as _DISMISSAL_OVERRIDES_DDL
         for _stmt in _DISMISSAL_OVERRIDES_DDL:
             await conn.execute(text(_stmt))
+        # Migration 426: the Mid Season Review's saved words (season_review_ddl). Same one-copy rule.
+        from app.services.season_review_ddl import STATEMENTS as _SEASON_REVIEW_DDL
+        for _stmt in _SEASON_REVIEW_DDL:
+            await conn.execute(text(_stmt))
         # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
         # Same one-copy rule: this and alembic's 420 both run the one list.
         from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL
@@ -6861,6 +6866,7 @@ app.include_router(records.router)
 app.include_router(honours.router)
 app.include_router(webhooks.router)
 app.include_router(performance_router.router)  # Association Socials Performance Tracker (before admin's /admin/* routes)
+app.include_router(season_review_router.router)  # Mid Season Review (clubs, BetterSocials)
 app.include_router(association_router.router)  # BetterAssociation saved links, grades and weekends (before admin's /admin/* routes)
 app.include_router(admin.router)
 app.include_router(social_media.router)   # BetterSocials media library + brand kit

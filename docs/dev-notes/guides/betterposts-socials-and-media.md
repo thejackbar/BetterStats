@@ -300,3 +300,6 @@
 
 **Round Review corner (v9.174.10)**
 67. The Round Review masthead's top right (workspace name and crest) is controlled by review opts in `CORNER_KEYS`, read only in `masthead`. A new corner option goes on that list so it survives a round change.
+
+**Mid Season Review (v9.175.0, migration 426)**
+81. The season so far is read once, by `services/season_review.season_review` (club games by `club_game_sql`, results re-derived from `winning_team`, `players.organisation_id`, hidden players dropped); the page and the SR1 to SR11 slides both go through `social/seasonReviewPost.seasonPost`, never a second cut or hide rule. Typed words and hidden rows live in `season_review_notes` per club and period key. Checks: `verify_season_review.py`, `verify_season_review_browser.mjs`. Archive: grep `Mid Season Review`.
