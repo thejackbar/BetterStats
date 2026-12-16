@@ -2560,6 +2560,8 @@ export const api = {
   // Login-attempt audit log (super admin). opts: { limit, onlyFailures, q }
   // Better HQ > Reporting > Trial Summary: every club that signed up or went on a trial.
   superTrialSummary: () => request('/club-admin/super/trial-summary'),
+  // Its Calendar view: trial dates, emails sent, setup steps and admin use per Perth day, start to end inclusive.
+  superTrialCalendar: (start, end) => request(`/club-admin/super/trial-summary/calendar?start=${start}&end=${end}`),
   superListLoginAttempts: (opts = {}) => {
     const p = new URLSearchParams()
     if (opts.limit) p.set('limit', opts.limit)
