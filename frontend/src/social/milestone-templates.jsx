@@ -8,7 +8,7 @@
 //
 // Same frame as the team of the week (totw-templates.jsx): a masthead, a body and
 // the sponsor strip, on the club palette and display font, every element a layer.
-import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText } from './cricket-templates'
+import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText, EXPORT_SLACK } from './cricket-templates'
 import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { slotTW, bandFrame, bandFooter, PlayerFace as Face } from './totw-templates'
@@ -141,7 +141,7 @@ export function MilestoneCards({ palette: pal, width = 1080, height = 1080, team
           const info = (
             <>
               <FitLine size={unitSize} style={{ fontFamily: MONO, letterSpacing: 2, color: pc(parts, 'unitColor', pal.accent), fontWeight: 700 }}>{String(m.unit || '').toUpperCase()}</FitLine>
-              <AutoFitText text={m.value} max={valueMax} min={28} lines={1}
+              <AutoFitText text={m.value} max={valueMax} min={28} lines={1} slack={EXPORT_SLACK}
                 style={{ fontFamily: DISPLAY, letterSpacing: -1, lineHeight: 0.95, color: pc(parts, 'numColor', pal.ink), maxWidth: '100%' }} />
               {dateLine(m) ? <FitLine size={Math.max(10, unitSize - 3)} style={{ fontFamily: MONO, letterSpacing: 1.2, opacity: 0.6, color: pc(parts, 'subColor', undefined) }}>{dateLine(m).toUpperCase()}</FitLine> : null}
             </>
@@ -152,7 +152,7 @@ export function MilestoneCards({ palette: pal, width = 1080, height = 1080, team
                 <AutoFitText text={String(m.first).toUpperCase()} max={firstSize} min={9} lines={1}
                   style={{ fontFamily: DISPLAY, letterSpacing: 1.5, opacity: 0.75, lineHeight: 1, color: pc(parts, 'firstColor', undefined), maxWidth: '100%', textAlign: wide ? 'left' : 'center' }} />
               ) : null}
-              <AutoFitText text={m.last} max={nameMax} min={12} lines={1}
+              <AutoFitText text={m.last} max={nameMax} min={12} lines={1} slack={EXPORT_SLACK}
                 style={{ fontFamily: DISPLAY, letterSpacing: 1, lineHeight: 1, maxWidth: '100%', textAlign: wide ? 'left' : 'center' }} />
             </div>
           )

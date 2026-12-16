@@ -19,7 +19,7 @@
 //       scrim at `opacity` so text stays legible (the headline feature).
 //     · icon — a bundled 3D "thiings" glyph used as a faded watermark when no
 //       photo is supplied (auto-picked per preset, override in the editor).
-import { AutoFitText, BrandLockup, ClubLogo, GrainSVG, Halftone, Stripes } from './cricket-templates'
+import { AutoFitText, EXPORT_SLACK, BrandLockup, ClubLogo, GrainSVG, Halftone, Stripes } from './cricket-templates'
 import { IS_AFL, PLATFORM_NAME } from '../lib/sport'
 import { aspectOf, pick, share } from './postAspect'
 import { LayerRoot } from './postLayers'
@@ -1192,7 +1192,7 @@ export function EVT_Polaroid({ team, event = {}, width = 1080, height = 1080, pa
         <div style={{ flexShrink: 0 }}>
           <div style={{ fontFamily: HAND, fontWeight: 600, fontSize: 46, color: pc(parts, 'kickerColor', P.accent), lineHeight: 1, transform: 'rotate(-1deg)' }}>{event.kicker}</div>
           <div style={{ height: pick(aspect, { square: 128, portrait: 162, story: 176 }), marginTop: 4, display: 'flex', alignItems: 'flex-end' }}>
-            <AutoFitText text={event.title} max={tight ? 104 : 118} min={44} lines={1} measureDeps={[event.title]}
+            <AutoFitText text={event.title} max={tight ? 104 : 118} min={44} lines={1} slack={EXPORT_SLACK} measureDeps={[event.title]}
               style={{ fontFamily: MARKER, lineHeight: 0.9, color: pc(parts, 'title1Color', ink) }} />
           </div>
         </div>

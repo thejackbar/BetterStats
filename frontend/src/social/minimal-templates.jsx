@@ -20,7 +20,7 @@
 // Same rules as design-templates.jsx: every root child carries data-layer, the
 // sponsor strip stays clear (slotOf), photos go through FramedImage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
+import { AutoFitText, EXPORT_SLACK, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { niceName } from './card-kit'
@@ -238,7 +238,7 @@ function CleanPlayerPoster({ width, height, team = {}, palette, parts, player, t
       <div data-layer="Name" style={{ position: 'absolute', left: EDGE, top: nameY, width: textW, height: nameH, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
         {first && last && <div style={{ fontFamily: BODY, fontWeight: 500, fontSize: Math.round(44 * f), lineHeight: 1.05, letterSpacing: 1 }}>{first}</div>}
         <div style={{ height: Math.round(nameH * 0.62) }}>
-          <AutoFitText text={last || first || '—'} max={Math.round(nameH * 0.62)} min={36} lines={1} measureDeps={[last, first, width, height]} style={{ lineHeight: 0.95, textAlign: 'left' }} />
+          <AutoFitText text={last || first || '—'} max={Math.round(nameH * 0.62)} min={36} lines={1} slack={EXPORT_SLACK} measureDeps={[last, first, width, height]} style={{ lineHeight: 0.95, textAlign: 'left' }} />
         </div>
       </div>
       {lines.length > 0 && (

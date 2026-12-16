@@ -9,7 +9,7 @@
 // Same vocabulary as the roundup family (round-templates.jsx): a masthead, a
 // body and the sponsor strip, drawn on the club palette and the display font,
 // with every element addressable as a layer.
-import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText, CreditMark } from './cricket-templates'
+import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText, EXPORT_SLACK, CreditMark } from './cricket-templates'
 import { FOOT_BUG_W } from './round-templates'
 import { aspectOf, pick, grow } from './postAspect'
 import { LayerRoot } from './postLayers'
@@ -294,7 +294,7 @@ export function TeamOfWeekGrid({ palette: pal, width = 1080, height = 1080, team
                 ) : null}
               </div>
               <div style={{ height: bandH, background: bandBg, color: nameInk, padding: '0 10px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 3, boxSizing: 'border-box' }}>
-                <AutoFitText text={p.last} max={nameMax} min={11} lines={1}
+                <AutoFitText text={p.last} max={nameMax} min={11} lines={1} slack={EXPORT_SLACK}
                   style={{ fontFamily: DISPLAY, letterSpacing: 1, lineHeight: 1, maxWidth: '100%', textAlign: 'center' }} />
                 <Line text={t.line} size={lineSize} color={statInk} style={{ textAlign: 'center', fontWeight: 600 }} />
                 {t.grade ? <Line text={t.grade} size={Math.max(9, lineSize - 2)} color={gradeInk} style={{ textAlign: 'center', opacity: 0.7 }} /> : null}
@@ -343,7 +343,7 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
         {P.map((p, i) => {
           const t = p.totw || {}
           return (
-            <div key={p._id || i} style={{
+            <div key={p._id || i} data-fit-row style={{
               flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 16,
               borderBottom: i < n - 1 ? `1px solid ${pc(parts, 'dividerColor', pal.ink)}${pc(parts, 'dividerColor', null) ? '' : '1f'}` : 'none',
             }}>
@@ -353,7 +353,7 @@ export function TeamOfWeekBoard({ palette: pal, width = 1080, height = 1080, tea
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 {p.first ? <FitLine size={firstSize} style={{ fontFamily: DISPLAY, letterSpacing: 1.5, opacity: 0.7, lineHeight: 1, color: pc(parts, 'firstColor', undefined) }}>{String(p.first).toUpperCase()}</FitLine> : null}
-                <FitLine size={nameSize} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{p.last}</FitLine>
+                <FitLine size={nameSize} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined) }}>{p.last}</FitLine>
                 {t.grade || t.opp ? (
                   <Line text={[t.grade, t.opp ? `v ${t.opp}` : ''].filter(Boolean).join(' · ')} size={subSize} color={pc(parts, 'subColor', pal.ink)} style={{ opacity: 0.6, marginTop: 2, letterSpacing: 1.2 }} />
                 ) : null}
@@ -566,14 +566,14 @@ export function TeamOfWeekCards({ palette: pal, width = 1080, height = 1080, tea
                 ) : null}
               </div>
               <div style={{ height: bandH, background: bandBg, color: nameInk, padding: '0 8px', display: 'flex', flexDirection: 'column', justifyContent: 'center', boxSizing: 'border-box' }}>
-                <AutoFitText text={name} max={nameMax} min={8} measureDeps={[cardW]}
+                <AutoFitText text={name} max={nameMax} min={8} slack={EXPORT_SLACK} measureDeps={[cardW]}
                   style={{ fontFamily: BODY, fontWeight: 600, letterSpacing: 0.8, lineHeight: 1.1, textAlign: 'center' }} />
               </div>
               <div style={{
                 height: statH, color: statInk, padding: '0 8px', display: 'flex', flexDirection: 'column', justifyContent: 'center', boxSizing: 'border-box',
                 ...(panelBg ? { background: panelBg } : { backgroundColor: pal.primary, backgroundImage: 'linear-gradient(rgba(0,0,0,0.34), rgba(0,0,0,0.34))' }),
               }}>
-                <AutoFitText text={cardStat(t.line)} max={statMax} min={9} measureDeps={[cardW]}
+                <AutoFitText text={cardStat(t.line)} max={statMax} min={9} slack={EXPORT_SLACK} measureDeps={[cardW]}
                   style={{ fontFamily: BODY, fontWeight: 600, letterSpacing: 1, lineHeight: 1.1, textAlign: 'center' }} />
               </div>
             </div>

@@ -10,7 +10,7 @@
 // The size maths follows postAspect.js: all three post shapes are 1080 wide, so
 // the question is only where the extra height goes. The photo and the list take
 // it; the wordmark and the foot keep their pixels.
-import { Halftone, AutoFitText, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, featuredOf, heroSrcOf, heroRowMark, isHeroRow, LINEUP_MAX } from './cricket-templates'
+import { Halftone, AutoFitText, EXPORT_SLACK, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, featuredOf, heroSrcOf, heroRowMark, isHeroRow, LINEUP_MAX } from './cricket-templates'
 import { aspectOf, pick, share } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
@@ -187,7 +187,7 @@ export function SplitPoster({
       {/* The heading: side label and STARTING on the left, the outlined XI on the
           right, in one row. The wordmark shrinks to the room the XI leaves, so
           the two never cross whatever the club's display font. */}
-      <div data-layer="Starting heading" style={{
+      <div data-layer="Starting heading" data-fit-row style={{
         position: 'absolute', left: LIST_X - 34, right: EDGE, top: 48 + headShift, height: listTop - 48 - headShift - 24,
         display: 'flex', alignItems: 'flex-end', gap: 18,
       }}>
@@ -199,7 +199,7 @@ export function SplitPoster({
             </div>
           )}
           <div data-layer="Starting wordmark">
-            <AutoFitText text={pt(parts, 'title1', 'STARTING')} max={92} min={36} lines={1} pad={4}
+            <AutoFitText text={pt(parts, 'title1', 'STARTING')} max={92} min={36} lines={1} pad={4} slack={EXPORT_SLACK}
               style={{ fontFamily: DISPLAY, lineHeight: 1, letterSpacing: 1, color: pc(parts, 'title1Color', '#ffffff') }} />
           </div>
         </div>
@@ -224,7 +224,7 @@ export function SplitPoster({
                 fontFamily: NAME_FONT, fontWeight: 500, fontSize: nameMax, lineHeight: 1, color: pc(parts, 'numColor', '#ffffff'), opacity: 0.92,
               }}>{i + 1}.</div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <AutoFitText max={nameMax} min={12} lines={1} pad={6}
+                <AutoFitText max={nameMax} min={12} lines={1} pad={6} slack={EXPORT_SLACK}
                   measureDeps={[p.captain, p.viceCaptain, p.keeper, p.debut, p.milestone ? 1 : 0]}
                   style={{ fontFamily: NAME_FONT, fontWeight: 800, letterSpacing: 0.2, lineHeight: 1.1, color: pc(parts, 'nameColor', '#ffffff') }}>
                   {`${p.first || ''} ${p.last || ''}`.trim().toUpperCase()}
@@ -249,9 +249,9 @@ export function SplitPoster({
         position: 'absolute', left: 32, bottom: footBottom + 42, width: 280,
         textShadow: '0 3px 14px rgba(4,12,30,0.5)',
       }}>
-        <AutoFitText text={(team.name || '').toUpperCase()} max={36} min={16} lines={1}
+        <AutoFitText text={(team.name || '').toUpperCase()} max={36} min={16} lines={1} slack={EXPORT_SLACK}
           style={{ fontFamily: NAME_FONT, fontWeight: 800, letterSpacing: 0.2, lineHeight: 1.12, color: pc(parts, 'clubColor', accent) }} />
-        <AutoFitText text={`${pt(parts, 't11Vs', 'VS')} ${(opponent.name || '').toUpperCase()}`.trim()} max={36} min={16} lines={1}
+        <AutoFitText text={`${pt(parts, 't11Vs', 'VS')} ${(opponent.name || '').toUpperCase()}`.trim()} max={36} min={16} lines={1} slack={EXPORT_SLACK}
           style={{ fontFamily: NAME_FONT, fontWeight: 800, letterSpacing: 0.2, lineHeight: 1.12, color: pc(parts, 'oppColor', '#ffffff') }} />
       </div>
       <div data-layer="Venue and time" style={{

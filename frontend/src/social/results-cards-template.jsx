@@ -25,6 +25,7 @@ import { pc, pt, pcAlpha, inkOn, registerParts, colorPart, textPart, alphaPart, 
 import { perfKeys } from './round-templates'
 import { matchStory } from './matchStory'
 import { FitLine } from './kit'
+import { EXPORT_PINCH } from './cricket-templates'
 
 const FONT = "var(--social-display-font, 'Anton', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 400)'
@@ -89,7 +90,9 @@ function useSharedFit(listRef, cap) {
         const prev = el.style.fontSize
         el.style.fontSize = `${cap}px`
         const room = el.parentElement ? el.parentElement.clientWidth : 0
-        const need = el.scrollWidth
+        // Room for the phone export, which draws each letter a little wider
+        // than this screen measured it (EXPORT_PINCH in cricket-templates).
+        const need = el.scrollWidth + Array.from((el.textContent || '').trim()).length * EXPORT_PINCH * cap
         el.style.fontSize = prev
         if (room > 0 && need > room) best = Math.min(best, (cap * room) / need)
       })

@@ -16,7 +16,7 @@
 // Same rules as design-templates.jsx: every root child carries data-layer, each
 // layout keeps its sponsor strip clear (slotOf), photos go through FramedImage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { AutoFitText, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
+import { AutoFitText, EXPORT_SLACK, ClubLogo, CreditMark, heroSrcOf, featuredOf, MilestoneBadge, heroRowMark, isHeroRow } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { niceName } from './card-kit'
@@ -84,7 +84,7 @@ export function SignedStamp({ width = 1080, height = 1080, team = {}, palette = 
         border: `${Math.round(12 * f)}px solid ${stampC}`, outline: `${Math.round(4 * f)}px solid ${stampC}`, outlineOffset: Math.round(8 * f),
         transform: 'rotate(-12deg)', textAlign: 'center', color: stampC, padding: `${Math.round(10 * f)}px ${Math.round(22 * f)}px`, boxSizing: 'border-box', mixBlendMode: 'screen',
       }}>
-        <AutoFitText text={word} max={Math.round(170 * f)} min={40} lines={1} measureDeps={[word, width]} style={{ lineHeight: 1, letterSpacing: 6 }} />
+        <AutoFitText text={word} max={Math.round(170 * f)} min={40} lines={1} slack={EXPORT_SLACK} measureDeps={[word, width]} style={{ lineHeight: 1, letterSpacing: 6 }} />
         {texture && <Paths layer="Stamp wear" paths={grungePaths(Math.round(640 * f), Math.round(190 * f), 3)} color={tone} width={Math.round(640 * f)} height={Math.round(190 * f)} opacity={0.9} />}
       </div>
       <div data-layer="Name" style={{ position: 'absolute', left: EDGE, right: EDGE, top: nameY }}>

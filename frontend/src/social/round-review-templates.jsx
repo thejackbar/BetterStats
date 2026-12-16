@@ -14,7 +14,7 @@
 // Same frame as the team of the week and milestones (totw-templates.jsx): a
 // masthead, a body and the sponsor strip, on the workspace palette and display
 // font, every element a layer.
-import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText } from './cricket-templates'
+import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText, EXPORT_SLACK } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { slotTW, bandFrame, bandFooter } from './totw-templates'
@@ -119,10 +119,10 @@ function StatList({ label, rows, pal, parts, rowH, nameMax, figMax, crest }) {
       <div style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 3, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent), paddingBottom: 8, borderBottom: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`, flexShrink: 0 }}>{up(label)}</div>
       {rows.length === 0 ? <div style={{ fontFamily: MONO, fontSize: 14, opacity: 0.5, paddingTop: 12 }}>NONE THIS ROUND</div> : null}
       {rows.map((r, i) => (
-        <div key={i} style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}`, minWidth: 0 }}>
+        <div key={i} data-fit-row style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}`, minWidth: 0 }}>
           <Crest src={r.logo} name={r.team} size={crest} pal={pal} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <AutoFitText text={up(r.name)} max={nameMax} min={14} lines={1}
+            <AutoFitText text={up(r.name)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK}
               style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
             <div style={{ fontFamily: MONO, fontSize: Math.max(11, Math.round(nameMax * 0.4)), letterSpacing: 1, opacity: 0.65, marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'subColor', undefined) }}>
               {up([r.team, r.opp ? `V ${r.opp}` : '', r.comp].filter(Boolean).join(' · '))}
@@ -228,15 +228,15 @@ export function ReviewMatch({ palette: pal, width = 1080, height = 1080, team = 
             <FitLine size={14} style={{ fontFamily: MONO, letterSpacing: 2.5, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>
               {up([g.comp, g.when, g.venue].filter(Boolean).join(' · '))}
             </FitLine>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 6, minWidth: 0 }}>
+            <div data-fit-row style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 6, minWidth: 0 }}>
               <Crest src={g.homeLogo} name={g.home} size={crest} pal={pal} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <AutoFitText text={up(g.home)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
+                <AutoFitText text={up(g.home)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
                 {g.homeRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.homeRank)} ON THE LADDER`}</div> : null}
               </div>
               <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nameMax * 1.1), color: pc(parts, 'numColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
-                <AutoFitText text={up(g.away)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: 'right' }} />
+                <AutoFitText text={up(g.away)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: 'right' }} />
                 {g.awayRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.awayRank)} ON THE LADDER`}</div> : null}
               </div>
               <Crest src={g.awayLogo} name={g.away} size={crest} pal={pal} />
@@ -319,7 +319,7 @@ function listFrame({ pal, width, height, team, review, parts, kicker, title1, ti
         {header ? <div style={{ height: headH, flexShrink: 0, display: 'flex', alignItems: 'flex-end', paddingBottom: 6, borderBottom: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`, fontFamily: MONO, fontSize: 13, letterSpacing: 2, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{header}</div> : null}
         {R.length === 0 ? empty(pal, emptyText) : null}
         {R.map((r, i) => (
-          <div key={i} style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, borderBottom: i < R.length - 1 ? `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}` : 'none' }}>
+          <div key={i} data-fit-row style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, borderBottom: i < R.length - 1 ? `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}` : 'none' }}>
             {renderRow(r, i, rowH)}
           </div>
         ))}
@@ -351,7 +351,7 @@ export function ReviewResults({ palette: pal, width = 1080, height = 1080, team 
         <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, flexDirection: right ? 'row-reverse' : 'row', opacity: won ? 1 : 0.62 }}>
           <Crest src={logo} name={name} size={Math.round(z.crest * 0.8)} pal={pal} />
           <div style={{ minWidth: 0, flex: 1, textAlign: right ? 'right' : 'left' }}>
-            <AutoFitText text={up(name)} max={nm} min={12} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
+            <AutoFitText text={up(name)} max={nm} min={12} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
           </div>
           <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nm * 1.1), color: won ? pc(parts, 'statColor', pal.accent) : pc(parts, 'nameColor', pal.ink), flexShrink: 0, whiteSpace: 'nowrap' }}>{score}</div>
         </div>
@@ -380,7 +380,7 @@ function rankedRow(pal, parts, rowH, { rank, logo, name, sub, value, valueSmall 
       {rank !== undefined ? <div style={{ fontFamily: MONO, fontSize: Math.round(z.sub * 1.3), fontWeight: 700, color: pc(parts, 'numColor', pal.accent), width: Math.round(z.sub * 2.4), flexShrink: 0 }}>{rank}</div> : null}
       <Crest src={logo} name={name} size={z.crest} pal={pal} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <AutoFitText text={up(name)} max={z.name} min={13} lines={1} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
+        <AutoFitText text={up(name)} max={z.name} min={13} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
         {sub ? <FitLine size={z.sub} style={{ fontFamily: MONO, letterSpacing: 1, opacity: 0.65, marginTop: 4, color: pc(parts, 'subColor', undefined) }}>{up(sub)}</FitLine> : null}
       </div>
       <div style={{ flexShrink: 0, textAlign: 'right', maxWidth: '45%' }}>
@@ -426,7 +426,7 @@ export function ReviewLadder({ palette: pal, width = 1080, height = 1080, team =
         <>
           <div style={{ fontFamily: MONO, fontSize: Math.round(z.sub * 1.3), fontWeight: 700, color: pc(parts, 'numColor', pal.accent), width: Math.round(z.sub * 2.4), flexShrink: 0 }}>{r.rank}</div>
           <Crest src={r.logo} name={r.team} size={Math.round(z.crest * 0.85)} pal={pal} />
-          <div style={{ flex: 1, minWidth: 0 }}><AutoFitText text={up(r.team)} max={z.name} min={13} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 0 }}><AutoFitText text={up(r.team)} max={z.name} min={13} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} /></div>
           <div style={{ ...num, width: 70, opacity: 0.7 }}>{r.played ?? ''}</div>
           <div style={{ ...num, width: 90, opacity: 0.7 }}>{`${r.won ?? 0}-${r.lost ?? 0}`}</div>
           <div style={{ ...num, width: 90, color: pc(parts, 'statColor', pal.accent) }}>{r.points ?? 0}</div>
@@ -451,7 +451,7 @@ export function ReviewFixtures({ palette: pal, width = 1080, height = 1080, team
         <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, flexDirection: right ? 'row-reverse' : 'row', opacity: name === 'Bye' ? 0.55 : 1 }}>
           {name === 'Bye' ? null : <Crest src={logo} name={name} size={Math.round(z.crest * 0.8)} pal={pal} />}
           <div style={{ minWidth: 0, flex: 1, textAlign: right ? 'right' : 'left' }}>
-            <AutoFitText text={up(name)} max={nm} min={12} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
+            <AutoFitText text={up(name)} max={nm} min={12} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
             {rank ? <div style={{ fontFamily: MONO, fontSize: Math.max(9, z.sub - 2), opacity: 0.6, letterSpacing: 1 }}>{up(rank)}</div> : null}
           </div>
         </div>
