@@ -1,8 +1,8 @@
 export default {
   version: 'v9.175.0',
   date: '2026-12-16',
-  // Above v9.174.18's sortKey (2026-12-16T21:00:00Z). Check origin/main at merge time.
-  sortKey: '2026-12-16T22:00:00Z',
+  // Above v9.174.18.1's sortKey (2026-12-16T22:00:00Z). Check origin/main at merge time.
+  sortKey: '2026-12-16T23:00:00Z',
   title: 'Mid Season Review: your season so far, as a carousel',
   items: [
     'New in BetterSocials: Mid Season Review. It reads your club\'s games live and lays out results by grade, the run makers, wicket takers and safe hands, the best knocks and spells, month by month runs and wickets, and the milestones players reached.',
