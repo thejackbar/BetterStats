@@ -90,9 +90,11 @@ export function NotPlayedDialog({ row, reasons, onClose, onDone }) {
 
         {row.status === 'fielded' && (
           <p className="text-xs text-pb-text mb-4 rounded border border-pb-accent/40 p-3" data-testid="sub-fielder-note">
-            {row.player_name} has a fielding line in this game. If they were a substitute fielder, the catch, stumping
-            or run out was taken as a sub, so it comes off their fielding figures along with the game. The scorecard
-            still shows it.
+            {row.player_name} has a fielding line in this game.{' '}
+            {reason === 'sub_fielder'
+              ? 'As a substitute fielder the catch, stumping or run out stays on their fielding figures. Only the game comes off, unless your club settings count substitute fielder games.'
+              : 'With this reason the catch, stumping or run out comes off their fielding figures along with the game. If they took it as a substitute fielder, pick Substitute fielder to keep it.'}
+            {' '}The scorecard shows it either way.
           </p>
         )}
 
