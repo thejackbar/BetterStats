@@ -18,14 +18,16 @@ drift. The lifespan re-runs the list on every boot, so every statement is idempo
     puts the app's own judgement back. ``swapped_adjustment_id`` is the season adjustment the club
     moved onto this game (a -1 typed before this existed), so undoing the mark restores it.
 
-    ``source`` is NULL for a mark made on the match page or the Adjustments screen, and ``premiers``
+    ``source`` is NULL for a mark made on the match page or the Adjustments screen, ``premiers``
     for one written by giving the player 12th Man or 13th Man in the Premiers squad editor, so taking
-    that role off takes the mark off and leaves a mark the club made by hand alone.
+    that role off takes the mark off and leaves a mark the club made by hand alone, and ``ca_matched``
+    for one the app made where CA's per-grade total and the scorecard agree (services/ca_matched_extras).
+    Taking a ``ca_matched`` mark off keeps that game as played (``game_check_dismissals``).
 
 ``organisations.count_sub_fielder_games``
     The club's choice for a player it marked as a substitute fielder (reason ``sub_fielder``). FALSE,
-    the default, follows Play Cricket: a sub's game is not one of the player's games and the catch
-    is not theirs. TRUE counts the game and the fielding line, and the mark stays only as a label.
+    the default, follows Play Cricket and CA's own totals: a sub's game is not one of the player's games.
+    The catch is theirs either way (v9.174.14). TRUE counts the game, and the mark stays only as a label.
     Every reader asks ``in_force_sql`` whether a mark takes the game off, so the two cannot drift.
 
 ``game_sheet_checks``

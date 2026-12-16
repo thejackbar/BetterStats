@@ -334,9 +334,13 @@ async def snapshot(db: AsyncSession, exclusion_id: int) -> Optional[dict]:
     return out
 
 
-async def unmark(db: AsyncSession, org_id, exclusion_id: int) -> Optional[dict]:
+async def unmark(db: AsyncSession, org_id, exclusion_id: int, remember: bool = True) -> Optional[dict]:
     """Take a mark off: the app's own judgement of the appearance comes back, and a season
-    adjustment the mark absorbed is restored. Returns the snapshot of what was removed. No commit."""
+    adjustment the mark absorbed is restored. Returns the snapshot of what was removed. No commit.
+
+    A mark the app made from CA's grade total (source `ca_matched`) is remembered as kept as played, so
+    it is not made again; `remember=False` is for the script that undoes a whole run of them.
+    """
     snap = await snapshot(db, exclusion_id)
     if snap is None or snap["organisation_id"] != str(org_id):
         return None
@@ -352,6 +356,16 @@ async def unmark(db: AsyncSession, org_id, exclusion_id: int) -> Optional[dict]:
              WHERE id = :i AND organisation_id = CAST(:org AS UUID)"""),
             {"i": snap["swapped_adjustment_id"], "org": str(org_id)})
     await db.execute(text("DELETE FROM game_exclusions WHERE id = :i"), {"i": exclusion_id})
+    if remember and snap.get("source") == "ca_matched":
+        # The app made this mark (services/ca_matched_extras) and a person took it off: keep the game as
+        # played, so the next sync does not mark it again. The same row "Keep as played" writes.
+        await db.execute(text("""
+            INSERT INTO game_check_dismissals (organisation_id, game_id, player_id, dismissed_by)
+            SELECT CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), NULL
+             WHERE NOT EXISTS (SELECT 1 FROM game_check_dismissals
+                                WHERE organisation_id = CAST(:org AS UUID)
+                                  AND game_id = CAST(:g AS UUID) AND player_id = CAST(:p AS UUID))"""),
+            {"org": str(org_id), "g": snap["game_id"], "p": snap["player_id"]})
     return snap
 
 
@@ -437,6 +451,27 @@ async def suggestions(db: AsyncSession, org_id, limit: int = 500) -> dict:
         if row is None or not row["can_mark"]:
             continue
         out.append({**row, "our_season_total": int(f["ours"]), "ca_season_total": int(f["ca"])})
+    # The same test per GRADE, against CA's per-grade total (`ca_matched_extras.grade_gaps`). Sharper
+    # than the season (one grade, not a whole season of candidates), and it reaches a game where the
+    # player's only line is fielding: a substitute fielder's catch, which the season test above reads as
+    # a game played. What the sync could not settle by itself (more extras than the gap, or none on the
+    # card) lands here. No scorecard is read.
+    from app.services import ca_matched_extras
+    by_key = {(r["player_id"], r["game_id"]): r for r in out}
+    for grp in await ca_matched_extras.grade_gaps(db, org_id):
+        for c in grp["candidates"]:
+            key = (grp["player_id"], c["game_id"])
+            row = by_key.get(key)
+            if row is None:
+                if len(out) >= limit:
+                    truncated = True
+                    break
+                row = await one(db, org_id, c["game_id"], grp["player_id"])
+                if row is None or not row["can_mark"]:
+                    continue
+                out.append(row)
+                by_key[key] = row
+            row.update(our_grade_total=grp["held"], ca_grade_total=grp["ca"], gap_grade_name=grp["grade_name"])
     out.sort(key=lambda r: (r["player_name"] or "", r["played_at"] or ""))
     return {"items": out, "truncated": truncated}
 

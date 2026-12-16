@@ -1371,6 +1371,21 @@ async def _sync_organisation_impl(
                 import traceback as _tb4
                 logger.error(f"Import reconcile failed for {org_id_str}: {e}\n{_tb4.format_exc()}")
 
+        # Extras CA's own per-grade total leaves out (a 12th man, a sub fielder with a
+        # catch): marked where CA's grade total and the card's shape agree, before the
+        # milestone pass below counts them. Bounded (`SYNC_MAX_CARDS` cards a run) and
+        # skipped when the match pull failed, since short scorecards make any gap a
+        # guess. History is `app.scripts.mark_ca_matched_extras`. Never raises.
+        if run_tail_passes and not stats.get("match_pull_failed"):
+            from app.services import ca_matched_extras
+            from app.services import grassroots_scores_client as _grc
+            async with async_session_maker() as cx_session:
+                cx_done = await ca_matched_extras.run_for_seasons(
+                    cx_session, org_id, active_season_ids, _grc.get_match_scorecard)
+            if cx_done:
+                stats["ca_matched_extras"] = len(cx_done)
+                touched_player_ids.update(uuid.UUID(d["player_id"]) for d in cx_done)
+
         # Recompute milestones against the figures the profile shows, now that
         # every source a career is counted from has landed. An incremental run
         # recomputes only the players whose season aggregates it just rewrote,

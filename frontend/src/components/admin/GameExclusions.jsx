@@ -23,8 +23,11 @@ const STATUS = {
 }
 
 export function statusNote(row) {
-  if (row.status === 'marked' && row.reason === 'sub_fielder') return `Substitute fielder: the game is off their games played, the catch stays theirs${row.note ? `. ${row.note}` : ''}`
-  if (row.status === 'marked') return `Marked by the club: ${row.reason_label || 'did not play'}${row.note ? `. ${row.note}` : ''}`
+  // `ca_matched`: the app marked it, where Cricket Australia's own grade total leaves the game out. Taking it
+  // off keeps the game as played for good.
+  const by = row.source === 'ca_matched' ? 'Marked automatically' : 'Marked by the club'
+  if (row.status === 'marked' && row.reason === 'sub_fielder') return `Substitute fielder${row.source === 'ca_matched' ? ' (marked automatically)' : ''}: the game is off their games played, the catch stays theirs${row.note ? `. ${row.note}` : ''}`
+  if (row.status === 'marked') return `${by}: ${row.reason_label || 'did not play'}${row.note ? `. ${row.note}` : ''}`
   if (row.status === 'sub_counted') return `Marked as a substitute fielder. Your club counts those games (Settings, Stats)${row.note ? `. ${row.note}` : ''}`
   return STATUS[row.status]?.note || ''
 }
@@ -341,9 +344,11 @@ export function GamesToCheck() {
     <div className="pb-card p-5" data-testid="games-to-check">
       <p className="font-mono text-[10px] tracking-wide3 text-pb-faint mb-1">GAMES TO CHECK</p>
       <p className="text-xs text-pb-faint mb-3">
-        Players named in a game where they did not bat, bowl or take a catch, in a season where we count more
-        games than Cricket Australia&apos;s total for them. These are often 12th man games. Nothing changes until
-        you choose: mark the game as not played, or keep it as played and it will not be listed again.
+        Players named in a game where they did not bat or bowl, in a season or grade where we count more games
+        than Cricket Australia&apos;s total for them. These are often 12th man or substitute fielder games. Where
+        the scorecard settles it, the app marks the game itself after a sync; these are the ones it could not
+        settle. Nothing changes until you choose: mark the game as not played, or keep it as played and it will
+        not be listed again.
       </p>
       {state.loading && <PbSpinner />}
       {state.error && <p className="text-pb-red text-sm">{state.error}</p>}
@@ -360,9 +365,17 @@ export function GamesToCheck() {
             onChanged={out => { setNotice(out?.summary || null); load() }}
             extra={(
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
-                <span className="text-xs text-pb-faint">
-                  {r.season_name}: we count {r.our_season_total}, Cricket Australia counts {r.ca_season_total}.
-                </span>
+                {r.our_grade_total != null && (
+                  <span className="text-xs text-pb-faint" data-testid="grade-totals">
+                    {[r.gap_grade_name, r.season_name].filter(Boolean).join(', ')}: we count {r.our_grade_total},
+                    {' '}Cricket Australia counts {r.ca_grade_total}.
+                  </span>
+                )}
+                {r.our_grade_total == null && r.our_season_total != null && (
+                  <span className="text-xs text-pb-faint">
+                    {r.season_name}: we count {r.our_season_total}, Cricket Australia counts {r.ca_season_total}.
+                  </span>
+                )}
                 <button type="button" className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-accent"
                   onClick={() => keep(r)} data-testid="keep-as-played">KEEP AS PLAYED</button>
               </div>

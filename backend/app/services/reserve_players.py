@@ -106,6 +106,105 @@ def classify(card: dict | None, guids: set[str]) -> dict:
     return out
 
 
+# ── Extras CA leaves out, read from the card's shape (`extra_shape`) ─────────────────────────────
+#
+# `_judge` above is what the sync and the backfill apply BY THEMSELVES, so it stays narrow. Three more
+# shapes name a player who was an extra, and each misses it (Tristram Fletcher, Applecross, read 318
+# against CA's 315; all three games are his, and CA's per-grade totals leave each one out):
+#
+#   SUB_FIELDER_EXTRA  beyond the XI and the only line is fielding: a substitute fielder who took a
+#                      catch (2009 T20, 12th of 12, Did Not Bat at 12; 2013 3rd Grade, 13th of 13, off a
+#                      12-name card). `_judge` reads any fielding row as HAS_STATS.
+#   OFF_CARD_EXTRA     off a batting card that already holds 11 or more names. The team sheet is not in
+#                      batting order, so the sheet slot says nothing (2022: 3rd of 13 on the sheet, off a
+#                      12-name card); `_judge` reads that as INSIDE_XI.
+#   DNB_BEYOND_XI      Did Not Bat at order 12 or later. CA counts this one as often as not (a 2017 10th
+#                      Grade game of his is counted), so it is never acted on without CA's own total.
+#
+# None of these is applied on shape alone: `services/ca_matched_extras` marks a game only where CA's
+# per-grade total is below the games we hold in that grade, so CA itself agrees a game is extra.
+SUB_FIELDER_EXTRA = "SUB_FIELDER_EXTRA"
+OFF_CARD_EXTRA = "OFF_CARD_EXTRA"
+DNB_BEYOND_XI = "DNB_BEYOND_XI"
+EXTRA_CODES = (SUB_FIELDER_EXTRA, OFF_CARD_EXTRA, DNB_BEYOND_XI)
+
+_FIELD_KEYS = ("totalCatches", "catches", "wicketKeeperCatches", "runOuts", "unassistedRunOuts",
+               "assistedRunOuts", "stumpings")
+
+
+def _counts(row: dict) -> bool:
+    """A fielding row with something in it. CA lists fielders with all zeros too."""
+    for k in _FIELD_KEYS:
+        try:
+            if int(row.get(k) or 0) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def extra_shape(card: dict | None, guids: set[str]) -> dict:
+    """Is the player (any id in `guids`, lower-case) an extra beyond the XI on CA's card?
+
+    Returns {code, position, slot, sheet}. `code` is one of `EXTRA_CODES`, or None for anything else
+    (they batted or bowled, they are inside the XI, their side never batted, no card). `position` is
+    where they sit past the XI: their batting order if they are on the card, else one past the card,
+    else their sheet slot; 12 reads as a 12th man and 13 or later as a 13th man.
+    """
+    out = {"code": None, "position": None, "slot": None, "sheet": None}
+    if not card or not card.get("teams"):
+        return out
+    team, slot = None, None
+    for t in card["teams"]:
+        for i, p in enumerate(t.get("players") or []):
+            if _lower(p.get("participantId")) in guids:
+                team, slot = t, i + 1
+                break
+        if team is not None:
+            break
+    if team is None:
+        return out
+    out.update(slot=slot, sheet=len(team.get("players") or []))
+    tid = team.get("id")
+    card_len = 0          # the most names on one of this side's batting cards, the player left out
+    on_card = []          # the player's own rows on those cards
+    fielded = False
+    side_batted = False
+    for inn in card.get("innings") or []:
+        if inn.get("battingTeamId") == tid and inn.get("batting"):
+            side_batted = True
+            others = {_lower(b.get("participantId")) for b in inn["batting"]
+                      if _lower(b.get("participantId")) not in guids}
+            card_len = max(card_len, len(others))
+            on_card += [b for b in inn["batting"] if _lower(b.get("participantId")) in guids]
+        for row in inn.get("bowling") or []:
+            if _lower(row.get("participantId")) in guids:
+                return out          # they bowled: they played
+        for row in inn.get("fielding") or []:
+            if _lower(row.get("participantId")) in guids and _counts(row):
+                fielded = True
+    if not side_batted:
+        return out
+    if any(_lower(b.get("dismissalType")) not in _DNB_TEXT for b in on_card):
+        return out                  # they batted: they played
+    if on_card:
+        orders = [int(b.get("batOrder") or 0) for b in on_card]
+        position = max(orders) if orders else 0
+        if position <= XI:
+            return out
+        code = SUB_FIELDER_EXTRA if fielded else DNB_BEYOND_XI
+    else:
+        if card_len >= XI:
+            position = card_len + 1
+        elif slot > XI:
+            position = slot
+        else:
+            return out
+        code = SUB_FIELDER_EXTRA if fielded else OFF_CARD_EXTRA
+    out.update(code=code, position=position)
+    return out
+
+
 def card_is_settled(card: dict | None) -> bool:
     """Can this card say who was NOT in the match?
 
