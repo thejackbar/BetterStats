@@ -22,6 +22,12 @@ drift. The lifespan re-runs the list on every boot, so every statement is idempo
     for one written by giving the player 12th Man or 13th Man in the Premiers squad editor, so taking
     that role off takes the mark off and leaves a mark the club made by hand alone.
 
+``organisations.count_sub_fielder_games``
+    The club's choice for a player it marked as a substitute fielder (reason ``sub_fielder``). FALSE,
+    the default, follows Play Cricket: a sub's game is not one of the player's games and the catch
+    is not theirs. TRUE counts the game and the fielding line, and the mark stays only as a label.
+    Every reader asks ``in_force_sql`` whether a mark takes the game off, so the two cannot drift.
+
 ``game_sheet_checks``
     A side's team sheet with more than 11 names that the club has looked over (every such sheet named
     at least one extra, often a sub fielder in older seasons and finals). Kept so the list does not
@@ -31,6 +37,25 @@ drift. The lifespan re-runs the list on every boot, so every statement is idempo
     A suggestion on the "Games to check" list the club looked at and kept as played. Kept so the
     list does not offer it again.
 """
+
+SUB_FIELDER = "sub_fielder"
+
+# Added to the organisations table here, and again in services/superseded_ddl (whose fielding view
+# reads it) so either list can run first.
+ORG_COLUMN = ("ALTER TABLE organisations ADD COLUMN IF NOT EXISTS "
+              "count_sub_fielder_games BOOLEAN NOT NULL DEFAULT FALSE")
+
+
+def in_force_sql(alias: str) -> str:
+    """TRUE when the mark `alias` (a game_exclusions row) takes the game off the player.
+
+    Every mark does, except a substitute fielder mark of a club that counts substitute games. The
+    one place this rule is written: the fielding view, fees, sync's reapply and the boot heal all
+    read it.
+    """
+    return (f"NOT ({alias}.reason = '{SUB_FIELDER}' AND EXISTS (SELECT 1 FROM organisations _gxo "
+            f"WHERE _gxo.id = {alias}.organisation_id AND _gxo.count_sub_fielder_games))")
+
 
 STATEMENTS: list[str] = [
     """CREATE TABLE IF NOT EXISTS game_exclusions (
@@ -67,12 +92,15 @@ STATEMENTS: list[str] = [
         checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         CONSTRAINT uq_game_sheet_checks UNIQUE (organisation_id, game_id, team_name)
     )""",
+    ORG_COLUMN,
     # Self-heal on every boot: a club's mark is written onto the appearance again wherever a sync,
-    # a rebuild or a backfill script has put the flag back. Touches only rows that need it.
+    # a rebuild or a backfill script has put the flag back. Touches only rows that need it, and
+    # leaves alone a substitute fielder mark of a club that counts those games.
     """UPDATE game_appearances ga SET is_reserve = TRUE
          FROM game_exclusions e
         WHERE e.game_id = ga.game_id AND e.player_id = ga.player_id
-          AND ga.is_reserve IS NOT TRUE""",
+          AND ga.is_reserve IS NOT TRUE
+          AND """ + in_force_sql("e"),
 ]
 
 DOWNGRADE: list[str] = [

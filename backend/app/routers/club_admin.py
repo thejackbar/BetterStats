@@ -940,6 +940,8 @@ class SettingsPatch(BaseModel):
     public_show_opening: Optional[bool] = None
     public_show_gender: Optional[bool] = None
     include_fill_ins_in_stats: Optional[bool] = None
+    # Whether a game a player was marked as a substitute fielder in counts (services/game_exclusions.py).
+    count_sub_fielder_games: Optional[bool] = None
     # Which grade categories count towards the club's stats by default
     # (migration 228) — a list of grade_labels.GRADE_CATEGORIES keys, or null to
     # clear back to the platform default of everything-except-junior. An empty
@@ -1138,6 +1140,7 @@ async def get_settings(
         "public_show_opening": bool(club.public_show_opening),
         "public_show_gender": bool(club.public_show_gender),
         "include_fill_ins_in_stats": bool(club.include_fill_ins_in_stats),
+        "count_sub_fielder_games": bool(club.count_sub_fielder_games),
         # The stored preference (null when the club has never set one) alongside
         # what that actually resolves to, so the settings screen can show the
         # effective selection without re-deriving the fallback itself.
@@ -1218,6 +1221,15 @@ async def patch_settings(
         club.public_show_gender = bool(data.public_show_gender)
     if data.include_fill_ins_in_stats is not None:
         club.include_fill_ins_in_stats = bool(data.include_fill_ins_in_stats)
+    sub_players: list = []
+    if data.count_sub_fielder_games is not None and bool(data.count_sub_fielder_games) != bool(club.count_sub_fielder_games):
+        # The fielding view reads the setting live; the appearance flags are written again here so
+        # every games-played count follows in the same commit.
+        from app.services import game_exclusions as _gx
+        club.count_sub_fielder_games = bool(data.count_sub_fielder_games)
+        await db.flush()
+        await _gx.apply_sub_fielder_setting(db, club.id)
+        sub_players = await _gx.sub_fielder_players(db, club.id)
     if data.stats_grade_categories is not None:
         picked = grade_scope.normalise_categories(data.stats_grade_categories)
         # A selection that survives normalisation to nothing — an empty list, or
@@ -1291,6 +1303,11 @@ async def patch_settings(
     )
 
     await db.commit()
+    if sub_players:
+        from app.routers.manual_entries import _recompute_milestones
+        from app.services import public_cache
+        await _recompute_milestones(db, club.id, sub_players)
+        public_cache.schedule(club.id, "exclusion")
     return {"status": "updated"}
 
 

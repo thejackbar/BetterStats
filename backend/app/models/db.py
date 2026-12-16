@@ -349,6 +349,9 @@ class Organisation(Base):
     # all-time club records — those are already scoped to a `players` join
     # that a NULL player_id naturally never matches.
     include_fill_ins_in_stats = Column(Boolean, nullable=False, server_default="true", default=True)
+    # Raw-SQL column (services/game_exclusion_ddl.ORG_COLUMN): whether a game a player was marked as a
+    # substitute fielder in counts as one of their games.
+    count_sub_fielder_games = Column(Boolean, nullable=False, server_default="false", default=False)
     # Show the club crest beside the club name in public page headers
     # (migration 226). Opt-in: a club that has uploaded a logo used to see it
     # only in the menu bar, and turning this on for everyone would change every

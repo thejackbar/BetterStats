@@ -156,6 +156,7 @@ export default function AdminSettings() {
         public_show_opening: !!s.public_show_opening,
         public_show_gender: !!s.public_show_gender,
         include_fill_ins_in_stats: !!s.include_fill_ins_in_stats,
+        count_sub_fielder_games: !!s.count_sub_fielder_games,
         stats_grade_categories: s.effective_stats_grade_categories || [],
         stats_auto_show_played_grades: s.stats_auto_show_played_grades !== false,
         // Blank means "no club preference", which is not the same as 0 (no
@@ -694,6 +695,25 @@ export default function AdminSettings() {
               <span className="leading-tight">
                 <span className="text-pb-text text-sm">Show fill-ins in partnerships &amp; fielding</span>
                 <span className="font-mono text-[10px] text-pb-faintest block">Off shows those two cards with registered players only</span>
+              </span>
+            </label>
+          </div>
+
+          {/* --- Substitute fielders --- */}
+          <div className="pt-5 pb-hairline-t">
+            <label className={LABEL}>Substitute fielders</label>
+            <p className="font-mono text-[10px] text-pb-faintest mb-3">
+              Cricket Australia's scorecard can't tell a substitute fielder from a player in the side, so a sub's
+              game and catch count until you mark it. Mark the game from the match page or from Adjustments, with
+              the reason Substitute fielder. This decides what that mark does. Play Cricket does not count them.
+            </p>
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input type="checkbox" checked={!!form.count_sub_fielder_games}
+                onChange={e => setForm(f => ({ ...f, count_sub_fielder_games: e.target.checked }))}
+                className="accent-pb-accent mt-0.5 shrink-0" data-testid="count-sub-fielder-games" />
+              <span className="leading-tight">
+                <span className="text-pb-text text-sm">Count games as a substitute fielder</span>
+                <span className="font-mono text-[10px] text-pb-faintest block">Off takes the game and any catch off the player, as Play Cricket does</span>
               </span>
             </label>
           </div>

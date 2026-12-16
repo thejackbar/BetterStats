@@ -25,6 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.bowling_style import bowling_class, bowling_label
 from app.services import rate_coverage as rc
+from app.services.game_status import appearance_counts_as_match
+
+# Being on the team sheet is not a game together: a player dropped from the final sheet, a 12th man
+# and one the club marked as not having played (services/game_exclusions.py) are on
+# `game_appearances` too. The same predicate every games-played count reads decides it here, for
+# the focal player and the teammate alike.
+_PLAYED = appearance_counts_as_match("ga")
 
 # The focal games universe ("og") — canonical ownership predicate + re-derived
 # result, mirroring aggregations._club_results (migrations 167/169). grades are
@@ -103,7 +110,8 @@ async def teammates(session: AsyncSession, org_id: str, player_id: str,
         text(
             f"""
             WITH {_og_cte(scope)},
-            mine AS (SELECT DISTINCT game_id FROM game_appearances WHERE player_id = CAST(:pid AS UUID)),
+            mine AS (SELECT DISTINCT ga.game_id FROM game_appearances ga
+                      WHERE ga.player_id = CAST(:pid AS UUID) AND {_PLAYED}),
             shared AS (SELECT og.id, og.result FROM og JOIN mine ON mine.game_id = og.id)
             SELECT p.id::text AS id,
                    COALESCE(p.display_name_override, p.name) AS name,
@@ -114,6 +122,7 @@ async def teammates(session: AsyncSession, org_id: str, player_id: str,
                    COUNT(*) FILTER (WHERE shared.result IN ('DRAW', 'TIE')) AS draws
             FROM shared
             JOIN game_appearances ga ON ga.game_id = shared.id AND ga.player_id <> CAST(:pid AS UUID)
+                                    AND {_PLAYED}
             -- Org-scope the teammate. A shared fixture between two synced clubs is
             -- one `games` row holding both sides' appearances, so without this the
             -- opposition reads as people you have played alongside.
@@ -143,8 +152,8 @@ async def teammates(session: AsyncSession, org_id: str, player_id: str,
 def _split_ctes(scope) -> str:
     return f"""
     WITH {_og_cte(scope)},
-    pg AS (SELECT DISTINCT game_id FROM game_appearances WHERE player_id = CAST(:p AS UUID)),
-    xg AS (SELECT DISTINCT game_id FROM game_appearances WHERE player_id = CAST(:x AS UUID)),
+    pg AS (SELECT DISTINCT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:p AS UUID) AND {_PLAYED}),
+    xg AS (SELECT DISTINCT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:x AS UUID) AND {_PLAYED}),
     pgames AS (
         SELECT og.id, og.result, (og.id IN (SELECT game_id FROM xg)) AS with_x
         FROM og JOIN pg ON pg.game_id = og.id

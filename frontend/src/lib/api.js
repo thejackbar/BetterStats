@@ -572,6 +572,8 @@ export const api = {
   unmarkNotPlayed: (gameId, playerId) =>
     request(`/games/${gameId}/not-played/${playerId}`, { method: 'DELETE' }),
   getPlayerGamesForExclusion: (playerId) => request(`/club-admin/game-exclusions/players/${playerId}/games`),
+  // A pasted scorecard link: that game's team list ({kind: 'game' | 'choose' | 'unknown'}, as matchLookup)
+  findExclusionGame: (link) => request(`/club-admin/game-exclusions/find-game?link=${encodeURIComponent(link)}`),
   // A whole match the club leaves out of its players' stats (a friendly, a pre-season cup).
   getStatExclusions: () => request('/club-admin/stat-exclusions'),
   lookupStatExclusion: (link) => request(`/club-admin/stat-exclusions/lookup?link=${encodeURIComponent(link)}`),

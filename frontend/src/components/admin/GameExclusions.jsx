@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../lib/api'
 import { PbSpinner } from '../../lib/presskit'
+import MatchLinkFinder from './MatchLinkFinder'
 
 // A club marks a player as named for a synced match but not having played it (12th man, 13th man,
 // a late withdrawal). The game stays on the team list with the reason and comes off every games
@@ -12,9 +13,10 @@ const BTN_PRIMARY = 'px-4 py-2 rounded bg-pb-accent text-white text-sm font-semi
 
 const STATUS = {
   played: { label: 'Played', tone: 'text-pb-faint', note: 'Batted or bowled, so the game counts.' },
-  fielded: { label: 'Counted', tone: 'text-pb-text', note: 'Fielded only (a catch, stumping or run out). If they were a substitute fielder, mark them as not played.' },
+  fielded: { label: 'Counted', tone: 'text-pb-text', note: 'Fielded only (a catch, stumping or run out). If they were a substitute fielder, mark them as one.' },
   named: { label: 'Counted', tone: 'text-pb-text', note: 'Named in the side with nothing recorded. Counted as a game played.' },
   marked: { label: 'Not counted', tone: 'text-pb-accent', note: null },
+  sub_counted: { label: 'Counted', tone: 'text-pb-text', note: null },
   game_not_played: { label: 'Not counted', tone: 'text-pb-faint', note: 'The match was called off or never started.' },
   auto_reserve: { label: 'Not counted', tone: 'text-pb-faint', note: 'Read as 12th man: listed 12th or lower and nothing recorded.' },
   auto_withdrawn: { label: 'Not counted', tone: 'text-pb-faint', note: "Not on Cricket Australia's final team sheet." },
@@ -22,6 +24,7 @@ const STATUS = {
 
 export function statusNote(row) {
   if (row.status === 'marked') return `Marked by the club: ${row.reason_label || 'did not play'}${row.note ? `. ${row.note}` : ''}`
+  if (row.status === 'sub_counted') return `Marked as a substitute fielder. Your club counts those games (Settings, Stats)${row.note ? `. ${row.note}` : ''}`
   return STATUS[row.status]?.note || ''
 }
 
@@ -38,7 +41,7 @@ function dateLabel(iso) {
 
 // The dialog that asks for the reason, and offers to move a -1 season adjustment onto the game.
 export function NotPlayedDialog({ row, reasons, onClose, onDone }) {
-  const [reason, setReason] = useState('twelfth_man')
+  const [reason, setReason] = useState(row.status === 'fielded' ? 'sub_fielder' : 'twelfth_man')
   const [note, setNote] = useState('')
   const [adjustments, setAdjustments] = useState(null)
   const [swap, setSwap] = useState(null)
@@ -186,9 +189,9 @@ function GameRow({ row, reasons, showMatch, showPlayer, onChanged, extra }) {
               DIDN&apos;T PLAY
             </button>
           )}
-          {row.status === 'marked' && (
+          {(row.status === 'marked' || row.status === 'sub_counted') && (
             <button type="button" className={BTN} onClick={unmark} disabled={busy} data-testid="unmark-not-played">
-              COUNT AGAIN
+              {row.status === 'marked' ? 'COUNT AGAIN' : 'CLEAR MARK'}
             </button>
           )}
         </div>
@@ -217,8 +220,8 @@ export function TeamListPanel({ gameId, onChanged }) {
     <div className="pb-card p-5 mt-4" data-testid="team-list-panel">
       <p className="font-mono text-[10px] tracking-wide3 text-pb-faint mb-1">GAMES PLAYED: YOUR TEAM LIST</p>
       <p className="text-xs text-pb-faint mb-3">
-        Only club admins see this. If someone was named but did not play (12th man, 13th man or a late withdrawal),
-        mark it here and the game comes off their games played.
+        Only club admins see this. If someone was named but did not play (12th man, 13th man, a late withdrawal or a
+        substitute fielder), mark it here and the game comes off their games played.
       </p>
       {state.loading && <PbSpinner />}
       {state.error && <p className="text-pb-red text-sm">{state.error}</p>}
@@ -495,5 +498,41 @@ export function NotPlayedNote({ gameId, fmtName = n => n, refreshKey }) {
         </span>
       ))}
     </p>
+  )
+}
+
+// Adjustments screen: paste a scorecard link and mark anyone on that game's team list.
+function FoundGame({ game, reload }) {
+  const [notice, setNotice] = useState(null)
+  return (
+    <div data-testid="found-game">
+      <p className="text-sm text-pb-text">
+        <Link to={`/games/${game.game_id}`} className="hover:text-pb-accent">{matchLabel(game)}</Link>
+        <span className="text-pb-faint text-xs"> {dateLabel(game.played_at)}{game.grade_name ? `, ${game.grade_name}` : ''}</span>
+      </p>
+      {notice && <p className="text-xs text-pb-text my-2" role="status">{notice}</p>}
+      <ul>
+        {game.players.map(r => (
+          <GameRow key={r.player_id} row={r} reasons={game.reasons}
+            onChanged={out => { setNotice(out?.summary || null); reload() }} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function GameLinkMarker() {
+  return (
+    <div className="pb-card p-5 mb-4" data-testid="game-link-marker">
+      <p className="font-mono text-[10px] tracking-wide3 text-pb-faint mb-1">FIND A GAME FROM ITS SCORECARD LINK</p>
+      <p className="text-xs text-pb-faint mb-3">
+        Know the game but not who to search for? Paste its scorecard link and mark anyone who was 12th man, a late
+        withdrawal or a substitute fielder.
+      </p>
+      <MatchLinkFinder purpose="exclusion" lookup={api.findExclusionGame}
+        label="Paste a match link from play.cricket.com.au, PlayHQ or your BetterCricket site.">
+        {(game, reload) => <FoundGame game={game} reload={reload} />}
+      </MatchLinkFinder>
+    </div>
   )
 }

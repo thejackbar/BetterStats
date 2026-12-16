@@ -55,8 +55,13 @@ from app.services.stat_exclusion_ddl import (  # noqa: E402
 # A SUBSTITUTE FIELDER the club marked as not having played (services/game_exclusions.py): their
 # catch, stumping or run out in that game is a sub's ("c sub") and is not theirs, so the row leaves
 # the fielding view, and with it the game from every count that reads a fielding line as played.
+# A club that counts substitute fielder games (organisations.count_sub_fielder_games) keeps the row:
+# `in_force_sql` is the one copy of that rule.
+from app.services.game_exclusion_ddl import ORG_COLUMN as _GX_ORG_COLUMN, in_force_sql as _gx_in_force  # noqa: E402
+
 _NOT_A_SUB = ("NOT EXISTS (SELECT 1 FROM game_exclusions _gx "
-              "WHERE _gx.game_id = {t}.game_id AND _gx.player_id = {t}.player_id)")
+              "WHERE _gx.game_id = {t}.game_id AND _gx.player_id = {t}.player_id AND "
+              + _gx_in_force("_gx").replace("{", "{{").replace("}", "}}") + ")")
 
 STATEMENTS: tuple[str, ...] = (
     # A RESERVE: named on the team sheet and only that, a 12th man or substitute fielder who
@@ -75,6 +80,7 @@ STATEMENTS: tuple[str, ...] = (
     # it, and migrations 287 to 389 replay this list before 391 exists. Same statement, so the
     # two cannot drift; idempotent.
     _GX_TABLE,
+    _GX_ORG_COLUMN,
     # Migration 401's table and its two indexes, for the same reason (services/stat_exclusion_ddl).
     *_SX_STATEMENTS,
     # Left in place and read by nothing since the per-match pairing replaced
