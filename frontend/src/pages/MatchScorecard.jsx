@@ -266,6 +266,11 @@ function MatchHeader({ game, innings }) {
 
   const inningsData = innings.map(inn => {
     const t = (game.innings_totals || {})[inn.num] || {}
+    // A side that never batted (a drawn two-day game, a forfeit) has an
+    // innings entry of its own marked did_not_bat: no score, no overs.
+    if (t.did_not_bat) {
+      return { ...inn, runs: null, wickets: null, oversStr: '', rr: null, didNotBat: true, battingTeam: t.batting_team || '', logoUrl: t.logo_url || null, clubSlug: t.club_slug || null }
+    }
     const batsRuns = t.runs ?? inn.batting.reduce((s, r) => s + (r.runs ?? 0), 0)
     const runs = batsRuns != null ? batsRuns + (t.extras ?? 0) : null
     const wickets = t.runs != null ? t.wickets : inn.batting.filter(r => !r.not_out && r.dismissal_type).length
@@ -327,6 +332,7 @@ function MatchHeader({ game, innings }) {
     // Overs/RR only make sense against a single innings; on a two-innings
     // match the per-innings cards below carry them instead.
     const single = inns.length === 1 ? inns[0] : null
+    const didNotBat = inns.length > 0 && inns.every(i => i.didNotBat)
     return (
       <div
         className={`px-3 sm:px-6 py-4 flex flex-col ${align === 'right' ? 'items-end text-right' : 'items-start text-left'} gap-1`}
@@ -347,6 +353,9 @@ function MatchHeader({ game, innings }) {
           >
             {scores.join(' & ')}
           </div>
+        )}
+        {didNotBat && (
+          <div className="font-mono text-[11px] text-pb-faint tracking-wide2" data-testid="side-did-not-bat">Did not bat</div>
         )}
         {single?.oversStr && (
           <div className="font-mono text-[10px] text-pb-faint tracking-wide2">
@@ -440,6 +449,8 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
     .sort((a, b) => (a.batting_position ?? 999) - (b.batting_position ?? 999))
   const dnb = batting.filter(r => r.did_not_bat)
   if (!batted.length && !dnb.length && !bowling.length) return null
+  // This side never batted in the match: its players are listed, nothing is scored.
+  const sideDidNotBat = inningsTotal?.did_not_bat === true
 
   const extras = inningsTotal?.extras ?? null
   const batsRuns = inningsTotal?.runs ?? batted.reduce((s, r) => s + (r.runs ?? 0), 0)
@@ -447,12 +458,12 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
   const wickets = inningsTotal?.runs != null
     ? inningsTotal.wickets
     : batted.filter(r => !r.not_out && r.dismissal_type).length
-  const score = fmtScore(total, wickets)
+  const score = sideDidNotBat ? null : fmtScore(total, wickets)
   // Overs faced = the innings' own overs from the feed when present, else the
   // sum of the opponent's bowling figures bowled at this team.
   const innOvers = inningsTotal?.overs
   const totalBalls = innOvers != null ? oversToBalls(innOvers) : sumOversBalls(bowling)
-  const oversStr = ballsToOversStr(totalBalls)
+  const oversStr = sideDidNotBat ? '' : ballsToOversStr(totalBalls)
   // Clean overs display (no trailing ".0") + run rate for the total row.
   // Empty when there are no overs at all, so the total row just shows the score.
   const oversDisplay = totalBalls > 0
@@ -482,6 +493,9 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
             </div>
           </div>
         </div>
+        {sideDidNotBat && (
+          <div className="font-mono text-[11px] tracking-wide2 text-pb-faint shrink-0" data-testid="card-did-not-bat">DID NOT BAT</div>
+        )}
         {score != null && (
           <div className="font-mono font-bold text-[22px] sm:text-[26px] pb-num leading-none shrink-0" style={{ color: won ? 'var(--pb-positive)' : 'var(--pb-accent)' }}>
             {score}
@@ -549,7 +563,7 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                 </tr>
               ))}
             </tbody>
-            <tfoot>
+            {!sideDidNotBat && <tfoot>
               {((extras != null && extras > 0) || onEditExtras) && (
                 <tr className="pb-hairline-t" data-testid="extras-row">
                   <td className="py-1.5 pl-5 pr-3 font-mono text-[11px] text-pb-faint" colSpan={2}>
@@ -581,7 +595,7 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                 <td className="py-2 px-3 font-mono font-bold text-pb-text text-right pb-num">{score ?? '—'}</td>
                 <td colSpan={3} />
               </tr>
-            </tfoot>
+            </tfoot>}
           </table>
         </div>
       )}
@@ -1088,7 +1102,7 @@ export default function MatchScorecard() {
       teamName: t.batting_team || `INNINGS ${i + 1}`,
       // Numbered only when the order is known: "Innings 1" is a claim about
       // who batted first that an imported scorebook cannot back.
-      label: orderKnown ? `INNINGS ${i + 1}` : 'INNINGS',
+      label: t.did_not_bat ? 'NO INNINGS' : (orderKnown ? `INNINGS ${i + 1}` : 'INNINGS'),
     }
   })
   const orderKnownNote = !orderKnown && cards.length > 1

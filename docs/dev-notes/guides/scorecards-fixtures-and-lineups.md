@@ -25,6 +25,9 @@
 6. DB-built rows are swapped for GR-built ones only after the whole GR rebuild succeeds. That rebuild is inside a broad `try/except`, so any bug in it silently falls back to DB-only rendering. Null-check everything inside (`org` can be None).
 7. Innings are keyed 1 to 4 (two-day matches). Never take only `innings[0]`/`innings[1]`.
 
+7a. A side that never batted gets its own `innings_totals` entry after the real innings (`did_not_bat: True`, name, crest, club page, no figures) and its did-not-bat rows go there, never into the other side's innings. Only when every GR innings names its `battingTeamId`. Check: `verify_scorecard_side_did_not_bat.py`.
+7b. A player's fielding is one row per innings fielded. More rows than the other side's innings is surplus: `scripts/dedupe_fielding_rows.py` (dry run, `--apply`, `--undo`). Check: `verify_dedupe_fielding_rows.py`.
+
 **Cache**
 8. `get_match_scorecard` caches `_SCORECARD_TTL` (900 s) and never caches a response failing `_scorecard_looks_incomplete` (real totals, zero batting rows: a scorer mid-save). `force=True` bypasses. A no-TTL cache pins a half-saved snapshot for the process life.
 9. Match detail (`get_match_detail`/`get_matches_detail`) is separate, `_MATCH_TTL` 300 s (team lists change until the first ball).
