@@ -300,6 +300,16 @@ async def main() -> None:
         never["innings"] = [i for i in never["innings"] if i["battingTeamId"] != TEAM]
         check("a side that never batted says nothing", rp.extra_shape(never, tf)["code"] is None)
         check("no card says nothing", rp.extra_shape(None, tf)["code"] is None)
+        # CA writes 99 for a Did Not Bat with no order. Read off Applecross's real cards: one side's second
+        # innings lists eight names at 99. 99 is "no order", so the place in the list decides.
+        low = card(o + [str(TF)], [(p, i + 1, False) for i, p in enumerate(o[:4])]
+                   + [(p, 99, True) for p in o[4:7]] + [(str(TF), 99, True)] + [(p, 99, True) for p in o[7:]])
+        check("Did Not Bat at 99 inside the first 11 names is not an extra",
+              rp.extra_shape(low, tf)["code"] is None, rp.extra_shape(low, tf))
+        last = card(o + [str(TF)], [(p, i + 1, False) for i, p in enumerate(o)] + [(str(TF), 99, True)])
+        check("Did Not Bat at 99 as the 12th name reads as a 12th man, not a 99th",
+              (rp.extra_shape(last, tf)["code"], rp.extra_shape(last, tf)["position"]) == ("DNB_BEYOND_XI", 12),
+              rp.extra_shape(last, tf))
 
     if cx is None:
         for label in ("plan per grade", "marks", "catches kept", "audit rows", "idempotent", "kept as played",

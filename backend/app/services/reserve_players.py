@@ -143,6 +143,19 @@ def _counts(row: dict) -> bool:
     return False
 
 
+# CA writes 99 as the batting order of a Did Not Bat with no order of its own, so when a side loses few
+# wickets eight names can sit at 99. That is "no order", not "99th": fall back to the row's place in the list.
+_NO_ORDER = 99
+
+
+def _card_order(row: dict, index: int) -> int:
+    try:
+        order = int(row.get("batOrder") or 0)
+    except (TypeError, ValueError):
+        order = 0
+    return order if 0 < order < _NO_ORDER else index
+
+
 def extra_shape(card: dict | None, guids: set[str]) -> dict:
     """Is the player (any id in `guids`, lower-case) an extra beyond the XI on CA's card?
 
@@ -176,7 +189,8 @@ def extra_shape(card: dict | None, guids: set[str]) -> dict:
             others = {_lower(b.get("participantId")) for b in inn["batting"]
                       if _lower(b.get("participantId")) not in guids}
             card_len = max(card_len, len(others))
-            on_card += [b for b in inn["batting"] if _lower(b.get("participantId")) in guids]
+            on_card += [(b, i + 1) for i, b in enumerate(inn["batting"])
+                        if _lower(b.get("participantId")) in guids]
         for row in inn.get("bowling") or []:
             if _lower(row.get("participantId")) in guids:
                 return out          # they bowled: they played
@@ -185,11 +199,10 @@ def extra_shape(card: dict | None, guids: set[str]) -> dict:
                 fielded = True
     if not side_batted:
         return out
-    if any(_lower(b.get("dismissalType")) not in _DNB_TEXT for b in on_card):
+    if any(_lower(b.get("dismissalType")) not in _DNB_TEXT for b, _ in on_card):
         return out                  # they batted: they played
     if on_card:
-        orders = [int(b.get("batOrder") or 0) for b in on_card]
-        position = max(orders) if orders else 0
+        position = max(_card_order(b, i) for b, i in on_card)
         if position <= XI:
             return out
         code = SUB_FIELDER_EXTRA if fielded else DNB_BEYOND_XI
