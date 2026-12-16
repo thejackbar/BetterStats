@@ -1673,6 +1673,13 @@ async def get_scorecard(
                 extras_overrides.overlay(innings_totals, await extras_overrides.load(db, org.id, game.id))
         except Exception as e:
             logger.warning(f"get_scorecard: club extras not applied for {game_id}: {e}")
+        # How the club's own batters were out, where the club typed it (services/dismissal_overrides.py).
+        try:
+            async with db.begin_nested():
+                from app.services import dismissal_overrides
+                dismissal_overrides.overlay_scorecard(batting_flat, await dismissal_overrides.load(db, org.id, game.id))
+        except Exception as e:
+            logger.warning(f"get_scorecard: club dismissals not applied for {game_id}: {e}")
     # Hat-tricks recorded against this match (services/match_honours.py). A hat-trick is the bowler's own
     # honour, recorded by the bowler's club, so it is read for every linked bowler on the card, from
     # either side: a shared fixture read from the other club's side (whoever synced it first) still tags

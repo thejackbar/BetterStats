@@ -255,7 +255,9 @@ TARGETS: dict[str, dict] = {
                          "sort_extra": ("played_at",)},
     "match_list":       {"metrics": MATCH_METRICS,       "default_sort": "team_runs"},
     "team_innings_list": {"metrics": TEAM_INNINGS_METRICS, "default_sort": "runs"},
-    "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs"},
+    # A partnership list sorts by date too, so a filtered list (every stand of 0, say) reads newest first.
+    "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs",
+                         "sort_extra": ("played_at",)},
 }
 
 # ─── Context filter spec ───────────────────────────────────────────────────────
@@ -3094,7 +3096,7 @@ async def query_partnership_list(
         )
         SELECT * FROM rows
         {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, runs DESC
+        ORDER BY {sort_by} {sort_dir} NULLS LAST, runs DESC, played_at DESC, partnership_row_id
         LIMIT :limit OFFSET :offset
     """
 
