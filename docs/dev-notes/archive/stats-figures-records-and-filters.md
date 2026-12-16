@@ -3217,3 +3217,13 @@ Two checks failed identically on main and were first reported as app bugs. Neith
 
 - `verify_fees_aggregate_players`: "named but with no line in a game called off after play: not charged" predates v9.134.5, which counts a game CA marks ABANDONED after play started for every named player (CA's own totals do: Shaylyn Wijesinghe, 97 against 98), and fees follow `appearance_counts_as_match`. The check now expects the charge.
 - `verify_game_exclusions` "the batting board agrees": the board serves kept rows (`leaderboard_cache`). The mark route rebuilds them through `public_cache.rebuild_after`, which a direct call to the route body skips, so the check read rows kept before the mark (4). Read straight from `get_batting_leaderboard_extended` and the grid, the figure was already 3. `board()` in the suite now rebuilds the kept rows first, as the dependency's job does. A suite that reads a kept board after a direct route-body call must do the same.
+
+## v9.174.17.1: a partnership listed twice on Records (name spelt two ways)
+
+Reported: the club's record stand (254 for the 1st wicket, One Day Grade 2, 2016/17) showed as rows 1 and 2 of the Top 25, as "Matt Campbell & Mark Hullett" and "Matthew Campbell & Mark Hullett". One row came from the scorecard and the other from the club's typed or CSV-imported `manual_partnership_records` row, which keeps the name as typed. `dedup_partnerships` keyed on the exact name pair, so the two survived on the top 25 and each wicket's top 10. The best-per-grade table keeps one row per wicket, which is why the stand doubled on some boards and not others.
+
+The de-dup now matches a pair by player ids, exact names, or surname plus first initial, under the same runs, wicket, grade and season, and a typed record linked to a match against that match's row. Game rows still come first, so the scorecard row (with its `game_id`) is the one kept. A typed record the import could not match to players ("Campbell, M") is caught by the loose key.
+
+Not changed: the CSV import's own duplicate check (`club_admin.py`, partnership records import) still compares typed names to typed names and needs a grade name match to see a synced stand, so the typed row stays stored. It is the club's hand-typed data and is left alone; it is now hidden only where it repeats a scorecard stand.
+
+Check: `backend/verification/verify_records_partnership_name_variant_dedup.py` (9 pass; control on the previous commit fails the three duplicate checks with the reported two rows).
