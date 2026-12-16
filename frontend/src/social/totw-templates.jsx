@@ -18,6 +18,7 @@ import { pc, pt, inkOn, registerParts, colorPart as C, textPart as T } from './l
 import { realComp } from './postText'
 import { FitLine } from './kit'
 import { EDGE, CREDIT_H } from './postTokens'
+import { TOTW_MIN, TOTW_MAX } from './totwMakeup'
 
 // What the club can set on each layout (Brand, "Team Sheet elements"). Same keys
 // across the two, so a heading or a name colour carries from one to the other.
@@ -84,9 +85,9 @@ const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
 const BODY = "'Inter', sans-serif"
 
-export const TOTW_MIN = 6
-export const TOTW_MAX = 14
-export const TOTW_DEFAULT = 11
+// The sizes live in totwMakeup.js so the Round Tracker can read them without
+// loading the layouts.
+export { TOTW_MIN, TOTW_MAX, TOTW_DEFAULT } from './totwMakeup'
 
 // Columns for a grid of `n` cards. Chosen so the last row is never a lone card
 // and no row is wider than the card can carry a surname and a stat line.

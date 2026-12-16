@@ -94,7 +94,7 @@ import {
 } from '../../social/milestoneItems'
 import MilestonePicker from '../../components/admin/socialpost/MilestonePicker'
 import { TeamOfWeekGrid, TeamOfWeekBoard, TeamOfWeekCards, TOTW_MIN, TOTW_MAX, TOTW_DEFAULT } from '../../social/totw-templates'
-import { MAKEUP_KINDS, MAKEUP_LABELS, FANTASY_MAKEUP, makeupSize, poolKinds, pickMakeup, shortfallText } from '../../social/totwMakeup'
+import { MAKEUP_KINDS, MAKEUP_LABELS, FANTASY_MAKEUP, makeupSize, poolKinds, pickMakeup, shortfallText, shapeFromParams, totwLine } from '../../social/totwMakeup'
 import { exportNodeToPng } from '../../social/exportImage'
 import { shortClubName, stripGradeTail } from '../../social/clubNames'
 import { realComp, postDate, postTime, dropGradeAfterDash } from '../../social/postText'
@@ -661,25 +661,6 @@ function HeroShotPicker({ value, onChange, hasAlt }) {
       </p>
     </div>
   )
-}
-
-// The one-line performance under a name on a team-of-the-week post. Only what
-// happened: a batter's 0 next to a five-for is noise, so a zero block is left
-// out. A player whose only contribution WAS a duck or a wicketless spell gets
-// that line rather than a blank one.
-function totwLine(pl) {
-  const { batting: bat, bowling: bowl, fielding: fld } = pl || {}
-  const parts = []
-  if (bat && bat.r > 0) parts.push(`${bat.r}${bat.notOut ? '*' : ''} (${bat.b})`)
-  if (bowl && bowl.w > 0) parts.push(`${bowl.w}/${bowl.r}`)
-  if (fld) {
-    if (fld.catches > 0) parts.push(`${fld.catches} ct`)
-    if (fld.stumpings > 0) parts.push(`${fld.stumpings} st`)
-    if (fld.run_outs > 0) parts.push(`${fld.run_outs} ro`)
-  }
-  if (!parts.length && bat) parts.push(`${bat.r}${bat.notOut ? '*' : ''} (${bat.b})`)
-  if (!parts.length && bowl) parts.push(`${bowl.w}/${bowl.r}`)
-  return parts.join(' · ')
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3308,6 +3289,10 @@ export default function AdminSocialPost() {
     const scope = over.scope ?? totwPlan.scope
     const basis = over.basis ?? totwPlan.basis
     const cap = over.cap ?? totwPlan.cap
+    // A Round Tracker link hands its own shape in, before the plan state has caught up.
+    const mode = over.mode ?? totwPlan.mode
+    const makeup = over.makeup ?? totwPlan.makeup
+    const size = over.size ?? TOTW_DEFAULT
     const dateFrom = over.dateFrom || ''
     const dateTo = over.dateTo || ''
     setTotwImport(s => ({ ...s, status: 'loading', notice: null }))
@@ -3315,7 +3300,7 @@ export default function AdminSocialPost() {
       const data = await api.getSocialTotw(q || '', { dateFrom, dateTo, scope, basis, cap: isAssoc ? cap : 0 })
       // A cap the round's clubs cannot fill the team with (1 a club, 8 clubs, 11
       // places) is raised to the smallest one that can, and pulled again.
-      const least = isAssoc ? smallestCap(data?.clubs || 0, TOTW_DEFAULT) : 0
+      const least = isAssoc ? smallestCap(data?.clubs || 0, mode === 'makeup' ? makeupSize(makeup) : size) : 0
       if (data.kind === 'round' && cap > 0 && least > cap && !over.raised) {
         setTotwPlan(pl => ({ ...pl, cap: least }))
         return loadTotw(q, { ...over, cap: least, raised: cap })
@@ -3323,7 +3308,7 @@ export default function AdminSocialPost() {
       if (data.kind === 'round' && over.raised) data.capRaised = { from: over.raised, to: cap }
       if (data.kind === 'round' && data.players?.length) {
         setTotwImport({ status: 'ok', data, notice: null, source: { q: q || '', dateFrom, dateTo } })
-        applyTotw(data, TOTW_DEFAULT, totwPlan.mode === 'makeup' ? totwPlan.makeup : null)
+        applyTotw(data, size, mode === 'makeup' ? makeup : null)
         return
       }
       if (data.kind === 'playhq') {
@@ -3335,6 +3320,21 @@ export default function AdminSocialPost() {
       setTotwImport(s => ({ ...s, status: e?.message || 'failed', notice: null }))
     }
   }, [applyTotw, totwPlan, isAssoc])
+
+  // Opened from the Round Tracker's Team of the Week: its grades, its shape and
+  // its club cap ride on the link, and the team is pulled the same way the
+  // tracker pulled it, so the post names the players the page showed.
+  const totwFromLink = useRef(false)
+  useEffect(() => {
+    if (IS_AFL || totwFromLink.current || !settings || TAB_MAP[templateId] !== 'totw') return
+    const q = new URLSearchParams(window.location.search)
+    const refs = (q.get('totw') || '').trim()
+    const shape = shapeFromParams(q)
+    if (!refs || !shape) return
+    totwFromLink.current = true
+    setTotwPlan(pl => ({ ...pl, basis: 'week', mode: shape.mode, makeup: shape.makeup, cap: shape.cap }))
+    loadTotw(refs, { basis: 'week', cap: shape.cap, mode: shape.mode, makeup: shape.makeup, size: shape.size })
+  }, [settings, templateId, loadTotw])
 
   const pullTotwRange = () => {
     const { from, to } = totwPlan.range
