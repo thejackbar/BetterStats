@@ -211,6 +211,7 @@ const PRESET_GROUPS = [
       { type: 'preset', label: 'Family runs by season',             target: 'family_season', sortBy: 'runs',     sortDir: 'desc', filters: [], context: {} },
       { type: 'preset', label: 'Family wickets by season',          target: 'family_season', sortBy: 'wickets',  sortDir: 'desc', filters: [], context: {} },
       { type: 'preset', label: 'Family matches by season',          target: 'family_season', sortBy: 'matches',  sortDir: 'desc', filters: [], context: {} },
+      { type: 'derived', key: 'family_partnerships',               label: 'Partnerships by family members', description: 'Every partnership between two members of the same family, biggest first.' },
     ],
   },
   {
@@ -586,6 +587,7 @@ const PAIR_DERIVED = new Set([
   'partnership_aggregates_pair',
   'century_partnerships_pair',
   'top_partnerships_by_wicket',
+  'family_partnerships',
   'games_together',
   'win_rate_together',
   'opening_bowling_pairs',
@@ -603,6 +605,8 @@ const DUO_DERIVED = {
 const PAIR_GUIDE = { player: true, attrs: false, innings: false, match: 'all' }
 const DERIVED_GUIDE = {
   games_together: PAIR_GUIDE,
+  // Pairs come from the club's family list, so no player picker; match filters only.
+  family_partnerships: { player: false, attrs: false, innings: false, match: 'all' },
   win_rate_together: PAIR_GUIDE,
   bowler_fielder_dismissals: PAIR_GUIDE,
   opening_bowling_pairs: PAIR_GUIDE,
