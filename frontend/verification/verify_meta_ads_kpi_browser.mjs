@@ -597,6 +597,45 @@ const money = (n) => `A$${n.toFixed(2)}`
      && !(await has(page.locator('[data-testid="lists-failed"]'))))
   await ctx.close()
 }
+// The reported search (17 Dec 2026): "tow" ranked a Woolworths program first, the visitor picked
+// Towns Cricket Club. The API now returns the picked club, and a search that named no club as the
+// query typed (`is_query_row`, key `search:<q>`). The panel must show the query as a query, never
+// as a club, and never fold it into a club's row.
+const SEARCHED_RUNS = {
+  clubs: [
+    { name: 'Towns Cricket Club', key: 'towns cricket club', via_meta: true, selected: true, confidence: 'confirmed',
+      is_query_row: false, visitors: 1, searches: 2, queries: ['to', 'tow'], last_at: '2026-11-10T09:00:00Z',
+      origin: { channel: 'meta', label: 'Meta ad', detail: 'utm_source=meta' } },
+    { name: 'bay', key: 'search:bay', via_meta: true, selected: false, confidence: 'unsure', is_query_row: true,
+      guess_name: 'Bayswater CC', visitors: 1, searches: 1, queries: ['bay'], last_at: '2026-11-10T08:30:00Z' },
+  ],
+  hidden_clubs: [], identified: 2, hidden_count: 0, searched_only_count: 1, converted_count: 1, scope: 'campaign',
+}
+{
+  const { page, ctx, errors } = await open({ summary: summaryFor(), selected: { ...SELECTED, clubs: [] }, searched: SEARCHED_RUNS })
+  const body = await textOf(page.locator('[data-testid="clubs-panel"]'))
+  const rowText = async (n) => {
+    const rows = page.locator('[data-testid="club-row"]')
+    for (let i = 0; i < await rows.count(); i++) { const t = await rows.nth(i).innerText(); if (t.includes(n)) return t }
+    return ''
+  }
+  ck('the picked club is listed at Selected a club', /selected a club/i.test(await rowText('Towns Cricket Club')), await rowText('Towns Cricket Club'))
+  ck('no Woolworths row', !/woolworths/i.test(body))
+  const q = page.locator('[data-testid="club-query-row"]')
+  ck('a search that named no club is shown as what was typed', (await textOf(q)).includes('\u201cbay\u201d'), await textOf(q))
+  ck('with the top result named as a guess', /top result Bayswater CC/.test(await textOf(q)), await textOf(q))
+  ck('and staged Searched only', /searched only/i.test(await rowText('bay')), await rowText('bay'))
+  ck('a club row is not drawn as a query', !(await rowText('Towns Cricket Club')).includes('\u201c'))
+  await page.locator('[data-testid="clubs-panel"]').screenshot({ path: process.env.SHOT || '/tmp/searched-runs-panel.png' }).catch(() => {})
+  ck('no page errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+{
+  const { page, ctx } = await open({ summary: summaryFor(), selected: { ...SELECTED, clubs: [] }, searched: SEARCHED_RUNS, width: 390 })
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  ck('no horizontal page scroll at 390px with a query row', over <= 1, String(over))
+  await ctx.close()
+}
 {
   const { page, ctx } = await open({ summary: summaryFor(), width: 390 })
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

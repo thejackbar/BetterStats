@@ -58,6 +58,10 @@ export function mergeClubs(selected, searched, seasonPage = null) {
         key, name: (c.name || '').trim(), stage, email: null, slug: null, org_id: null,
         via_meta: false, via_campaign: false, origin: null, last_at: null, hidden: false,
         pressed_claim: false,
+        // A search the server could not pin to a club (meta_ads.get_searched_clubs): `name` is
+        // what was typed, keyed `search:<query>` so it never folds into a club's row, and
+        // `guess_name` is the search's top result, shown as a guess only.
+        is_query_row: !!c.is_query_row, guess_name: c.guess_name || null,
       }
       out.set(key, m)
     }

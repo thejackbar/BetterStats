@@ -516,7 +516,14 @@ function ClubRow({ c, busy, onFlag, onRestore }) {
   return (
     <tr data-testid="club-row" className={`border-b pb-hairline last:border-0 hover:bg-pb-surface2/40 ${c.hidden ? 'opacity-50' : ''}`}>
       <td className="px-2 py-2 text-pb-text font-medium whitespace-nowrap">
-        {c.slug ? <a href={`/${c.slug}`} className="hover:underline">{c.name}</a> : c.name}
+        {c.is_query_row ? (
+          <span data-testid="club-query-row" title="A search that did not name one club, and no club was picked. This is what was typed.">
+            &ldquo;{c.name}&rdquo;
+            <span className="ml-1.5 font-mono text-[9px] text-pb-faint font-normal">
+              typed{c.guess_name ? <>, top result {c.guess_name}</> : ''}
+            </span>
+          </span>
+        ) : c.slug ? <a href={`/${c.slug}`} className="hover:underline">{c.name}</a> : c.name}
       </td>
       <td className="px-2 py-2">
         <span data-testid="club-stage" className={`inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] uppercase whitespace-nowrap ${STAGE_BADGE[c.stage]}`}>
@@ -693,7 +700,7 @@ function ClubsPanel({ selected, searched, seasonPage, scope, onScope, period, fa
       <p className="font-mono text-[9px] text-pb-faintest mt-3">
         One row per club, with the furthest stage it reached and where it came from: the first tagged visit we saw from that
         visitor (UTM tags, ad click id, outreach code or referrer), so a returning visitor shows how they FIRST arrived. &ldquo;Direct&rdquo; means none of those: a typed address, a bookmark, or an app that hides the referrer (a shared
-        link can sit here). &ldquo;Opened season page&rdquo; means someone opened the club&rsquo;s own season page (from an email, an ad or the search) and went no further; views by our own team and by live customers are left out. &ldquo;Reached terms, not finished&rdquo; is the list worth a call. &ldquo;Flag as test&rdquo; hides a row here and doesn&rsquo;t touch the Sales Pipeline.
+        link can sit here). &ldquo;Opened season page&rdquo; means someone opened the club&rsquo;s own season page (from an email, an ad or the search) and went no further; views by our own team and by live customers are left out. &ldquo;Reached terms, not finished&rdquo; is the list worth a call. A search is read as the club the person picked, or the club their typing plainly named; one that named no club shows in quotes as what was typed, with the top result as a guess. &ldquo;Flag as test&rdquo; hides a row here and doesn&rsquo;t touch the Sales Pipeline.
       </p>
     </div>
   )
