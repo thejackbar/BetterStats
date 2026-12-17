@@ -24,7 +24,7 @@ Run (REUSE=1 skips the platform build if verify_statlab_speed.py already built i
   DATABASE_URL=postgresql+asyncpg://root@/pl_verify?host=/var/run/postgresql \
   DUMP=new.json python verification/verify_statlab_family_speed.py
 
-Control: `git stash push backend/app/services/statlab.py`, then
+Control: `git show 109cf70:backend/app/services/statlab.py > app/services/statlab.py`, then
   CONTROL=1 REUSE=1 DUMP=old.json python verification/verify_statlab_family_speed.py
 CONTROL=1 relaxes the bound so the old code runs to completion; without it the old code
 fails the bound. The two dumps must be byte-identical.
