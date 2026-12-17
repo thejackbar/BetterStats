@@ -39,4 +39,16 @@ const alts = SLIDES.flatMap(sl => (LOOKS[sl.key] || []).slice(1).map(([look]) =>
   const own = { ...season, slides: { ...season.slides, [sl.key]: { ...season.slides[sl.key], look } } }
   return [`${sl.id}~${look}`, [C, { palette: pal, team, season: own, templateId: sl.id, page: 0, pages: 11 }]]
 }))
-export const FIXTURES = Object.fromEntries([...base, ...alts])
+// A club with sixteen teams (Applecross, December 2026): every grade is on the slide, in both looks.
+const SIXTEEN = ['2nd Grade', '4th Grade', '5th Grade', '6th Grade', '7th Grade', 'One Day Grade 3', 'One Day Grade 4',
+  'One Day Grade 5', 'One Day Grade 6 Black', 'One Day Grade 6 Gold', 'PNM Floors Colts T20', 'PSWL South A', 'PSWL South B',
+  'Twenty20 Div 1', 'Twenty20 Div 2', 'Twenty20 Div 3'].map((name, i) => ({
+  key: `g${i}`, name, order: i + 1, played: 7 + (i % 3), won: i % 5, lost: 7 - (i % 5), drawn: 0, tied: 0, no_result: 0,
+  form: ['W', 'L', 'L', 'W', 'L'], win_pct: Math.round(100 * (i % 5) / 7),
+}))
+const many = seasonPost({ ...DATA, grades: SIXTEEN }, { headline: '' }, { rows: 10 })
+const grades16 = ['rings', 'table'].map((look) => {
+  const own = { ...many, slides: { ...many.slides, grades: { ...many.slides.grades, look } } }
+  return [`SR3~${look}~16`, [SEASON_COMPONENTS.SR3, { palette: pal, team, season: own, templateId: 'SR3', page: 2, pages: 11 }]]
+})
+export const FIXTURES = Object.fromEntries([...base, ...alts, ...grades16])

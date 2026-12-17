@@ -67,8 +67,8 @@ function slotSR(width = 1080, height = 1080) {
 }
 
 // Row height for `n` rows in `h` pixels, with the type sizes that go with it.
-function fitRows(n, h, gap = 10) {
-  const rowH = Math.max(36, (h - gap * Math.max(0, n - 1)) / Math.max(1, n))
+function fitRows(n, h, gap = 10, least = 36) {
+  const rowH = Math.max(least, (h - gap * Math.max(0, n - 1)) / Math.max(1, n))
   return { rowH, gap, name: clamp(Math.round(rowH * 0.36), 20, 56), fig: clamp(Math.round(rowH * 0.56), 24, 96), sub: clamp(Math.round(rowH * 0.17), 12, 22) }
 }
 
@@ -228,25 +228,34 @@ function NumbersBody({ s, pal, F, width, glow, parts }) {
   )
 }
 
+// Every grade the club played in the period: a club with sixteen teams gets
+// sixteen rows. Past GRADE_COL_AT the rows go two to a line.
+const GRADE_COL_AT = 8
 function GradesBody({ s, pal, F, parts }) {
-  const list = s.grades.slice(0, 10)
+  const list = s.grades
   if (!list.length) return emptyBox(pal, F, 'No games in this period yet')
-  const R = fitRows(list.length, F.bodyH, 12)
+  const cols = list.length > GRADE_COL_AT ? 2 : 1
+  const R = fitRows(Math.ceil(list.length / cols), F.bodyH, cols > 1 ? 10 : 12, 30)
+  // Name over its P W L line, sized to the row: the shared floors (20 and 12)
+  // are taller than a row at sixteen grades.
+  const nameF = clamp(Math.round(R.rowH * 0.36), 14, 56)
+  const subF = clamp(Math.round(R.rowH * 0.18), 10, 22)
   const ring = Math.round(R.rowH * 0.8)
+  const chips = cols > 1 ? clamp(Math.round(R.rowH * 0.24), 12, 26) : clamp(Math.round(R.rowH * 0.3), 18, 40)
   return (
-    <div data-layer="Grade rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: F.bodyH, display: 'flex', flexDirection: 'column', gap: R.gap }}>
+    <div data-layer="Grade rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: F.bodyH, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: R.rowH, gap: R.gap, alignContent: 'start' }}>
       {list.map(g => (
-        <div key={g.key} style={{ height: R.rowH, display: 'flex', alignItems: 'center', gap: 20, padding: '0 18px', borderRadius: 16, background: `${pal.ink}0d`, border: `1px solid ${pal.ink}1f`, minWidth: 0, boxSizing: 'border-box' }}>
+        <div key={g.key} style={{ height: R.rowH, display: 'flex', alignItems: 'center', gap: cols > 1 ? 12 : 20, padding: cols > 1 ? '0 12px' : '0 18px', borderRadius: 16, background: `${pal.ink}0d`, border: `1px solid ${pal.ink}1f`, minWidth: 0, boxSizing: 'border-box' }}>
           <Ring size={ring} value={(g.win_pct ?? 0) / 100} stroke={Math.max(6, Math.round(ring * 0.12))} color={pc(parts, 'barColor', pal.accent)} track={`${pal.ink}22`}>
             <div style={{ fontFamily: FONT, fontWeight: WEIGHT, fontSize: Math.round(ring * 0.3), color: pal.ink }}>{g.win_pct ?? '–'}{g.win_pct !== null && g.win_pct !== undefined ? <span style={{ fontSize: Math.round(ring * 0.16) }}>%</span> : null}</div>
           </Ring>
           <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-            <FitLine group="grade" size={R.name} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(g.name)}</FitLine>
-            <div style={{ fontFamily: MONO, fontSize: R.sub, letterSpacing: 1.5, color: pal.ink, opacity: 0.75, marginTop: 4, whiteSpace: 'nowrap' }}>
+            <FitLine group="grade" size={nameF} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(g.name)}</FitLine>
+            <div style={{ fontFamily: MONO, fontSize: subF, letterSpacing: 1.5, color: pal.ink, opacity: 0.75, marginTop: 4, whiteSpace: 'nowrap' }}>
               {`P${g.played}  W${g.won}  L${g.lost}${g.drawn ? `  D${g.drawn}` : ''}${g.tied ? `  T${g.tied}` : ''}${g.no_result ? `  NR${g.no_result}` : ''}`}
             </div>
           </div>
-          <FormChips form={g.form} pal={pal} size={clamp(Math.round(R.rowH * 0.3), 18, 40)} />
+          <FormChips form={cols > 1 ? g.form.slice(-3) : g.form} pal={pal} size={chips} />
         </div>
       ))}
     </div>
@@ -475,25 +484,27 @@ function NumbersHeroBody({ s, pal, F, parts, glow }) {
 
 // Results by grade as a ladder table: P W L D/NR and a win-rate bar.
 function GradesTableBody({ s, pal, F, parts, glow }) {
-  const list = s.grades.slice(0, 10)
+  const list = s.grades
   if (!list.length) return emptyBox(pal, F, 'No games in this period yet')
   const headH = 40
-  const R = fitRows(list.length, F.bodyH - headH - 8, 8)
-  const num = clamp(Math.round(R.rowH * 0.42), 22, 52)
+  const many = list.length > 10
+  const R = fitRows(list.length, F.bodyH - headH - 8, many ? 3 : 8, 24)
+  const num = clamp(Math.round(R.rowH * (many ? 0.5 : 0.42)), 16, 52)
+  const nameT = many ? clamp(Math.round(R.rowH * 0.55), 14, 40) : R.name
   const col = Math.round(num * 1.5)
-  const barW = Math.round(num * 4.2)
+  const barW = Math.max(150, Math.round(num * 4.2))
   const cell = { width: col, flexShrink: 0, textAlign: 'center', whiteSpace: 'nowrap' }
   return (
     <div data-layer="Grade rows" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.bodyTop, height: F.bodyH, display: 'flex', flexDirection: 'column', gap: R.gap }}>
       <div style={{ height: headH, display: 'flex', alignItems: 'center', gap: 10, padding: '0 18px', fontFamily: MONO, fontSize: 15, letterSpacing: 2, color: pc(parts, 'statColor', pal.accent), borderBottom: `2px solid ${pal.ink}33` }}>
         <div style={{ flex: '1 1 auto' }}>GRADE</div>
         <div style={cell}>P</div><div style={cell}>W</div><div style={cell}>L</div><div style={cell}>D/NR</div>
-        <div style={{ width: barW, flexShrink: 0, textAlign: 'right' }}>WIN RATE</div>
+        <div style={{ width: barW, flexShrink: 0, textAlign: 'right', whiteSpace: 'nowrap' }}>WIN RATE</div>
       </div>
       {list.map((g, i) => (
         <div key={g.key} style={{ height: R.rowH, display: 'flex', alignItems: 'center', gap: 10, padding: '0 18px', borderRadius: 12, background: i % 2 ? 'transparent' : `${pal.ink}0b`, minWidth: 0, boxSizing: 'border-box' }}>
           <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-            <FitLine group="grade" size={R.name} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(g.name)}</FitLine>
+            <FitLine group="grade" size={nameT} style={{ fontFamily: FONT, fontWeight: WEIGHT, lineHeight: 1, color: pc(parts, 'nameColor', pal.ink) }}>{up(g.name)}</FitLine>
           </div>
           {[g.played, g.won, g.lost, (g.drawn || 0) + (g.tied || 0) + (g.no_result || 0)].map((v, k) => (
             <div key={k} style={{ ...cell, fontFamily: FONT, fontWeight: WEIGHT, fontSize: num, lineHeight: 1, color: k === 1 ? pc(parts, 'statColor', pal.accent) : pal.ink }}>{v}</div>
