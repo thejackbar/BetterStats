@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../../lib/api'
 import AssociationLayout from '../../components/admin/AssociationLayout'
 import {
-  BATTING, BOWLING, FIELDING, MAX_PROFILES, csvFileName, parseProfiles, playerCsv, profileKey, profilesParam, show,
+  BATTING, BOWLING, FIELDING, MAX_PROFILES, acrossClubs, careerTotalLabel, csvFileName, parseProfiles, playerCsv,
+  profileKey, profilesParam, show,
 } from '../../lib/associationPlayer'
 
 // BetterAssociation Player Spotlight: pick a club in the association, pick one
@@ -18,6 +19,13 @@ import {
 //
 // The address holds the whole state (club, p, view, year), so a page can be
 // reloaded or shared and opens on the same player.
+//
+// Other clubs: Cricket Australia gives a person one participant id whichever
+// club they play for, so the player's own profile at another club of the
+// association is found exactly (GET /admin/association/player/elsewhere).
+// Names that could be theirs are listed apart, as a guess to check. Adding
+// either is the same temporary merge; across clubs it is the player's
+// association record, shown club by club.
 
 const INPUT = 'w-full min-w-0 bg-pb-surface2 border pb-hairline rounded px-3 py-2 text-sm text-pb-text'
 const CARD = 'rounded border pb-hairline bg-pb-surface p-4'
@@ -235,6 +243,128 @@ function AddProfile({ clubs, homeClub, keys, onAdd, onClose }) {
   )
 }
 
+const ELSE_POLL_MAX = 60
+
+function OtherClubRow({ r, canAdd, onAdd }) {
+  return (
+    <li className="flex items-center gap-2 py-1.5 border-t pb-hairline first:border-t-0" data-testid="elsewhere-row">
+      <Crest src={r.logo} name={r.club} size={22} />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-pb-text truncate">{r.name || 'Player'} <span className="text-pb-faint">· {r.club}</span></div>
+        <div className="font-mono text-[10px] text-pb-faint">
+          {[`${r.matches ?? 0} games`, r.runs ? `${r.runs} runs` : '', r.wickets ? `${r.wickets} wkts` : ''].filter(Boolean).join(', ')}
+        </div>
+      </div>
+      <button type="button" disabled={!canAdd} onClick={() => onAdd([r.key])} aria-label={`Add ${r.name || 'this profile'} at ${r.club}`}
+        className="font-mono text-[10px] text-pb-accent hover:underline disabled:text-pb-faint disabled:no-underline shrink-0">+ ADD</button>
+    </li>
+  )
+}
+
+// The player at the association's other clubs. Reads the career cache only,
+// until the person asks to check the clubs not read yet; then it keeps
+// starting the next paced batch until every club is read (bounded).
+function OtherClubs({ pKey, room, onAdd }) {
+  const [state, setState] = useState({ data: null, error: '', loading: true })
+  // How many times the person asked to check the unread clubs; 0 is never, so
+  // nothing is read from play.cricket until they ask. It survives adding a
+  // profile: the clubs being read are the association's, not the player's.
+  const [asked, setAsked] = useState(0)
+  const polls = useRef(0)
+
+  useEffect(() => {
+    if (!pKey) return undefined
+    let live = true
+    let timer = null
+    polls.current = 0
+    const load = (read) => {
+      api.associationPlayerElsewhere(pKey, read).then((d) => {
+        if (!live) return
+        setState({ data: d, error: '', loading: false })
+        const c = d?.clubs || {}
+        const left = (c.reading?.length || 0) + (c.waiting?.length || 0)
+        if (asked && left && polls.current < ELSE_POLL_MAX) {
+          polls.current += 1
+          // Start the next batch once the last one is done.
+          timer = setTimeout(() => load(!c.reading?.length && !!c.waiting?.length), POLL_MS)
+        }
+      }).catch((e) => { if (live) setState({ data: null, error: e.message || 'Could not look at the other clubs', loading: false }) })
+    }
+    setState(s => ({ ...s, loading: true }))
+    load(asked > 0)
+    return () => { live = false; clearTimeout(timer) }
+  }, [pKey, asked])
+
+  const d = state.data
+  const c = d?.clubs || {}
+  const unchecked = (c.total || 0) - (c.checked || 0)
+  const busy = (c.reading?.length || 0) > 0 || (asked > 0 && (c.waiting?.length || 0) > 0)
+  const same = d?.same || []
+  const similar = d?.similar || []
+  return (
+    <div className="rounded border pb-hairline bg-pb-surface2/40 p-3 mb-3" data-testid="elsewhere">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <span className="font-mono text-[10px] tracking-wide2 text-pb-faint">OTHER CLUBS IN THE ASSOCIATION</span>
+        {d && c.total > 0 && (
+          <span className="font-mono text-[10px] text-pb-faint" data-testid="elsewhere-coverage">
+            {`Checked ${c.checked} of ${c.total} clubs`}
+          </span>
+        )}
+      </div>
+      {state.loading && !d && <p className="font-mono text-[10px] text-pb-faint">Looking…</p>}
+      {state.error && <p className="text-[11px] text-pb-red" role="alert">{state.error}</p>}
+      {d && (
+        <>
+          {same.length > 0 && (
+            <div className="mt-2" data-testid="elsewhere-same">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-pb-text">The same play.cricket profile at {same.length === 1 ? 'another club' : `${same.length} other clubs`}</p>
+                {same.length > 1 && (
+                  <button type="button" disabled={room < same.length} onClick={() => onAdd(same.map(r => r.key))}
+                    className="btn-primary !px-2.5 !py-1 !text-xs" data-testid="elsewhere-add-all">Add all {same.length}</button>
+                )}
+              </div>
+              <ul className="mt-1">{same.map(r => <OtherClubRow key={r.key} r={r} canAdd={room > 0} onAdd={onAdd} />)}</ul>
+            </div>
+          )}
+          {similar.length > 0 && (
+            <div className="mt-3" data-testid="elsewhere-similar">
+              <p className="text-xs text-pb-text">A different profile with a name like theirs</p>
+              <p className="text-[11px] text-pb-faint">These may be someone else. Check the games and clubs before you add one.</p>
+              <ul className="mt-1">{similar.map(r => <OtherClubRow key={r.key} r={r} canAdd={room > 0} onAdd={onAdd} />)}</ul>
+              {d.more > 0 && <p className="font-mono text-[10px] text-pb-faint mt-1">and {d.more} more with that surname</p>}
+            </div>
+          )}
+          {!same.length && !similar.length && (
+            <p className="text-[11px] text-pb-dim mt-1" data-testid="elsewhere-none">
+              {c.checked ? `No other profile for ${d.names?.[0] || 'this player'} at the ${c.checked} club${c.checked === 1 ? '' : 's'} checked so far.` : 'No other club has been checked yet.'}
+            </p>
+          )}
+          {room <= 0 && (same.length > 0 || similar.length > 0) && (
+            <p className="text-[11px] text-pb-faint mt-2">{`At most ${MAX_PROFILES} profiles can be read together. Take one out to add another.`}</p>
+          )}
+          {unchecked > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t pb-hairline">
+              {busy ? (
+                <p className="text-[11px] text-pb-dim" data-testid="elsewhere-reading">
+                  {`Reading ${unchecked} club${unchecked === 1 ? '' : 's'}' records from play.cricket.com.au, a batch at a time. This can take a few minutes; the list fills in as each one lands.`}
+                </p>
+              ) : (
+                <>
+                  <p className="text-[11px] text-pb-dim">{`${unchecked} club${unchecked === 1 ? ' has' : 's have'} not been read yet.`}</p>
+                  <button type="button" className="btn-ghost border pb-hairline !px-2.5 !py-1 !text-xs" onClick={() => setAsked(n => n + 1)}
+                    data-testid="elsewhere-check">Check the other {unchecked} club{unchecked === 1 ? '' : 's'}</button>
+                </>
+              )}
+            </div>
+          )}
+          {c.failed?.length > 0 && <p className="text-[11px] text-pb-faint mt-2">{`Could not read ${c.failed.join(', ')} just now.`}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function AssociationPlayers() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -320,6 +450,7 @@ export default function AssociationPlayers() {
   const pickPlayer = (pid) => { setAdding(false); setQuery({ p: profileKey(clubId, pid) }) }
   const openMerged = (pids) => setQuery({ p: profilesParam(pids.slice(0, MAX_PROFILES).map(pid => profileKey(clubId, pid))) })
   const addProfile = (k) => { if (keys.length < MAX_PROFILES && !keys.includes(k)) setQuery({ p: profilesParam([...keys, k]) }) }
+  const addProfiles = (ks) => setQuery({ p: profilesParam([...keys, ...ks.filter(k => !keys.includes(k))].slice(0, MAX_PROFILES)) })
   const removeProfile = (k) => setQuery({ p: profilesParam(keys.filter(x => x !== k)) || null })
 
   const d = player.data
@@ -329,9 +460,13 @@ export default function AssociationPlayers() {
     navigate(`/admin/social-post?${q.toString()}`)
   }
 
+  // Across clubs: one row a club (the player's history), then the association
+  // total. Within one club: each profile, then the merged total.
   const careerRows = !d ? [] : [
-    ...(d.merged ? (d.profiles || []).map(p => ({ label: `${p.name || 'Profile'} · ${p.club}`, rec: p.career })) : []),
-    { label: d.merged ? 'Merged career' : 'Career', rec: d.career?.total, total: true },
+    ...(acrossClubs(d)
+      ? (d.career?.by_club || []).map(c => ({ label: `${c.club_name || c.club}${c.profiles > 1 ? ` (${c.profiles} profiles)` : ''}`, rec: c }))
+      : d.merged ? (d.profiles || []).map(p => ({ label: `${p.name || 'Profile'} · ${p.club}`, rec: p.career })) : []),
+    { label: careerTotalLabel(d), rec: d.career?.total, total: true },
   ]
   const seasonRows = !d?.season ? [] : [
     ...(d.season.rows || []).map(r => ({ label: `${r.season} · ${r.club}`, rec: r })),
@@ -408,6 +543,7 @@ export default function AssociationPlayers() {
                     A temporary merge: these profiles are read as one player on this page, in the download and in posts made from here. Nothing is saved, and nothing changes in any club's records.
                   </p>
                 )}
+                <OtherClubs pKey={pKey} room={MAX_PROFILES - keys.length} onAdd={addProfiles} />
                 {adding && (
                   <div className="mb-3">
                     <AddProfile clubs={clubs.list} homeClub={clubId || keys[0].split(':')[0]} keys={keys}

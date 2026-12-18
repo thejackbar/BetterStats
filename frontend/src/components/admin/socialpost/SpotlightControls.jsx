@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { profilesParam } from '../../../lib/associationPlayer'
+import { acrossClubs, profilesParam } from '../../../lib/associationPlayer'
 
 // The Player Spotlight post type's Data step (BetterAssociation). The player is
 // picked on the Player Spotlight page and arrives here in the address (?p=,
@@ -27,7 +27,7 @@ export default function SpotlightControls({ sp, onPatch }) {
         {d && (
           <div className="font-mono text-[10px] text-pb-faint">
             {(d.profiles || []).map(p => p.club).filter((c, i, a) => a.indexOf(c) === i).join(' / ')}
-            {d.merged ? ` · ${d.profiles.length} PROFILES MERGED FOR THIS POST` : ''}
+            {d.merged ? ` · ${d.profiles.length} PROFILES MERGED FOR THIS POST${acrossClubs(d) ? ' (ASSOCIATION RECORD)' : ''}` : ''}
           </div>
         )}
         {sp.status && sp.status !== 'loading' && sp.status !== 'ok' && <p className="text-[11px] text-red-500 mt-1" role="alert">{sp.status}</p>}

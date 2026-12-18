@@ -8,7 +8,15 @@
 // as one player by GET /admin/association/player. Nothing is saved, and no
 // club's own records change (services/association_players.py).
 
-export const MAX_PROFILES = 6
+export const MAX_PROFILES = 10
+
+// A merge across two or more clubs is the player's association record: their
+// career at each club (`career.by_club`) added together.
+export const clubCount = (data) => data?.career?.clubs || new Set((data?.profiles || []).map(p => p.club_id)).size
+export const acrossClubs = (data) => clubCount(data) > 1
+export const careerTotalLabel = (data) => (acrossClubs(data)
+  ? `Association career (${clubCount(data)} clubs)`
+  : data?.merged ? 'Merged career' : 'Career')
 
 export const profileKey = (clubId, pid) => `${String(clubId || '').toLowerCase()}:${String(pid || '').toLowerCase()}`
 
@@ -133,9 +141,11 @@ export function spotlightPost(data, { scope = 'career', title = '', kicker = '' 
     rec, headline: headline(rec), detail: detailLine(rec),
     rows: scope === 'season'
       ? (data.season?.rows || []).map(r => ({ label: r.season, club: r.club, rec: r }))
-      : (data.profiles || []).length > 1
-        ? (data.profiles || []).filter(p => p.career).map(p => ({ label: p.club_name || p.club, club: p.club, rec: p.career }))
-        : [],
+      : acrossClubs(data)
+        ? (data.career?.by_club || []).map(c => ({ label: c.club_name || c.club, club: c.club, rec: c }))
+        : (data.profiles || []).length > 1
+          ? (data.profiles || []).filter(p => p.career).map(p => ({ label: p.club_name || p.club, club: p.club, rec: p.career }))
+          : [],
   }
 }
 
@@ -154,7 +164,8 @@ export function playerCsv(data) {
   // A merge keeps each profile's own line above the merged one, so the sheet
   // shows what was added together.
   if (data.merged) for (const p of data.profiles || []) lines.push(row('Career (one profile)', p.club_name || p.club, '', p.career))
-  if (data.career?.total) lines.push(row(data.merged ? 'Career (profiles merged)' : 'Career', (data.profiles || []).map(p => p.club).filter((c, i, a) => a.indexOf(c) === i).join(' / '), '', data.career.total))
+  if (acrossClubs(data)) for (const c of data.career?.by_club || []) lines.push(row('Career at this club', c.club_name || c.club, '', c))
+  if (data.career?.total) lines.push(row(acrossClubs(data) ? 'Association career' : data.merged ? 'Career (profiles merged)' : 'Career', (data.profiles || []).map(p => p.club).filter((c, i, a) => a.indexOf(c) === i).join(' / '), '', data.career.total))
   for (const r of data.season?.rows || []) lines.push(row('Season', r.club, r.season, r))
   if (data.season?.total) lines.push(row(`Season ${data.season.year} total`, '', data.season.year, data.season.total))
   return lines.map(l => l.map(csvCell).join(',')).join('\n') + '\n'

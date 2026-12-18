@@ -294,6 +294,7 @@ export const api = {
   associationClubs: () => request('/admin/association/clubs'),
   associationClubPlayers: (clubId) => request(`/admin/association/clubs/${encodeURIComponent(clubId)}/players`),
   associationPlayer: (profiles, year) => request(`/admin/association/player?p=${encodeURIComponent(profiles)}${year ? `&year=${encodeURIComponent(year)}` : ''}`),
+  associationPlayerElsewhere: (profiles, read = false) => request(`/admin/association/player/elsewhere?p=${encodeURIComponent(profiles)}${read ? '&read=true' : ''}`),
   associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
   // Mid Season Review (clubs): the season so far, read live, and the club's saved words.

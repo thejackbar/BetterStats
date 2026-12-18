@@ -13,6 +13,9 @@ Routes, all under the association workspace the caller is acting in:
   GET  /admin/association/player?p=club:pid,...&year=2025-26
                                                      one player from one or more profiles (a temporary merge,
                                                      held in the request only), career and one cricket year
+  GET  /admin/association/player/elsewhere?p=...&read=
+                                                     the player at the association's other clubs: the same
+                                                     play.cricket profile and similar names
 
 The player reads are services/association_players.py: Cricket Australia's public
 record only. They never read or write a BetterCricket club's own players.
@@ -212,6 +215,26 @@ async def association_player(p: str = "", year: str = "", db: AsyncSession = Dep
     from app.services import association_players as ap
     profiles = ap.parse_profiles(p)
     data = await ap.player(db, club, profiles, (year or "").strip()[:7] or None)
+    err = data.get("error")
+    if err == "no_profiles":
+        raise HTTPException(422, "Pick a player first.")
+    if err == "too_many":
+        raise HTTPException(422, f"Merge at most {ap.MAX_PROFILES} profiles at a time.")
+    if err == "not_in_association":
+        raise HTTPException(404, "That club has no side in this workspace's associations this season.")
+    return data
+
+
+@router.get("/player/elsewhere")
+async def association_player_elsewhere(p: str = "", read: bool = False, db: AsyncSession = Depends(get_db),
+                                       club=Depends(get_current_club)):
+    """The player's records at the association's other clubs: the same
+    play.cricket profile, and profiles with a name like theirs. ``read=true``
+    starts a paced background read of clubs whose records are not held yet. A
+    GET because it reads; the background read only fills the shared public
+    career cache, as opening a club does."""
+    from app.services import association_players as ap
+    data = await ap.elsewhere(db, club, ap.parse_profiles(p), read=read)
     err = data.get("error")
     if err == "no_profiles":
         raise HTTPException(422, "Pick a player first.")

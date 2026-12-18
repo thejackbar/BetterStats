@@ -23,6 +23,14 @@ players, merges or stats, and nothing is written for a player at all.
                                   ``seasonId``. The merge lives in the request:
                                   the club's data is untouched and nothing is
                                   remembered.
+  elsewhere(db, org, profiles)    the player's records at the association's
+                                  other clubs: the SAME play.cricket profile
+                                  (Cricket Australia's participant id is one
+                                  person's, whichever club they play for) and
+                                  profiles with a similar name. Read from the
+                                  career cache only; ``read=True`` starts a
+                                  paced background read of the clubs not held
+                                  yet, one batch at a time.
 
 A profile is ``club_id:participant_id``. Every club named must be one of the
 workspace's association clubs, so these routes never read an arbitrary club.
@@ -46,6 +54,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import association_sources as asrc
+from app.services import participant_names as pnames
 from app.services import ca_player_stats as cps
 from app.services import grassroots_scores_client as gr
 from app.services import performance_season as pss
@@ -55,8 +64,9 @@ from app.services.social_competition import _club_of, _crests, _sides, short_clu
 log = logging.getLogger(__name__)
 
 MAX_GRADES = 40
-MAX_PROFILES = 6
-MAX_SEASON_READS = 12
+MAX_PROFILES = 10
+MAX_SEASON_READS = 20
+MAX_ELSEWHERE = 25
 SEASON_PAGES = 20
 SEASON_TTL = 30 * 60
 _CACHE_MAX = 300
@@ -367,6 +377,7 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
 
     # Career: each profile's club record.
     prof_out, career_recs, pending = [], [], []
+    club_recs: dict[str, list[dict]] = {}
     for club_id, pid in profiles:
         row = held.get(club_id)
         st = _career_status(row)
@@ -376,6 +387,7 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
             pending.append(index[club_id]["short"])
         if rec is not None:
             career_recs.append(rec)
+            club_recs.setdefault(club_id, []).append(rec)
         c = index[club_id]
         prof_out.append({"key": f"{club_id}:{pid}", "club_id": club_id, "pid": pid,
                          "name": (entry[4] if isinstance(entry, list) and len(entry) > 4 else None),
@@ -394,7 +406,9 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
         if year not in years:
             season = {"year": year, "rows": [], "total": None, "error": "no_seasons"}
         else:
-            reads = [(c, s) for c in club_ids for s in by_club[c] if s.get("year") == year][:MAX_SEASON_READS]
+            every = [(c, s) for c in club_ids for s in by_club[c] if s.get("year") == year]
+            reads = every[:MAX_SEASON_READS]
+            not_read = [s["name"] for _, s in every[MAX_SEASON_READS:]]
             got = await _gather_bounded([lambda c=c, s=s: club_season_stats(c, s["id"]) for c, s in reads])
             rows, recs, failed = [], [], []
             for (c, s), stats in zip(reads, got):
@@ -409,7 +423,17 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
                 rows.append({"season_id": s["id"], "season": s["name"], "club": index[c]["short"],
                              "club_id": c, **cps.with_rates(rec)})
             season = {"year": year, "rows": rows, "total": cps.with_rates(cps.merge(recs)) if recs else None,
-                      "failed": failed}
+                      "failed": failed, "not_read": not_read}
+
+    # The player's history club by club: each club's profiles added together,
+    # most games first. One row a club, so two profiles at one club read once.
+    by_club = []
+    for club_id, recs in club_recs.items():
+        c = index[club_id]
+        by_club.append({"club_id": club_id, "club": c["short"], "club_name": c["name"], "logo": c.get("logo"),
+                        "colour": c.get("colour"), "profiles": sum(1 for cid, _ in profiles if cid == club_id),
+                        **cps.with_rates(cps.merge(recs))})
+    by_club.sort(key=lambda r: (-(r.get("matches") or 0), r["club"].lower()))
 
     names = [p["name"] for p in prof_out if p["name"]]
     lead = prof_out[0]
@@ -422,9 +446,117 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
             "status": "ready" if not pending else "pending",
             "pending": pending,
             "total": cps.with_rates(cps.merge(career_recs)) if career_recs else None,
+            "by_club": by_club,
+            "clubs": len(club_ids),
             "lens": "Each club's own record on play.cricket.com.au, all grades and seasons it holds.",
         },
         "years": years,
         "season": season,
         "as_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# ── The player at the association's other clubs ───────────────────────────────
+
+async def _career_states(db: AsyncSession, club_ids: list[str]) -> dict[str, dict]:
+    """Each club's career row without its data, plus the shape it is held in."""
+    if not club_ids:
+        return {}
+    rows = (await db.execute(text(
+        "SELECT ca_org_id, status, started_at, fetched_at, error, "
+        "COALESCE(NULLIF(data->>'_shape', '')::int, 1) AS shape FROM ca_club_careers "
+        "WHERE ca_org_id = ANY(CAST(:ids AS text[]))"), {"ids": club_ids})).mappings().all()
+    return {r["ca_org_id"]: {**dict(r), "data": {pss.SHAPE_KEY: r["shape"]}} for r in rows}
+
+
+async def _career_entries(db: AsyncSession, club_ids: list[str], pids: list[str],
+                          name_tails: list[str]) -> list[dict]:
+    """Career entries in these clubs whose participant id is one of ``pids`` or
+    whose name ends in one of ``name_tails``; read in the database so a whole
+    association's careers never come back to Python."""
+    if not club_ids or not (pids or name_tails):
+        return []
+    rows = (await db.execute(text(
+        "SELECT c.ca_org_id AS club_id, e.key AS pid, e.value->>4 AS name, "
+        "(e.value->>0)::int AS matches, (e.value->>1)::int AS runs, "
+        "(e.value->>2)::int AS wickets, (e.value->>3)::int AS catches "
+        "FROM ca_club_careers c, jsonb_each(c.data) e "
+        "WHERE c.ca_org_id = ANY(CAST(:ids AS text[])) AND jsonb_typeof(e.value) = 'array' "
+        "AND (e.key = ANY(CAST(:pids AS text[])) OR lower(e.value->>4) LIKE ANY(CAST(:tails AS text[])))"
+    ), {"ids": club_ids, "pids": pids or [], "tails": [f"%{t}" for t in name_tails] or []})).mappings().all()
+    return [dict(r) for r in rows]
+
+
+async def elsewhere(db: AsyncSession, org, profiles: list[tuple[str, str]], read: bool = False) -> dict:
+    """``{same, similar, more, clubs: {total, checked, reading, waiting, failed},
+    names}``. ``same`` is the player's own play.cricket profile at another club
+    of the association; ``similar`` is a different profile with a name that
+    could be theirs (a hint, the person decides). Neither is merged here."""
+    if not profiles:
+        return {"error": "no_profiles"}
+    if len(profiles) > MAX_PROFILES:
+        return {"error": "too_many"}
+    index = await _club_index(db, org)
+    if any(c not in index for c, _ in profiles):
+        return {"error": "not_in_association"}
+    ids = list(index)
+
+    states = await _career_states(db, ids)
+    unread = [c for c in ids if _career_status(states.get(c))["status"] != "ready"]
+    started: list[str] = []
+    if read and unread and not any(c in pss._inflight for c in ids):
+        # One batch at a time, and only while none of this association's clubs
+        # is being read: the reads are paced and stop with the crawl switch.
+        batch = unread[:pss.CAREER_MAX_CLUBS_PER_RUN]
+        await pss.ensure_careers(db, {c: index[c]["name"] for c in batch}, None, min_shape=pss.CAREER_SHAPE)
+        started = batch
+        states = await _career_states(db, ids)
+    ready = [c for c in ids if _career_status(states.get(c))["status"] == "ready"]
+    status_of = {c: _career_status(states.get(c)) for c in ids}
+
+    have = set(profiles)
+    pids = sorted({pid for _, pid in profiles if not pnames.is_placeholder_id(pid)})
+    own = await _career_entries(db, ready, pids, [])
+    names = list(dict.fromkeys(e["name"] for e in own if (e["club_id"], e["pid"]) in have and e["name"]))
+    keys = {k for k in (_name_key(n) for n in names) if k[0]}
+
+    def row(e: dict, reason: str) -> dict:
+        c = index[e["club_id"]]
+        return {"key": f"{e['club_id']}:{e['pid']}", "club_id": e["club_id"], "pid": e["pid"], "name": e["name"],
+                "club": c["short"], "club_name": c["name"], "logo": c.get("logo"), "colour": c.get("colour"),
+                "matches": e["matches"], "runs": e["runs"], "wickets": e["wickets"], "catches": e["catches"],
+                "reason": reason}
+
+    same = [row(e, "same profile") for e in own if (e["club_id"], e["pid"]) not in have]
+    similar = []
+    if keys:
+        seen = {(c, p) for c, p in have} | {(e["club_id"], e["pid"]) for e in own}
+        for e in await _career_entries(db, ready, [], sorted({k[0] for k in keys})):
+            if (e["club_id"], e["pid"]) in seen or pnames.is_placeholder_id(e["pid"]):
+                continue
+            sur, first = _name_key(e["name"] or "")
+            hit = [k for k in keys if k[0] == sur and _same_person_hint(k[1], first)]
+            if hit:
+                seen.add((e["club_id"], e["pid"]))
+                exact = any(k == (sur, first) for k in hit)
+                similar.append(row(e, "same name" if exact else "similar name"))
+    same.sort(key=lambda r: (-(r["matches"] or 0), r["club"].lower()))
+    similar.sort(key=lambda r: (r["reason"] != "same name", -(r["matches"] or 0), r["club"].lower(), r["name"] or ""))
+    return {
+        "names": names,
+        "same": same,
+        "similar": similar[:MAX_ELSEWHERE],
+        "more": max(0, len(similar) - MAX_ELSEWHERE),
+        "clubs": {
+            "total": len(ids),
+            "checked": len(ready),
+            "reading": [index[c]["short"] for c in ids if status_of[c]["status"] == "pending"
+                        and (c in pss._inflight or status_of[c].get("reading"))],
+            "waiting": [index[c]["short"] for c in ids if status_of[c]["status"] == "pending"
+                        and not (c in pss._inflight or status_of[c].get("reading"))],
+            "failed": [index[c]["short"] for c in ids if status_of[c]["status"] == "failed"],
+            "started": [index[c]["short"] for c in started],
+        },
+        "lens": "Each club's own record on play.cricket.com.au. A same profile match is the one play.cricket "
+                "profile; a name match is a guess for you to check.",
     }

@@ -11,7 +11,12 @@ The association:
 DELTA has records on play.cricket.com.au but no side in the association.
 
 ALPHA's record holds Sam Smith twice (S1 and "Samuel Smith" S2: one person with
-two profiles) and Ben Jones. Sam also played a season for BRAVO (S3).
+two profiles) and Ben Jones. Sam also played a season for BRAVO (S3, a second
+profile), and for CHARLIE under his own profile S1: Cricket Australia's
+participant id is the person's, whichever club they play for. CHARLIE also has
+"S Smith" (could be him) and "Steve Smith" (is not). BRAVO holds Cricket
+Australia's redacted-participant id under the name "Sam Smith": never a match.
+DELTA (outside the association) holds S1 too and is never read.
 
 Run:  DATABASE_URL=postgresql+asyncpg://postgres@/assoc_verify?host=<sock>&port=5544 \\
       python verification/verify_association_players.py
@@ -106,6 +111,8 @@ SEASON_NOW = str(uuid.uuid4())
 G1, T20 = str(uuid.uuid4()), str(uuid.uuid4())
 CLUB = {n: str(uuid.uuid4()) for n in ("Alpha", "Bravo", "Charlie", "Delta")}
 S1, S2, S3, B1, C1 = (str(uuid.uuid4()) for _ in range(5))
+C_S, C_STEVE = str(uuid.uuid4()), str(uuid.uuid4())
+REDACTED = "00000000-0000-0000-0000-000000000001"
 A_PREM, A_T20, A_OLD, B_PREM = (str(uuid.uuid4()) for _ in range(4))
 
 
@@ -182,10 +189,15 @@ CAREER = {
               "bowling": [bowl(S1, "Smith, Sam", "Alpha", 50, 600, 30, 540, "4-22"),
                           bowl(S2, "Smith, Samuel", "Alpha", 10, 120, 8, 150, "5-20", 1)],
               "fielding": [fld(S1, "Smith, Sam", "Alpha", 50, 21), fld(S2, "Smith, Samuel", "Alpha", 10, 4)]},
-    "Bravo": {"batting": [bat(S3, "Smith, Sam", "Bravo", 8, 8, 160, 0, 200, 61, False, 1)],
+    "Bravo": {"batting": [bat(S3, "Smith, Sam", "Bravo", 8, 8, 160, 0, 200, 61, False, 1),
+                          bat(REDACTED, "Smith, Sam", "Bravo", 40, 40, 900, 0, 1000, 80)],
               "bowling": [], "fielding": [fld(S3, "Smith, Sam", "Bravo", 8, 2)]},
-    "Charlie": {"batting": [bat(C1, "Chase, Cal", "Charlie", 5, 5, 99, 0, 120, 40)], "bowling": [], "fielding": []},
-    "Delta": {"batting": [], "bowling": [], "fielding": []},
+    "Charlie": {"batting": [bat(C1, "Chase, Cal", "Charlie", 5, 5, 99, 0, 120, 40),
+                            bat(S1, "Smith, Sam", "Charlie", 4, 4, 70, 1, 80, 33),
+                            bat(C_S, "Smith, S", "Charlie", 2, 2, 11, 0, 15, 8),
+                            bat(C_STEVE, "Smith, Steve", "Charlie", 9, 9, 150, 0, 160, 45)],
+                "bowling": [bowl(S1, "Smith, Sam", "Charlie", 4, 48, 3, 40, "2-10")], "fielding": []},
+    "Delta": {"batting": [bat(S1, "Smith, Sam", "Delta", 30, 30, 700, 0, 800, 90)], "bowling": [], "fielding": []},
 }
 # Club seasons (with a season id).
 SEASON_STATS = {
@@ -399,14 +411,69 @@ async def main():
         check("the year across both clubs (300 + 80)", g(x, "season", "total", "runs"), 380)
         check("each season row names its club", sorted(r["club"] for r in g(x, "season", "rows", default=[]) or []), ["Alpha", "Bravo"])
 
+        print("\n[other clubs] the player at the association's other clubs")
+        el = route("association_player_elsewhere")
+        asked_c = lambda: sum(1 for u in REQUESTS if f"organisations/{C}/" in u and "seasonId" not in u)
+        before_c = asked_c()
+        st, e0 = await call("elsewhere", lambda: el(f"{A}:{S1}", False, db, ws))
+        check("the route answers", st, 200)
+        check("it covers the association's three clubs", g(e0, "clubs", "total"), 3)
+        check("Alpha and Bravo are held, Charlie is not read yet", g(e0, "clubs", "checked"), 2)
+        check("Charlie is named as waiting", g(e0, "clubs", "waiting"), ["Charlie"])
+        check("looking reads nothing from Cricket Australia until asked", asked_c() - before_c, 0)
+        sim0 = {r["key"]: r["reason"] for r in g(e0, "similar", default=[]) or []}
+        check("Bravo's Sam Smith (another profile) is a same-name hint", sim0.get(f"{B}:{S3}"), "same name")
+        check("Samuel Smith at Alpha is a similar-name hint", sim0.get(f"{A}:{S2}"), "similar name")
+        check("Bravo's redacted participant is never offered, whatever its name", any(REDACTED in k for k in sim0), False)
+        check("the profile being read is not offered back", f"{A}:{S1}" in sim0, False)
+
+        st, e1 = await call("elsewhere read", lambda: el(f"{A}:{S1}", True, db, ws))
+        check("asking starts a read of the clubs not held", g(e1, "clubs", "started"), ["Charlie"])
+        check("Charlie's career read finishes in the background", await wait_careers(db, [C]), True)
+        check("and it asked Cricket Australia for Charlie's record", asked_c() - before_c > 0, True)
+        st, e2 = await call("elsewhere again", lambda: el(f"{A}:{S1}", False, db, ws))
+        check("every club is checked now", (g(e2, "clubs", "checked"), g(e2, "clubs", "total")), (3, 3))
+        same = g(e2, "same", default=[]) or []
+        check("Sam's own profile at Charlie is found exactly", [(r["club"], r["pid"], r["reason"]) for r in same],
+              [("Charlie", S1, "same profile")])
+        check("with what he did there", (g(same, 0, "matches"), g(same, 0, "runs")), (4, 70))
+        sim2 = {r["key"]: r for r in g(e2, "similar", default=[]) or []}
+        check("S Smith at Charlie is offered as a similar name", g(sim2, f"{C}:{C_S}", "reason"), "similar name")
+        check("Steve Smith is not offered (another first name), while the list has entries", (bool(sim2), f"{C}:{C_STEVE}" in sim2), (True, False))
+        check("Delta, outside the association, is never offered", any(r["club_id"] == D for r in same + list(sim2.values())), False)
+        check("and Delta's record is never asked for", any(f"organisations/{D}" in u for u in REQUESTS), False)
+
+        st, e3 = await call("elsewhere merged", lambda: el(f"{A}:{S1},{C}:{S1}", False, db, ws))
+        check("once added, the same profile is not offered again", g(e3, "same"), [])
+        st, _ = await call("elsewhere outsider", lambda: el(f"{D}:{S1}", False, db, ws))
+        check("a profile outside the association is refused (404)", st, 404)
+        st, _ = await call("elsewhere none", lambda: el("", False, db, ws))
+        check("no profile is refused (422)", st, 422)
+
+        print("\n[association record] one player across three clubs, club by club")
+        st, rec3 = await call("three clubs", lambda: route("association_player")(f"{A}:{S1},{B}:{S3},{C}:{S1}", "", db, ws))
+        check("career across the three clubs (1200 + 160 + 70)", g(rec3, "career", "total", "runs"), 1430)
+        check("the record counts its clubs", g(rec3, "career", "clubs"), 3)
+        bc = g(rec3, "career", "by_club", default=[]) or []
+        check("one row a club, most games first", [(r["club"], r["matches"]) for r in bc],
+              [("Alpha", 50), ("Bravo", 8), ("Charlie", 4)])
+        check("each club row carries its rates (Charlie avg 70 / 3)", g(bc, 2, "bat_avg"), 23.33)
+        st, two_at_a = await call("two at alpha", lambda: route("association_player")(f"{A}:{S1},{A}:{S2},{C}:{S1}", "", db, ws))
+        bca = {r["club"]: r for r in g(two_at_a, "career", "by_club", default=[]) or []}
+        check("two profiles at one club read as one club row (50 + 10 games)", (g(bca, "Alpha", "matches"), g(bca, "Alpha", "profiles")), (60, 2))
+        check("still nothing written to the clubs' own records", await counts(db, ws), before)
+
         print("\n[guards]")
         st, _ = await call("outsider profile", lambda: route("association_player")(f"{D}:{S1}", "", db, ws))
         check("a profile at a club outside the association is refused (404)", st, 404)
         st, _ = await call("none", lambda: route("association_player")("", "", db, ws))
         check("no profile is refused (422)", st, 422)
-        many = ",".join(f"{A}:{uuid.uuid4()}" for _ in range(7))
+        many = ",".join(f"{A}:{uuid.uuid4()}" for _ in range(11))
         st, _ = await call("many", lambda: route("association_player")(many, "", db, ws))
-        check("more than six profiles is refused (422)", st, 422)
+        check("more than ten profiles is refused (422)", st, 422)
+        ten = ",".join(f"{A}:{uuid.uuid4()}" for _ in range(10))
+        st, _ = await call("ten", lambda: route("association_player")(ten, "", db, ws))
+        check("ten profiles are read (an association record can span many clubs)", st, 200)
         st, y = await call("year none", lambda: route("association_player")(f"{A}:{S1}", "1999-00", db, ws))
         check("a year the club does not hold says so", g(y, "season", "error"), "no_seasons")
         st, b1 = await call("no outs", lambda: route("association_player")(f"{A}:{B1}", "", db, ws))

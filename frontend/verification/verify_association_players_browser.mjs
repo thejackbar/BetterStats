@@ -34,10 +34,12 @@ const B = 'bbbbbbbb-0000-0000-0000-000000000002'
 const S1 = '11111111-0000-0000-0000-000000000001'
 const S2 = '11111111-0000-0000-0000-000000000002'
 const S3 = '11111111-0000-0000-0000-000000000003'
+const C = 'cccccccc-0000-0000-0000-000000000003'
 const CLUBS = {
   clubs: [
     { id: A, name: 'Alpha Cricket Club', short: 'Alpha', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Alpha 1st XI' }] },
     { id: B, name: 'Bravo Cricket Club', short: 'Bravo', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Bravo 1st XI' }] },
+    { id: C, name: 'Charlie Cricket Club', short: 'Charlie', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Charlie 1st XI' }] },
   ],
   grades: [{ id: 'g1', name: '1st Grade' }], failed: [], no_sources: false,
 }
@@ -58,16 +60,41 @@ const CAREER = {
   [`${A}:${S1}`]: { name: 'Sam Smith', club: 'Alpha', club_name: 'Alpha Cricket Club', rec: rec({ matches: 50, inns: 48, runs: 1200, not_outs: 5, wickets: 30, catches: 21, hs_text: '88*', bat_avg: 27.91, best_text: '4/22', overs: '100', econ: 5.4 }) },
   [`${A}:${S2}`]: { name: 'Samuel Smith', club: 'Alpha', club_name: 'Alpha Cricket Club', rec: rec({ matches: 10, inns: 10, runs: 300, not_outs: 1, wickets: 8, catches: 4, hs_text: '102', hundreds: 1, best_text: '5/20' }) },
   [`${B}:${S3}`]: { name: 'Sam Smith', club: 'Bravo', club_name: 'Bravo Cricket Club', rec: rec({ matches: 8, inns: 8, runs: 160, catches: 2, hs_text: '61' }) },
+  [`${C}:${S1}`]: { name: 'Sam Smith', club: 'Charlie', club_name: 'Charlie Cricket Club', rec: rec({ matches: 4, inns: 4, runs: 70, not_outs: 1, wickets: 3, hs_text: '33', bat_avg: 23.33 }) },
+}
+// The player at the other clubs. Charlie is not read until the page asks
+// (?read=true); the poll after that finds Sam's own profile there.
+function elsewhereOf(p, read, st) {
+  const keys = p.split(',').filter(Boolean)
+  if (read) st.asked = (st.asked || 0) + 1
+  const done = (st.asked || 0) > 0 && (st.polls = (st.polls || 0) + 1) > 1
+  const row = (k, reason) => ({ key: k, club_id: k.split(':')[0], pid: k.split(':')[1], name: CAREER[k].name, club: CAREER[k].club, club_name: CAREER[k].club_name,
+    logo: null, colour: null, matches: CAREER[k].rec.matches, runs: CAREER[k].rec.runs, wickets: CAREER[k].rec.wickets, catches: 0, reason })
+  return {
+    names: ['Sam Smith'],
+    same: done && !keys.includes(`${C}:${S1}`) ? [row(`${C}:${S1}`, 'same profile')] : [],
+    similar: keys.includes(`${B}:${S3}`) ? [] : [row(`${B}:${S3}`, 'same name')],
+    more: 0,
+    clubs: { total: 3, checked: done ? 3 : 2, reading: (st.asked && !done) ? ['Charlie'] : [], waiting: st.asked ? [] : ['Charlie'], failed: [], started: read ? ['Charlie'] : [] },
+    lens: 'x',
+  }
 }
 function playerOf(p, year) {
   const keys = p.split(',').filter(Boolean)
   const profiles = keys.map((k) => ({ key: k, club_id: k.split(':')[0], pid: k.split(':')[1], name: CAREER[k].name, club: CAREER[k].club, club_name: CAREER[k].club_name, logo: null, colour: null, career_status: 'ready', career: CAREER[k].rec }))
   const sum = (f) => keys.reduce((n, k) => n + (CAREER[k].rec[f] || 0), 0)
+  const byClub = {}
+  for (const k of keys) {
+    const c = k.split(':')[0]
+    const b = byClub[c] || (byClub[c] = { club_id: c, club: CAREER[k].club, club_name: CAREER[k].club_name, profiles: 0, ...rec({}) })
+    b.profiles += 1
+    for (const f of ['matches', 'runs', 'wickets', 'catches']) b[f] += CAREER[k].rec[f] || 0
+  }
   const total = rec({ matches: sum('matches'), runs: sum('runs'), wickets: sum('wickets'), catches: sum('catches'), hundreds: sum('hundreds'), hs_text: keys.length > 1 ? '102' : CAREER[keys[0]].rec.hs_text, best_text: keys.length > 1 ? '5/20' : CAREER[keys[0]].rec.best_text })
   const season = year ? { year, rows: [{ season_id: 'x1', season: 'Premier 2025/26', club: 'Alpha', club_id: A, ...rec({ matches: 8, runs: 300 }) }, { season_id: 'x2', season: 'T20 Bash 2026', club: 'Alpha', club_id: A, ...rec({ matches: 4, runs: 50 }) }],
     total: rec({ matches: 12, runs: 350 }), failed: [] } : null
   return { profiles, merged: keys.length > 1, name: profiles[0].name, club: profiles[0].club, club_name: profiles[0].club_name, logo: null, colour: null,
-    career: { status: 'ready', pending: [], total, lens: "Each club's own record on play.cricket.com.au, all grades and seasons it holds." },
+    career: { status: 'ready', pending: [], total, by_club: Object.values(byClub).sort((a, b) => b.matches - a.matches), clubs: Object.keys(byClub).length, lens: "Each club's own record on play.cricket.com.au, all grades and seasons it holds." },
     years: ['2025-26', '2024-25'], season, as_at: '2026-12-18T00:00:00Z' }
 }
 
@@ -78,6 +105,7 @@ async function open(path, viewport = { width: 1440, height: 1000 }) {
   const page = await ctx.newPage()
   const calls = []
   const errors = []
+  const st = {}
   page.on('pageerror', (e) => errors.push(String(e)))
   const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route('**/*', async (route) => {
@@ -91,6 +119,7 @@ async function open(path, viewport = { width: 1440, height: 1000 }) {
     if (p.endsWith('/admin/association/clubs')) return route.fulfill(json(CLUBS))
     const club = p.match(/\/admin\/association\/clubs\/([^/]+)\/players$/)
     if (club) return route.fulfill(ROSTER[decodeURIComponent(club[1])] ? json(ROSTER[decodeURIComponent(club[1])]) : json({ detail: 'no' }, 404))
+    if (p.endsWith('/admin/association/player/elsewhere')) return route.fulfill(json(elsewhereOf(u.searchParams.get('p') || '', u.searchParams.get('read') === 'true', st)))
     if (p.endsWith('/admin/association/player')) return route.fulfill(json(playerOf(u.searchParams.get('p') || '', u.searchParams.get('year') || '')))
     if (/\/admin\/social\/templates|\/admin\/social\/media|\/admin\/social\/crests/.test(p)) return route.fulfill(json(/crests/.test(p) ? { crests: [] } : []))
     if (/\/club-admin\/settings/.test(p)) return route.fulfill(json(req.method() === 'PATCH' ? {} : SETTINGS))
@@ -118,7 +147,7 @@ const paramsOf = (c) => new URLSearchParams(c?.search || '')
   await press(nav)
   ck('it opens the club picker', await waitFor(page.getByTestId('club-picker')))
   await waitFor(page.getByTestId('club-option'))
-  ck('the clubs of the association are listed', (await page.getByTestId('club-option').count()) === 2)
+  ck('the clubs of the association are listed', (await page.getByTestId('club-option').count()) === 3)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/1-clubs.png` })
 
   await press(page.getByTestId('club-option').filter({ hasText: 'Alpha' }))
@@ -205,6 +234,58 @@ for (const t of ['PS2', 'PS3']) {
   const { ctx, page } = await open('/admin/social-post?template=PS1')
   await waitFor(page.getByTestId('spotlight-controls'))
   ck('with no player the Data step sends them to Player Spotlight', /Pick a club and a player in Player Spotlight/.test(await page.getByTestId('spotlight-controls').innerText().catch(() => '')))
+  await ctx.close()
+}
+
+// ── Other clubs: the association record ─────────────────────────────────────
+{
+  const { ctx, page, calls, errors } = await open(`/admin/association/players?club=${A}&p=${A}:${S1}`)
+  const panel = page.getByTestId('elsewhere')
+  ck('the player page looks at the other clubs', await waitFor(panel.getByTestId('elsewhere-coverage')))
+  ck('it says how many clubs it has checked', /Checked 2 of 3 clubs/.test(await panel.getByTestId('elsewhere-coverage').innerText().catch(() => '')))
+  const elseCalls = () => calls.filter((c) => c.path.endsWith('/admin/association/player/elsewhere'))
+  ck('it asks for this player, and reads nothing new until asked', elseCalls().length > 0 && elseCalls().every((c) => paramsOf(c).get('p') === `${A}:${S1}` && paramsOf(c).get('read') === null), JSON.stringify(elseCalls().map((c) => c.search)))
+  ck('a different profile with the same name is offered, marked as a guess', /Sam Smith · Bravo/.test(await panel.getByTestId('elsewhere-similar').innerText().catch(() => '')) && /may be someone else/.test(await panel.innerText().catch(() => '')))
+  ck('nothing is offered as the same profile before Charlie is read', !(await seen(panel.getByTestId('elsewhere-same'))) && await seen(panel.getByTestId('elsewhere-check')))
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/7-other-clubs.png`, fullPage: true })
+
+  await press(panel.getByTestId('elsewhere-check'))
+  await page.waitForTimeout(400)
+  ck('Check the other clubs asks for a read on the wire', elseCalls().some((c) => paramsOf(c).get('read') === 'true'), JSON.stringify(elseCalls().map((c) => c.search)))
+  ck('and says the clubs are being read', await seen(panel.getByTestId('elsewhere-reading')))
+  ck('the poll finds Sam\'s own profile at Charlie', await waitFor(panel.getByTestId('elsewhere-same'), 15000))
+  ck('it names the club and what he did there', /Sam Smith · Charlie[\s\S]*4 games, 70 runs, 3 wkts/.test(await panel.getByTestId('elsewhere-same').innerText().catch(() => '')))
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-same-profile.png`, fullPage: true })
+
+  await press(panel.getByTestId('elsewhere-same').getByRole('button', { name: /Add Sam Smith at Charlie/ }))
+  await page.waitForTimeout(600)
+  ck('Add puts the Charlie profile into the merge', paramsOf(lastPlayerCall(calls)).get('p') === `${A}:${S1},${C}:${S1}`, lastPlayerCall(calls)?.search)
+  ck('the address carries it', new URL(page.url()).searchParams.get('p') === `${A}:${S1},${C}:${S1}`)
+  await waitFor(page.getByTestId('stat-block'))
+  const t = await page.getByTestId('stat-block').innerText().catch(() => '')
+  ck('the career reads club by club, then the association total', /Alpha Cricket Club[\s\S]*Charlie Cricket Club[\s\S]*Association career \(2 clubs\)[\s\S]*1270/.test(t), t.slice(0, 300))
+  ck('the added profile is not offered again', !(await seen(panel.getByTestId('elsewhere-same'))) && await seen(panel.getByTestId('elsewhere-coverage')))
+
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }).catch(() => null), press(page.getByTestId('download-csv'))])
+  const csv = dl ? readFileSync(await dl.path(), 'utf8') : ''
+  ck('the CSV has a line a club and the association career', /Career at this club,Alpha Cricket Club/.test(csv) && /Career at this club,Charlie Cricket Club/.test(csv) && /Association career,Alpha \/ Charlie,,54/.test(csv), csv.split('\n').slice(0, 6).join(' | '))
+
+  await press(page.getByRole('button', { name: 'Stat sheet' }))
+  await waitFor(page.getByTestId('spotlight-controls'))
+  await page.waitForTimeout(1500)
+  ck('the editor names the association record', /2 PROFILES MERGED FOR THIS POST \(ASSOCIATION RECORD\)/.test(await page.getByTestId('spotlight-controls').innerText().catch(() => '')))
+  const txt = await postText(page)
+  ck('the stat sheet draws both clubs', /ALPHA \/ CHARLIE/.test(txt) && /1270/.test(txt), txt.slice(0, 200))
+  ck('other clubs: no errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open(`/admin/association/players?club=${A}&p=${A}:${S1}`, { width: 390, height: 844 })
+  const drawn = await waitFor(page.getByTestId('elsewhere-coverage'))
+  await page.waitForTimeout(400)
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  ck('390px: the other clubs panel fits', drawn && over <= 0, `drawn ${drawn}, overflow ${over}px`)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/9-other-clubs-phone.png`, fullPage: true })
   await ctx.close()
 }
 
