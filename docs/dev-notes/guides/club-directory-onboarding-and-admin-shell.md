@@ -156,3 +156,4 @@
 | KlubPro to BetterStats Migration Tooling (L13719-13843) | rules extracted | Standing 38 to 42; Traps 4; Operator |
 | A club admin's mobile is already written down at their club (L16912-16979) | rules extracted | Standing 25; Operator; Open |
 |   added after the split: The teaser crawl is paced, not scheduled (v9.100.2) | rules extracted | Rule 9, operator commands, FLAG-DIR-6 |
+- A club that registers again keeps its original `organisations.created_at`. Anything that asks "when did this club sign up" reads the newest completed `self_serve_idempotency_keys` row too (All Clubs `last_registered_at`, Trial Summary `_registrations`).

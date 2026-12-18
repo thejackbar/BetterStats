@@ -20,7 +20,7 @@ from app.auth.capabilities import (
 from app.models.db import (
     User, Organisation, ClubMembership, Player, Season, Grade, ManualPartnershipRecord,
     PlayerSyncRequest, Sponsor, ClubOnboardingRequest, ClubUnpauseRequest, OrgModuleSubscription,
-    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, get_db
+    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, SelfServeIdempotencyKey, get_db
 )
 from sqlalchemy import text as _text
 from sqlalchemy.exc import IntegrityError
@@ -2281,6 +2281,7 @@ def _club_payload(
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
     public_pages_built_at=None,
+    last_registered_at=None,
 ) -> dict:
     return {
         "id": str(org.id),
@@ -2326,6 +2327,9 @@ def _club_payload(
         "comms_production_cap": getattr(org, "comms_production_cap", None),
         "comms_monthly_cap": getattr(org, "comms_monthly_cap", None),
         "created_at": org.created_at.isoformat() if org.created_at else None,
+        # Newest self-serve registration, later than created_at when a lapsed club registered
+        # again. None for a club that never registered itself.
+        "last_registered_at": last_registered_at.isoformat() if last_registered_at else None,
         "seasons_count": seasons_count,
         "players_count": players_count,
         "grades_count": grades_count,
@@ -2394,6 +2398,7 @@ async def list_all_clubs(
     wizard_state_by_org: dict = {}
     last_active_by_org: dict = {}
     last_sync_by_org: dict = {}
+    registered_by_org: dict = {}       # org_id -> newest completed self-serve registration
     running_by_org: set = set()
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
@@ -2478,6 +2483,17 @@ async def list_all_clubs(
             last_sync_by_org[row.org_id] = row.last_started
             if row.running:
                 running_by_org.add(row.org_id)
+
+        # A club whose trial lapsed registers again onto its SAME row, so organisations.created_at
+        # keeps the first date. The newest completed self-serve registration is the one the
+        # "Newly registered" filter must read, the same rows the Trial Summary counts.
+        reg_rows = await db.execute(
+            select(SelfServeIdempotencyKey.org_id, func.max(SelfServeIdempotencyKey.created_at))
+            .where(SelfServeIdempotencyKey.org_id.in_(org_ids),
+                   SelfServeIdempotencyKey.status == "completed")
+            .group_by(SelfServeIdempotencyKey.org_id)
+        )
+        registered_by_org = {oid: at for oid, at in reg_rows.all()}
 
         # Most recent RUNNING-or-PAUSED full-sync run per org, if any —
         # separate from the aggregate above (which only computes last_started
@@ -2609,6 +2625,7 @@ async def list_all_clubs(
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
             public_pages_built_at=built_at_by_org.get(o.id),
+            last_registered_at=registered_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
                 "email_engagement": email_count_by_org.get(o.id, 0),

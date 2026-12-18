@@ -51,6 +51,17 @@ const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA', { tim
 const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: PERTH })
 const perthDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-AU', { timeZone: PERTH }) : null)
 const isToday = (iso) => dateOnly(iso) === todayStr()
+// When the club last registered: a lapsed club that registers again keeps its original
+// created_at, so the newer self-serve registration date wins when there is one.
+const registeredAt = (club) => {
+  const a = club.created_at, b = club.last_registered_at
+  if (!a || !b) return a || b || null
+  return new Date(b) > new Date(a) ? b : a
+}
+const registeredAgain = (club) => {
+  const r = registeredAt(club)
+  return !!(r && club.created_at && dateOnly(r) !== dateOnly(club.created_at))
+}
 const inDateRange = (iso, from, to) => {
   const d = dateOnly(iso)
   if (!d) return false
@@ -184,7 +195,8 @@ export default function SuperClubs() {
   const [filterAssociation, setFilterAssociation] = useState('')
   const [filterPrimaryAdmin, setFilterPrimaryAdmin] = useState('')
   const [filterModules, setFilterModules] = useState([])
-  // "Newly registered" (organisations.created_at) and "full sync activity"
+  // "Newly registered" (the later of organisations.created_at and the club's newest
+  // self-serve registration, so a lapsed club that registers again counts) and "full sync activity"
   // (sync_runs, kind org_full/org_hard_refresh) — each a quick mode plus an
   // optional custom date range.
   const [registeredMode, setRegisteredMode] = useState('any')
@@ -725,8 +737,8 @@ export default function SuperClubs() {
     if (filterAssociation && !norm(c.association_name).includes(norm(filterAssociation))) return false
     if (filterPrimaryAdmin && !norm(c.primary_admin_name).includes(norm(filterPrimaryAdmin))) return false
     if (filterModules.length && !filterModules.some((k) => clubHasLiveModule(c, k))) return false
-    if (registeredMode === 'today' && !isToday(c.created_at)) return false
-    if (registeredMode === 'range' && !inDateRange(c.created_at, registeredFrom, registeredTo)) return false
+    if (registeredMode === 'today' && !isToday(registeredAt(c))) return false
+    if (registeredMode === 'range' && !inDateRange(registeredAt(c), registeredFrom, registeredTo)) return false
     if (syncMode === 'running' && !c.full_sync_running) return false
     if (syncMode === 'today' && !isToday(c.last_full_sync_at)) return false
     if (syncMode === 'range' && !inDateRange(c.last_full_sync_at, syncFrom, syncTo)) return false
@@ -1508,6 +1520,11 @@ export default function SuperClubs() {
                 </button>
                 <span className="font-mono text-[10px] text-pb-faintest mr-8">
                   {perthDate(club.created_at) || '—'}
+                  {registeredAgain(club) && (
+                    <span className="block" title="The club's trial had lapsed and it registered again on this date">
+                      registered again {perthDate(registeredAt(club))}
+                    </span>
+                  )}
                 </span>
                 <div className="flex items-center gap-3">
                   {club.archived_at ? (
