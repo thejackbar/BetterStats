@@ -1773,11 +1773,16 @@ async def claim_fill_in(
         # id elsewhere (a genuine shared-participant collision) — same rule
         # sync.py's _resolve_org_player uses, so this row and a future sync
         # agree on the same id.
-        clash = await db.get(Player, guid_uuid)
-        new_id = uuid.uuid5(club.id, guid) if clash is not None else guid_uuid
-        player = Player(id=new_id, name=name, organisation_id=club.id, grassroots_id=guid)
-        await player_privacy.protect_new_player(db, player, guid)
-        db.add(player)
+        from app.services.sync import new_org_player_identity
+        new_id, adopted = await new_org_player_identity(db, club.id, guid)
+        if new_id is None and adopted is None:
+            raise HTTPException(status_code=409, detail="There is no free player id for this participant.")
+        if adopted is not None:
+            player = adopted
+        else:
+            player = Player(id=new_id, name=name, organisation_id=club.id, grassroots_id=guid)
+            await player_privacy.protect_new_player(db, player, guid)
+            db.add(player)
         try:
             await db.flush()
         except IntegrityError:

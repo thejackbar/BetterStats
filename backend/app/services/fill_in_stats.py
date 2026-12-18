@@ -192,8 +192,13 @@ async def claim_participant(db: AsyncSession, org_id, guid: str, name: str) -> P
         Player.organisation_id == org_uuid, Player.grassroots_id == guid))).scalar_one_or_none()
     if player is not None:
         return player
-    clash = await db.get(Player, guid_uuid)
-    new_id = uuid.uuid5(org_uuid, guid) if clash is not None else guid_uuid
+    from app.services.sync import new_org_player_identity
+    new_id, adopted = await new_org_player_identity(db, org_uuid, guid)
+    if adopted is not None:
+        await db.flush()
+        return adopted
+    if new_id is None:
+        raise FillInError("There is no free player id for this participant. Ask BetterCricket support.")
     player = Player(id=new_id, name=name, organisation_id=org_uuid, grassroots_id=guid)
     await player_privacy.protect_new_player(db, player, guid)
     db.add(player)

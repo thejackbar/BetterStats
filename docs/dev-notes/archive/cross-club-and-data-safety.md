@@ -1037,3 +1037,23 @@ Fix. Before the player loop, `merge_organisation` clears `player_id` on the sour
 Also found by the test: a refused pair's rollback undid every plain player move since the last commit, leaving those players under the archived source club. The loop now commits before each pair merge.
 
 Verification: `verify_org_merge_shared_players.py` now carries the 223/253 constraint as the lifespan runs it and two linked member rows. 25 checks pass, three runs in a row. Control against v9.172.11.4 (`31e81ef`): fails on `fk_fee_members_player_same_org`, the production error word for word.
+
+
+## Sync Now stopped on `players_pkey` for a returning club (v9.176.2.1, 2026-12-18)
+
+Reported: Melville Cricket Club came back for another trial and Sync Now ended in 58.6s with `duplicate key value violates unique constraint "players_pkey"`, Key (id)=(8023a9bc-...), on the INSERT of player "McLeod, Duncan" (`organisation_id` = Melville, `grassroots_id` = his participant id).
+
+Cause. `_resolve_org_player` looks the person up by `(org, grassroots_id)`. On a miss it checked only whether the raw participant id was taken, then inserted `uuid5(org, guid)` without checking that id. The derived id is deterministic per club and person, so a hit means this club made that row once and the lookup can no longer see it. Two writers produce that shape:
+
+1. Merge Clubs (`org_merge.py`) moves the source club's players into the target club and archives the source. Self-serve registration reuses an archived club's row (`self_serve_trial.py`, `archived_at = None`), so a club merged away and then registered again derives the same ids its old players now hold under the other club.
+2. `undo_merge` re-creates the removed player with `grassroots_id = id::text`. For a per-club player that is its uuid5, not the participant id.
+
+`fill_in_stats.claim_participant` and `players.claim_fill_in` copied the same two lines.
+
+Which shape Melville hit was not confirmed against production when this shipped. The fix covers both.
+
+Fix. `sync.new_org_player_identity` is the one place a new player id is chosen. It tries the raw id, then `uuid5(org, guid)`, then `uuid5(org, guid + "#n")` for n = 2 to 20. A free id is used. A raw or derived id held by this club's own row whose `grassroots_id` is missing or equals its own `id::text` is that row: it gets the participant id back and is returned. Another club's row, or a club row that holds a different real participant id, is never touched. All three call sites use it. Each fallback and repair is logged as a warning.
+
+Not done: `merge_logs` has no column for the removed player's participant id, so `undo_merge` still writes `id::text`. The next sync repairs it now; storing the real id at merge time would stop the bad value being written at all.
+
+Verification: `backend/verification/verify_player_id_taken.py`, real Postgres. It runs the shipped `_resolve_org_player`, `claim_participant`, the `claim_fill_in` route body, and `_merge_players_core` + `undo_merge` to produce shape 2 for real. 26 checks pass. Control against the previous code: 17 of 26 fail with IntegrityError on `players_pkey` (the route dies with MissingGreenlet after its rollback). `verify_privacy_survives_sync.py` still passes 52 of 52.

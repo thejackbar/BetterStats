@@ -25,7 +25,7 @@
 7. So a PlayHQ link resolves locally: `services/social_match_lookup.py` + `GET /admin/social/match-lookup`. A full UUID passes straight through. A PlayHQ link returns the club's recent completed matches to pick from, narrowed by slugifying the grade in the URL against our grade names (either-side-prefix fallback for sponsor suffixes). `_LOOKBACK_DAYS = 240`. Candidates reuse `_current_grade_rows` + `gr.get_grade_results`; do not write a second "which matches are ours".
 8. Never trust PlayHQ `links.next` alone (it can loop past page 1100). Loops cap and stop on the first short batch (`max_pages=200` in `club_directory.discover_clubs`).
 9. `upsert_organisation` keys on the id given. A PlayHQ UUID after a Grassroots GUID would duplicate the org. `find_matching_organisation` checks primary id, then `playhq_id`, then case-insensitive name. `include_archived=False` is for self-serve "already registered" checks only.
-10. `players.id`, `grades.id`, `seasons.id` are per-club (uuid5 on collision); the raw CA guid is in `grassroots_id`. In sync use `_resolve_org_grade` / `_resolve_org_player`, never a global `session.get(Grade|Player, raw_guid)`. API calls use the raw guid.
+10. `players.id`, `grades.id`, `seasons.id` are per-club (uuid5 on collision); the raw CA guid is in `grassroots_id`. In sync use `_resolve_org_grade` / `_resolve_org_player`, never a global `session.get(Grade|Player, raw_guid)`. API calls use the raw guid. A new player's id comes from `new_org_player_identity` (cross-club guide rule 26a): the derived `uuid5` can already be taken.
 
 **Parsing the scores payload**
 11. `isHome` is on `matchSummary.teams`, not top-level `teams`. Wrong field fails silently (empty `home_team`).

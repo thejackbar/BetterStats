@@ -56,8 +56,9 @@
 **D. Per-club identity (players, grades, seasons)**
 
 26. CA participant, grade and season GUIDs are shared across clubs. Never `session.get(Player|Grade, raw_guid)` as a global create/skip in sync. Use `sync._resolve_org_player` / `_resolve_org_grade`: look up by `(org, grassroots_id)`, mint `id = uuid5(org, guid)` only when the raw GUID is already a row in another club, else keep the raw GUID (single-club orgs unchanged). `players.id`/`grades.id` no longer equal the CA GUID; the raw one is in `grassroots_id`.
+26a. A new player's id comes from `sync.new_org_player_identity` (sync, `fill_in_stats.claim_participant`, the players claim route), never a blind `uuid5(org, guid)` insert: that id can already be a row the `(org, grassroots_id)` lookup cannot see. Another club's row (Merge Clubs moved it there, then this club registered again) is left alone and a fresh `uuid5(org, guid#n)` is minted; this club's own row with a missing `grassroots_id`, or one equal to its own `id::text`, gets the participant id back and is used. Check: `verify_player_id_taken.py`.
 27. Every Grassroots API call uses the raw GUID (`COALESCE(grassroots_id, id)`): per-grade stats `gradeId`, `get_grade_matches`, `iq_opponent` grade lookups, `ladders.py`, `iq.opponent_ladder`. Scorecard `grade.id` maps via `grade_id_by_guid`, `participantId` via `_team_pid`/`pid_by_guid`.
-28. `undo_merge` must set `grassroots_id` (= `id::text`) on the re-created player, or the next sync mints a duplicate.
+28. `undo_merge` must set `grassroots_id` on the re-created player, or the next sync mints a duplicate. It writes `id::text`, which is right only for a raw-GUID player: for a per-club `uuid5` player it is the wrong value, and the next sync repairs it through rule 26a. `merge_logs` does not record the removed player's participant id yet.
 29. Do NOT merge a legacy-GUID duplicate into a per-club record when their seasons overlap: MyCricket and PlayHQ give different season GUIDs to one real season, `merge_players` dedupes by raw `season_id`, and the career reads 86 = 56 + 30. Recovery is undo-merge. Safe only for disjoint registrations.
 30. Fold, never drop. `_SEASON_FOLD_CTE` folds seasons onto the viewing club's row for that year, then through active merges (org-filtering games leaves the table below the header). The historical bundle (`_HISTORICAL_BUNDLE_MATCH_CAP`) stays unfolded. Key season rows by `season_id`, not name.
 31. `get_player_team_breakdown` is its own pass: `_canonical_season` folds alias, then own-club year row, then merges. Scope BOTH the scorecard side and CA's `player_season_grade_stats` side by season org (one side breaks the `max(held, claimed)` self-heal). A per-grade manual correction is applied last, clamped at zero, and excluded from `season_aggregate` (else counted twice).
@@ -132,6 +133,7 @@ Repeatable audits (re-run when adding a per-game read):
 - CARRIED audit: walk every `ForeignKey("players.id")` in `models/db.py` against the merge body (reported 41 unmerged).
 
 Suites (`backend/verification/`, real Postgres, shipped route bodies, control run must fail):
+- `verify_player_id_taken.py`: per-club player id already taken (merged into another club, undone merge) in sync and both fill-in claim paths. 26 checks; control 17 fail with IntegrityError on `players_pkey`.
 - `verify_merge_carry.py`: old merge leaves the keeper 2 of 7 innings; breaking an `ALLOWED_DELETES` entry or dropping a table off `CARRIED` must fail; row count must fall by exactly the genuine duplicates.
 - `verify_shared_fixture_stats.py`: control fails on Juniors returning senior runs.
 - `verify_player_season_fold.py`: control fails on 2 rows for 2025/26.

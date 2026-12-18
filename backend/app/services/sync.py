@@ -131,6 +131,76 @@ def _org_player_id(org_id: uuid.UUID, grassroots_guid: str) -> uuid.UUID:
     return uuid.uuid5(org_id, grassroots_guid)
 
 
+# How many fallback ids to try for one participant before giving up. Each step
+# is one primary-key lookup; in practice the first or second is free.
+_MAX_PLAYER_ID_TRIES = 20
+
+
+def _lost_its_ca_id(player: Player) -> bool:
+    """A row whose ``grassroots_id`` is missing, or is just its own id as text.
+
+    The second shape is what ``admin.undo_merge`` writes when it re-creates a
+    merged-away player: it has no record of the raw participant id, so it uses
+    ``id::text``, which is right for a raw-GUID player and wrong for a per-club
+    ``uuid5(org, guid)`` one.
+    """
+    gid = (player.grassroots_id or "").strip().lower()
+    return not gid or gid == str(player.id).lower()
+
+
+async def new_org_player_identity(
+    session: AsyncSession, org_id: uuid.UUID, grassroots_guid: str,
+) -> tuple[Optional[uuid.UUID], Optional[Player]]:
+    """The id for a player row this club does not hold yet, by CA participant id.
+
+    Call it only after looking the person up by ``(org, grassroots_id)`` and
+    finding nothing. Returns ``(new_id, None)`` for a row the caller creates, or
+    ``(None, player)`` when this club already holds the person under an id
+    derived from this participant but with a lost ``grassroots_id``: that row
+    gets the participant id back and the caller uses it as found. ``(None,
+    None)`` when the participant id is not a valid UUID, or no id is free.
+
+    The id is the raw participant id while nobody holds it, else
+    ``uuid5(org, guid)`` (the per-club id). That derived id can be taken too,
+    by a row the club lookup cannot see:
+
+    * a Merge Clubs moved this club's player into another club, and the club
+      is now registered again (the reported Melville Cricket Club case), or
+    * an undone player merge re-created this club's per-club player with
+      ``grassroots_id = id::text``.
+
+    The first is another club's row, so a fresh id is minted for this club
+    (``uuid5(org, guid + "#2")`` and on) and that row is left alone. The second
+    is this club's own record of this person, so it is given its participant
+    id back instead of a duplicate being made beside it. Inserting the derived
+    id regardless is what failed the whole sync on ``players_pkey``.
+    """
+    guid_uuid = _parse_uuid(grassroots_guid)
+    if guid_uuid is None:
+        return None, None
+    candidates = [guid_uuid, _org_player_id(org_id, grassroots_guid)]
+    candidates += [_org_player_id(org_id, f"{grassroots_guid}#{n}")
+                   for n in range(2, _MAX_PLAYER_ID_TRIES + 1)]
+    for candidate in candidates:
+        holder = await session.get(Player, candidate)
+        if holder is None:
+            if candidate not in (guid_uuid, candidates[1]):
+                logger.warning(
+                    "Player id %s for participant %s in org %s is held by another row; "
+                    "minted %s instead", candidates[1], grassroots_guid, org_id, candidate)
+            return candidate, None
+        if candidate in (guid_uuid, candidates[1]) and holder.organisation_id == org_id \
+                and _lost_its_ca_id(holder):
+            logger.warning(
+                "Player %s in org %s had lost its participant id (%r); restored %s",
+                holder.id, org_id, holder.grassroots_id, grassroots_guid)
+            holder.grassroots_id = grassroots_guid
+            return None, holder
+    logger.error("No free player id for participant %s in org %s after %d tries",
+                 grassroots_guid, org_id, len(candidates))
+    return None, None
+
+
 async def _resolve_org_player(
     session: AsyncSession,
     org_id: uuid.UUID,
@@ -156,16 +226,15 @@ async def _resolve_org_player(
     # resurrect it; the caller redirects its stats to the kept player.
     if grassroots_guid in merged_away:
         return None
-    guid_uuid = _parse_uuid(grassroots_guid)
     # Only mint a per-club uuid5 id when the raw GUID is ALREADY a player id in
     # another club (the genuine shared-participant collision). Otherwise keep
-    # using the raw GUID as the id — that's the legacy scheme the game-level
-    # scorecard sync relies on (it matches scorecard participantId == player id),
-    # so ordinary single-club players are completely unaffected. Per-club uuid5
-    # players are aggregate-only until the game-level sync learns to translate
-    # participantId -> player id (a separate, testable step).
-    clash = await session.get(Player, guid_uuid) if guid_uuid else None
-    new_id = _org_player_id(org_id, grassroots_guid) if clash is not None else guid_uuid
+    # using the raw GUID as the id — that's the legacy scheme, so ordinary
+    # single-club players are completely unaffected. new_org_player_identity
+    # also covers the per-club id itself being taken (see its docstring).
+    new_id, adopted = await new_org_player_identity(session, org_id, grassroots_guid)
+    if adopted is not None:
+        org_player_map[grassroots_guid] = adopted.id
+        return adopted.id
     if new_id is None:
         return None
     new_player = Player(id=new_id, name=name, organisation_id=org_id, grassroots_id=grassroots_guid)
