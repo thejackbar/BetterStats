@@ -1,7 +1,7 @@
 export default {
   version: 'v9.176.0',
   date: '2026-12-18',
-  // Above v9.175.4's sortKey (2026-12-17T10:00:00Z). Check origin/main at merge time.
+  // Above v9.175.5's sortKey (2026-12-17T10:30:00Z). Check origin/main at merge time.
   sortKey: '2026-12-18T09:00:00Z',
   title: 'Player Spotlight in BetterAssociation',
   items: [
