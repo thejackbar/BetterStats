@@ -188,4 +188,12 @@ def rates(rec: dict) -> dict:
 
 
 def with_rates(rec: dict) -> dict:
-    return {**{k: rec.get(k) for k in KEYS}, **rates(rec)}
+    """The record and its rates. A club's own record (``club_rates``, see
+    ``association_club_data.record``) keeps the club's strike rate and economy,
+    which count only the innings and spells that carry balls; a merge has none
+    and works them out from its totals."""
+    out = {**{k: rec.get(k) for k in KEYS}, **rates(rec)}
+    for k, v in (rec.get("club_rates") or {}).items():
+        if k in out and v is not None:
+            out[k] = v
+    return out

@@ -222,6 +222,8 @@ async def association_player(p: str = "", year: str = "", db: AsyncSession = Dep
         raise HTTPException(422, f"Merge at most {ap.MAX_PROFILES} profiles at a time.")
     if err == "not_in_association":
         raise HTTPException(404, "That club has no side in this workspace's associations this season.")
+    if err == "not_found":
+        raise HTTPException(404, "That player is not shown publicly by their club.")
     return data
 
 

@@ -53,7 +53,7 @@ function ClubPicker({ clubs, error, loading, noSources, failed, onPick }) {
   return (
     <section className={CARD} data-testid="club-picker">
       <h2 className="text-base font-semibold text-pb-text mb-1">Pick a club</h2>
-      <p className="text-xs text-pb-dim mb-3">Every club with a side in your associations this season, in the grades you ticked.</p>
+      <p className="text-xs text-pb-dim mb-3">Every club with a side in your associations this season, in the grades you ticked. A club on BetterCricket is read from its own records, the way its public stats show them. The rest come from play.cricket.com.au.</p>
       {loading && <p className="font-mono text-[10px] text-pb-faint">Reading the grades…</p>}
       {error && <p className="text-[11px] text-red-500" role="alert">{error}</p>}
       {noSources && (
@@ -73,6 +73,7 @@ function ClubPicker({ clubs, error, loading, noSources, failed, onPick }) {
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm text-pb-text truncate">{c.short}</span>
                   <span className="block font-mono text-[10px] text-pb-faint truncate">{c.grades.map(g => g.name).join(' · ')}</span>
+                  {c.on_bettercricket && <span className="block font-mono text-[9px] tracking-wide text-pb-accent" data-testid="on-bettercricket">ON BETTERCRICKET</span>}
                 </span>
               </button>
             ))}
@@ -101,7 +102,9 @@ function PlayerPicker({ data, loading, error, selected, onPick, onMergeGroup, co
   const limit = term || all ? 300 : 40
   const shown = filtered.slice(0, limit)
   const byPid = Object.fromEntries(players.map(p => [p.pid, p]))
-  const note = careerNote(data?.career, data?.club?.short)
+  const note = data?.source === 'club'
+    ? `${data?.club?.short || 'This club'} is on BetterCricket, so these are its own records: its merges, the history it has added, and only the players it shows publicly.`
+    : careerNote(data?.career, data?.club?.short)
   return (
     <div data-testid="player-picker">
       {loading && <p className="font-mono text-[10px] text-pb-faint">Reading the club's players…</p>}
@@ -251,6 +254,7 @@ function OtherClubRow({ r, canAdd, onAdd }) {
       <Crest src={r.logo} name={r.club} size={22} />
       <div className="min-w-0 flex-1">
         <div className="text-sm text-pb-text truncate">{r.name || 'Player'} <span className="text-pb-faint">· {r.club}</span></div>
+        {r.source === 'club' && <div className="font-mono text-[9px] tracking-wide text-pb-accent">CLUB RECORD ON BETTERCRICKET</div>}
         <div className="font-mono text-[10px] text-pb-faint">
           {[`${r.matches ?? 0} games`, r.runs ? `${r.runs} runs` : '', r.wickets ? `${r.wickets} wkts` : ''].filter(Boolean).join(', ')}
         </div>
@@ -527,6 +531,7 @@ export default function AssociationPlayers() {
                   {(d.profiles || []).map(p => (
                     <span key={p.key} className="inline-flex items-center gap-1.5 rounded-full border pb-hairline pl-2.5 pr-1.5 py-0.5 text-xs text-pb-text">
                       {`${p.name || 'Not read yet'} · ${p.club}${p.career ? ` · ${p.career.matches} games` : ''}`}
+                      <span className="font-mono text-[9px] tracking-wide text-pb-faint" data-testid="profile-source">{p.source === 'club' ? 'CLUB RECORD' : 'PLAY.CRICKET'}</span>
                       {keys.length > 1 && (
                         <button type="button" aria-label={`Take ${p.name || 'this profile'} out of the merge`} onClick={() => removeProfile(p.key)}
                           className="text-pb-faint hover:text-pb-text px-1">×</button>

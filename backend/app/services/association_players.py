@@ -32,7 +32,13 @@ players, merges or stats, and nothing is written for a player at all.
                                   paced background read of the clubs not held
                                   yet, one batch at a time.
 
-A profile is ``club_id:participant_id``. Every club named must be one of the
+A club that is ON BetterCricket is read from its own records instead
+(``association_club_data``): its merges, imported history, hand-typed games
+and corrections, as its public player profile shows them. Cricket Australia's
+public record is read only for the clubs that are not.
+
+A profile is ``club_id:participant_id``, or ``club_id:player_id`` at a club on
+BetterCricket (a participant id still resolves there). Every club named must be one of the
 workspace's association clubs, so these routes never read an arbitrary club.
 
 Outbound reads are bounded: ``MAX_GRADES`` grades, ``MAX_PROFILES`` profiles,
@@ -53,6 +59,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import association_club_data as acd
 from app.services import association_sources as asrc
 from app.services import participant_names as pnames
 from app.services import ca_player_stats as cps
@@ -164,10 +171,12 @@ async def association_clubs(db: AsyncSession, org) -> dict:
                                                     "team": t.get("displayName") or t.get("name") or ""})
     ordered = sorted(clubs.values(), key=lambda c: c["short"].lower())
     crests = await _crests(db, org, [(c["id"], c["_raw_logo"], c["name"]) for c in ordered])
+    subs = await acd.subscriber_orgs(db, [c["id"] for c in ordered])
     out = []
     for c, cr in zip(ordered, crests):
         out.append({"id": c["id"], "name": c["name"], "short": c["short"], "logo": cr.get("logo"),
-                    "colour": cr.get("colour"), "grades": list(c["grades"].values())})
+                    "colour": cr.get("colour"), "grades": list(c["grades"].values()),
+                    "on_bettercricket": c["id"] in subs})
     return {"clubs": out, "grades": grades, "failed": failed, "no_sources": False}
 
 
@@ -251,37 +260,74 @@ async def _season_in_grades(grade_ids: list[str]) -> list[dict | Exception]:
     return await _gather_bounded([lambda gid=gid: pss.grade_season(gid) for gid in grade_ids])
 
 
+async def _suppressed(db: AsyncSession, pids) -> set[str]:
+    """Participant ids of people who asked BetterCricket to remove them
+    (``player_privacy_suppressions``). Their Cricket Australia record is never
+    shown here either: the request is the person's, not one club's."""
+    ids = sorted({str(p).lower() for p in pids if p})
+    if not ids:
+        return set()
+    if not (await db.execute(text("SELECT to_regclass('player_privacy_suppressions') IS NOT NULL"))).scalar():
+        return set()
+    rows = (await db.execute(text(
+        "SELECT lower(grassroots_id) FROM player_privacy_suppressions WHERE lower(grassroots_id) = ANY(CAST(:ids AS text[]))"),
+        {"ids": ids})).scalars().all()
+    return set(rows)
+
+
 async def club_players(db: AsyncSession, org, club_id: str) -> dict:
     club_id = (club_id or "").lower()
     index = await _club_index(db, org)
     club = index.get(club_id)
     if club is None:
         return {"error": "not_in_association"}
-    held = await pss.ensure_careers(db, {club_id: club["name"]}, None, min_shape=pss.CAREER_SHAPE)
-    row = held.get(club_id)
-    career = _career_data(row)
-    status = _career_status(row)
+    org_id = (await acd.subscriber_orgs(db, [club_id])).get(club_id)
 
     players: dict[str, dict] = {}
-    for pid, e in career.items():
-        if not isinstance(e, list) or len(e) < 5:
-            continue
-        players[pid] = {"pid": pid, "name": e[4], "career": {"matches": e[0], "runs": e[1], "wickets": e[2],
-                                                             "catches": e[3]}, "season": []}
+    by_ca: dict[str, str] = {}
+    if org_id:
+        # On BetterCricket: the club's own public players and their records.
+        for r in await acd.roster(db, org_id):
+            players[r["pid"]] = {"pid": r["pid"], "name": r["name"], "season": [],
+                                 "career": {"matches": r["matches"], "runs": r["runs"], "wickets": r["wickets"],
+                                            "catches": r["catches"]}}
+            if r["ca_id"]:
+                by_ca[r["ca_id"]] = r["pid"]
+        status = {"status": "ready", "fetched_at": None}
+    else:
+        held = await pss.ensure_careers(db, {club_id: club["name"]}, None, min_shape=pss.CAREER_SHAPE)
+        row = held.get(club_id)
+        career = _career_data(row)
+        status = _career_status(row)
+        for pid, e in career.items():
+            if not isinstance(e, list) or len(e) < 5 or pnames.is_placeholder_id(pid):
+                continue
+            players[pid] = {"pid": pid, "name": e[4], "career": {"matches": e[0], "runs": e[1], "wickets": e[2],
+                                                                 "catches": e[3]}, "season": []}
     grades = club["grades"]
     seasons = await _season_in_grades([g["id"] for g in grades])
     for g, season in zip(grades, seasons):
         if isinstance(season, Exception) or not season:
             continue
         for pid, p in season.items():
-            if (p.get("club_id") or "") != club_id:
+            if (p.get("club_id") or "") != club_id or pnames.is_placeholder_id(pid):
                 continue
+            if org_id:
+                # A club player is listed under the club's own id; one the club
+                # does not show (hidden, or not synced yet) is left off.
+                pid = by_ca.get(pid)
+                if pid is None:
+                    continue
             row_ = players.setdefault(pid, {"pid": pid, "name": p["name"], "career": None, "season": []})
             row_["season"].append({"grade": g["name"], "matches": p["matches"], "runs": p["runs"],
                                    "wickets": p["wickets"], "catches": p["catches"]})
+    if not org_id:
+        for pid in await _suppressed(db, list(players)):
+            players.pop(pid, None)
     rows = sorted(players.values(), key=lambda p: (not p["season"], -((p["career"] or {}).get("matches") or 0),
                                                    p["name"].lower()))
-    return {"club": club, "career": status, "players": rows, "similar": similar_groups(rows)}
+    return {"club": club, "career": status, "players": rows, "similar": similar_groups(rows),
+            "source": "club" if org_id else "ca"}
 
 
 # ── One player (one or several profiles) ──────────────────────────────────────
@@ -363,6 +409,28 @@ async def club_season_stats(club_id: str, season_id: str) -> dict[str, dict]:
     return recs
 
 
+def _combine(recs: list[dict]) -> dict | None:
+    """One record from several. A single club record keeps the club's own
+    rates; a merge works them out from its totals."""
+    if not recs:
+        return None
+    return recs[0] if len(recs) == 1 else cps.merge(recs)
+
+
+async def _club_player_years(db: AsyncSession, player_id: str) -> set[str]:
+    """Season ids the club holds figures for this player in."""
+    rows = (await db.execute(text(
+        "SELECT DISTINCT season_id::text FROM v_effective_player_season_stats "
+        "WHERE player_id = CAST(:p AS uuid) AND season_id IS NOT NULL"), {"p": player_id})).scalars().all()
+    return {r.lower() for r in rows}
+
+
+SOURCE_LENS = {
+    "club": "the club's own records on BetterCricket, as its public player profile shows them",
+    "ca": "the club's record on play.cricket.com.au, all grades and seasons it holds",
+}
+
+
 async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: str | None = None) -> dict:
     if not profiles:
         return {"error": "no_profiles"}
@@ -373,32 +441,69 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
     if outside:
         return {"error": "not_in_association"}
     clubs = {c: index[c]["name"] for c, _ in profiles}
-    held = await pss.ensure_careers(db, clubs, None, min_shape=pss.CAREER_SHAPE)
+    subs = await acd.subscriber_orgs(db, list(clubs))
+    ca_clubs = {c: n for c, n in clubs.items() if c not in subs}
+    held = await pss.ensure_careers(db, ca_clubs, None, min_shape=pss.CAREER_SHAPE) if ca_clubs else {}
+    suppressed = await _suppressed(db, [pid for c, pid in profiles if c not in subs])
+
+    # Who each profile is: a subscribing club's own player, or a Cricket
+    # Australia participant. Two keys that land on one club player count once.
+    who: dict[tuple[str, str], dict | None] = {}
+    seen_players: dict[tuple[str, str], str] = {}
+    for club_id, pid in profiles:
+        if club_id in subs:
+            w = await acd.resolve(db, subs[club_id], pid)
+            if w is None:
+                return {"error": "not_found"}
+            w["same_as"] = seen_players.get((club_id, w["id"]))
+            seen_players.setdefault((club_id, w["id"]), f"{club_id}:{pid}")
+            who[(club_id, pid)] = w
+        elif pid in suppressed or pnames.is_placeholder_id(pid):
+            return {"error": "not_found"}
 
     # Career: each profile's club record.
     prof_out, career_recs, pending = [], [], []
     club_recs: dict[str, list[dict]] = {}
     for club_id, pid in profiles:
-        row = held.get(club_id)
-        st = _career_status(row)
-        entry = _career_data(row).get(pid) if st["status"] == "ready" else None
-        rec = cps.unpack(entry[5]) if isinstance(entry, list) and len(entry) > 5 else None
-        if st["status"] != "ready":
-            pending.append(index[club_id]["short"])
+        c = index[club_id]
+        if club_id in subs:
+            w = who[(club_id, pid)]
+            rec = None if w["same_as"] else await acd.record(db, subs[club_id], w["id"])
+            name, status, source = w["name"], "ready", "club"
+        else:
+            row = held.get(club_id)
+            st = _career_status(row)
+            entry = _career_data(row).get(pid) if st["status"] == "ready" else None
+            rec = cps.unpack(entry[5]) if isinstance(entry, list) and len(entry) > 5 else None
+            name = entry[4] if isinstance(entry, list) and len(entry) > 4 else None
+            status, source = st["status"], "ca"
+            if status != "ready":
+                pending.append(c["short"])
         if rec is not None:
             career_recs.append(rec)
             club_recs.setdefault(club_id, []).append(rec)
-        c = index[club_id]
-        prof_out.append({"key": f"{club_id}:{pid}", "club_id": club_id, "pid": pid,
-                         "name": (entry[4] if isinstance(entry, list) and len(entry) > 4 else None),
+        prof_out.append({"key": f"{club_id}:{pid}", "club_id": club_id, "pid": pid, "name": name,
                          "club": c["short"], "club_name": c["name"], "logo": c.get("logo"), "colour": c.get("colour"),
-                         "career_status": st["status"],
+                         "career_status": status, "source": source,
+                         "same_as": (who.get((club_id, pid)) or {}).get("same_as"),
                          "career": cps.with_rates(rec) if rec else None})
 
-    # The cricket years any of the profiles' clubs hold, newest first.
+    # The cricket years the profiles' clubs hold, newest first. A subscribing
+    # club's are the seasons it holds this player in; a Cricket Australia
+    # club's are every season it has.
     club_ids = list(dict.fromkeys(c for c, _ in profiles))
     season_lists = await _gather_bounded([lambda c=c: club_seasons(c) for c in club_ids])
-    by_club = {c: (s if isinstance(s, list) else []) for c, s in zip(club_ids, season_lists)}
+    ca_seasons = {c: (s if isinstance(s, list) else []) for c, s in zip(club_ids, season_lists)}
+    by_club: dict[str, list[dict]] = {}
+    for c in club_ids:
+        if c in subs:
+            mine: set[str] = set()
+            for (cid, pid), w in who.items():
+                if cid == c and w and not w["same_as"]:
+                    mine |= await _club_player_years(db, w["id"])
+            by_club[c] = [s for s in await acd.season_years(db, subs[c], ca_seasons[c]) if s["id"] in mine]
+        else:
+            by_club[c] = ca_seasons[c]
     years = sorted({s["year"] for ss in by_club.values() for s in ss if s.get("year")}, reverse=True)
 
     season = None
@@ -409,32 +514,45 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
             every = [(c, s) for c in club_ids for s in by_club[c] if s.get("year") == year]
             reads = every[:MAX_SEASON_READS]
             not_read = [s["name"] for _, s in every[MAX_SEASON_READS:]]
-            got = await _gather_bounded([lambda c=c, s=s: club_season_stats(c, s["id"]) for c, s in reads])
             rows, recs, failed = [], [], []
-            for (c, s), stats in zip(reads, got):
-                if isinstance(stats, Exception):
-                    failed.append(s["name"])
-                    continue
-                mine = [stats[pid] for cid, pid in profiles if cid == c and pid in stats]
+            ca_reads = [(c, s) for c, s in reads if c not in subs]
+            got = dict(zip([(c, s["id"]) for c, s in ca_reads],
+                           await _gather_bounded([lambda c=c, s=s: club_season_stats(c, s["id"]) for c, s in ca_reads])))
+            for c, s in reads:
+                if c in subs:
+                    mine = []
+                    for (cid, pid), w in who.items():
+                        if cid == c and w and not w["same_as"]:
+                            r = await acd.record(db, subs[c], w["id"], s["id"])
+                            if r:
+                                mine.append(r)
+                else:
+                    stats = got.get((c, s["id"]))
+                    if isinstance(stats, Exception):
+                        failed.append(s["name"])
+                        continue
+                    mine = [stats[pid] for cid, pid in profiles if cid == c and pid in (stats or {})]
                 if not mine:
                     continue
-                rec = cps.merge(mine)
+                rec = _combine(mine)
                 recs.append(rec)
                 rows.append({"season_id": s["id"], "season": s["name"], "club": index[c]["short"],
-                             "club_id": c, **cps.with_rates(rec)})
-            season = {"year": year, "rows": rows, "total": cps.with_rates(cps.merge(recs)) if recs else None,
+                             "club_id": c, "source": "club" if c in subs else "ca", **cps.with_rates(rec)})
+            season = {"year": year, "rows": rows, "total": cps.with_rates(_combine(recs)) if recs else None,
                       "failed": failed, "not_read": not_read}
 
     # The player's history club by club: each club's profiles added together,
     # most games first. One row a club, so two profiles at one club read once.
-    by_club = []
+    history = []
     for club_id, recs in club_recs.items():
         c = index[club_id]
-        by_club.append({"club_id": club_id, "club": c["short"], "club_name": c["name"], "logo": c.get("logo"),
+        history.append({"club_id": club_id, "club": c["short"], "club_name": c["name"], "logo": c.get("logo"),
                         "colour": c.get("colour"), "profiles": sum(1 for cid, _ in profiles if cid == club_id),
-                        **cps.with_rates(cps.merge(recs))})
-    by_club.sort(key=lambda r: (-(r.get("matches") or 0), r["club"].lower()))
+                        "source": "club" if club_id in subs else "ca",
+                        **cps.with_rates(_combine(recs))})
+    history.sort(key=lambda r: (-(r.get("matches") or 0), r["club"].lower()))
 
+    sources = sorted({p["source"] for p in prof_out})
     names = [p["name"] for p in prof_out if p["name"]]
     lead = prof_out[0]
     return {
@@ -445,10 +563,11 @@ async def player(db: AsyncSession, org, profiles: list[tuple[str, str]], year: s
         "career": {
             "status": "ready" if not pending else "pending",
             "pending": pending,
-            "total": cps.with_rates(cps.merge(career_recs)) if career_recs else None,
-            "by_club": by_club,
+            "total": cps.with_rates(_combine(career_recs)) if career_recs else None,
+            "by_club": history,
             "clubs": len(club_ids),
-            "lens": "Each club's own record on play.cricket.com.au, all grades and seasons it holds.",
+            "sources": sources,
+            "lens": "Figures from " + " and ".join(SOURCE_LENS[s] for s in sources) + ".",
         },
         "years": years,
         "season": season,
@@ -491,7 +610,11 @@ async def elsewhere(db: AsyncSession, org, profiles: list[tuple[str, str]], read
     """``{same, similar, more, clubs: {total, checked, reading, waiting, failed},
     names}``. ``same`` is the player's own play.cricket profile at another club
     of the association; ``similar`` is a different profile with a name that
-    could be theirs (a hint, the person decides). Neither is merged here."""
+    could be theirs (a hint, the person decides). Neither is merged here.
+
+    A club on BetterCricket is searched in its own public players (a profile it
+    merged away still finds the player it lives in now); every other club in
+    the career cache."""
     if not profiles:
         return {"error": "no_profiles"}
     if len(profiles) > MAX_PROFILES:
@@ -500,46 +623,85 @@ async def elsewhere(db: AsyncSession, org, profiles: list[tuple[str, str]], read
     if any(c not in index for c, _ in profiles):
         return {"error": "not_in_association"}
     ids = list(index)
+    subs = await acd.subscriber_orgs(db, ids)
+    ca_ids = [c for c in ids if c not in subs]
 
-    states = await _career_states(db, ids)
-    unread = [c for c in ids if _career_status(states.get(c))["status"] != "ready"]
+    states = await _career_states(db, ca_ids)
+    unread = [c for c in ca_ids if _career_status(states.get(c))["status"] != "ready"]
     started: list[str] = []
-    if read and unread and not any(c in pss._inflight for c in ids):
+    if read and unread and not any(c in pss._inflight for c in ca_ids):
         # One batch at a time, and only while none of this association's clubs
         # is being read: the reads are paced and stop with the crawl switch.
         batch = unread[:pss.CAREER_MAX_CLUBS_PER_RUN]
         await pss.ensure_careers(db, {c: index[c]["name"] for c in batch}, None, min_shape=pss.CAREER_SHAPE)
         started = batch
-        states = await _career_states(db, ids)
-    ready = [c for c in ids if _career_status(states.get(c))["status"] == "ready"]
-    status_of = {c: _career_status(states.get(c)) for c in ids}
+        states = await _career_states(db, ca_ids)
+    ready = [c for c in ca_ids if _career_status(states.get(c))["status"] == "ready"]
+    status_of = {c: _career_status(states.get(c)) for c in ca_ids}
 
-    have = set(profiles)
-    pids = sorted({pid for _, pid in profiles if not pnames.is_placeholder_id(pid)})
-    own = await _career_entries(db, ready, pids, [])
-    names = list(dict.fromkeys(e["name"] for e in own if (e["club_id"], e["pid"]) in have and e["name"]))
+    # Who the profiles are: their Cricket Australia ids (a club player's own and
+    # those merged into them) and their names.
+    have: set[tuple[str, str]] = set(profiles)
+    pids: set[str] = set()
+    names: list[str] = []
+    for club_id, pid in profiles:
+        if club_id in subs:
+            w = await acd.resolve(db, subs[club_id], pid)
+            if w is None:
+                continue
+            have.add((club_id, w["id"]))
+            pids |= await acd.identity_ids(db, subs[club_id], w["id"])
+            names.append(w["name"])
+        elif not pnames.is_placeholder_id(pid):
+            pids.add(pid)
+    pids -= await _suppressed(db, pids)
+    pid_list = sorted(pids)
+    own = await _career_entries(db, ready, pid_list, [])
+    names += [e["name"] for e in own if (e["club_id"], e["pid"]) in have and e["name"]]
+    names = list(dict.fromkeys(n for n in names if n))
     keys = {k for k in (_name_key(n) for n in names) if k[0]}
+    tails = sorted({k[0] for k in keys})
 
-    def row(e: dict, reason: str) -> dict:
-        c = index[e["club_id"]]
-        return {"key": f"{e['club_id']}:{e['pid']}", "club_id": e["club_id"], "pid": e["pid"], "name": e["name"],
+    def row(club_id: str, pid: str, name, figs: dict, reason: str) -> dict:
+        c = index[club_id]
+        return {"key": f"{club_id}:{pid}", "club_id": club_id, "pid": pid, "name": name,
                 "club": c["short"], "club_name": c["name"], "logo": c.get("logo"), "colour": c.get("colour"),
-                "matches": e["matches"], "runs": e["runs"], "wickets": e["wickets"], "catches": e["catches"],
-                "reason": reason}
+                "matches": figs.get("matches"), "runs": figs.get("runs"), "wickets": figs.get("wickets"),
+                "catches": figs.get("catches"), "reason": reason, "source": "club" if club_id in subs else "ca"}
 
-    same = [row(e, "same profile") for e in own if (e["club_id"], e["pid"]) not in have]
+    def name_reason(name: str) -> str | None:
+        sur, first = _name_key(name or "")
+        hit = [k for k in keys if k[0] == sur and _same_person_hint(k[1], first)]
+        if not hit:
+            return None
+        return "same name" if any(k == (sur, first) for k in hit) else "similar name"
+
+    same = [row(e["club_id"], e["pid"], e["name"], e, "same profile") for e in own if (e["club_id"], e["pid"]) not in have]
     similar = []
+    seen = set(have) | {(e["club_id"], e["pid"]) for e in own}
     if keys:
-        seen = {(c, p) for c, p in have} | {(e["club_id"], e["pid"]) for e in own}
-        for e in await _career_entries(db, ready, [], sorted({k[0] for k in keys})):
+        for e in await _career_entries(db, ready, [], tails):
             if (e["club_id"], e["pid"]) in seen or pnames.is_placeholder_id(e["pid"]):
                 continue
-            sur, first = _name_key(e["name"] or "")
-            hit = [k for k in keys if k[0] == sur and _same_person_hint(k[1], first)]
-            if hit:
+            reason = name_reason(e["name"])
+            if reason:
                 seen.add((e["club_id"], e["pid"]))
-                exact = any(k == (sur, first) for k in hit)
-                similar.append(row(e, "same name" if exact else "similar name"))
+                similar.append(row(e["club_id"], e["pid"], e["name"], e, reason))
+    if subs:
+        for f in await acd.find(db, subs, pid_list, tails):
+            k = (f["ca_club"], f["pid"])
+            if k in seen:
+                continue
+            seen.add(k)
+            if f["by"] == "id":
+                same.append(row(f["ca_club"], f["pid"], f["name"], f, "same profile"))
+            else:
+                reason = name_reason(f["name"])
+                if reason:
+                    similar.append(row(f["ca_club"], f["pid"], f["name"], f, reason))
+    gone = await _suppressed(db, [r["pid"] for r in same + similar if r["source"] == "ca"])
+    same = [r for r in same if r["pid"] not in gone]
+    similar = [r for r in similar if r["pid"] not in gone]
     same.sort(key=lambda r: (-(r["matches"] or 0), r["club"].lower()))
     similar.sort(key=lambda r: (r["reason"] != "same name", -(r["matches"] or 0), r["club"].lower(), r["name"] or ""))
     return {
@@ -549,14 +711,16 @@ async def elsewhere(db: AsyncSession, org, profiles: list[tuple[str, str]], read
         "more": max(0, len(similar) - MAX_ELSEWHERE),
         "clubs": {
             "total": len(ids),
-            "checked": len(ready),
-            "reading": [index[c]["short"] for c in ids if status_of[c]["status"] == "pending"
+            "checked": len(ready) + len(subs),
+            "on_bettercricket": [index[c]["short"] for c in ids if c in subs],
+            "reading": [index[c]["short"] for c in ca_ids if status_of[c]["status"] == "pending"
                         and (c in pss._inflight or status_of[c].get("reading"))],
-            "waiting": [index[c]["short"] for c in ids if status_of[c]["status"] == "pending"
+            "waiting": [index[c]["short"] for c in ca_ids if status_of[c]["status"] == "pending"
                         and not (c in pss._inflight or status_of[c].get("reading"))],
-            "failed": [index[c]["short"] for c in ids if status_of[c]["status"] == "failed"],
+            "failed": [index[c]["short"] for c in ca_ids if status_of[c]["status"] == "failed"],
             "started": [index[c]["short"] for c in started],
         },
-        "lens": "Each club's own record on play.cricket.com.au. A same profile match is the one play.cricket "
-                "profile; a name match is a guess for you to check.",
+        "lens": "A club on BetterCricket is searched in its own records; the others in their record on "
+                "play.cricket.com.au. A same profile match shares a play.cricket profile, or is one the club "
+                "merged into its player; a name match is a guess for you to check.",
     }

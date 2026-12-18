@@ -156,17 +156,26 @@ const csvCell = (v) => {
 }
 const COLS = [...BATTING, ...BOWLING, ...FIELDING]
 
+// Where a line's figures come from: a club on BetterCricket is read from its
+// own records, every other club from play.cricket.com.au.
+export const SOURCE_NAME = { club: 'Club records on BetterCricket', ca: 'play.cricket.com.au' }
+
+export function sourceName(...sources) {
+  return [...new Set(sources.filter(Boolean))].sort().map(s => SOURCE_NAME[s] || s).join(' + ')
+}
+
 export function playerCsv(data) {
   if (!data) return ''
-  const head = ['Player', 'Section', 'Club', 'Season', ...COLS.map(c => c.long)]
+  const head = ['Player', 'Section', 'Club', 'Season', ...COLS.map(c => c.long), 'Source']
   const lines = [head]
-  const row = (section, club, season, rec) => [data.name || '', section, club || '', season || '', ...COLS.map(c => (rec ? c.get(rec) : null))]
+  const all = sourceName(...(data.profiles || []).map(p => p.source))
+  const row = (section, club, season, rec, src = all) => [data.name || '', section, club || '', season || '', ...COLS.map(c => (rec ? c.get(rec) : null)), src]
   // A merge keeps each profile's own line above the merged one, so the sheet
   // shows what was added together.
-  if (data.merged) for (const p of data.profiles || []) lines.push(row('Career (one profile)', p.club_name || p.club, '', p.career))
-  if (acrossClubs(data)) for (const c of data.career?.by_club || []) lines.push(row('Career at this club', c.club_name || c.club, '', c))
+  if (data.merged) for (const p of data.profiles || []) lines.push(row('Career (one profile)', p.club_name || p.club, '', p.career, sourceName(p.source)))
+  if (acrossClubs(data)) for (const c of data.career?.by_club || []) lines.push(row('Career at this club', c.club_name || c.club, '', c, sourceName(c.source)))
   if (data.career?.total) lines.push(row(acrossClubs(data) ? 'Association career' : data.merged ? 'Career (profiles merged)' : 'Career', (data.profiles || []).map(p => p.club).filter((c, i, a) => a.indexOf(c) === i).join(' / '), '', data.career.total))
-  for (const r of data.season?.rows || []) lines.push(row('Season', r.club, r.season, r))
+  for (const r of data.season?.rows || []) lines.push(row('Season', r.club, r.season, r, sourceName(r.source)))
   if (data.season?.total) lines.push(row(`Season ${data.season.year} total`, '', data.season.year, data.season.total))
   return lines.map(l => l.map(csvCell).join(',')).join('\n') + '\n'
 }

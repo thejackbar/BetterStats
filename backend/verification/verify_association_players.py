@@ -92,7 +92,7 @@ async def call(label, make):
         return e.status_code, None
     except Exception as exc:  # noqa: BLE001
         FAIL += 1
-        print(f"  FAIL {label}: raised {type(exc).__name__}: {str(exc)[:200]}")
+        print(f"  FAIL {label}: raised {type(exc).__name__}: {str(exc)[:200]}"); import os, traceback; os.environ.get("VERBOSE") and traceback.print_exc()
         return "raised", None
 
 

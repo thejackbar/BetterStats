@@ -35,27 +35,30 @@ const S1 = '11111111-0000-0000-0000-000000000001'
 const S2 = '11111111-0000-0000-0000-000000000002'
 const S3 = '11111111-0000-0000-0000-000000000003'
 const C = 'cccccccc-0000-0000-0000-000000000003'
+const HIDDEN = '99999999-0000-0000-0000-000000000009'
 const CLUBS = {
   clubs: [
     { id: A, name: 'Alpha Cricket Club', short: 'Alpha', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Alpha 1st XI' }] },
-    { id: B, name: 'Bravo Cricket Club', short: 'Bravo', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Bravo 1st XI' }] },
+    { id: B, name: 'Bravo Cricket Club', short: 'Bravo', on_bettercricket: true, logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Bravo 1st XI' }] },
     { id: C, name: 'Charlie Cricket Club', short: 'Charlie', logo: null, colour: null, grades: [{ id: 'g1', name: '1st Grade', team: 'Charlie 1st XI' }] },
   ],
   grades: [{ id: 'g1', name: '1st Grade' }], failed: [], no_sources: false,
 }
 const ROSTER = {
-  [A]: { club: CLUBS.clubs[0], career: { status: 'ready' },
+  [A]: { club: CLUBS.clubs[0], career: { status: 'ready' }, source: 'ca',
     players: [
       { pid: S1, name: 'Sam Smith', career: { matches: 50, runs: 1200, wickets: 30, catches: 21 }, season: [{ grade: '1st Grade', matches: 3, runs: 120, wickets: 2, catches: 1 }] },
       { pid: S2, name: 'Samuel Smith', career: { matches: 10, runs: 300, wickets: 8, catches: 4 }, season: [] },
     ],
     similar: [{ pids: [S1, S2], names: ['Sam Smith', 'Samuel Smith'], reason: 'similar name' }] },
-  [B]: { club: CLUBS.clubs[1], career: { status: 'ready' },
+  [B]: { club: CLUBS.clubs[1], career: { status: 'ready' }, source: 'club',
     players: [{ pid: S3, name: 'Sam Smith', career: { matches: 8, runs: 160, wickets: 0, catches: 2 }, season: [] }], similar: [] },
 }
 const rec = (o) => ({ matches: 0, inns: 0, runs: 0, not_outs: 0, balls_faced: 0, hs: 0, hs_not_out: false, fifties: 0, hundreds: 0, ducks: 0, fours: null, sixes: null,
   bowl_inns: 0, balls: 0, maidens: 0, wickets: 0, bowl_runs: 0, best_w: null, best_r: null, five_fors: 0, catches: 0, stumpings: 0, run_outs: 0,
   bat_avg: null, bat_sr: null, bowl_avg: null, bowl_sr: null, econ: null, overs: null, hs_text: null, best_text: null, ...o })
+// Bravo is on BetterCricket, so its figures are its own records.
+const SRC = { [A]: 'ca', [B]: 'club', [C]: 'ca' }
 const CAREER = {
   [`${A}:${S1}`]: { name: 'Sam Smith', club: 'Alpha', club_name: 'Alpha Cricket Club', rec: rec({ matches: 50, inns: 48, runs: 1200, not_outs: 5, wickets: 30, catches: 21, hs_text: '88*', bat_avg: 27.91, best_text: '4/22', overs: '100', econ: 5.4 }) },
   [`${A}:${S2}`]: { name: 'Samuel Smith', club: 'Alpha', club_name: 'Alpha Cricket Club', rec: rec({ matches: 10, inns: 10, runs: 300, not_outs: 1, wickets: 8, catches: 4, hs_text: '102', hundreds: 1, best_text: '5/20' }) },
@@ -69,7 +72,7 @@ function elsewhereOf(p, read, st) {
   if (read) st.asked = (st.asked || 0) + 1
   const done = (st.asked || 0) > 0 && (st.polls = (st.polls || 0) + 1) > 1
   const row = (k, reason) => ({ key: k, club_id: k.split(':')[0], pid: k.split(':')[1], name: CAREER[k].name, club: CAREER[k].club, club_name: CAREER[k].club_name,
-    logo: null, colour: null, matches: CAREER[k].rec.matches, runs: CAREER[k].rec.runs, wickets: CAREER[k].rec.wickets, catches: 0, reason })
+    logo: null, colour: null, matches: CAREER[k].rec.matches, runs: CAREER[k].rec.runs, wickets: CAREER[k].rec.wickets, catches: 0, reason, source: SRC[k.split(':')[0]] })
   return {
     names: ['Sam Smith'],
     same: done && !keys.includes(`${C}:${S1}`) ? [row(`${C}:${S1}`, 'same profile')] : [],
@@ -81,17 +84,17 @@ function elsewhereOf(p, read, st) {
 }
 function playerOf(p, year) {
   const keys = p.split(',').filter(Boolean)
-  const profiles = keys.map((k) => ({ key: k, club_id: k.split(':')[0], pid: k.split(':')[1], name: CAREER[k].name, club: CAREER[k].club, club_name: CAREER[k].club_name, logo: null, colour: null, career_status: 'ready', career: CAREER[k].rec }))
+  const profiles = keys.map((k) => ({ key: k, club_id: k.split(':')[0], pid: k.split(':')[1], name: CAREER[k].name, club: CAREER[k].club, club_name: CAREER[k].club_name, logo: null, colour: null, career_status: 'ready', source: SRC[k.split(':')[0]], career: CAREER[k].rec }))
   const sum = (f) => keys.reduce((n, k) => n + (CAREER[k].rec[f] || 0), 0)
   const byClub = {}
   for (const k of keys) {
     const c = k.split(':')[0]
-    const b = byClub[c] || (byClub[c] = { club_id: c, club: CAREER[k].club, club_name: CAREER[k].club_name, profiles: 0, ...rec({}) })
+    const b = byClub[c] || (byClub[c] = { club_id: c, club: CAREER[k].club, club_name: CAREER[k].club_name, profiles: 0, source: SRC[c], ...rec({}) })
     b.profiles += 1
     for (const f of ['matches', 'runs', 'wickets', 'catches']) b[f] += CAREER[k].rec[f] || 0
   }
   const total = rec({ matches: sum('matches'), runs: sum('runs'), wickets: sum('wickets'), catches: sum('catches'), hundreds: sum('hundreds'), hs_text: keys.length > 1 ? '102' : CAREER[keys[0]].rec.hs_text, best_text: keys.length > 1 ? '5/20' : CAREER[keys[0]].rec.best_text })
-  const season = year ? { year, rows: [{ season_id: 'x1', season: 'Premier 2025/26', club: 'Alpha', club_id: A, ...rec({ matches: 8, runs: 300 }) }, { season_id: 'x2', season: 'T20 Bash 2026', club: 'Alpha', club_id: A, ...rec({ matches: 4, runs: 50 }) }],
+  const season = year ? { year, rows: [{ season_id: 'x1', season: 'Premier 2025/26', club: 'Alpha', club_id: A, source: 'ca', ...rec({ matches: 8, runs: 300 }) }, { season_id: 'x2', season: 'T20 Bash 2026', club: 'Alpha', club_id: A, source: 'ca', ...rec({ matches: 4, runs: 50 }) }],
     total: rec({ matches: 12, runs: 350 }), failed: [] } : null
   return { profiles, merged: keys.length > 1, name: profiles[0].name, club: profiles[0].club, club_name: profiles[0].club_name, logo: null, colour: null,
     career: { status: 'ready', pending: [], total, by_club: Object.values(byClub).sort((a, b) => b.matches - a.matches), clubs: Object.keys(byClub).length, lens: "Each club's own record on play.cricket.com.au, all grades and seasons it holds." },
@@ -120,6 +123,7 @@ async function open(path, viewport = { width: 1440, height: 1000 }) {
     const club = p.match(/\/admin\/association\/clubs\/([^/]+)\/players$/)
     if (club) return route.fulfill(ROSTER[decodeURIComponent(club[1])] ? json(ROSTER[decodeURIComponent(club[1])]) : json({ detail: 'no' }, 404))
     if (p.endsWith('/admin/association/player/elsewhere')) return route.fulfill(json(elsewhereOf(u.searchParams.get('p') || '', u.searchParams.get('read') === 'true', st)))
+    if (p.endsWith('/admin/association/player') && (u.searchParams.get('p') || '').includes(HIDDEN)) return route.fulfill(json({ detail: 'That player is not shown publicly by their club.' }, 404))
     if (p.endsWith('/admin/association/player')) return route.fulfill(json(playerOf(u.searchParams.get('p') || '', u.searchParams.get('year') || '')))
     if (/\/admin\/social\/templates|\/admin\/social\/media|\/admin\/social\/crests/.test(p)) return route.fulfill(json(/crests/.test(p) ? { crests: [] } : []))
     if (/\/club-admin\/settings/.test(p)) return route.fulfill(json(req.method() === 'PATCH' ? {} : SETTINGS))
@@ -286,6 +290,72 @@ for (const t of ['PS2', 'PS3']) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   ck('390px: the other clubs panel fits', drawn && over <= 0, `drawn ${drawn}, overflow ${over}px`)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/9-other-clubs-phone.png`, fullPage: true })
+  await ctx.close()
+}
+
+// ── A club on BetterCricket is read from its own records ────────────────────
+{
+  const { ctx, page, calls, errors } = await open('/admin/association/players')
+  await waitFor(page.getByTestId('club-option'))
+  const marks = page.getByTestId('on-bettercricket')
+  const marked = await page.getByTestId('club-option').filter({ has: marks }).allInnerTexts().catch(() => [])
+  ck('the club picker marks the club on BetterCricket, and only that one', marked.length === 1 && /Bravo/.test(marked[0]) && (await page.getByTestId('club-option').count()) === 3, JSON.stringify(marked))
+  ck('and says those clubs are read from their own records', /read from its own records/.test(await page.getByTestId('club-picker').innerText().catch(() => '')))
+  await press(page.getByTestId('club-option').filter({ hasText: 'Bravo' }))
+  await waitFor(page.getByTestId('player-option'))
+  const note = await page.getByTestId('career-note').innerText().catch(() => '')
+  ck("Bravo's list says it is the club's own records, not play.cricket", /Bravo is on BetterCricket, so these are its own records/.test(note) && !/play\.cricket/.test(note), note)
+  await press(page.getByTestId('player-option').first())
+  await waitFor(page.getByTestId('player-name'))
+  ck("the profile is marked as Bravo's club record", /CLUB RECORD/.test(await page.getByTestId('profile-source').first().innerText().catch(() => '')))
+  const panel = page.getByTestId('elsewhere')
+  await waitFor(panel.getByTestId('elsewhere-coverage'))
+  ck('bravo: no errors', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open(`/admin/association/players?club=${A}&p=${A}:${S1},${B}:${S3}`)
+  await waitFor(page.getByTestId('player-name'))
+  const tags = await page.getByTestId('profile-source').allInnerTexts().catch(() => [])
+  ck('each merged profile says where it is read from (Alpha play.cricket, Bravo club record)', tags.join('|') === 'PLAY.CRICKET|CLUB RECORD', tags.join('|'))
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }).catch(() => null), press(page.getByTestId('download-csv'))])
+  const csv = dl ? readFileSync(await dl.path(), 'utf8') : ''
+  const lines = csv.split('\n')
+  ck('the CSV has a Source column', /,Source$/.test(lines[0]), lines[0].slice(-40))
+  ck("each line names its source, the merged line both", lines.some((l) => /^Sam Smith,Career \(one profile\),Alpha.*,play\.cricket\.com\.au$/.test(l)) && lines.some((l) => /^Sam Smith,Career \(one profile\),Bravo.*,Club records on BetterCricket$/.test(l)) && lines.some((l) => /,play\.cricket\.com\.au \+ Club records on BetterCricket$/.test(l)), lines.map((l) => l.split(',').slice(0, 3).join(',') + ' … ' + l.split(',').pop()).join(' | '))
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open(`/admin/association/players?club=${A}&p=${A}:${S1}`)
+  const panel = page.getByTestId('elsewhere')
+  await waitFor(panel.getByTestId('elsewhere-similar'))
+  const t = await panel.getByTestId('elsewhere-similar').innerText().catch(() => '')
+  ck("Bravo's Sam in Other clubs is marked as Bravo's club record", /Sam Smith · Bravo[\s\S]*CLUB RECORD ON BETTERCRICKET/.test(t), t)
+  await press(panel.getByTestId('elsewhere-check'))
+  await waitFor(panel.getByTestId('elsewhere-same'), 15000)
+  const same = await panel.getByTestId('elsewhere-same').innerText().catch(() => '')
+  ck("while Charlie's row, read from play.cricket, is not", /Sam Smith · Charlie/.test(same) && !/CLUB RECORD/.test(same), same)
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open(`/admin/association/players?club=${A}&p=${A}:${S1},${B}:${S3}`, { width: 390, height: 844 })
+  const drawn = await waitFor(page.getByTestId('profile-source'))
+  await page.waitForTimeout(400)
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  ck('390px: the source tags fit', drawn && over <= 0, `drawn ${drawn}, overflow ${over}px`)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-sources-phone.png`, fullPage: true })
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open('/admin/association/players', { width: 1440, height: 900 })
+  await waitFor(page.getByTestId('on-bettercricket'))
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/11-club-picker.png` })
+  await ctx.close()
+}
+{
+  const { ctx, page } = await open(`/admin/association/players?club=${B}&p=${B}:${HIDDEN}`)
+  const shown = await waitFor(page.getByRole('alert').filter({ hasText: 'not shown publicly' }))
+  ck('a player the club keeps off its public site says so', shown, await page.getByTestId('player-card').innerText().catch(() => ''))
   await ctx.close()
 }
 
