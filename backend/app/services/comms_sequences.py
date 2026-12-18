@@ -75,6 +75,17 @@ SCAN_EVERY = timedelta(minutes=30)
 INTERRUPTED_AFTER = timedelta(minutes=30)
 MAX_STEPS = 30
 DEFAULT_TZ = "Australia/Perth"
+#: The ``cycle`` of a rolling campaign's enrolment made because the club registered again after its
+#: trial lapsed. A rolling campaign otherwise holds one enrolment per club with cycle ``""``; the unique
+#: key (sequence, club, cycle) needs a second value for the fresh start. Followed by the Perth date. Its
+#: sends are filed under their own Emails-screen row too: a recipient row is unique per email address per
+#: campaign email, so the club's second welcome cannot join the first one's row.
+REREGISTERED_CYCLE = "registered again "
+
+
+def is_reregistration(cycle: Optional[str]) -> bool:
+    return bool(cycle) and cycle.startswith(REREGISTERED_CYCLE)
+
 SEND_CONCURRENCY = 6
 
 
@@ -671,8 +682,12 @@ async def _enrol(s: AsyncSession, org, seq, units: dict, keys: list, cycle: str,
             status="active", enrolled_at=now, entry_criteria=crit, next_step=0)
         s.add(e)
         await s.flush()
-        _event(s, seq, e, "enrolled", at=now, criteria=crit,
-               reason=f"Qualified: {rule}" + (f" (run of {cycle})" if cycle else ""))
+        if is_reregistration(cycle):
+            why = (f"The club registered again on {cycle[len(REREGISTERED_CYCLE):]} after its trial lapsed, "
+                   f"so it starts the campaign afresh. Qualified: {rule}")
+        else:
+            why = f"Qualified: {rule}" + (f" (run of {cycle})" if cycle else "")
+        _event(s, seq, e, "enrolled", at=now, criteria=crit, reason=why)
         n += 1
     return n, skipped
 
@@ -731,19 +746,87 @@ async def scan_rolling(s: AsyncSession, org, seq, now: datetime, cache: dict, *,
         return info
     info["scanned"] = True
     seq.last_scan_at = now
-    existing = set((await s.execute(select(CommsSequenceEnrolment.unit_key).where(
-        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.cycle == ""))).scalars().all())
-    baseline = set((await s.execute(select(CommsSequenceBaseline.unit_key).where(
-        CommsSequenceBaseline.sequence_id == seq.id))).scalars().all())
+    E = CommsSequenceEnrolment
+    rolling_cycle = (E.cycle == "") | E.cycle.startswith(REREGISTERED_CYCLE)
+    prior = {k: (last, active, cycles) for k, last, active, cycles in (await s.execute(
+        select(E.unit_key, func.max(E.enrolled_at), func.bool_or(E.status == "active"), func.array_agg(E.cycle))
+        .where(E.sequence_id == seq.id, rolling_cycle).group_by(E.unit_key))).all()}
+    existing = set(prior)
+    baseline_at = dict((await s.execute(select(CommsSequenceBaseline.unit_key, CommsSequenceBaseline.created_at).where(
+        CommsSequenceBaseline.sequence_id == seq.id))).all())
+    baseline = set(baseline_at)
     gone = [k for k in baseline if k not in units]
     if gone:
         await s.execute(delete(CommsSequenceBaseline).where(
             CommsSequenceBaseline.sequence_id == seq.id, CommsSequenceBaseline.unit_key.in_(gone)))
+
+    # A club whose trial lapsed and that registered again since the campaign last looked at it is a new
+    # signup: it comes off the "leave alone" list, or starts the series again after its earlier run.
+    # Without this a campaign whose entry segment describes history ("started a trial") never reaches it.
+    regs = await latest_registrations(s, [units[k].club_id for k in units if k in existing or k in baseline])
+    readmit, rerun = [], {}
+    for k in units:
+        reg = regs.get(units[k].club_id)
+        if reg is None:
+            continue
+        if k in existing:
+            last, _active, cycles = prior[k]
+            if last is not None and reg > _aware(last):
+                cyc = REREGISTERED_CYCLE + reg.astimezone(ZoneInfo(DEFAULT_TZ)).date().isoformat()
+                if cyc not in (cycles or []):
+                    rerun.setdefault(cyc, []).append(k)
+        elif k in baseline and reg > _aware(baseline_at[k]):
+            readmit.append(k)
+    if readmit:
+        await s.execute(delete(CommsSequenceBaseline).where(
+            CommsSequenceBaseline.sequence_id == seq.id, CommsSequenceBaseline.unit_key.in_(readmit)))
+        baseline -= set(readmit)
+
     new_keys = [k for k in units if k not in existing and k not in baseline]
     windows = await _windows_for_units(s, [units[k].club_id for k in new_keys], now)
     info["enrolled"], info["at_goal"] = await _enrol(
         s, org, seq, units, new_keys, "", now, cache, windows, "newly qualifying")
+    for cyc, keys in rerun.items():
+        await _end_for_reregistration(s, seq, keys, now)
+        w2 = await _windows_for_units(s, [units[k].club_id for k in keys], now)
+        n, g = await _enrol(s, org, seq, units, keys, cyc, now, cache, w2, "registered again")
+        info["enrolled"] += n
+        info["at_goal"] += g
     return info
+
+
+async def latest_registrations(s: AsyncSession, club_ids) -> dict:
+    """Directory club id -> when its club last completed a self-serve registration. The same rows the
+    Trial Summary and All Clubs read; a lapsed club registers again onto its old row, so this is the
+    only record of the new signup."""
+    ids = [c for c in set(club_ids) if c]
+    if not ids:
+        return {}
+    rows = (await s.execute(text("""
+        SELECT mc.id AS club_id, MAX(k.created_at) AS at
+        FROM marketing_clubs mc
+        JOIN self_serve_idempotency_keys k ON k.org_id = mc.existing_org_id AND k.status = 'completed'
+        WHERE mc.id = ANY(CAST(:ids AS uuid[]))
+        GROUP BY mc.id
+    """), {"ids": [str(i) for i in ids]})).all()
+    return {r.club_id: _aware(r.at) for r in rows if r.at is not None}
+
+
+async def _end_for_reregistration(s: AsyncSession, seq, keys: list, now: datetime) -> None:
+    """A club still part-way through its earlier run when it registered again: that run stops, with
+    what it had left recorded as cancelled, before the fresh one starts. History is kept."""
+    rows = (await s.execute(select(CommsSequenceEnrolment).where(
+        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.unit_key.in_(keys),
+        CommsSequenceEnrolment.status == "active"))).scalars().all()
+    steps = seq.steps or []
+    reason = "The club registered again, so this run stopped and the campaign starts afresh."
+    for e in rows:
+        for i in range(e.next_step, len(steps)):
+            _event(s, seq, e, "cancelled", step=i, step_name=steps[i].get("name"), reason=reason, at=now)
+        _event(s, seq, e, "stopped", reason=reason, at=now)
+        e.status, e.ended_at, e.end_reason, e.next_due_at, e.hold_reason = "stopped", now, reason, None, None
+    if rows:
+        await s.flush()
 
 
 async def run_due_cycle(s: AsyncSession, org, seq, now: datetime, cache: dict) -> dict:

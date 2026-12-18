@@ -1166,3 +1166,11 @@ Two causes, both needed fixing. (1) The server: the Overview reads the stored `n
 
 Proof: `verify_comms_live_edit.py` (7 new checks: the Overview reports 10:00 at once after a send time change, every waiting club carries the new time, a time zone change and a step delay change move it at once, nothing is sent; `VERIFY_CONTROL=no_refresh` fails 4) and 3 browser checks (a Setup save reads the Overview again and shows the new time without a page refresh).
 
+
+## v9.176.3: a club that registers again starts a rolling campaign afresh
+
+A lapsed club registers onto its old row. A rolling campaign enrolled each club once (cycle `""`) and kept a "leave alone" baseline made at activation, which a club only leaves by stopping qualifying. For an entry segment that describes history (`trial_kind`), neither ever changes, so a returning club was never emailed again. `scan_rolling` now reads the newest completed `self_serve_idempotency_keys` row per club (`latest_registrations`). A registration newer than the baseline row takes the club off the baseline. A registration newer than its latest enrolment stops any active run (remaining steps cancelled) and enrols it with cycle `registered again YYYY-MM-DD` (Perth date). That cycle also keys its own `comms_campaigns` ledger row: `comms_recipients` is unique per (campaign, email), so a second welcome cannot share the first one's row (the suite hit this).
+
+Melville Cricket Club, the report behind this, was not blocked by it in the end: it was enrolled and held waiting for its home page picture.
+
+Proof: `backend/verification/verify_campaign_reregistration.py` 14 passed against real Postgres; `VERIFY_CONTROL=old` (engine blind to registrations) fails the 10 re-entry checks. `verify_comms_sequences.py` still 102 passed.
