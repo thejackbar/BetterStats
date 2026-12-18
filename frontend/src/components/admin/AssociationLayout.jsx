@@ -5,6 +5,8 @@ import ModuleLayout from './ModuleLayout'
 // BetterAssociation: an association socials workspace's own module. A workspace
 // has no club behind it, so it never sees the club dashboard; everything it does
 // is here. Associations holds the saved play.cricket.com.au association pages;
+// Player Spotlight reads one player of a club in them (career or a season) and
+// makes posts from it;
 // Round Tracker pulls a weekend across the ticked grades; the Post Designer
 // makes posts from the same weekend. Branding is the workspace's crest, colours,
 // fonts and sponsors (the club settings screen, which a workspace shares).
@@ -15,6 +17,8 @@ export const ASSOCIATION_NAV = [
   { heading: 'Each weekend' },
   { to: '/admin/performance', label: 'Round Tracker', icon: 'list', cap: CAP.MANAGE_SOCIAL, exact: true },
   { to: '/admin/social-post', label: 'Post Designer', icon: 'share', cap: CAP.MANAGE_SOCIAL, exact: true },
+  { heading: 'Players' },
+  { to: '/admin/association/players', label: 'Player Spotlight', icon: 'player', cap: CAP.MANAGE_SOCIAL, exact: true },
   { heading: 'Set up' },
   { to: '/admin/association', label: 'Associations', icon: 'ladders', cap: CAP.MANAGE_SOCIAL, exact: true },
   { to: '/admin/settings', label: 'Branding', icon: 'image', cap: CAP.MANAGE_SETTINGS, exact: true },
@@ -71,7 +75,7 @@ export const isAssociationWorkspace = (user) => user?.workspace_kind === 'associ
 // (services/association_access.py); this only presents it.
 export const ASSOCIATION_WORKSPACES = '/admin/super/association-socials'
 export function associationModuleLink(user) {
-  if (isAssociationWorkspace(user)) return { to: ASSOCIATION_HOME, paths: [ASSOCIATION_HOME, '/admin/performance', '/admin/social-post'] }
+  if (isAssociationWorkspace(user)) return { to: ASSOCIATION_HOME, paths: [ASSOCIATION_HOME, '/admin/association/players', '/admin/performance', '/admin/social-post'] }
   if (user?.role === 'super_admin' && (user.association_workspace_ids || []).length > 0) {
     return { to: ASSOCIATION_WORKSPACES, paths: [ASSOCIATION_WORKSPACES] }
   }

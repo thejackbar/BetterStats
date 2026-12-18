@@ -89,6 +89,9 @@ const rowPastKey = (r, mode) => (mode === 'form'
 import { MilestoneCards, MilestoneBoard, MILESTONE_MAX } from '../../social/milestone-templates'
 import { ReviewWrap, ReviewPerformers, ReviewPlayer, ReviewMatch, ReviewResults, ReviewLeaders, ReviewMilestones, ReviewLadder, ReviewFixtures } from '../../social/round-review-templates'
 import { reviewPost } from '../../social/roundReviewPost'
+import { SpotlightCard, SpotlightSheet, SpotlightSeasons } from '../../social/player-spotlight-templates'
+import { spotlightPost, parseProfiles, profilesParam } from '../../lib/associationPlayer'
+import SpotlightControls from '../../components/admin/socialpost/SpotlightControls'
 import { SEASON_COMPONENTS } from '../../social/season-review-templates'
 import { SLIDES as SEASON_SLIDES, SLIDE_IDS as SEASON_IDS, seasonPost, defaultDeck, slideOf as seasonSlideOf, slideByKey as seasonSlideByKey, seasonStart, periodKey as seasonPeriodKey, ROWS_MIN as SR_ROWS_MIN, ROWS_MAX as SR_ROWS_MAX, ROWS_DEFAULT as SR_ROWS_DEFAULT } from '../../social/seasonReviewPost'
 import RoundReviewControls, { RoundReviewCorner, CORNER_KEYS } from '../../components/admin/socialpost/RoundReviewControls'
@@ -237,6 +240,10 @@ const ALL_TEMPLATES = [
   { id: 'RV7', name: 'Milestones',      component: ReviewMilestones,  desc: 'Match, season and career marks',   maxPlayers: 0, kind: 'review' },
   { id: 'RV8', name: 'Ladder',          component: ReviewLadder,      desc: "One grade's ladder",               maxPlayers: 0, kind: 'review' },
   { id: 'RV9', name: 'Next Round',      component: ReviewFixtures,    desc: "Next round's fixtures",            maxPlayers: 0, kind: 'review' },
+  // Player spotlight (association workspaces): one player picked on the Player Spotlight page, career or a season.
+  { id: 'PS1', name: 'Player Card',     component: SpotlightCard,     desc: 'Name, club crest and four headline figures', maxPlayers: 0, kind: 'spotlight' },
+  { id: 'PS2', name: 'Stat Sheet',      component: SpotlightSheet,    desc: 'Batting, bowling and fielding',     maxPlayers: 0, kind: 'spotlight' },
+  { id: 'PS3', name: 'Season Breakdown', component: SpotlightSeasons, desc: 'Each competition in the season, then the total', maxPlayers: 0, kind: 'spotlight' },
   // Mid Season Review (clubs): a carousel, one slide per layout, read from the club's season so far.
   ...SEASON_SLIDES.map((sl) => ({ id: sl.id, name: sl.name, component: SEASON_COMPONENTS[sl.id], desc: sl.desc, maxPlayers: 0, kind: 'season' })),
   { id: 'SC1', name: 'Broadcast',      component: SC1_Broadcast,      desc: 'TV-style full scorecard',         maxPlayers: 0, isScorecard: true },
@@ -259,7 +266,7 @@ const ALL_TEMPLATES = [
 // The football build drops the layouts that only mean anything with cricket
 // data: the batting order, the results wrap's batting/bowling leaders, and
 // every layout of the three hidden post types (toss, scorecard, final score).
-const AFL_HIDDEN_TEMPLATES = new Set([...CUSTOM_LAYOUT_IDS, 'DL3', 'DL16', 'DL17', 'DL18', 'DL19', 'T4', 'T11', 'T12', 'T13', 'C5', 'RR7', 'RR8', 'C2', 'C4', 'RS1', 'RS2', 'RS3', 'RS4', 'RS5', 'RS6', 'RS7', 'RS8', 'RS9', 'SC1', 'SC2', 'SC3', 'TW1', 'TW2', 'TW3', 'MS1', 'MS2', 'RV1', 'RV2', 'RV3', 'RV4', 'RV5', 'RV6', 'RV7', 'RV8', 'RV9', ...SEASON_IDS])
+const AFL_HIDDEN_TEMPLATES = new Set([...CUSTOM_LAYOUT_IDS, 'DL3', 'DL16', 'DL17', 'DL18', 'DL19', 'T4', 'T11', 'T12', 'T13', 'C5', 'RR7', 'RR8', 'C2', 'C4', 'RS1', 'RS2', 'RS3', 'RS4', 'RS5', 'RS6', 'RS7', 'RS8', 'RS9', 'SC1', 'SC2', 'SC3', 'TW1', 'TW2', 'TW3', 'MS1', 'MS2', 'RV1', 'RV2', 'RV3', 'RV4', 'RV5', 'RV6', 'RV7', 'RV8', 'RV9', 'PS1', 'PS2', 'PS3', ...SEASON_IDS])
 const TEMPLATES = IS_AFL ? ALL_TEMPLATES.filter(t => !AFL_HIDDEN_TEMPLATES.has(t.id)) : ALL_TEMPLATES
 
 // The lineup templates that crop the hero photo into a fixed box, and the shape
@@ -314,6 +321,7 @@ const TAB_MAP = {
   TW1: 'totw', TW2: 'totw', TW3: 'totw',
   MS1: 'milestones', MS2: 'milestones',
   RV1: 'review', RV2: 'review', RV3: 'review', RV4: 'review', RV5: 'review', RV6: 'review', RV7: 'review', RV8: 'review', RV9: 'review',
+  PS1: 'spotlight', PS2: 'spotlight', PS3: 'spotlight',
   ...Object.fromEntries(SEASON_IDS.map(id => [id, 'season'])),
   SC1: 'scorecard', SC2: 'scorecard', SC3: 'scorecard',
   EV1: 'events', EV2: 'events', EV3: 'events', EV4: 'events', EV5: 'events', EV6: 'events',
@@ -326,15 +334,16 @@ const TAB_MAP = {
 // Final Score layouts (overs, run rates, batting and bowling columns). Every
 // other type takes football data as it is; fixtures, results, lineups and the
 // player spotlight are fed from the football backend's own /admin/social/*.
-const AFL_HIDDEN_TABS = new Set(['toss', 'scorecard', 'result', 'totw', 'milestones', 'review', 'standings', 'season'])
+const AFL_HIDDEN_TABS = new Set(['toss', 'scorecard', 'result', 'totw', 'milestones', 'review', 'standings', 'season', 'spotlight'])
 // An association socials workspace (services/social_competition.py) has no club
 // records, so the post types that read them are left out.
 // Ladder & Leaders reads one club's teams and leaderboards; a workspace has
 // neither (its Round Review has the ladder).
 // The Mid Season Review reads one club's own games (a workspace has the Round Tracker).
 const ASSOC_HIDDEN_TABS = new Set(['milestones', 'standings', 'season'])
-// Round Review reads the Performance Tracker, which only an association workspace has.
-const ASSOC_ONLY_TABS = new Set(['review'])
+// Round Review reads the Performance Tracker, and Player Spotlight a player of a
+// club in the workspace's associations; only an association workspace has either.
+const ASSOC_ONLY_TABS = new Set(['review', 'spotlight'])
 const TABS = [
   { key: 'lineup',       label: 'Lineup' },
   { key: 'fixtures',     label: 'Fixtures' },
@@ -345,6 +354,7 @@ const TABS = [
   { key: 'totw',         label: 'Team of the Week' },
   { key: 'milestones',   label: 'Milestones' },
   { key: 'review',       label: 'Round Review' },
+  { key: 'spotlight',    label: 'Player Spotlight' },
   { key: 'season',       label: 'Mid Season Review' },
   { key: 'announcement', label: 'Announcement' },
   { key: 'toss',         label: 'Toss' },
@@ -353,7 +363,7 @@ const TABS = [
   { key: 'blank',        label: 'Blank' },
 ].filter(t => !IS_AFL || !AFL_HIDDEN_TABS.has(t.key))
 const TAB_FIRST = {
-  lineup: LINEUP_DEFAULT, fixtures: 'FX1', announcement: 'C1', toss: 'C2', motm: 'C3', totw: 'TW1', milestones: 'MS1', review: 'RV1', season: 'SR1',
+  lineup: LINEUP_DEFAULT, fixtures: 'FX1', announcement: 'C1', toss: 'C2', motm: 'C3', totw: 'TW1', milestones: 'MS1', review: 'RV1', spotlight: 'PS1', season: 'SR1',
   result: 'C4', results: 'RR1', scorecard: 'SC1', events: 'EV1', blank: 'BL1', standings: 'DL21',
 }
 // Icon per post type (from the app's own kit) for the post-type bar and the
@@ -361,7 +371,7 @@ const TAB_FIRST = {
 const TAB_ICON = {
   lineup: 'teams', fixtures: 'fixtures', result: 'ladders', results: 'list',
   motm: 'player', totw: 'teams', milestones: 'selection', announcement: 'share', toss: 'bolt', scorecard: 'sheet',
-  events: 'availability', blank: 'plus', review: 'list', standings: 'ladders', season: 'trend',
+  events: 'availability', blank: 'plus', review: 'list', spotlight: 'player', standings: 'ladders', season: 'trend',
 }
 // Post types that pull from external data (BetterSelect / a match link / a round
 // import). These open on the "Get your data" step so the source is collected first.
@@ -375,13 +385,14 @@ const IMPORT_NEXT_STEP = {
   totw: 'Now pull the round in Data, then adjust the team in Content.',
   milestones: 'Now tick the milestones to feature in Data.',
   review: 'Now pick a tracked round in Data.',
+  spotlight: 'Now choose career or a season in Data.',
   season: 'Now pick the period and the slides in Data.',
   announcement: 'Now choose the player and the words in Content.',
   toss: 'Now choose who won the toss and what they chose in Content.',
   events: 'Now fill in the event in Content.',
   standings: 'Now pick the team, the opponent and the leaderboard in Data.',
 }
-const DATA_TABS = ['lineup', 'fixtures', 'results', 'result', 'scorecard', 'motm', 'totw', 'milestones', 'review', 'standings', 'season']
+const DATA_TABS = ['lineup', 'fixtures', 'results', 'result', 'scorecard', 'motm', 'totw', 'milestones', 'review', 'spotlight', 'standings', 'season']
 // The Data step's help line in an association workspace, where every pull is a
 // whole grade from a link and nothing is one club's own.
 const ASSOC_SOURCE_HELP = {
@@ -393,6 +404,7 @@ const ASSOC_SOURCE_HELP = {
   motm: 'Paste any match link. Players from both sides are ranked, and the post features the chosen player\'s club.',
   totw: 'Paste a match or grade link. Both sides of every match in that grade round are ranked together, and each player shows their club\'s crest.',
   review: 'Pick a round you pulled in the Performance Tracker. Every competition in it feeds the four layouts: the round wrap, top performers, player of the round and next week\'s match of the round.',
+  spotlight: 'The player comes from the Player Spotlight page. Choose their career or one season; a merged player is added together for this post only.',
 }
 // BetterAssociation's round picker sits on these Data tabs. Fixtures and lineups
 // look ahead to the coming weekend; the rest look back at the last one played.
@@ -3432,6 +3444,41 @@ export default function AdminSocialPost() {
   }, [])
   const patchReviewOpts = (patch) => setReview(s => ({ ...s, opts: { ...s.opts, ...patch } }))
 
+  // Player Spotlight (association workspaces): the player picked on the Player
+  // Spotlight page, one or more profiles in ?p= (several are a temporary merge,
+  // read as one by the server and never saved), career or one cricket year.
+  const [spot, setSpot] = useState(() => {
+    const q = new URLSearchParams(window.location.search)
+    return {
+      profiles: parseProfiles(q.get('p')), scope: q.get('scope') === 'season' ? 'season' : 'career',
+      year: q.get('year') || '', title: '', data: null, status: '',
+    }
+  })
+  // One read per player and year. The effect depends on what it reads (not on a
+  // "loaded" marker of its own: setting that would re-run it, and the cleanup
+  // would drop the answer).
+  const spotWant = `${profilesParam(spot.profiles)}|${spot.scope === 'season' ? spot.year : ''}`
+  const onSpotTab = TAB_MAP[templateId] === 'spotlight'
+  useEffect(() => {
+    if (IS_AFL || !isAssoc || !onSpotTab || !spotWant.split('|')[0]) return undefined
+    const [profiles, year] = spotWant.split('|')
+    let live = true
+    let timer = null
+    let tries = 0
+    setSpot(s => ({ ...s, status: 'loading' }))
+    const load = () => {
+      api.associationPlayer(profiles, year).then((d) => {
+        if (!live) return
+        setSpot(s => ({ ...s, data: d, status: 'ok' }))
+        // A career still being read fills in on its own (bounded).
+        if (d?.career?.status === 'pending' && tries < 24) { tries += 1; timer = setTimeout(load, 5000) }
+      }).catch((e) => { if (live) setSpot(s => ({ ...s, status: e?.message || 'Could not read that player' })) })
+    }
+    load()
+    return () => { live = false; clearTimeout(timer) }
+  }, [isAssoc, onSpotTab, spotWant])
+  const patchSpot = (patch) => setSpot(s => ({ ...s, ...patch }))
+
   // Mid Season Review (clubs): the season so far read live (GET /admin/season-review),
   // the club's saved words for the period, and the post's own choices (rows per list,
   // the slides in the carousel and their order). A Make post link from the review
@@ -3524,7 +3571,7 @@ export default function AdminSocialPost() {
   // A club has no tracker, so a Round Review layout left over from a workspace
   // session opens the club on its lineups instead.
   useEffect(() => {
-    if (settings && !isAssoc && TAB_MAP[templateId] === 'review') setTemplateId(LINEUP_DEFAULT)
+    if (settings && !isAssoc && ['review', 'spotlight'].includes(TAB_MAP[templateId])) setTemplateId(LINEUP_DEFAULT)
   }, [settings, isAssoc, templateId])
 
   // Load once, the first time the Milestones post type is opened.
@@ -4713,6 +4760,8 @@ export default function AdminSocialPost() {
 
   // What the Round Review layouts draw, from the picked tracker round.
   const reviewData = activeTab === 'review' ? reviewPost(review.round, review.opts, review.library, review.season) : {}
+  // What the Player Spotlight layouts draw (lib/associationPlayer.spotlightPost, the page's own reading).
+  const spotlightData = activeTab === 'spotlight' ? spotlightPost(spot.data, { scope: spot.scope, title: spot.title }) : {}
 
   // The milestone cards the post prints, in post order. Built once: the built-in layouts and a template's
   // {{milestone N ...}} words both read them.
@@ -4886,6 +4935,7 @@ export default function AdminSocialPost() {
     }
   }
   if (tmpl.kind === 'review') extraProps.review = reviewData
+  if (tmpl.kind === 'spotlight') extraProps.spotlight = spotlightData
   if (tmpl.kind === 'season') {
     extraProps.season = seasonData || {}
     // On the carousel the canvas shows the page picked; off it, the layout picked.
@@ -5265,7 +5315,7 @@ export default function AdminSocialPost() {
   // A template with eleven places holds eleven players; a built-in lineup holds its own ceiling.
   const playerCap = (templateId === CUSTOM_LAYOUT_ID || tmpl.maxPlayers === 0) && boundSlots > 0 ? boundSlots : tmpl.maxPlayers
   const showMatchInfo = !['scorecard', 'events', 'blank'].includes(activeTab) || hasBound
-  const showOpponent  = !['scorecard', 'fixtures', 'results', 'totw', 'milestones', 'review', 'events', 'blank'].includes(activeTab) || hasBound
+  const showOpponent  = !['scorecard', 'fixtures', 'results', 'totw', 'milestones', 'review', 'spotlight', 'events', 'blank'].includes(activeTab) || hasBound
   const showPlayers   = (activeTab !== 'scorecard' && activeTab !== 'blank' && tmpl.maxPlayers > 0) || boundSlots > 0
   const showHeroImage = HERO_SLOT_TEMPLATES.includes(templateId)
   const HERO_SLOT_LAYOUT_NAMES = HERO_SLOT_TEMPLATES
@@ -5301,6 +5351,7 @@ export default function AdminSocialPost() {
     else if (activeTab === 'review') mFields = [
       { label: 'Heading (optional)', value: review.opts.title || '', onChange: (v) => patchReviewOpts({ title: v }), placeholder: "Leave blank for the layout's own" },
     ]
+    else if (activeTab === 'spotlight') mFields = []
     else if (activeTab === 'milestones') mFields = [
       { label: 'Heading (optional)', value: msOpts.title, onChange: (v) => setMsOpts((o) => ({ ...o, title: v })), placeholder: 'MILESTONES' },
       { label: 'Round', value: match.round, onChange: (v) => patchMatch({ round: v }), placeholder: 'ROUND 7' },
@@ -5318,7 +5369,21 @@ export default function AdminSocialPost() {
     ]
     // Milestones: which ones to feature, and the layout. The picker is the same one
     // the full editor uses, so a tick made on a phone is the same tick.
-    const mExtra = activeTab === 'review' ? {
+    const mExtra = activeTab === 'spotlight' ? {
+      label: 'Player and layout',
+      node: (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Player spotlight layout">
+            {TEMPLATES.filter((t) => t.kind === 'spotlight').map((t) => (
+              <button key={t.id} type="button" onClick={() => selectTemplate(t.id)} aria-pressed={templateId === t.id}
+                className={`min-h-11 px-3 rounded-lg border font-mono text-[10px] tracking-wide2 uppercase ${templateId === t.id ? 'text-pb-accent' : 'border-pb-hairline2 text-pb-faint'}`}
+                style={templateId === t.id ? { borderColor: 'var(--pb-accent)', background: 'color-mix(in srgb, var(--pb-accent) 12%, transparent)' } : undefined}>{t.name}</button>
+            ))}
+          </div>
+          <SpotlightControls sp={spot} onPatch={patchSpot} />
+        </div>
+      ),
+    } : activeTab === 'review' ? {
       label: 'Round and layout',
       node: (
         <div className="flex flex-col gap-3">
@@ -6207,6 +6272,12 @@ export default function AdminSocialPost() {
                 {activeTab === 'totw' && (
                   <div className="pb-card p-4">
                     <TotwControls t={totwControls} />
+                  </div>
+                )}
+
+                {activeTab === 'spotlight' && (
+                  <div className="pb-card p-4">
+                    <SpotlightControls sp={spot} onPatch={patchSpot} />
                   </div>
                 )}
 
