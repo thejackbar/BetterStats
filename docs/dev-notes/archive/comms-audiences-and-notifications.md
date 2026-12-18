@@ -1174,3 +1174,9 @@ A lapsed club registers onto its old row. A rolling campaign enrolled each club 
 Melville Cricket Club, the report behind this, was not blocked by it in the end: it was enrolled and held waiting for its home page picture.
 
 Proof: `backend/verification/verify_campaign_reregistration.py` 14 passed against real Postgres; `VERIFY_CONTROL=old` (engine blind to registrations) fails the 10 re-entry checks. `verify_comms_sequences.py` still 102 passed.
+
+## v9.176.3.1: the home page picture job reads the latest registration
+
+Melville Cricket Club's welcome sat "Held: waiting for the club's home page" because `club_page_images.candidates` only took clubs with `organisations.created_at` in the last `RECENT_DAYS` (60). A returning club keeps its first `created_at`, so its picture was never drawn and the step would only go out, without it, after `WAIT_HOURS`. The window now uses `GREATEST(created_at, newest completed self_serve_idempotency_keys row)`, and orders by the same. The existing schedule already retries: the picture tick runs just before each campaign pass and the pass re-checks the hold, so no separate retry or re-send is needed once the club is a candidate.
+
+Proof: `backend/verification/verify_club_page_candidates.py` 0 failures against real Postgres; `VERIFY_CONTROL=old` (the previous SQL) fails the returning-club checks. `verify_club_page_images.py` 0 failures.
