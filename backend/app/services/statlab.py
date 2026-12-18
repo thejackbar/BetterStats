@@ -4572,6 +4572,71 @@ async def derived_top_partnerships_by_wicket(
     return [dict(r) for r in result.mappings()]
 
 
+async def derived_family_partnerships(
+    session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
+) -> list[dict]:
+    """Every partnership where both batters are in the same one of the club's families, biggest first.
+
+    Membership is the club's own family list (Families in the admin area), so a pair counts only when both
+    batters are listed in one family. Read the way query_partnership_list reads: the club's games first, then
+    their stands by game_id, then a hash join to the club's family pairs. Binding the member ids into the
+    view instead (rule 11's usual cure) made the planner expect two stands where there are thousands, and it
+    re-read the game universe once per stand: 95s on the 36,000-game suite.
+    """
+    mc, mp, _ic, _ip, _pc, pp, _ = _build_context_filters(context)
+    params = {"org_id": org_id, "limit": min(max(1, limit), 500), **mp, **pp}
+    universe = _game_universe_sql(mc)
+    sql = f"""
+        WITH {universe},
+        fam_pairs AS MATERIALIZED (
+            -- Every ordered pair of two different members of one of this club's families. A pair listed
+            -- together in two families reads under the first name.
+            SELECT fa.player_id AS a_id, fb.player_id AS b_id, MIN(f.name) AS family_name
+            FROM families f
+            JOIN family_members fa ON fa.family_id = f.id
+            JOIN family_members fb ON fb.family_id = f.id AND fb.player_id <> fa.player_id
+            WHERE f.organisation_id = :org_id
+            GROUP BY fa.player_id, fb.player_id
+        ),
+        stands AS (
+            SELECT
+                pt.runs::int                                          AS runs,
+                pt.balls::int                                         AS balls,
+                pt.wicket_number                                      AS wicket_number,
+                pt.batter1_id::text                                   AS player_a_id,
+                COALESCE(p1.display_name_override, p1.name)           AS player_a_name,
+                pt.batter2_id::text                                   AS player_b_id,
+                COALESCE(p2.display_name_override, p2.name)           AS player_b_name,
+                pt.batter1_runs                                       AS batter1_runs,
+                pt.batter2_runs                                       AS batter2_runs,
+                fp.family_name                                        AS family_name,
+                gu.game_id::text                                      AS game_id,
+                gu.played_at                                          AS played_at,
+                gu.display_grade_name                                 AS grade_name,
+                gu.season_name                                        AS season_name,
+                CASE
+                    WHEN gu.club_team = gu.home_team THEN gu.away_team
+                    WHEN gu.club_team = gu.away_team THEN gu.home_team
+                    ELSE NULL
+                END                                                   AS opposition,
+                pt.id                                                 AS partnership_row_id
+            FROM game_universe gu
+            JOIN v_effective_partnerships pt ON pt.game_id = gu.game_id
+            JOIN fam_pairs fp ON fp.a_id = pt.batter1_id AND fp.b_id = pt.batter2_id
+            JOIN players p1 ON p1.id = pt.batter1_id
+            JOIN players p2 ON p2.id = pt.batter2_id
+            WHERE pt.is_club_innings IS NOT FALSE
+              AND p1.organisation_id = :org_id AND p2.organisation_id = :org_id
+        )
+        SELECT * FROM stands
+        ORDER BY runs DESC NULLS LAST, played_at DESC, partnership_row_id
+        LIMIT :limit OFFSET :offset
+    """
+    params["offset"] = offset
+    result = await session.execute(text(_inline_helpers(sql)), params)
+    return [dict(r) for r in result.mappings()]
+
+
 async def derived_partnership_aggregates_pair(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
@@ -6157,6 +6222,21 @@ DERIVED_QUERIES: dict[str, dict] = {
             {"key": "player_b_id", "label": "BATTER B", "kind": "player_b"},
             {"key": "runs", "label": "RUNS", "decimal": False},
             {"key": "opposition", "label": "VS"},
+            {"key": "played_at", "label": "DATE"},
+        ],
+    },
+    "family_partnerships": {
+        "label": "Partnerships by family members",
+        "description": "Every partnership between two members of the same family, biggest first.",
+        "fn": derived_family_partnerships,
+        "columns": [
+            {"key": "player_a_id", "label": "BATTER A", "kind": "player_a"},
+            {"key": "player_b_id", "label": "BATTER B", "kind": "player_b"},
+            {"key": "family_name", "label": "FAMILY"},
+            {"key": "runs", "label": "RUNS", "decimal": False},
+            {"key": "wicket_number", "label": "WKT", "decimal": False},
+            {"key": "opposition", "label": "VS"},
+            {"key": "grade_name", "label": "GRADE"},
             {"key": "played_at", "label": "DATE"},
         ],
     },
