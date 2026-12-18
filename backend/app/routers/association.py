@@ -8,6 +8,14 @@ Routes, all under the association workspace the caller is acting in:
   POST /admin/association/sources/{id}/archive       take it off the list (kept, never deleted)
   GET  /admin/association/sources/{id}/grades        the association's grades for a season (?season=, current by default)
   GET  /admin/association/weeks?grades=a,b,c         the weeks those grades play (services/association_sources.weeks)
+  GET  /admin/association/clubs                      every club with a side in the saved associations this season
+  GET  /admin/association/clubs/{club}/players       a club's players: career totals and who plays this season
+  GET  /admin/association/player?p=club:pid,...&year=2025-26
+                                                     one player from one or more profiles (a temporary merge,
+                                                     held in the request only), career and one cricket year
+
+The player reads are services/association_players.py: Cricket Australia's public
+record only. They never read or write a BetterCricket club's own players.
 
 Only an association socials workspace has these (performance.require_association);
 a club gets 404. Every read and write is scoped by ``organisation_id = club.id``.
@@ -178,3 +186,37 @@ async def grade_weeks(grades: str = "", today: str = ""):
     if len(ids) > asrc.MAX_GRADES:
         raise HTTPException(422, f"Pick at most {asrc.MAX_GRADES} grades at a time.")
     return await asrc.weeks(ids, today=today[:10] or None)
+
+
+@router.get("/clubs")
+async def association_clubs(db: AsyncSession = Depends(get_db), club=Depends(get_current_club)):
+    from app.services import association_players as ap
+    return await ap.association_clubs(db, club)
+
+
+@router.get("/clubs/{club_id}/players")
+async def club_players(club_id: str, db: AsyncSession = Depends(get_db), club=Depends(get_current_club)):
+    from app.services import association_players as ap
+    data = await ap.club_players(db, club, club_id)
+    if data.get("error") == "not_in_association":
+        raise HTTPException(404, "That club has no side in this workspace's associations this season.")
+    return data
+
+
+@router.get("/player")
+async def association_player(p: str = "", year: str = "", db: AsyncSession = Depends(get_db),
+                             club=Depends(get_current_club)):
+    """``p`` is one or more ``club_id:participant_id``, comma separated. Several
+    are read as one player and nothing is saved: the clubs' own records stay as
+    they are."""
+    from app.services import association_players as ap
+    profiles = ap.parse_profiles(p)
+    data = await ap.player(db, club, profiles, (year or "").strip()[:7] or None)
+    err = data.get("error")
+    if err == "no_profiles":
+        raise HTTPException(422, "Pick a player first.")
+    if err == "too_many":
+        raise HTTPException(422, f"Merge at most {ap.MAX_PROFILES} profiles at a time.")
+    if err == "not_in_association":
+        raise HTTPException(404, "That club has no side in this workspace's associations this season.")
+    return data

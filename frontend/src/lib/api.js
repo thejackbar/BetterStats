@@ -289,6 +289,11 @@ export const api = {
   associationUpdateSource: (id, fields) => request(`/admin/association/sources/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
   associationArchiveSource: (id) => request(`/admin/association/sources/${id}/archive`, { method: 'POST' }),
   associationGrades: (id, season) => request(`/admin/association/sources/${id}/grades${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  // Player spotlight (services/association_players.py): clubs in the saved associations, a club's
+  // players, and one player from one or more profiles (several = a temporary merge, never saved).
+  associationClubs: () => request('/admin/association/clubs'),
+  associationClubPlayers: (clubId) => request(`/admin/association/clubs/${encodeURIComponent(clubId)}/players`),
+  associationPlayer: (profiles, year) => request(`/admin/association/player?p=${encodeURIComponent(profiles)}${year ? `&year=${encodeURIComponent(year)}` : ''}`),
   associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
   // Mid Season Review (clubs): the season so far, read live, and the club's saved words.

@@ -197,6 +197,7 @@ const AdminSocialPost = lazy(() => import('./pages/admin/AdminSocialPost'))
 const AdminPerformanceTracker = lazy(() => import('./pages/admin/AdminPerformanceTracker'))
 const AdminSeasonReview = lazy(() => import('./pages/admin/AdminSeasonReview'))
 const AssociationHome = lazy(() => import('./pages/admin/AssociationHome'))
+const AssociationPlayers = lazy(() => import('./pages/admin/AssociationPlayers'))
 const AdminYearbook = lazy(() => import('./pages/admin/AdminYearbook'))
 const AdminYearbookDetail = lazy(() => import('./pages/admin/AdminYearbookDetail'))
 const SuperOverview = lazy(() => import('./pages/admin/SuperOverview'))
@@ -625,6 +626,7 @@ export default function App() {
           <Route path="/admin/performance" element={<ProtectedRoute requireModule="socials"><AdminPerformanceTracker /></ProtectedRoute>} />
           <Route path="/admin/season-review" element={<ProtectedRoute requireModule="socials"><AdminSeasonReview /></ProtectedRoute>} />
           <Route path="/admin/association" element={<ProtectedRoute requireModule="socials"><AssociationHome /></ProtectedRoute>} />
+          <Route path="/admin/association/players" element={<ProtectedRoute requireModule="socials"><AssociationPlayers /></ProtectedRoute>} />
           <Route path="/admin/podcast" element={<Navigate to="/admin/performance" replace />} />
           <Route path="/admin/yearbook" element={<ProtectedRoute requireCore><AdminYearbook /></ProtectedRoute>} />
           <Route path="/admin/yearbook/:seasonId" element={<ProtectedRoute requireCore><AdminYearbookDetail /></ProtectedRoute>} />
