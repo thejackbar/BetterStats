@@ -27,6 +27,61 @@ Australia** "Data Source Topology" section in `CLAUDE.md`.
 
 ---
 
+## 0. December 2026 update (supersedes parts of §2, §4 and §8)
+
+Re-checked on 19 Dec 2026. What changed since the June write-up:
+
+- **The API is now v3, with official public docs**:
+  `https://england-and-wales-cricket-board.github.io/play-cricket-api-docs/`.
+  Base URL `https://www.play-cricket.com/api/v3/`, GET only, `api_token` as a
+  query param. v2 "remains available for legacy integrations during a
+  transition period" (no end date). Build against v3.
+- **v3 shape changes**: paged responses (`page` param, `data[]` +
+  `has_next_page`); `season` required on `matches.json`; `division_id` or
+  `team_id` required on `result_summary.json`; `from_entry_date` /
+  `end_entry_date` (dd/mm/yyyy, results accept `Thh:mm:ss`) for incremental
+  pulls; `include_unpublished=yes`. Deletions come back as `status: Deleted`
+  on the record (no deleted-matches endpoint). Organisation endpoints:
+  `CCBs.json`, `clubs.json`, `league_sites.json`, `sites/{id}/teams.json`,
+  `competitions.json` (`league_id`, `season`, `competition_type`; division and
+  cup ids change every season), `competition_teams.json`.
+- **`sites/{id}/players` returns `member_id` and `name` only.** No date of
+  birth, email or team. Age-based features (junior grades, DOB on the player
+  page) need the club to type DOB in, as BetterSelect already allows.
+- **Token scope is now documented, and it is enforced server-side per the
+  docs**: a club token covers "teams and players associated with your club;
+  fixtures and results for matches your club participates in". A league
+  (competition) site token covers "all clubs, teams, and matches in the leagues
+  you administer". 403 = "does not have access ... to the organisation you
+  requested". The June doc's "appears broadly readable" was a v2 community
+  report (`pyplaycricket`, and BridestoweBelstoneCC/Cricket-Live-Stream whose
+  code reads the opposition's `site_id` with its own key). Treat it as v2
+  behaviour that v3 is designed to close.
+- **Policy wording, v3 docs**: the API "is intended for clubs and competitions
+  to retrieve their own data ... It is not available as a service for those
+  looking to build products". The help-centre article on commercial access
+  still recommends products let clubs add their own tokens and contact the
+  helpdesk at hundreds of clubs / thousands of users. BYO token stays the plan.
+- **Rate limits**: per endpoint with a burst allowance, numbers unpublished.
+  On 429 wait at least 60 s. Docs recommend `from_entry_date` polling and
+  match-day-only polling. Not real-time.
+- **No ball by ball** anywhere in the API; `match_detail` is the full card
+  (bat, bowl, fow, extras, toss, umpires, scorers, points). The only
+  ball-by-ball route found is the PCS Pro scorer's local output file.
+- **No unofficial JSON tap.** Club subdomains now serve an F5 JavaScript
+  proof-of-work bot challenge, and the API host returns an F5 403 to our cloud
+  sandbox (without a token, so not conclusive about IP blocking). No public
+  live-score JSON feed was found. Scraping stays rejected.
+- **No replatform of Play-Cricket found.** v3 is the visible modernisation.
+
+**First thing to do with a real token** (Maidenhead & Bray offered): run a
+read-only probe from the production server, v2 and v3 side by side: own
+`site_id` matches/results/players; an opponent's `site_id`; `match_detail` for
+an M&B game and for a game M&B did not play; `league_table` for M&B's
+division; and a `clubs.json` listing. That settles the scope question with
+evidence instead of reports. Their league site is
+`berkshirecricketcomps.play-cricket.com`, the candidate for a league token.
+
 ## 1. How play-cricket.com serves data
 
 Play-Cricket is a **server-rendered Rails app**, one subdomain per club

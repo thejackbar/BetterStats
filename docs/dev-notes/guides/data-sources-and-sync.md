@@ -64,10 +64,10 @@
 38. An `except` that hides a DB error must roll back AND hand back objects the request still reads. A bare `db.rollback()` expires every loaded instance; the next attribute read raises `greenlet_spawn has not been called`. Use `_rollback_keeping(db, *instances)` (`routers/admin.py`).
 
 **Play-Cricket / UK (design only, see `docs/uk-play-cricket-data-source.md`)**
-39. Do not scrape Play-Cricket HTML. Use the official API v2 (`play-cricket.com/api/v2/*.json`), token-gated per club.
+39. Do not scrape Play-Cricket HTML (club sites sit behind an F5 bot challenge anyway). Use the official API v3 (`www.play-cricket.com/api/v3/`, docs at `england-and-wales-cricket-board.github.io/play-cricket-api-docs/`), paged, token-gated per club or league site. v2 is legacy. A club token covers only its own teams and the matches it plays in; a league site token covers every club in the league (Dec 2026 update, §0 of the design doc).
 40. No statistics endpoints: the UK has scorecards only, so we compute every season aggregate (promote the Fix Missing Totals rollup). `match_detail` adds toss and full extras (absent from CA).
 41. Ids are integers: raw in `grassroots_id`, `id = uuid5(org, raw_id)` on collision. Season is a query param; derive `Season.year` from `match_date` (DD/MM/YYYY).
-42. A token authenticates us; `site_id`/`match_id`/`division_id` picks whose data. We are controller for our own club only. A full opponent dossier needs the opponent's token, a league-site token or partner access.
+42. Under v3 the server scopes the token: a club token reaches its own teams and the matches it plays in (both halves of those cards), nothing else. A full opponent dossier needs the opponent's token, a league-site token or partner access. v2 was reported to serve other clubs' `site_id`s to any token; never build on that.
 43. REJECTED: one shared club key for all English clubs (breaches the host agreement, single point of failure, UK-GDPR-unlawful incl. children's data).
 44. Plan: Phase 1 per-club BYO token (`playcricket_api_token` + `playcricket_site_id` on org, token-authed `playcricket_scores_client`), Phase 2 partner access. Low traffic, minimise PII.
 
