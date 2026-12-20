@@ -28,6 +28,7 @@ from app.models.db import (
     CommsTemplate, Organisation, User, get_db,
 )
 from app.routers.auth import get_current_club, require_super_admin
+from app.services import audit_log
 from app.services import comms_entry_snapshots as snapshots
 from app.services import comms_sequence_reports as reports
 from app.services import comms_sequences as eng
@@ -70,6 +71,8 @@ class SequenceIn(BaseModel):
     # Only read when a running campaign's entry segment (or its move back to rolling) changes: whether the clubs
     # that already qualify now are enrolled (True) or left alone (False, the default).
     include_existing: Optional[bool] = None
+    # marketing | service. Left out of the body it leaves a saved campaign's type alone (a new one is Marketing).
+    category: Optional[str] = None
 
 
 class ActivateIn(BaseModel):
@@ -88,6 +91,7 @@ def _out(q: CommsSequence, *, detail: bool = True) -> dict:
         "schedule_mode": q.schedule_mode, "recurrence": q.recurrence or {},
         "send_time": q.send_time, "timezone": q.timezone, "steps": eng.with_step_ids(q.steps),
         "include_existing": q.include_existing,
+        "category": q.category or "marketing",
         "activated_at": q.activated_at.isoformat() if q.activated_at else None,
         "ended_at": q.ended_at.isoformat() if q.ended_at else None,
         "last_run_at": q.last_run_at.isoformat() if q.last_run_at else None,
@@ -99,7 +103,7 @@ def _out(q: CommsSequence, *, detail: bool = True) -> dict:
 
 
 def _definition(body: SequenceIn) -> dict:
-    return {
+    d = {
         "name": (body.name or "").strip(),
         "description": (body.description or "").strip() or None,
         "goal_kind": body.goal_kind,
@@ -114,6 +118,9 @@ def _definition(body: SequenceIn) -> dict:
         "timezone": (body.timezone or eng.DEFAULT_TZ).strip(),
         "steps": eng.clean_steps(body.steps),
     }
+    if "category" in body.model_fields_set and body.category is not None:
+        d["category"] = (body.category or "").strip().lower()
+    return d
 
 
 def _save_errors(d: dict) -> list[str]:
@@ -122,6 +129,8 @@ def _save_errors(d: dict) -> list[str]:
     errs = []
     if not d["name"]:
         errs.append("Give the campaign a name.")
+    if "category" in d and d["category"] not in eng.CATEGORIES:
+        errs.append(f"category must be one of: {', '.join(eng.CATEGORIES)}.")
     for key, allowed in (("goal_kind", eng.GOAL_KINDS), ("recipient_mode", eng.RECIPIENT_MODES),
                          ("schedule_mode", eng.SCHEDULE_MODES)):
         if d[key] not in allowed:
@@ -219,12 +228,22 @@ async def create_sequence(body: SequenceIn, ctx=_require, db: AsyncSession = Dep
     q = CommsSequence(organisation_id=org.id, created_by=user.id, status="draft", **d)
     db.add(q)
     try:
+        await db.flush()
+        if q.category == "service":
+            await _log_category(db, org, user, q, None)
         await db.commit()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=409, detail="A campaign with that name already exists.")
     await db.refresh(q)
     return _out(q)
+
+
+async def _log_category(db: AsyncSession, org, user, q: CommsSequence, before: Optional[str]) -> None:
+    """Choosing Service means the campaign ignores the marketing unsubscribe, so the choice is recorded with who made it."""
+    await audit_log.log_activity(
+        db, org_id=org.id, user_id=user.id, action="comms_campaign_type_changed", target_type="comms_sequence",
+        target_id=str(q.id), details={"campaign": q.name, "from": before, "to": q.category})
 
 
 async def _unique_copy_name(db: AsyncSession, org_id, base: str) -> str:
@@ -285,7 +304,8 @@ async def duplicate_sequence(sequence_id: str, ctx=_require, db: AsyncSession = 
         goal_kind=src.goal_kind, goal_label=src.goal_label, goal_segment_id=src.goal_segment_id,
         entry_segment_id=src.entry_segment_id, recipient_mode=src.recipient_mode,
         recipient_roles=list(src.recipient_roles or []), schedule_mode=src.schedule_mode,
-        recurrence=dict(src.recurrence or {}), send_time=src.send_time, timezone=src.timezone, steps=steps)
+        recurrence=dict(src.recurrence or {}), send_time=src.send_time, timezone=src.timezone, steps=steps,
+        category=src.category or "marketing")
     db.add(copy)
     try:
         await db.commit()
@@ -297,10 +317,12 @@ async def duplicate_sequence(sequence_id: str, ctx=_require, db: AsyncSession = 
 
 
 @router.get("/segment-summary")
-async def segment_summary(segment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
-    """Clubs and contacts a saved segment would qualify as an entry segment, for the Setup screen."""
+async def segment_summary(segment_id: str, category: str = "marketing", ctx=_require,
+                          db: AsyncSession = Depends(get_db)):
+    """Clubs and contacts a saved segment would qualify as an entry segment, for the Setup screen. ``category`` is the
+    campaign's type: a Service campaign counts people who have unsubscribed from marketing."""
     _, org = ctx
-    return await reports.segment_summary(db, org, segment_id)
+    return await reports.segment_summary(db, org, segment_id, service=(category == "service"))
 
 
 @router.get("/{sequence_id}")
@@ -315,7 +337,7 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
     the whole definition has to be sound (as it does to activate), the clubs already in it keep their place
     by step (see ``eng.remap_next_step``), and nothing a save does sends an email on its own. Only an ended
     campaign is closed."""
-    _, org = ctx
+    user, org = ctx
     q = await _get(db, org, sequence_id)
     if q.status == "ended":
         raise HTTPException(status_code=409, detail="This campaign has ended.")
@@ -327,11 +349,14 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
     errs = _save_errors(d)
     if errs:
         raise HTTPException(status_code=422, detail=" ".join(errs))
+    was = q.category or "marketing"
     if not live:
         for k, v in d.items():
             setattr(q, k, v)
         q.updated_at = datetime.now(timezone.utc)
         try:
+            if (q.category or "marketing") != was:
+                await _log_category(db, org, user, q, was)
             await db.commit()
         except IntegrityError:
             await db.rollback()
@@ -350,7 +375,13 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
         setattr(q, k, v)
     now = datetime.now(timezone.utc)
     q.updated_at = now
-    impact: dict = {"clubs_in_campaign": 0, "clubs_moved": 0, "clubs_finishing": 0, "enrolled_now": 0, "notes": []}
+    if (q.category or "marketing") != was:
+        await _log_category(db, org, user, q, was)
+        type_note = f"This is now a {'Service' if q.category == 'service' else 'Marketing'} campaign."
+    else:
+        type_note = None
+    impact: dict = {"clubs_in_campaign": 0, "clubs_moved": 0, "clubs_finishing": 0, "enrolled_now": 0,
+                    "notes": [type_note] if type_note else []}
 
     # 1. Clubs already part-way through follow their step, not its position.
     new_ids = [x["id"] for x in q.steps]
@@ -389,7 +420,7 @@ async def update_sequence(sequence_id: str, body: SequenceIn, ctx=_require, db: 
         q.include_existing = include
         q.last_scan_at = None if include else q.last_scan_at
         if not include:
-            units = await eng.segment_units(db, org, q.entry_segment_id, {})
+            units = await eng.segment_units(db, org, q.entry_segment_id, {}, service=eng.is_service(q))
             # A segment that has just been changed has no trustworthy start-of-day record, so this leaves everyone
             # who qualifies now alone, exactly as before.
             keys, _basis = await snapshots.baseline_for(db, q, units or {}, now)
@@ -462,7 +493,7 @@ async def activate_sequence(sequence_id: str, body: ActivateIn, ctx=_require, db
         if not body.include_existing and q.schedule_mode == "rolling":
             # "Only new clubs": the clubs that were already qualifying at the start of today are left alone until they
             # stop qualifying. A club that started qualifying today is new, and is enrolled by the pass below.
-            units = await eng.segment_units(db, org, q.entry_segment_id, {})
+            units = await eng.segment_units(db, org, q.entry_segment_id, {}, service=eng.is_service(q))
             keys, basis = await snapshots.baseline_for(db, q, units or {}, now)
             for k in keys:
                 db.add(CommsSequenceBaseline(sequence_id=q.id, unit_key=k))
@@ -533,6 +564,14 @@ async def run_now(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get
 async def overview(sequence_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
     _, org = ctx
     return await reports.overview(db, await _get(db, org, sequence_id))
+
+
+@router.get("/{sequence_id}/cannot-be-emailed")
+async def cannot_be_emailed(sequence_id: str, limit: int = 200, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Clubs the entry segment matches that have nobody who can be emailed, with the reason. Such a club never
+    enters the campaign, so nothing else shows it."""
+    _, org = ctx
+    return await reports.unreachable(db, org, await _get(db, org, sequence_id), limit=max(1, min(limit, 500)))
 
 
 @router.get("/{sequence_id}/recipients")

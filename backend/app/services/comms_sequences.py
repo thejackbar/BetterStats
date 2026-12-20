@@ -62,6 +62,9 @@ logger = logging.getLogger(__name__)
 # ─── vocabulary ──────────────────────────────────────────────────────────────
 
 GOAL_KINDS = ("none", "paid_module", "segment")
+#: What a campaign is for. Marketing respects the marketing unsubscribe; Service is functional email about the person's
+#: own account or trial, with no promotion, and ignores it. See ``is_service`` and ``comms_segments.service_where``.
+CATEGORIES = ("marketing", "service")
 RECIPIENT_MODES = ("primary_admin", "club_admins", "all_contacts", "segment_contacts", "roles")
 SCHEDULE_MODES = ("rolling", "recurring")
 FREQUENCIES = ("daily", "weekly", "fortnightly", "monthly")
@@ -388,22 +391,41 @@ def unit_key_for(contact) -> str:
     return f"club:{contact.marketing_club_id}" if contact.marketing_club_id else f"contact:{contact.id}"
 
 
-async def segment_units(s: AsyncSession, org, segment_id, cache: dict) -> Optional[dict]:
+def is_service(seq) -> bool:
+    """True for a Service campaign: functional email, no promotion. It uses ``comms_segments.service_where``
+    (the marketing unsubscribe does not stop it) instead of ``sendable_where``. Anything else is Marketing."""
+    return (getattr(seq, "category", None) or "marketing") == "service"
+
+
+async def segment_units(s: AsyncSession, org, segment_id, cache: dict, service: Optional[bool] = None,
+                        everyone: bool = False) -> Optional[dict]:
     """``unit_key -> Unit`` for a saved segment, or None when the segment no longer exists (or is
     not this org's). None is a hard stop for the caller: a missing segment must never read as
-    "everyone"."""
+    "everyone".
+
+    ``service`` picks the send gate the segment is resolved under: a Service campaign's entry segment keeps
+    a marketing-unsubscribed contact (it can still be sent a service email). Left as None it follows the
+    ``"__service__"`` flag on ``cache``, which a run or a preview sets from the campaign once; the result is
+    cached per gate, so a Marketing and a Service campaign never share one answer.
+
+    ``everyone`` skips the send gate altogether and returns every club the entry rule matches, whether or not any
+    of its people can be emailed. It exists only for the "cannot be emailed" report; never decide a send from it."""
     sid = _uuid_or_none(segment_id)
     if sid is None:
         return None
-    if sid in cache:
-        return cache[sid]
+    if service is None:
+        service = bool(cache.get("__service__"))
+    ckey = (sid, bool(service), bool(everyone))
+    if ckey in cache:
+        return cache[ckey]
     seg = await s.get(CommsSegment, sid)
     if seg is None or seg.organisation_id != org.id:
-        cache[sid] = None
+        cache[ckey] = None
         return None
     static = list((await s.execute(
         select(CommsSegmentMember.contact_id).where(CommsSegmentMember.segment_id == sid))).scalars().all())
-    contacts = await comms_segments.resolve_contacts(s, org, seg.definition or {}, static_ids=static)
+    contacts = await comms_segments.resolve_contacts(s, org, seg.definition or {}, static_ids=static,
+                                                     service=bool(service), sendable_only=not everyone)
     club_ids = {c.marketing_club_id for c in contacts if c.marketing_club_id}
     names = {}
     if club_ids:
@@ -418,7 +440,7 @@ async def segment_units(s: AsyncSession, org, segment_id, cache: dict) -> Option
             u = units[k] = Unit(k, c.marketing_club_id, None if c.marketing_club_id else c.id,
                                 label or c.email or "", [])
         u.contacts.append(c)
-    cache[sid] = units
+    cache[ckey] = units
     return units
 
 
@@ -462,7 +484,7 @@ async def goal_units(s: AsyncSession, org, seq, units: list[tuple], cache: dict)
         paid = set(paid)
         return {k for k, c in units if c in paid}, None
     if seq.goal_kind == "segment":
-        gu = await segment_units(s, org, seq.goal_segment_id, cache)
+        gu = await segment_units(s, org, seq.goal_segment_id, cache, service=is_service(seq))
         if gu is None:
             return set(), "The goal segment no longer exists, so goals are not being checked."
         return {k for k, _ in units if k in gu}, None
@@ -484,17 +506,27 @@ class Recipients:
     contacts: list = field(default_factory=list)
     dropped: list = field(default_factory=list)   # (contact, reason)
     note: Optional[str] = None
+    # Set when the chosen person(s) had unsubscribed and the step went to the club's other people instead.
+    # It is the sentence the Log shows beside each email sent this way.
+    fallback: Optional[str] = None
 
 
-def _why_unsendable(c: CommsContact) -> str:
-    if not c.subscribed:
-        return "Unsubscribed."
+def is_unsubscribed(c: CommsContact) -> bool:
+    """Opted out of marketing and nothing else. A hard bounce also clears ``subscribed``, so a bounced, complained or
+    excluded contact is NOT "unsubscribed": it cannot be emailed whatever it chooses, and it must not trigger the
+    fallback or be described as an opt-out."""
+    return not c.subscribed and not (c.bounced or c.complained or c.excluded)
+
+
+def _why_unsendable(c: CommsContact, service: bool = False) -> str:
     if c.bounced:
         return "The address has bounced."
     if c.complained:
         return "The person complained, so the address is suppressed."
     if c.excluded:
         return "Excluded from sending."
+    if not c.subscribed and not service:
+        return "Unsubscribed."
     return "The address is suppressed."
 
 
@@ -518,6 +550,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
     club_enrols = [e for e in enrolments if e.marketing_club_id]
     solo = [e for e in enrolments if not e.marketing_club_id and e.anchor_contact_id]
     mode, rule_roles = step_recipient_rule(seq, step)
+    service = is_service(seq)
 
     if solo:
         rows = (await s.execute(select(CommsContact).where(
@@ -580,7 +613,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
                     out[e.unit_key].note = f"Not on the BetterCricket contact list: {', '.join(missing)}."
                 cands[e.unit_key].extend(found)
         elif mode == "segment_contacts":
-            ents = await segment_units(s, org, seq.entry_segment_id, cache) or {}
+            ents = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq)) or {}
             for e in club_enrols:
                 u = ents.get(e.unit_key)
                 if u is not None:
@@ -607,8 +640,9 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
     all_ids = {c.id for v in cands.values() for c in v}
     ok_ids: set = set()
     if all_ids:
+        gate = comms_segments.service_where(org.id) if service else comms_segments.sendable_where(org.id)
         ok_ids = set((await s.execute(select(CommsContact.id).where(
-            *comms_segments.sendable_where(org.id), CommsContact.id.in_(all_ids)))).scalars().all())
+            *gate, CommsContact.id.in_(all_ids)))).scalars().all())
     for k, pool in cands.items():
         seen = set()
         for c in pool:
@@ -618,8 +652,57 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
             if c.id in ok_ids:
                 out[k].contacts.append(c)
             else:
-                out[k].dropped.append((c, _why_unsendable(c)))
+                out[k].dropped.append((c, _why_unsendable(c, service)))
+    if not service and mode in ("primary_admin", "club_admins"):
+        await _fallback_recipients(s, org, out, club_enrols, primary=mode == "primary_admin")
     return out
+
+
+async def _fallback_recipients(s: AsyncSession, org, out: dict, club_enrols: list, *, primary: bool) -> None:
+    """Marketing only. The chosen Club Admin(s) had unsubscribed and so nobody was left: send to the club's OTHER
+    Club Admin accounts first, and if none of them can be emailed either, to every other contact at the club who can.
+
+    It runs only when the rule produced nobody BECAUSE someone it chose had unsubscribed. A club with no admin at
+    all, an admin who is missing from the contact list, or an admin who merely bounced is not "unsubscribed" and
+    keeps the existing outcome. The unsubscribed person is never emailed: they stay in ``dropped`` so the Log still
+    says ``Unsubscribed.`` against them, and everyone who is emailed carries the reason in ``Recipients.fallback``."""
+    needy = [e for e in club_enrols
+             if not out[e.unit_key].contacts and any(is_unsubscribed(c) for c, _ in out[e.unit_key].dropped)]
+    if not needy:
+        return
+    club_ids = [e.marketing_club_id for e in needy]
+    org_by_club = {cid: oid for cid, oid in (await s.execute(
+        select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    org_ids = [o for o in org_by_club.values() if o]
+    admin_emails: dict = {}
+    if org_ids:
+        for oid, email in (await s.execute(
+                select(ClubMembership.club_id, User.email).join(User, User.id == ClubMembership.user_id)
+                .where(ClubMembership.club_id.in_(org_ids), ClubMembership.role == "club_admin"))).all():
+            if email:
+                admin_emails.setdefault(oid, set()).add(email.strip().lower())
+    pool_by_club: dict = {}
+    for c in (await s.execute(select(CommsContact).where(
+            *comms_segments.sendable_where(org.id),
+            CommsContact.marketing_club_id.in_(club_ids)).order_by(CommsContact.email))).scalars().all():
+        pool_by_club.setdefault(c.marketing_club_id, []).append(c)
+    for e in needy:
+        r = out[e.unit_key]
+        chosen_ids = {c.id for c, _ in r.dropped}
+        pool = [c for c in pool_by_club.get(e.marketing_club_id, []) if c.id not in chosen_ids]
+        admins = admin_emails.get(org_by_club.get(e.marketing_club_id), set())
+        others = [c for c in pool if (c.email or "").strip().lower() in admins]
+        if others:
+            r.contacts, where = others, "the club's other Club Admins"
+        elif pool:
+            r.contacts, where = pool, "the club's other contacts"
+        else:
+            continue
+        gone = [c.email for c, _ in r.dropped if is_unsubscribed(c) and c.email]
+        label = "Primary Club Admin" if primary and len(gone) == 1 else "Club Admin"
+        who = (f"The {label} ({gone[0]}) has" if len(gone) == 1
+               else f"The Club Admins ({', '.join(gone)}) have")
+        r.fallback = f"{who} unsubscribed, so this went to {where}."
 
 
 # ─── audit trail ─────────────────────────────────────────────────────────────
@@ -740,7 +823,7 @@ async def scan_rolling(s: AsyncSession, org, seq, now: datetime, cache: dict, *,
     info = {"enrolled": 0, "at_goal": 0, "scanned": False}
     if not force and seq.last_scan_at is not None and now - _aware(seq.last_scan_at) < SCAN_EVERY:
         return info
-    units = await segment_units(s, org, seq.entry_segment_id, cache)
+    units = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq))
     if units is None:
         info["problem"] = "The entry segment no longer exists, so nobody new is being enrolled."
         return info
@@ -836,7 +919,7 @@ async def run_due_cycle(s: AsyncSession, org, seq, now: datetime, cache: dict) -
     if due is None:
         return info
     key, _instant = due
-    units = await segment_units(s, org, seq.entry_segment_id, cache)
+    units = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq))
     if units is None:
         info["problem"] = "The entry segment no longer exists, so this run selected nobody."
         return info
@@ -962,7 +1045,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
         org = await s.get(Organisation, seq.organisation_id)
         if org is None or not org_is_outreach(org):
             return summary
-        cache: dict = {}
+        cache: dict = {"__service__": is_service(seq)}
         notes: list[str] = []
         await _recover_interrupted(s, seq, now)
 
@@ -1060,6 +1143,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                 step = steps[idx]
                 variant, tpl, seg_name, vproblem = await choose_variant(s, org, step, e.unit_key, cache)
                 crit = {"recipient_rule": step_recipient_rule(seq, step)[0], "matched_segment": seg_name,
+                        "campaign_type": "service" if is_service(seq) else "marketing",
                         "trial_days_left": (club_trial_window.days_left(w.ends_at, now)
                                             if (w is not None and w.ends_at) else None),
                         "anchor": step.get("anchor"), "offset_days": step.get("offset_days")}
@@ -1075,6 +1159,8 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                             still.append((e, w))
                     continue
                 r = recips_by_step[idx].get(e.unit_key) or Recipients()
+                if r.fallback:
+                    crit = {**crit, "recipient_fallback": r.fallback}
                 if not r.contacts:
                     # Nothing can go: every contact that was chosen but cannot be emailed is
                     # recorded by name with the reason, then the step as a whole.
@@ -1153,6 +1239,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                             "step_name": step.get("name"), "tpl_id": tpl.id, "tpl_name": tpl.name,
                             "contact_id": c.id, "email": c.email, "name": c.name, "camp_id": camp.id,
                             "club_id": e.marketing_club_id, "crit": crit,
+                            "fallback": crit.get("recipient_fallback"),
                         })
                     # Advance in THIS commit, before anything is sent.
                     e.next_step = idx + 1
@@ -1210,7 +1297,8 @@ async def _record_results(*, seq_id, results, summary: dict) -> None:
                 sent_by_club.setdefault(p["club_id"], set()).add(p["contact_id"])
                 ev = await s.get(CommsSequenceEvent, p["ev_id"])
                 if ev is not None and ev.event_type == "queued":
-                    ev.event_type, ev.reason, ev.created_at = "sent", "Sent.", now
+                    ev.event_type, ev.created_at = "sent", now
+                    ev.reason = "Sent." + (f" {p['fallback']}" if p.get("fallback") else "")
             else:
                 rec.status, rec.error = "failed", (res.error or "")[:500]
                 summary["failed"] += 1

@@ -465,6 +465,29 @@ async def sendable_ids(session: AsyncSession, contacts) -> set:
     return {c.id for c in ok if (c.email or "").lower() not in suppressed}
 
 
+def service_where(club_id):
+    """The send gate for a SERVICE campaign: functional emails about a person's account and trial, with no promotion.
+
+    It is ``sendable_where`` minus the marketing unsubscribe (``subscribed``): a person who unsubscribed from marketing
+    can still be sent a purely functional email. Everything that means the address is not safe to write to still stops
+    it: a hard bounce, a spam complaint, an exclusion, the global suppression list, and a person hidden at their own
+    request. Only a campaign a person has marked Service uses this; every other send uses ``sendable_where``."""
+    return [
+        CommsContact.organisation_id == club_id,
+        CommsContact.bounced.is_(False),
+        CommsContact.complained.is_(False),
+        CommsContact.excluded.is_(False),
+        ~exists().where(func.lower(EmailSuppression.email) == func.lower(CommsContact.email)),
+        *_not_removed_person(),
+    ]
+
+
+def _gate(club_id, sendable_only: bool, service: bool):
+    if not sendable_only:
+        return matching_where(club_id)
+    return service_where(club_id) if service else sendable_where(club_id)
+
+
 def sendable_where(club_id):
     """The always-on send gate shared with routers/comms.py: subscribed, not
     bounced / complained / excluded per club, and not on the global suppression
@@ -917,11 +940,11 @@ def directory_rules_allowed(club) -> bool:
     return org_is_outreach(club)
 
 
-async def build_query(session: AsyncSession, club, definition: dict, *, sendable_only: bool = True):
+async def build_query(session: AsyncSession, club, definition: dict, *, sendable_only: bool = True, service: bool = False):
     """A SELECT of the matching CommsContact rows for this club: the sendable ones by default (every send path),
     or everyone who matches when ``sendable_only`` is False (screens that show a segment)."""
     rules = [r for r in ((definition or {}).get("rules") or []) if r and r.get("field") in ALL_FIELDS]
-    q = select(CommsContact).where(*(sendable_where(club.id) if sendable_only else matching_where(club.id)))
+    q = select(CommsContact).where(*_gate(club.id, sendable_only, service))
 
     # A directory rule reaching a club's own audience can only be a hand-made
     # request — no club-facing screen can build one. FAIL CLOSED rather than
@@ -1135,7 +1158,7 @@ async def _segment_member_ids(session: AsyncSession, segment_id) -> list:
     )).scalars().all())
 
 
-async def _resolve_segment_union(session: AsyncSession, club, ids, seen, sendable_only: bool = True) -> list[CommsContact]:
+async def _resolve_segment_union(session: AsyncSession, club, ids, seen, sendable_only: bool = True, service: bool = False) -> list[CommsContact]:
     """The union of the audiences of the given segments, as contact ROWS, resolved
     RECURSIVELY (each referenced segment carries its own rules, static set AND its
     own include/exclude refs) with a cycle guard: an id already being resolved in
@@ -1152,14 +1175,14 @@ async def _resolve_segment_union(session: AsyncSession, club, ids, seen, sendabl
             continue
         static = await _segment_member_ids(session, seg.id)
         rows = await resolve_contacts(session, club, seg.definition or {},
-                                      static_ids=static, _seen=seen | {sid}, sendable_only=sendable_only)
+                                      static_ids=static, _seen=seen | {sid}, sendable_only=sendable_only, service=service)
         for c in rows:
             by_email.setdefault(c.email, c)
     return list(by_email.values())
 
 
 async def resolve_contacts(session: AsyncSession, club, definition: dict,
-                           *, static_ids=None, _seen=frozenset(), sendable_only: bool = True) -> list[CommsContact]:
+                           *, static_ids=None, _seen=frozenset(), sendable_only: bool = True, service: bool = False) -> list[CommsContact]:
     """The audience: the UNION of the rule matches, the frozen hand-picked (static)
     set AND the audiences of any INCLUDED segments, MINUS the audiences of any
     EXCLUDED segments.
@@ -1185,29 +1208,29 @@ async def resolve_contacts(session: AsyncSession, club, definition: dict,
     # to those alone rather than to everyone ∪ them.
     by_email: dict = {}
     if _has_active_rules(definition) or not (static_ids or incl):
-        q = await build_query(session, club, definition, sendable_only=sendable_only)
+        q = await build_query(session, club, definition, sendable_only=sendable_only, service=service)
         for c in (await session.execute(q.order_by(CommsContact.email))).scalars().all():
             by_email.setdefault(c.email, c)
     if static_ids:
         sq = (select(CommsContact)
-              .where(*(sendable_where(club.id) if sendable_only else matching_where(club.id)), CommsContact.id.in_(list(static_ids)))
+              .where(*_gate(club.id, sendable_only, service), CommsContact.id.in_(list(static_ids)))
               .order_by(CommsContact.email))
         for c in (await session.execute(sq)).scalars().all():
             by_email.setdefault(c.email, c)
 
     if incl:
-        for c in await _resolve_segment_union(session, club, incl, _seen, sendable_only):
+        for c in await _resolve_segment_union(session, club, incl, _seen, sendable_only, service):
             by_email.setdefault(c.email, c)
 
     if excl and by_email:
-        excluded = {c.id for c in await _resolve_segment_union(session, club, excl, _seen, sendable_only)}
+        excluded = {c.id for c in await _resolve_segment_union(session, club, excl, _seen, sendable_only, service)}
         if excluded:
             by_email = {e: c for e, c in by_email.items() if c.id not in excluded}
     return sorted(by_email.values(), key=lambda c: (c.email or ""))
 
 
 async def count(session: AsyncSession, club, definition: dict, *, static_ids=None,
-                _seen=frozenset(), sendable_only: bool = True) -> int:
+                _seen=frozenset(), sendable_only: bool = True, service: bool = False) -> int:
     """The size of the audience, counted distinctly. Contacts are unique per
     (org, email), so a distinct id count is the contact count.
 
@@ -1216,14 +1239,14 @@ async def count(session: AsyncSession, club, definition: dict, *, static_ids=Non
     resolve_contacts; the common no-reference case keeps the fast SQL union path."""
     if _include_segment_ids(definition) or _exclude_segment_ids(definition):
         return len(await resolve_contacts(session, club, definition,
-                                          static_ids=static_ids, _seen=_seen, sendable_only=sendable_only))
+                                          static_ids=static_ids, _seen=_seen, sendable_only=sendable_only, service=service))
     subs = []
     if _has_active_rules(definition) or not static_ids:
-        q = await build_query(session, club, definition, sendable_only=sendable_only)
+        q = await build_query(session, club, definition, sendable_only=sendable_only, service=service)
         subs.append(select(q.subquery().c.id))
     if static_ids:
         subs.append(select(CommsContact.id)
-                    .where(*(sendable_where(club.id) if sendable_only else matching_where(club.id)),
+                    .where(*_gate(club.id, sendable_only, service),
                            CommsContact.id.in_(list(static_ids))))
     if not subs:
         return 0

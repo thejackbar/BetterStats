@@ -277,9 +277,11 @@ async def main() -> int:
         qual = {r["club"] for r in pv["rows"]}
         check("clubs that qualify are counted (Bravo, 40 days out, is not)", pv["clubs_qualify"] == 6 and "Bravo CC" not in qual,
               (pv["clubs_qualify"], qual))
-        check("contacts who would get the first email: one primary admin per club that has one and can be emailed",
-              pv["contacts_first_email"] == 4, pv["contacts_first_email"])
-        check("clubs with nobody to email are reported, not hidden", pv["clubs_without_recipients"] == 2, pv["clubs_without_recipients"])
+        # Golf's admin has unsubscribed, so the campaign goes to the club's other contact (its President): one more contact.
+        check("contacts who would get the first email: one primary admin per club that has one and can be emailed, "
+              "and the President of the club whose admin unsubscribed",
+              pv["contacts_first_email"] == 5, pv["contacts_first_email"])
+        check("clubs with nobody to email are reported, not hidden", pv["clubs_without_recipients"] == 1, pv["clubs_without_recipients"])
         row = {r["club"]: r for r in pv["rows"]}
         check("a club with no primary admin says why", "no Primary Club Admin" in (row["Foxtrot CC"]["note"] or ""), row["Foxtrot CC"]["note"])
         check("an unsubscribed admin is listed as not emailable with the reason",
@@ -295,16 +297,16 @@ async def main() -> int:
         check("the preview plans every step", len(plan) == 3 and [x.get("name") for x in plan] == ["Welcome", "One week left", "Two days left"],
               [x.get("name") for x in plan])
         check("step 1 reaches each club that has someone to email, today",
-              p0.get("clubs") == 4 and p0.get("contacts") == 4 and [d["date"] for d in p0.get("dates", [])] == [day(0)], p0)
+              p0.get("clubs") == 5 and p0.get("contacts") == 5 and [d["date"] for d in p0.get("dates", [])] == [day(0)], p0)
         check("step 2 skips the club whose seven-day point has passed, and says why",
-              p1.get("clubs") == 3 and p1.get("clubs_skipped") == 1 and "7 days left" in (p1.get("skip_reasons") or [{}])[0].get("reason", ""), p1)
-        check("step 2 lists each send date with its clubs and contacts (Charlie +1, Alpha and Echo +6)",
-              [(d["date"], d["clubs"], d["contacts"]) for d in p1.get("dates", [])] == [(day(1), 1, 1), (day(6), 2, 2)], p1.get("dates"))
+              p1.get("clubs") == 4 and p1.get("clubs_skipped") == 1 and "7 days left" in (p1.get("skip_reasons") or [{}])[0].get("reason", ""), p1)
+        check("step 2 lists each send date with its clubs and contacts (Charlie +1, Alpha, Echo and Golf +6)",
+              [(d["date"], d["clubs"], d["contacts"]) for d in p1.get("dates", [])] == [(day(1), 1, 1), (day(6), 3, 3)], p1.get("dates"))
         check("step 2 counts the clubs per template row it would use",
-              {t["template"]: t["clubs"] for t in p1.get("templates", [])} == {"Offer help": 1, "Get more": 2}, p1.get("templates"))
-        check("step 3 dates follow the trial end for each club (Delta +1, Charlie +6, Alpha and Echo +11)",
-              [(d["date"], d["clubs"]) for d in p2.get("dates", [])] == [(day(1), 1), (day(6), 1), (day(11), 2)], p2.get("dates"))
-        check("a club with no recipient is not counted as emailed at a step", p1.get("clubs_no_recipient") == 2, p1.get("clubs_no_recipient"))
+              {t["template"]: t["clubs"] for t in p1.get("templates", [])} == {"Offer help": 1, "Get more": 3}, p1.get("templates"))
+        check("step 3 dates follow the trial end for each club (Delta +1, Charlie +6, Alpha, Echo and Golf +11)",
+              [(d["date"], d["clubs"]) for d in p2.get("dates", [])] == [(day(1), 1), (day(6), 1), (day(11), 3)], p2.get("dates"))
+        check("a club with no recipient is not counted as emailed at a step", p1.get("clubs_no_recipient") == 1, p1.get("clubs_no_recipient"))
         check("preview changed nothing", (await db.scalar(select(func.count(CommsSequenceEnrolment.id)))) == 0)
 
         # ── 3. Activate, first pass ──────────────────────────────────────────
@@ -314,8 +316,10 @@ async def main() -> int:
         prov = FakeProvider()
         r1 = await run(sid, provider=prov)
         check("every club that qualifies is enrolled", r1["enrolled"] == 6, r1)
-        check("the welcome goes to each current primary admin and nobody else",
-              sorted(prov.to()) == sorted(f"admin.{x}@club.test" for x in ("alpha", "charlie", "delta", "echo")), prov.to())
+        check("the welcome goes to each current primary admin and nobody else, except Golf, whose unsubscribed admin is "
+              "replaced by the club's President",
+              sorted(prov.to()) == sorted([f"admin.{x}@club.test" for x in ("alpha", "charlie", "delta", "echo")]
+                                          + ["president.golf@club.test"]), prov.to())
         a_msg = next(m for m in prov.sent if m.to_email == "admin.alpha@club.test")
         check("merge variables resolve from the club and its live trial figure",
               "Welcome to BetterCricket, Alpha CC" == a_msg.subject and "13 days left" in a_msg.html, (a_msg.subject,))
@@ -341,7 +345,7 @@ async def main() -> int:
         led = (await db.execute(select(CommsCampaign).where(CommsCampaign.audience["type"].astext == "sequence"))).scalars().all()
         recips = (await db.execute(select(CommsRecipient))).scalars().all()
         check("each send is a real recipient row with the provider's message id, in the existing email history",
-              len(recips) == 4 and all(r.status == "sent" and r.provider_message_id for r in recips) and len(led) == 1, (len(recips), len(led)))
+              len(recips) == 5 and all(r.status == "sent" and r.provider_message_id for r in recips) and len(led) == 1, (len(recips), len(led)))
         mc_alpha = await db.get(MarketingClub, clubs["Alpha"]["mc"].id)
         mc_alpha = await reload(mc_alpha)
         check("the directory is told the club was emailed", mc_alpha.emailed_at is not None and mc_alpha.emailed_via == "campaign")
@@ -512,7 +516,7 @@ async def main() -> int:
         check("a contact's history spans every send to them", len([x for x in ch["events"] if x["type"] == "sent"]) == 2)
         sr = await reports.step_report(db, seq_obj)
         s0 = sr["steps"][0]
-        check("step results count clubs reached, sent and skipped per step", s0["sent"] == 5 and s0["skipped"] >= 2 and s0["clubs_reached"] == 7 and s0["unique_contacts"] == 5, s0)
+        check("step results count clubs reached, sent and skipped per step", s0["sent"] == 6 and s0["skipped"] >= 2 and s0["clubs_reached"] == 7 and s0["unique_contacts"] == 6, s0)
         s1 = {t["template"]: t for t in sr["steps"][1]["templates"]}
         check("template results split by template, with provider outcomes",
               "Offer help" in s1 and "Get more" in s1 and sum(t["delivered"] + t["bounced"] for t in sr["steps"][0]["templates"]) >= 0)

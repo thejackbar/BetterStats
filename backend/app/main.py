@@ -5041,6 +5041,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _ENTRY_SNAPSHOT_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 427: a campaign is Marketing or Service
+        # (services/comms_campaign_type_ddl.STATEMENTS, also run by alembic's 427).
+        from app.services.comms_campaign_type_ddl import STATEMENTS as _CAMPAIGN_TYPE_DDL
+        for _stmt in _CAMPAIGN_TYPE_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 298: the crawl re-reads an existing club's associations.
         # The enrichment frontier was "associations IS NULL", so a club's
         # associations were fetched once and then frozen — a club that moved

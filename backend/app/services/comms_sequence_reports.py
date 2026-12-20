@@ -27,6 +27,7 @@ from app.models.db import (
     EmailEvent, MarketingClub,
 )
 from app.services import club_trial_window
+from app.services import comms_segments
 from app.services import comms_sequences as eng
 
 E = CommsSequenceEnrolment
@@ -236,7 +237,7 @@ async def enrolment_history(s: AsyncSession, org, seq: CommsSequence, enrolment:
                            .order_by(V.created_at, V.id))).scalars().all()
     deliv = await _delivery_by_recipient(s, [x.recipient_id for x in evs if x.event_type == "sent"])
     upcoming = []
-    cache: dict = {}
+    cache: dict = {"__service__": eng.is_service(seq)}
     if enrolment.status == "active":
         steps = seq.steps or []
         windows = await eng._windows_for_units(s, [enrolment.marketing_club_id], now)
@@ -355,7 +356,7 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
     """What activating this campaign would do right now: how many clubs qualify, how many contacts
     would get the first email, and per club the recipients, send date and template."""
     now = now or datetime.now(timezone.utc)
-    cache: dict = {}
+    cache: dict = {"__service__": eng.is_service(seq)}
     units = await eng.segment_units(s, org, seq.entry_segment_id, cache)
     if units is None:
         return {"problem": "Choose a saved segment for the campaign to draw clubs from."}
@@ -403,7 +404,7 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         row = {"unit_key": sim.unit_key, "club": u.label, "already_enrolled": sim.unit_key in already,
                "recipients": [{"name": c.name, "email": c.email} for c in r.contacts],
                "not_emailable": [{"name": c.name, "email": c.email, "reason": why} for c, why in r.dropped],
-               "note": r.note, "send_at": None, "step": None, "template": None, "matched_segment": None,
+               "note": r.note, "fallback": r.fallback, "send_at": None, "step": None, "template": None, "matched_segment": None,
                "trial_days_left": (club_trial_window.days_left(w.ends_at, now) if (w is not None and w.ends_at) else None)}
         if steps:
             kind, val = eng.compute_due(seq, steps[0], sim, w, now)
@@ -490,12 +491,13 @@ async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cac
     return plan
 
 
-async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None) -> dict:
+async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None,
+                          service: bool = False) -> dict:
     """What choosing this segment as a campaign's entry segment would qualify, right now: clubs, the
     contacts reachable by email in them (the same gate as every audience), and how many of those
     clubs are in a running trial, have a finished one, or have none."""
     now = now or datetime.now(timezone.utc)
-    units = await eng.segment_units(s, org, segment_id, {})
+    units = await eng.segment_units(s, org, segment_id, {}, service=service)
     if units is None:
         return {"problem": "That segment no longer exists."}
     club_ids = [u.club_id for u in units.values() if u.club_id]
@@ -586,6 +588,10 @@ def _log_row(ev, club, club_id, entry_segment, deliv) -> dict:
         # The segment row that chose this template (null: the step's default row), and the entry segment.
         "segment": crit.get("matched_segment"), "entry_segment": entry_segment,
         "recipient_rule": crit.get("recipient_rule"),
+        # The type the campaign had when this email was decided (it can be changed later), and the sentence saying
+        # why a Marketing email went to someone other than the person the rule chose.
+        "campaign_type": crit.get("campaign_type") or "marketing",
+        "recipient_fallback": crit.get("recipient_fallback"),
         "result": kind, "reason": ev.reason,
         "delivery": (deliv.get(ev.recipient_id) or "sent") if ev.event_type == "sent" else None,
     }
@@ -648,11 +654,63 @@ async def campaign_log_csv(s: AsyncSession, seq: CommsSequence, **filters) -> st
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Date", "Time", "Club", "Contact", "Email", "Step", "Template", "Segment (template row)",
-                "Entry segment", "Result", "Delivery", "Reason"])
+                "Entry segment", "Type", "Result", "Delivery", "Reason"])
     for ev, club, cid, eseg in rows:
         r = _log_row(ev, club, cid, eseg, deliv)
         local = ev.created_at.astimezone(tz)
         w.writerow([safe(x) for x in (local.strftime("%Y-%m-%d"), local.strftime("%H:%M"), r["club"], r["contact_name"], r["email"],
-                                      r["step_name"], r["template"], r["segment"] or "", r["entry_segment"] or "", r["result"],
+                                      r["step_name"], r["template"], r["segment"] or "", r["entry_segment"] or "",
+                                      "Service" if r["campaign_type"] == "service" else "Marketing", r["result"],
                                       r["delivery"] or "", r["reason"])])
     return buf.getvalue()
+
+
+# ─── clubs the campaign can never reach ──────────────────────────────────────
+
+async def unreachable(s: AsyncSession, org, seq, *, limit: int = 200) -> dict:
+    """Clubs (or club-less contacts) the entry segment matches, with nobody who can be emailed.
+
+    A segment only ever lists people the campaign may email, so a club whose only matching contacts have
+    unsubscribed, bounced or are suppressed never enters the campaign and nothing is logged against it. This is the
+    other half of that picture: the entry rule is read WITHOUT the send gate, and every club it matches but the gated
+    reading drops is listed with the reason. It never decides a send.
+
+    Reasons: ``only_contact_unsubscribed`` (the club has one contact and they have unsubscribed, so there is nobody
+    else to fall back to) and ``nobody_reachable`` (every matching contact has unsubscribed or cannot be emailed).
+    A Service campaign does not count the marketing unsubscribe, so it lists only addresses that cannot be written to."""
+    service = eng.is_service(seq)
+    if not seq.entry_segment_id:
+        return {"count": 0, "shown": 0, "rows": [], "service": service, "problem": "No entry segment is chosen."}
+    cache: dict = {"__service__": service}
+    gated = await eng.segment_units(s, org, seq.entry_segment_id, cache)
+    everyone = await eng.segment_units(s, org, seq.entry_segment_id, cache, everyone=True)
+    if gated is None or everyone is None:
+        return {"count": 0, "shown": 0, "rows": [], "service": service, "problem": "That segment no longer exists."}
+    missing = [k for k in everyone if k not in gated]
+    club_ids = [everyone[k].club_id for k in missing if everyone[k].club_id]
+    totals: dict = {}
+    if club_ids:
+        totals = {cid: n for cid, n in (await s.execute(
+            select(CommsContact.marketing_club_id, func.count()).where(
+                CommsContact.organisation_id == org.id, CommsContact.marketing_club_id.in_(club_ids),
+                *comms_segments._not_removed_person()).group_by(CommsContact.marketing_club_id))).all()}
+    rows = []
+    for k in missing:
+        u = everyone[k]
+        details = [{"name": c.name, "email": c.email, "why": eng._why_unsendable(c, service)} for c in u.contacts]
+        everyone_unsub = all(eng.is_unsubscribed(c) for c in u.contacts)
+        only_one = (totals.get(u.club_id, len(u.contacts)) if u.club_id else 1) == 1 and len(u.contacts) == 1
+        if only_one and everyone_unsub and not service:
+            code, text = "only_contact_unsubscribed", "The only contact has unsubscribed, so there is nobody else to email."
+        else:
+            code, text = "nobody_reachable", "Every contact has unsubscribed or cannot be emailed."
+            if service:
+                text = "Every contact is bounced, suppressed or excluded, so nobody can be emailed."
+        rows.append({"unit_key": k, "club": u.label, "marketing_club_id": str(u.club_id) if u.club_id else None,
+                     "reason_code": code, "reason": text, "contacts": details})
+    rows.sort(key=lambda r: (r["club"] or "").lower())
+    by_code: dict = {}
+    for r in rows:
+        by_code[r["reason_code"]] = by_code.get(r["reason_code"], 0) + 1
+    return {"count": len(rows), "shown": min(len(rows), limit), "rows": rows[:limit], "by_reason": by_code,
+            "service": service, "problem": None}

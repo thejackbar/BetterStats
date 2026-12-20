@@ -5027,6 +5027,8 @@ class CommsSequence(Base):
     steps = Column(JSONB, nullable=False, server_default="[]", default=list)
     status = Column(Text, nullable=False, server_default="draft", default="draft")  # draft | active | paused | ended
     include_existing = Column(Boolean, nullable=False, server_default="true", default=True)
+    # marketing | service (migration 427): which send gate the campaign uses. See comms_campaign_type_ddl.
+    category = Column(Text, nullable=False, server_default="marketing", default="marketing")
     activated_at = Column(TIMESTAMP(timezone=True), nullable=True)
     activated_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     ended_at = Column(TIMESTAMP(timezone=True), nullable=True)

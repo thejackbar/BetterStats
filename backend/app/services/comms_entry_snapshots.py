@@ -67,7 +67,7 @@ async def take_all(session: AsyncSession, now: Optional[datetime] = None) -> dic
             continue
         try:
             org = await session.get(Organisation, seq.organisation_id)
-            units = await eng.segment_units(session, org, seq.entry_segment_id, {})
+            units = await eng.segment_units(session, org, seq.entry_segment_id, {}, service=eng.is_service(seq))
         except Exception:  # noqa: BLE001 - one broken segment never stops the others
             logger.exception("entry snapshot failed for segment %s", seq.entry_segment_id)
             await session.rollback()
