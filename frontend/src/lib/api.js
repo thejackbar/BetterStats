@@ -4582,7 +4582,10 @@ export const api = {
   commsSeqRename: (id, name) =>
     request(`/club-admin/comms/sequences/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
-  commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
+  commsSeqSegmentSummary: (segmentId, category = 'marketing') =>
+    request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}&category=${encodeURIComponent(category)}`),
+  // Clubs the entry segment matches that have nobody who can be emailed, with the reason for each.
+  commsSeqCannotBeEmailed: (id) => request(`/club-admin/comms/sequences/${id}/cannot-be-emailed`),
   // onlyNew: what activating with "only new clubs meeting the criteria" would do (clubs that started qualifying today).
   commsSeqPreview: (id, { onlyNew = false } = {}) =>
     request(`/club-admin/comms/sequences/${id}/preview${onlyNew ? '?only_new=true' : ''}`, { method: 'POST' }),

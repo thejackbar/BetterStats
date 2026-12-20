@@ -113,6 +113,7 @@ function emptyStep(n) {
 function formFrom(seq) {
   return {
     name: seq.name || '',
+    category: seq.category || 'marketing',
     description: seq.description || '',
     goal_kind: seq.goal_kind || 'none',
     goal_label: seq.goal_label || '',
@@ -362,9 +363,9 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
     setEntrySummary(null)
     if (!form.entry_segment_id) return undefined
     let live = true
-    api.commsSeqSegmentSummary(form.entry_segment_id).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
+    api.commsSeqSegmentSummary(form.entry_segment_id, form.category).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
     return () => { live = false }
-  }, [form.entry_segment_id])
+  }, [form.entry_segment_id, form.category])
 
   const setStep = (i, step) => setForm(f => ({ ...f, steps: f.steps.map((s, j) => (j === i ? step : s)) }))
   const moveStep = (i, d) => setForm(f => {
@@ -393,6 +394,9 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
     const entryChanged = form.entry_segment_id !== was.entry_segment_id
     const toRolling = was.schedule_mode !== 'rolling' && form.schedule_mode === 'rolling'
     const lines = []
+    if (form.category !== was.category) lines.push(form.category === 'service'
+      ? 'The campaign is now a Service campaign. It will email people who unsubscribed from marketing, so every email in it must be about their account or trial, with no promotion. This change is recorded.'
+      : 'The campaign is now a Marketing campaign. People who unsubscribed from marketing will no longer be emailed by it.')
     if (added) lines.push(`${added} new email${added === 1 ? '' : 's'} added. Clubs already past that point are not sent it.`)
     if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
     if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
@@ -467,6 +471,24 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
         <Field label="Campaign name">
           <TextInput value={form.name} onChange={e => set({ name: e.target.value })} disabled={!editable} />
         </Field>
+        <Field label="Campaign type" hint="Marketing respects the marketing unsubscribe. Service is for functional email about a person's own account or trial.">
+          <Select value={form.category} onChange={e => set({ category: e.target.value })} disabled={!editable} data-testid="campaign-type">
+            <option value="marketing">Marketing (never emails someone who unsubscribed)</option>
+            <option value="service">Service (account and trial help, no promotion)</option>
+          </Select>
+        </Field>
+        {form.category === 'service' ? (
+          <div data-testid="service-warning"><Note toneKey="warn" title="No promotion in a Service campaign">
+            A Service campaign still emails people who unsubscribed from marketing, because it only helps them use their account or trial.
+            Keep every email functional: no offers, no news, no upgrade pitches. It still stops for a bounce, a complaint, an exclusion or a
+            suppressed address. Choosing Service is recorded with your name and the time.
+          </Note></div>
+        ) : (
+          <div className="text-[12px] text-pb-faint -mt-1">
+            If the person an email is meant for (for example the Primary Club Admin) has unsubscribed, it goes to the club's other Club
+            Admins instead, then to the club's other contacts. The Log says why. The person who unsubscribed is never emailed.
+          </div>
+        )}
         <Field label="Notes" hint="Only your team sees this.">
           <TextArea value={form.description} onChange={e => set({ description: e.target.value })} disabled={!editable} rows={2} />
         </Field>
@@ -841,6 +863,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                       {r.not_emailable.length > 0 && (
                         <div className="text-[11.5px] text-pb-faint">Left out: {r.not_emailable.map(c => `${c.email} (${c.reason})`).join(', ')}</div>
                       )}
+                      {r.fallback && <div className="text-[11.5px]" style={{ color: '#f5b542' }}>{r.fallback}</div>}
                     </Cell>
                     <Cell className="text-pb-dim">
                       {r.send_at ? fmtWhen(r.send_at, seq.timezone) : <span className="text-pb-faint">{r.note || 'Not scheduled'}</span>}
@@ -862,6 +885,62 @@ function PreviewModal({ seq, onClose, onActivated }) {
         </>
       )}
     </Modal>
+  )
+}
+
+/* ── Clubs the campaign cannot reach ─────────────────────────────────── */
+
+// A club whose only matching contacts have unsubscribed (or cannot be emailed) never enters the campaign, and nothing
+// is logged against it. This reads the entry rule without the send gate so those clubs are not invisible.
+function useCannotBeEmailed(seq) {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    let live = true
+    setData(null)
+    api.commsSeqCannotBeEmailed(seq.id).then(r => { if (live) setData(r) }).catch(() => { if (live) setData({ count: 0, rows: [], failed: true }) })
+    return () => { live = false }
+  }, [seq.id, seq.entry_segment_id, seq.category, seq.updated_at])
+  return data
+}
+
+function UnreachableLine({ seq }) {
+  const d = useCannotBeEmailed(seq)
+  if (!d || d.failed || !d.count) return null
+  return (
+    <div className="text-[12.5px]" style={{ color: '#f5b542' }} data-testid="unreachable-line">
+      {d.count} {d.count === 1 ? 'club matches' : 'clubs match'} the entry criteria but {d.count === 1 ? 'has' : 'have'} nobody who can be emailed, so
+      {d.count === 1 ? ' it is' : ' they are'} not in this campaign. Open Recipients to see why.
+    </div>
+  )
+}
+
+function UnreachablePanel({ seq }) {
+  const d = useCannotBeEmailed(seq)
+  if (!d || d.failed || !d.count) return null
+  return (
+    <details className="mb-4 rounded-xl border border-pb-hairline px-3 py-2.5" data-testid="unreachable-panel">
+      <summary className="cursor-pointer text-[13px] font-semibold text-pb-text">
+        {d.count} {d.count === 1 ? 'club matches' : 'clubs match'} the entry criteria but cannot be emailed
+      </summary>
+      <div className="mt-2 text-[12.5px] text-pb-faint">
+        {seq.category === 'service'
+          ? 'Every contact at these clubs is bounced, suppressed or excluded.'
+          : 'Everyone who could receive this campaign at these clubs has unsubscribed or cannot be emailed, so they never enter it and nothing is logged for them. '
+            + 'If the person registers for a trial and leaves the tips tick empty, a Service campaign can still reach them.'}
+      </div>
+      <div className="mt-2 divide-y divide-pb-hairline">
+        {d.rows.map(r => (
+          <div key={r.unit_key} className="py-2" data-testid="unreachable-row">
+            <div className="font-semibold text-pb-text break-words">{r.club}</div>
+            <div className="text-[12.5px] text-pb-dim break-words">{r.reason}</div>
+            <div className="text-[11.5px] text-pb-faint break-words">
+              {r.contacts.map(c => `${c.email || 'No email'} (${c.why.replace(/\.$/, '')})`).join(', ')}
+            </div>
+          </div>
+        ))}
+      </div>
+      {d.count > d.rows.length && <div className="mt-2 text-[11.5px] text-pb-faint">Showing the first {d.rows.length} of {d.count}.</div>}
+    </details>
   )
 }
 
@@ -895,6 +974,7 @@ function Overview({ seq, ov }) {
         <div className="text-[12.5px] text-pb-faint">Last run {fmtWhen(ov.last_run_at, seq.timezone)}{ov.last_run_note ? `. ${ov.last_run_note}` : ''}</div>
       )}
       {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped when the campaign ended or paused for good.</div>}
+      <UnreachableLine seq={seq} />
     </div>
   )
 }
@@ -941,6 +1021,7 @@ function Recipients({ seq, onOpen }) {
           ))}
         </div>
       </div>
+      <UnreachablePanel seq={seq} />
       {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
       {!data && !error && <Empty>Loading…</Empty>}
       {data && data.rows.length === 0 && <Empty>{q || state ? 'Nobody matches that.' : 'No club has been enrolled yet.'}</Empty>}
@@ -1152,8 +1233,10 @@ function CampaignLog({ seq, onOpen }) {
                     {r.entry_segment ? ` · Entered via ${r.entry_segment}` : ''}
                   </div>
                   {r.reason && r.result !== 'sent' && <div className="text-pb-faint break-words">{r.reason}</div>}
+                  {r.recipient_fallback && <div className="break-words" style={{ color: '#f5b542' }} data-testid="log-fallback">{r.recipient_fallback}</div>}
                 </div>
                 <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <Badge toneKey="calm">{r.campaign_type === 'service' ? 'Service' : 'Marketing'}</Badge>
                   <Badge toneKey={LOG_RESULT_TONE[r.result] || 'calm'}>{LOG_RESULT_LABEL[r.result] || r.result}</Badge>
                   {r.delivery && r.delivery !== 'sent' && <DeliveryBadge value={r.delivery} />}
                 </div>
@@ -1435,7 +1518,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
       <RecordTitleRow
         name={title} onName={setTitle} placeholder="Name this campaign" ariaLabel="Campaign name"
         onSubmit={() => document.activeElement?.blur()} onBlur={commitTitle}
-        blurb={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
+        blurb={`${STATUS_LABEL[status] || status} · ${seq.category === 'service' ? 'Service' : 'Marketing'} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
         actions={actions}
       />
       <div className="mt-4 mb-5 overflow-x-auto pb-scroll">
@@ -1508,7 +1591,7 @@ export default function CommsSequences() {
     name: r.name,
     lead: STATUS_LABEL[r.status] || r.status,
     leadColor: STATUS_LEAD_COLOR[r.status],
-    sub: `${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
+    sub: `${r.category === 'service' ? 'Service' : 'Marketing'} · ${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
   }))
   const running = (rows || []).filter(r => r.status === 'active').length
 
