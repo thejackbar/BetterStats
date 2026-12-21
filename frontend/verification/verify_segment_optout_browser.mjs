@@ -10,6 +10,7 @@
 //   * nothing is applied until the person confirms, and the request carries the reason and the count they saw;
 //   * an empty reason cannot be submitted; a stale count (409) shows the server's message and changes nothing;
 //   * a segment nobody can be emailed from says so and offers nothing to do;
+//   * after the opt-out the segment STILL lists the three people, marked Unsubscribed, with how many will not be emailed;
 //   * a club's own Segments screen has no such button; nothing overflows at 390px.
 import { chromium } from 'playwright'
 
@@ -23,6 +24,7 @@ const check = (name, cond, detail = '') => {
 let INTERNAL = true
 let PREVIEW_COUNT = 3
 let STALE = false
+let OPTED_OUT = false   // after 'Unsubscribe these': same three people, now unsubscribed
 const sent = { optout: [] }
 const SEG = { id: 'seg-1', name: 'Alpha committee', definition: { match: 'all', rules: [] }, member_count: 3 }
 const SAMPLE = [
@@ -31,7 +33,10 @@ const SAMPLE = [
   { name: null, email: 'carol@alpha.test', club: 'Alpha CC' },
 ]
 
-const MEMBERS = SAMPLE.map((c, i) => ({ id: `c${i}`, email: c.email, name: c.name, subscribed: true, bounced: false, tags: [], marketing_club: { id: 'mc-1', name: 'Alpha CC' } }))
+const member = (c, i, out) => ({ id: `c${i}`, email: c.email, name: c.name, subscribed: !out, bounced: false, suppressed: false, tags: [], marketing_club_id: 'mc-1',
+  unsubscribed_at: out ? '2026-12-14T03:00:00+00:00' : null, unsubscribe_reason: out ? 'The committee asked not to be emailed by BetterCricket' : null, unsubscribed_by: out ? 'Boss' : null,
+  marketing_club: { id: 'mc-1', name: 'Alpha CC' } })
+const membersNow = () => SAMPLE.map((c, i) => member(c, i, OPTED_OUT))
 
 const routes = (page) => page.route('**/api/**', async (route) => {
   const req = route.request()
@@ -54,9 +59,11 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     return json({ applied: false, contacts: PREVIEW_COUNT, clubs: PREVIEW_COUNT ? 1 : 0, no_club: 0, sample: PREVIEW_COUNT ? SAMPLE : [] })
   }
   if (/\/comms\/segments\/seg-1\/size$/.test(url)) return json({ count: 3 })
-  if (/\/comms\/segments\/seg-1\/members$/.test(url)) return json(MEMBERS)
-  if (/\/comms\/segments\/resolve$/.test(url)) return json({ count: 3, contacts: MEMBERS })
+  if (/\/comms\/segments\/seg-1\/members$/.test(url)) return json(membersNow())
+  if (/\/comms\/segments\/resolve$/.test(url)) return json({ count: 3, contacts: membersNow(), member_ids: membersNow().map(m => m.id), universe: 40, out_count: 37,
+    reachable: OPTED_OUT ? 0 : 3, clubs: OPTED_OUT ? 0 : 1, clubs_matching: 1, other_route: 0, not_emailable: OPTED_OUT ? 3 : 0, unsubscribed: OPTED_OUT ? 3 : 0 })
   if (/\/comms\/segments\/options$/.test(url)) return json({})
+  if (/\/comms\/contacts/.test(url) && method === 'GET') return json({ contacts: membersNow(), total: 3 })
   if (/\/comms\/segments$/.test(url) && method === 'GET') return json([SEG])
   if (/\/comms\/context/.test(url)) return json({ current: { is_marketing: INTERNAL } })
   if (/\/comms\/settings/.test(url)) return json({ provider: { live: true } })
@@ -135,9 +142,33 @@ const run = async () => {
     await ctx.close()
   }
 
+  // ── After the opt-out the segment still lists the people, marked unsubscribed ──
+  {
+    INTERNAL = true; OPTED_OUT = true; PREVIEW_COUNT = 0; STALE = false; sent.optout = []
+    const { ctx, page, errors } = await open(browser, '/admin/comms/segments')
+    let t = await text(page)
+    const tile = await page.locator('text=In this segment').first().locator('xpath=ancestor::*[self::button or self::div][1]').innerText().catch(() => '')
+    check('the segment still counts the 3 contacts it matched before', /\b3\b/.test(tile) && !/^0\b/.test(tile.trim()), tile)
+    check('it says 3 will not be emailed and that they are unsubscribed, and still shows the club',
+      /3\s*will not be emailed\s*\(3 unsubscribed\)/.test(t.replace(/\n/g, ' ')) && /1\s*club/.test(t.replace(/\n/g, ' ')), t.replace(/\n/g, ' ').slice(0, 700))
+    check('it reads "0 reachable by email" beside it', /0\s*reachable by email/.test(t.replace(/\n/g, ' ')))
+    check('Email these counts only people who can be emailed, so it reads 0 and is disabled',
+      /Email these 0 now/.test(t) && await page.locator('button:has-text("Email these")').first().isDisabled())
+    check('Unsubscribe these is disabled: there is nobody left to unsubscribe', await page.locator('button:has-text("Unsubscribe these")').isDisabled())
+    await page.locator('text=In this segment').first().click().catch(() => {})
+    await page.waitForTimeout(700)
+    t = await text(page)
+    check('opening the list shows the three contacts, each marked Unsubscribed',
+      /ann@alpha\.test/.test(t) && /bob@alpha\.test/.test(t) && /carol@alpha\.test/.test(t) && (t.match(/UNSUBSCRIBED/gi) || []).length >= 3, (t.match(/UNSUBSCRIBED/gi) || []).length)
+    check('hovering the badge says why', (await page.locator('[title^="Unsubscribed on"]').first().getAttribute('title').catch(() => '')).includes('The committee asked not to be emailed by BetterCricket'))
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/segment-optedout.png` })
+    check('no page errors in the opted-out view', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+
   // ── A club's own Segments screen does not get it ─────────────────────────
   {
-    INTERNAL = false; PREVIEW_COUNT = 3
+    INTERNAL = false; PREVIEW_COUNT = 3; OPTED_OUT = false
     const { ctx, page } = await open(browser, '/admin/comms/segments')
     check('a club\'s own Segments screen has no Unsubscribe button', (await btn(page).count()) === 0)
     await ctx.close()
@@ -145,7 +176,7 @@ const run = async () => {
 
   // ── 390px ────────────────────────────────────────────────────────────────
   {
-    INTERNAL = true; PREVIEW_COUNT = 3; STALE = false
+    INTERNAL = true; PREVIEW_COUNT = 3; STALE = false; OPTED_OUT = false
     const { ctx, page, errors } = await open(browser, '/admin/comms/segments', 390)
     await btn(page).click().catch(() => {})
     await page.waitForTimeout(700)

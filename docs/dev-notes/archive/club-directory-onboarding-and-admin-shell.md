@@ -1145,3 +1145,9 @@ What changed:
 Not done: no backfill for existing clubs without a logo (would need a dry-run script with an org or `all` argument). No browser drive of the wizard note; the frontend production build passes.
 
 Proof: `backend/verification/verify_starter_brand.py` 54 passed against real Postgres (synthetic crests: cut-out and edge, already see-through, full-bleed, undecodable, black and white; the colour nudge; fresh club; re-run makes no calls; upload kept byte for byte; saved colours kept; New Club form colours kept; directory crest saves the search; wrong-id search result never fetched; failing search; served logo route; wizard detection; onboarding queues the task before the sync with the right arguments and a slow host is cut off). Control on the previous commit: 1 passed, 5 failed (no service, no task queued), no crash.
+
+## v9.176.2.1: All Clubs "Newly registered" reads the latest registration
+
+A lapsed club that registers again reuses its row, so `organisations.created_at` keeps the first date (Melville Cricket Club: created 16/06/2026, registered again 18/12/2026). The Trial Summary already counted from `self_serve_idempotency_keys`; All Clubs filtered on `created_at` and missed the club under Today. The super clubs list now returns `last_registered_at` (newest completed self-serve registration) and the filter uses the later of the two. The Created column adds "registered again <date>".
+
+Not done: not run against real Postgres or driven in Chromium; Python compiles and the JSX parses.

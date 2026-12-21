@@ -223,7 +223,11 @@ async def main():
             WHERE fm.player_id = :p GROUP BY md.game_id"""), {"p": pb})).all()}
     check("named in an abandoned game with no play: not charged", washed in rows, False)
     check("named in a completed game with an empty scorecard: not charged", empty in rows, False)
-    check("named but with no line in a game called off after play: not charged", called_off_played in rows, False)
+    # v9.134.5: a game CA marks ABANDONED after play started counts as a match for everyone named (CA's own
+    # season totals count it: Applecross, Shaylyn Wijesinghe, 97 against 98). Fees follow appearance_counts_as_match,
+    # so the named player is charged. This check expected the rule before that change.
+    check("named with no line in a game abandoned after play started: charged, as CA counts it",
+          called_off_played in rows, True)
     check("a line in a game called off after play: still charged", rows_b.get(called_off_played), 1)
 
     # A season with no scored game at all (a new season before any scorecard).

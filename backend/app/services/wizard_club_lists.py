@@ -11,11 +11,11 @@ Three things happen here:
 
   1. **Merge** the two sides on their shared normalised-name key. The selected
      side is ``meta_ads.get_selected_clubs`` as-is. The searched side is
-     resolved HERE (``resolved_searched_clubs``) rather than read off
-     ``meta_ads.get_searched_clubs``: that table reports each beacon's raw top
-     match, which is close to arbitrary for a half-typed query, and this page
-     emails people. The Meta Ads page keeps its own reporting untouched — the
-     two are allowed to disagree, and nothing here writes back.
+     resolved HERE (``resolved_searched_clubs``) from the raw beacons, over
+     this page's own window: a beacon's top match is close to arbitrary for a
+     half-typed query, and this page emails people. The Meta Ads club list
+     uses the same resolver (``resolve_search_beacons``) since v9.175.4.
+     Nothing here writes back.
   2. **Match** each one to a Club Directory club, so we know who to email. The
      wizard's own beacon captures the club's real CA organisation guid, which is
      the same guid the PlayHQ crawler keys the directory on — so that is the
@@ -100,20 +100,21 @@ def _earlier(a, b):
 
 # ── What was this person actually searching for? ─────────────────────────────
 #
-# `meta_ads.get_searched_clubs` groups the `club_searched` beacons on the TOP
-# result each search returned, which for a half-typed query is close to
+# Grouping the `club_searched` beacons on the TOP result each search
+# returned (as `meta_ads.get_searched_clubs` did until v9.175.4) is, for a
+# half-typed query, close to
 # arbitrary: "Warn" surfaced "CNSW WWCF Program - Warners Bay", "Warnbro"
 # surfaced "WA Cricket Programs - Warnbro Community High School", and the person
 # was typing their way to Warnbro Swans Cricket Club the whole time. Taken at
 # face value that is two prospect clubs nobody ever searched for, plus one real
 # club split across three rows.
 #
-# THIS PAGE resolves the same beacons itself rather than reading that table,
-# because it is the page that acts on them — it matches a club to the Club
-# Directory and emails its committee, so a guessed club here is an email to the
-# wrong people. The Meta Ads page keeps its own reporting exactly as it is; the
-# two are deliberately allowed to disagree, and this module never writes
-# anything back.
+# This page acts on these rows: it matches a club to the Club Directory and
+# emails its committee, so a guessed club here is an email to the wrong people.
+# The Meta Ads club list was left on the raw top match at first and showed the
+# same phantoms as "Searched only" leads (a "Towns" search listed a Woolworths
+# community program, Dec 2026), so it now resolves through
+# `resolve_search_beacons` too. This module never writes anything back.
 #
 # Two rules, and the first does the heavy lifting:
 #
@@ -171,6 +172,21 @@ def _query_identifies(query: Optional[str], club_name: Optional[str]) -> bool:
     return n.startswith(q)
 
 
+def _pick_fits_query(query: Optional[str], picked: Optional[str]) -> bool:
+    """Could this typing have been heading for the club the visitor then
+    clicked? Looser than _query_identifies on purpose: a click is the visitor
+    telling us, so the query only has to be consistent with it, not identify
+    it alone. Any word of the club's name starting with what was typed will
+    do, at any length the search accepts. The reported case: "tow" ranked
+    "Qld Woolworths Community Program – Townsville Cowboys House." first, the
+    visitor scrolled down and picked "Towns Cricket Club", and a 4-character
+    rule threw the pick away."""
+    q, n = _norm_query(query), _norm_query(picked)
+    if not q or not n:
+        return False
+    return f" {q}" in f" {n}"
+
+
 def _query_is_ambiguous(query: Optional[str], known_names: set) -> bool:
     """True when what was typed is the start of more than one club we have
     seen, so identifying it with any single one of them is a coin toss.
@@ -188,7 +204,12 @@ def _query_is_ambiguous(query: Optional[str], known_names: set) -> bool:
 
 def _run_row(name, org_id, queries, run, first_at, last_at, via_meta,
              confidence, guess_name, guess_org_id) -> dict:
+    # `via_campaign` and `origin` are optional on a beacon row: the Meta Ads
+    # page reads them (campaign scope, "Where from"), this page does not send
+    # them, and an absent one reads as False / unknown.
     return {
+        "via_campaign": any(bool(r.get("via_campaign")) for r in run),
+        "origins": [r["origin"] for r in run if r.get("origin")],
         "name": name,
         # An unsure run is keyed on the query, never on a club — two guesses at
         # the same club must not merge into a prospect row nobody searched for.
@@ -245,7 +266,8 @@ def _resolve_run(run: list[dict], picks: list[dict], known_names: set) -> dict:
         picked = (p["name"] or "").strip()
         if not picked:
             continue
-        if picked.lower() == top_name.lower() or _query_identifies(best["query"], picked):
+        if (picked.lower() == top_name.lower()
+                or any(_pick_fits_query(r["query"], picked) for r in run)):
             return _run_row(picked, p["org_id"] or top_org, queries, run,
                             first_at, last_at, via_meta, "confirmed", None, None)
 
@@ -328,11 +350,78 @@ def _improve_guesses(rows: list[dict]) -> None:
             c["guess_org_id"] = None
 
 
+def resolve_search_beacons(raw: list, pick_rows: list) -> list[dict]:
+    """The pure half of ``resolved_searched_clubs``: raw `club_searched` beacon
+    rows (visitor_id, club_name, org_id, query, result_count, created_at,
+    via_meta, and optionally via_campaign and origin), ordered by visitor then
+    time, plus the `club_prepared` picks (visitor_id, name, org_id, at), folded
+    into one row per resolved club or per unresolved query. No hidden-list
+    filtering: the caller owns that. Shared with ``meta_ads.get_searched_clubs``
+    so the Meta Ads club list and this page read a search the same way."""
+    # Every club these beacons surfaced — the yardstick for whether a query
+    # picks out one club or several.
+    known_names = {(r["club_name"] or "").strip() for r in raw if r["club_name"]}
+    known_names |= {(p["name"] or "").strip() for p in pick_rows if p["name"]}
+    known_names.discard("")
+
+    picks_by_visitor: dict = {}
+    for p in pick_rows:
+        picks_by_visitor.setdefault(p["visitor_id"], []).append(dict(p))
+
+    runs = _collapse_search_runs([dict(r) for r in raw], picks_by_visitor, known_names)
+    selected_keys = {(p["name"] or "").strip().lower() for p in pick_rows if p["name"]}
+
+    merged: dict = {}
+    for run in runs:
+        key = run["key"]
+        if not key or key == "search:":
+            continue
+        c = merged.get(key)
+        if c is None:
+            merged[key] = c = {
+                "name": run["name"], "key": key, "org_id": run["org_id"],
+                "visitors": set(), "searches": 0, "queries": [], "via_meta": False,
+                "via_campaign": False, "origins": [],
+                "confidence": run["confidence"], "is_query_row": run["is_query_row"],
+                "guess_name": run["guess_name"], "guess_org_id": run["guess_org_id"],
+                "guess_from_confirmed": False,
+                "first_at": run["first_at"], "last_at": run["last_at"],
+            }
+        c["visitors"].add(run["visitor_id"])
+        c["searches"] += run["searches"]
+        c["via_meta"] = c["via_meta"] or run["via_meta"]
+        c["via_campaign"] = c["via_campaign"] or run["via_campaign"]
+        c["origins"].extend(run["origins"])
+        c["org_id"] = c["org_id"] or run["org_id"]
+        # Best evidence across the runs wins — one visitor confirming the club
+        # settles it for everyone who only half-typed the same name.
+        if _CONFIDENCE_RANK[run["confidence"]] > _CONFIDENCE_RANK[c["confidence"]]:
+            c["confidence"] = run["confidence"]
+        for q in run["queries"]:
+            if q not in c["queries"]:
+                c["queries"].append(q)
+        c["first_at"] = min(c["first_at"], run["first_at"])
+        c["last_at"] = max(c["last_at"], run["last_at"])
+
+    out: list[dict] = []
+    for c in merged.values():
+        # A beacon with no visitor_id still represents someone searching.
+        c["visitors"] = len([v for v in c["visitors"] if v is not None]) or 1
+        c["queries"] = c["queries"][:5]
+        c["selected"] = (not c["is_query_row"]) and c["key"] in selected_keys
+        c["first_at"] = _iso(c["first_at"])
+        c["last_at"] = _iso(c["last_at"])
+        out.append(c)
+
+    _improve_guesses(out)
+    return out
+
+
 async def resolved_searched_clubs(session: AsyncSession, days: int) -> list[dict]:
     """The wizard's `club_searched` beacons, resolved to the clubs people were
-    actually after — this page's own read of the same rows the Meta Ads page
-    reports raw. See the rules above for why it can't just group on the top
-    match. Returns one row per resolved club (or per unresolved query), in the
+    actually after. See the rules above for why it can't just group on the top
+    match. The Meta Ads club list resolves the same way (resolve_search_beacons)
+    over its own window and campaign scope. Returns one row per resolved club (or per unresolved query), in the
     same shape ``merged_wizard_clubs`` expects from the selected side."""
     from app.services import meta_ads
 
@@ -349,8 +438,8 @@ async def resolved_searched_clubs(session: AsyncSession, days: int) -> list[dict
                CASE WHEN metadata->>'result_count' ~ '^[0-9]+$'
                     THEN (metadata->>'result_count')::int END AS result_count,
                created_at,
-               {meta_ads._META_VISITOR_SUBQUERY_PLAIN}     AS via_meta
-        FROM usage_events
+               {meta_ads._META_VISITOR_EXISTS_PLAIN}       AS via_meta
+        FROM usage_events ue
         WHERE event_type = 'self_serve_step'
           AND route = 'club_searched'
           AND created_at >= NOW() - (:days * INTERVAL '1 day')
@@ -371,59 +460,8 @@ async def resolved_searched_clubs(session: AsyncSession, days: int) -> list[dict
           AND created_at >= NOW() - (:days * INTERVAL '1 day')
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
     """), window)).mappings().all()
-    picks_by_visitor: dict = {}
-    for p in pick_rows:
-        picks_by_visitor.setdefault(p["visitor_id"], []).append(dict(p))
 
-    # Every club these beacons surfaced — the yardstick for whether a query
-    # picks out one club or several.
-    known_names = {(r["club_name"] or "").strip() for r in raw if r["club_name"]}
-    known_names |= {(p["name"] or "").strip() for p in pick_rows if p["name"]}
-    known_names.discard("")
-
-    runs = _collapse_search_runs([dict(r) for r in raw], picks_by_visitor, known_names)
-    selected_keys = {(p["name"] or "").strip().lower() for p in pick_rows if p["name"]}
-
-    merged: dict = {}
-    for run in runs:
-        key = run["key"]
-        if not key or key == "search:":
-            continue
-        c = merged.get(key)
-        if c is None:
-            merged[key] = c = {
-                "name": run["name"], "key": key, "org_id": run["org_id"],
-                "visitors": set(), "searches": 0, "queries": [], "via_meta": False,
-                "confidence": run["confidence"], "is_query_row": run["is_query_row"],
-                "guess_name": run["guess_name"], "guess_org_id": run["guess_org_id"],
-                "guess_from_confirmed": False,
-                "first_at": run["first_at"], "last_at": run["last_at"],
-            }
-        c["visitors"].add(run["visitor_id"])
-        c["searches"] += run["searches"]
-        c["via_meta"] = c["via_meta"] or run["via_meta"]
-        c["org_id"] = c["org_id"] or run["org_id"]
-        # Best evidence across the runs wins — one visitor confirming the club
-        # settles it for everyone who only half-typed the same name.
-        if _CONFIDENCE_RANK[run["confidence"]] > _CONFIDENCE_RANK[c["confidence"]]:
-            c["confidence"] = run["confidence"]
-        for q in run["queries"]:
-            if q not in c["queries"]:
-                c["queries"].append(q)
-        c["first_at"] = min(c["first_at"], run["first_at"])
-        c["last_at"] = max(c["last_at"], run["last_at"])
-
-    rows: list[dict] = []
-    for c in merged.values():
-        # A beacon with no visitor_id still represents someone searching.
-        c["visitors"] = len([v for v in c["visitors"] if v is not None]) or 1
-        c["queries"] = c["queries"][:5]
-        c["selected"] = (not c["is_query_row"]) and c["key"] in selected_keys
-        c["first_at"] = _iso(c["first_at"])
-        c["last_at"] = _iso(c["last_at"])
-        rows.append(c)
-
-    _improve_guesses(rows)
+    rows = resolve_search_beacons(raw, pick_rows)
 
     # Test noise a super admin flagged on the Meta Ads selected-clubs table is
     # test noise here too — same normalised-name key, one place to flag it.
@@ -468,9 +506,9 @@ async def _merged_wizard_clubs_uncached(session: AsyncSession, days: int) -> lis
     from app.services import meta_ads
 
     selected = await meta_ads.get_selected_clubs(session, days)
-    # The searched side is resolved HERE, not read off meta_ads.get_searched_clubs
-    # — that table reports each beacon's raw top match, which this page must not
-    # act on. See resolved_searched_clubs above.
+    # The searched side is resolved HERE over this page's own window rather
+    # than read off meta_ads.get_searched_clubs, which is campaign-scoped.
+    # Both use resolve_search_beacons. See resolved_searched_clubs above.
     searched_rows = await resolved_searched_clubs(session, days)
 
     rows: dict[str, dict] = {}

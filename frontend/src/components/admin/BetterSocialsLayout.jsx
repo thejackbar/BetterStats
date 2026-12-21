@@ -8,6 +8,8 @@ import AssociationLayout, { isAssociationWorkspace } from './AssociationLayout'
 // BetterAssociation module instead, which has its own sidebar and landing page.
 const NAV = [
   { to: '/admin/social-post', label: 'Post Designer', icon: 'share', cap: CAP.MANAGE_SOCIAL, exact: true },
+  // A club's season so far, read live, turned into a carousel (routers/season_review.py).
+  { to: '/admin/season-review', label: 'Mid Season Review', icon: 'trend', cap: CAP.MANAGE_SOCIAL, exact: true },
 ]
 
 export default function BetterSocialsLayout({ children, title, actions }) {

@@ -20,7 +20,7 @@ from app.auth.capabilities import (
 from app.models.db import (
     User, Organisation, ClubMembership, Player, Season, Grade, ManualPartnershipRecord,
     PlayerSyncRequest, Sponsor, ClubOnboardingRequest, ClubUnpauseRequest, OrgModuleSubscription,
-    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, get_db
+    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, SelfServeIdempotencyKey, get_db
 )
 from sqlalchemy import text as _text
 from sqlalchemy.exc import IntegrityError
@@ -259,6 +259,8 @@ async def list_players(
             "hero_photo_url": p.hero_photo_url,
             "action_photo_url": p.action_photo_url,
             "hero_source": p.hero_source,
+            # Squad Cards prints each player's shirt number.
+            "shirt_number": p.shirt_number,
             "gender": p.gender,
             "is_player": p.is_player,
             "player_role": p.player_role,
@@ -938,6 +940,8 @@ class SettingsPatch(BaseModel):
     public_show_opening: Optional[bool] = None
     public_show_gender: Optional[bool] = None
     include_fill_ins_in_stats: Optional[bool] = None
+    # Whether a game a player was marked as a substitute fielder in counts (services/game_exclusions.py).
+    count_sub_fielder_games: Optional[bool] = None
     # Which grade categories count towards the club's stats by default
     # (migration 228) — a list of grade_labels.GRADE_CATEGORIES keys, or null to
     # clear back to the platform default of everything-except-junior. An empty
@@ -1136,6 +1140,7 @@ async def get_settings(
         "public_show_opening": bool(club.public_show_opening),
         "public_show_gender": bool(club.public_show_gender),
         "include_fill_ins_in_stats": bool(club.include_fill_ins_in_stats),
+        "count_sub_fielder_games": bool(club.count_sub_fielder_games),
         # The stored preference (null when the club has never set one) alongside
         # what that actually resolves to, so the settings screen can show the
         # effective selection without re-deriving the fallback itself.
@@ -1216,6 +1221,15 @@ async def patch_settings(
         club.public_show_gender = bool(data.public_show_gender)
     if data.include_fill_ins_in_stats is not None:
         club.include_fill_ins_in_stats = bool(data.include_fill_ins_in_stats)
+    sub_players: list = []
+    if data.count_sub_fielder_games is not None and bool(data.count_sub_fielder_games) != bool(club.count_sub_fielder_games):
+        # The fielding view reads the setting live; the appearance flags are written again here so
+        # every games-played count follows in the same commit.
+        from app.services import game_exclusions as _gx
+        club.count_sub_fielder_games = bool(data.count_sub_fielder_games)
+        await db.flush()
+        await _gx.apply_sub_fielder_setting(db, club.id)
+        sub_players = await _gx.sub_fielder_players(db, club.id)
     if data.stats_grade_categories is not None:
         picked = grade_scope.normalise_categories(data.stats_grade_categories)
         # A selection that survives normalisation to nothing — an empty list, or
@@ -1289,6 +1303,11 @@ async def patch_settings(
     )
 
     await db.commit()
+    if sub_players:
+        from app.routers.manual_entries import _recompute_milestones
+        from app.services import public_cache
+        await _recompute_milestones(db, club.id, sub_players)
+        public_cache.schedule(club.id, "exclusion")
     return {"status": "updated"}
 
 
@@ -2262,6 +2281,7 @@ def _club_payload(
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
     public_pages_built_at=None,
+    last_registered_at=None,
 ) -> dict:
     return {
         "id": str(org.id),
@@ -2307,6 +2327,9 @@ def _club_payload(
         "comms_production_cap": getattr(org, "comms_production_cap", None),
         "comms_monthly_cap": getattr(org, "comms_monthly_cap", None),
         "created_at": org.created_at.isoformat() if org.created_at else None,
+        # Newest self-serve registration, later than created_at when a lapsed club registered
+        # again. None for a club that never registered itself.
+        "last_registered_at": last_registered_at.isoformat() if last_registered_at else None,
         "seasons_count": seasons_count,
         "players_count": players_count,
         "grades_count": grades_count,
@@ -2375,6 +2398,7 @@ async def list_all_clubs(
     wizard_state_by_org: dict = {}
     last_active_by_org: dict = {}
     last_sync_by_org: dict = {}
+    registered_by_org: dict = {}       # org_id -> newest completed self-serve registration
     running_by_org: set = set()
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
@@ -2459,6 +2483,17 @@ async def list_all_clubs(
             last_sync_by_org[row.org_id] = row.last_started
             if row.running:
                 running_by_org.add(row.org_id)
+
+        # A club whose trial lapsed registers again onto its SAME row, so organisations.created_at
+        # keeps the first date. The newest completed self-serve registration is the one the
+        # "Newly registered" filter must read, the same rows the Trial Summary counts.
+        reg_rows = await db.execute(
+            select(SelfServeIdempotencyKey.org_id, func.max(SelfServeIdempotencyKey.created_at))
+            .where(SelfServeIdempotencyKey.org_id.in_(org_ids),
+                   SelfServeIdempotencyKey.status == "completed")
+            .group_by(SelfServeIdempotencyKey.org_id)
+        )
+        registered_by_org = {oid: at for oid, at in reg_rows.all()}
 
         # Most recent RUNNING-or-PAUSED full-sync run per org, if any —
         # separate from the aggregate above (which only computes last_started
@@ -2590,6 +2625,7 @@ async def list_all_clubs(
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
             public_pages_built_at=built_at_by_org.get(o.id),
+            last_registered_at=registered_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
                 "email_engagement": email_count_by_org.get(o.id, 0),

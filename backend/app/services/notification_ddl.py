@@ -142,8 +142,9 @@ STATEMENTS: list[str] = [
         -- text rather than an enum so adding one is a code change, not a
         -- migration on a live table.
         channel          TEXT NOT NULL,
-        -- 'pending' | 'sent' | 'failed'. A failed row is retried by the next
-        -- scan; nothing is marked sent before the provider has accepted it.
+        -- 'pending' | 'sent' | 'failed' | 'skipped'. A failed row is retried by the next
+        -- scan; nothing is marked sent before the provider has accepted it. 'skipped' is an
+        -- email closed out on purpose (a club on a trial is not emailed), never retried.
         status           TEXT NOT NULL DEFAULT 'pending',
         sent_at          TIMESTAMPTZ,
         read_at          TIMESTAMPTZ,

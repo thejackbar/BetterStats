@@ -68,7 +68,7 @@ async def scorebook_figures(db: AsyncSession, player_ids) -> dict:
             WHERE bs.player_id = ANY(CAST(:ids AS uuid[]))
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-            WHERE fs.player_id = ANY(CAST(:ids AS uuid[]))
+            WHERE fs.player_id = ANY(CAST(:ids AS uuid[])) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
             WHERE ga.player_id = ANY(CAST(:ids AS uuid[])) AND {_PLAYED}

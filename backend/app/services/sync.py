@@ -77,6 +77,22 @@ def classify_match_result(scorecard: dict, our_org_id_str: str) -> Optional[str]
     return None
 
 
+def _is_forfeit(scorecard: Optional[dict]) -> bool:
+    """CA recorded this COMPLETED match as won and lost by forfeit (``WON_BY_FORFEIT`` /
+    ``LOST_BY_FORFEIT`` on the match summary), with one side flagged winner."""
+    if not _card_final(scorecard):
+        return False
+    teams = ((scorecard or {}).get("matchSummary") or {}).get("teams") or []
+    return (any("FORFEIT" in str(t.get("resultType") or "").upper() for t in teams)
+            and sum(1 for t in teams if t.get("isWinner")) == 1)
+
+
+def _card_final(scorecard: Optional[dict]) -> bool:
+    """CA calls this card COMPLETED (the same test as ``card_figures_refresh.is_final``, which
+    imports this module, so it is not imported back)."""
+    return bool(scorecard) and str(scorecard.get("status") or "").strip().upper() == "COMPLETED"
+
+
 def winning_team_name(scorecard: dict) -> Optional[str]:
     """The winning side's display name, or None for a draw, tie or no result.
 
@@ -1371,6 +1387,21 @@ async def _sync_organisation_impl(
                 import traceback as _tb4
                 logger.error(f"Import reconcile failed for {org_id_str}: {e}\n{_tb4.format_exc()}")
 
+        # Extras CA's own per-grade total leaves out (a 12th man, a sub fielder with a
+        # catch): marked where CA's grade total and the card's shape agree, before the
+        # milestone pass below counts them. Bounded (`SYNC_MAX_CARDS` cards a run) and
+        # skipped when the match pull failed, since short scorecards make any gap a
+        # guess. History is `app.scripts.mark_ca_matched_extras`. Never raises.
+        if run_tail_passes and not stats.get("match_pull_failed"):
+            from app.services import ca_matched_extras
+            from app.services import grassroots_scores_client as _grc
+            async with async_session_maker() as cx_session:
+                cx_done = await ca_matched_extras.run_for_seasons(
+                    cx_session, org_id, active_season_ids, _grc.get_match_scorecard)
+            if cx_done:
+                stats["ca_matched_extras"] = len(cx_done)
+                touched_player_ids.update(uuid.UUID(d["player_id"]) for d in cx_done)
+
         # Recompute milestones against the figures the profile shows, now that
         # every source a career is counted from has landed. An incremental run
         # recomputes only the players whose season aggregates it just rewrote,
@@ -2233,6 +2264,10 @@ async def sync_grassroots_game_level_data(
     # (stored when CA had its result but not yet its detail) is read again even
     # when it is older than this run's window, or no later run would ever fill it.
     reread_ids: set[str] = set()
+    held_results: dict = {}
+    # Matches read again because CA's list names a different winner, or one we never stored.
+    result_drift_ids: set[str] = set()
+    drift_cutoff = (date_cls.today() - timedelta(days=game_winner.RESULT_DRIFT_DAYS)).isoformat()
     if since is not None:
         try:
             from app.services import participant_relink
@@ -2254,11 +2289,20 @@ async def sync_grassroots_game_level_data(
                 except Exception as _e:
                     await _s.rollback()
                     logger.warning(f"GR-sync: missing-winner check failed: {_e}")
+                # A finished match outside the window whose result CA changed or recorded late
+                # (services/game_winner.result_drift): compared against the match list below.
+                try:
+                    held_results = await game_winner.held_results(_s, org_uuid)
+                except Exception as _e:
+                    await _s.rollback()
+                    logger.warning(f"GR-sync: held results read failed: {_e}")
+                    held_results = None  # unknown: compare nothing, rather than read every match again
             if reread_ids:
                 logger.info(f"GR-sync: {len(reread_ids)} game(s) will be re-read (no player detail, unfinished, short fall of wickets, or no winner)")
         except Exception as _e:
             logger.warning(f"GR-sync: recent-game check failed: {_e}")
             reread_ids = set()
+            held_results = None
     match_to_season: dict[str, uuid.UUID] = {}
     match_to_is_final: dict[str, bool] = {}
     match_to_round: dict[str, str] = {}  # match_id → CA's own round label ("Grand Final")
@@ -2286,7 +2330,15 @@ async def sync_grassroots_game_level_data(
                 # (services/sync_drift.py) is for.
                 sched = m.get("matchSchedule") or []
                 day = ((sched[0].get("startDateTime") if sched else "") or "")[:10]
-                if not day or (day < since.isoformat() and mid not in reread_ids):
+                if (day and day < since.isoformat() and mid not in reread_ids and held_results is not None
+                        and len(result_drift_ids) < game_winner.MAX_RESULT_DRIFT
+                        and any(((t.get("owningOrganisation") or {}).get("id") or "").lower() == org_id_str_lower
+                                for t in (m.get("teams") or []))):
+                    _why = game_winner.result_drift(m, held_results, day, drift_cutoff)
+                    if _why:
+                        result_drift_ids.add(mid)
+                        stats[f"gr_result_drift_{_why}"] = stats.get(f"gr_result_drift_{_why}", 0) + 1
+                if not day or (day < since.isoformat() and mid not in reread_ids and mid not in result_drift_ids):
                     stats["gr_matches_out_of_window"] = stats.get("gr_matches_out_of_window", 0) + 1
                     continue
             teams = m.get("teams") or []
@@ -2628,7 +2680,8 @@ async def sync_grassroots_game_level_data(
                         logger.warning(f"GR-sync: identity adoption for {match_id_str} failed: {_e}")
 
                 existing = await session.execute(
-                    text("SELECT venue, result, innings_totals, winning_team FROM games WHERE id=:gid LIMIT 1"),
+                    text("SELECT venue, result, innings_totals, winning_team, home_team, away_team "
+                         "FROM games WHERE id=:gid LIMIT 1"),
                     {"gid": match_id_str},
                 )
                 existing_row = existing.fetchone()
@@ -2692,7 +2745,8 @@ async def sync_grassroots_game_level_data(
                         our_team_pids = set().union(*(_p for _, _p in _missing_sides))
 
                 if game_exists:
-                    existing_venue, existing_result, existing_innings_totals, existing_winner = existing_row
+                    (existing_venue, existing_result, existing_innings_totals, existing_winner,
+                     existing_home, existing_away) = existing_row
                     updates: dict[str, str] = {}
                     if existing_venue is None:
                         venue_name = (scorecard.get("venue") or {}).get("name")
@@ -2717,6 +2771,26 @@ async def sync_grassroots_game_level_data(
                         _winner = winning_team_name(scorecard)
                         if _winner:
                             updates["winning_team"] = _winner
+                    elif _card_final(scorecard):
+                        # The winner and totals were written once, from whatever card the first read
+                        # saw. A card read mid-game (Applecross 10th XI v NBCCC OD6, 28 Nov 2026) kept
+                        # the wrong winner for good. Once CA calls the card COMPLETED and it names the
+                        # OTHER side, believe it: compared by side, since the two sources spell a team
+                        # differently ("NBCCC OD5" on the row, "NBCCC OD6" on the card).
+                        _held = game_winner.held_winner_side(existing_winner, existing_home, existing_away)
+                        _card = game_winner.card_winner_side(scorecard)
+                        if _held and _card and _held != _card:
+                            updates["winning_team"] = existing_home if _card == "home" else existing_away
+                            # `result` is the first-syncing club's verdict, so it flips with the winner.
+                            _flip = {"WIN": "LOSS", "LOSS": "WIN"}.get((existing_result or "").upper())
+                            if _flip:
+                                updates["result"] = _flip
+                            _final_totals = _extract_innings_totals(scorecard)
+                            if _final_totals is not None:
+                                updates["innings_totals"] = json.dumps(_final_totals)
+                            stats["gr_winners_corrected"] = stats.get("gr_winners_corrected", 0) + 1
+                            logger.info(f"GR-sync: {match_id_str} winner corrected from the final card "
+                                        f"({existing_winner!r} -> {updates['winning_team']!r})")
                     if live and existing_innings_totals is not None:
                         # Stored once, so a game followed live would show the totals it was first
                         # read with beside batting rows that moved on.
@@ -2768,7 +2842,7 @@ async def sync_grassroots_game_level_data(
                         # put a recent game's figures right, in place.
                         try:
                             from app.services import card_figures_refresh, participant_relink
-                            if participant_relink.played_within(scorecard):
+                            if participant_relink.played_within(scorecard) or match_id_str in result_drift_ids:
                                 _changed = await card_figures_refresh.refresh_stored_figures(
                                     session, org_uuid, match_uuid, scorecard,
                                     lambda g: _team_pid(_parse_uuid(g)), in_play_ok=live)
@@ -3221,6 +3295,9 @@ async def sync_grassroots_game_level_data(
                     # A hidden (********) fill-in the club linked to one of its players is put back.
                     from app.services import fill_in_stats
                     await fill_in_stats.reapply_in_sync(session, org_uuid, match_uuid, scorecard)
+                    # How a batter was out, typed by the club where the card is blank or wrong.
+                    from app.services import dismissal_overrides
+                    await dismissal_overrides.apply_in_sync(session, org_uuid, match_uuid)
                 # A player the club marked as not having played this game (12th man, late
                 # withdrawal) was just re-stored with the app's own judgement; put the mark back.
                 if appear_count:
@@ -3229,6 +3306,13 @@ async def sync_grassroots_game_level_data(
                     await game_exclusions.reapply(session, game_id=match_uuid)
 
                 if bat_count == 0 and bowl_count == 0 and appear_count == 0:
+                    if not game_exists and _is_forfeit(scorecard):
+                        # A forfeit has no players and no innings, and it is still a result: CA's ladder
+                        # counts it, so the club's W/L must too (Applecross 10th XI, won by forfeit
+                        # 31 Oct 2026, was never stored). Keep the game row and nothing else.
+                        stats["gr_forfeits_stored"] = stats.get("gr_forfeits_stored", 0) + 1
+                        await session.commit()
+                        continue
                     stats["gr_games_skipped_no_data"] += 1
                     continue  # session auto-rollback
 

@@ -21,8 +21,9 @@ import uuid
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.capabilities import MANAGE_MANUAL_ENTRIES, require_cap
@@ -191,6 +192,54 @@ async def dismiss(
     await gx.dismiss(db, club.id, current_user.id, gid, pid)
     await db.commit()
     return {"dismissed": True}
+
+
+@router.get("/club-admin/game-exclusions/find-game")
+async def find_game(
+    link: str = Query(..., max_length=1000),
+    current_user: User = Depends(require_cap(MANAGE_MANUAL_ENTRIES)),
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """A scorecard link pasted on the Adjustments screen: the game it points at, with the club's team list.
+
+    The same answer shape as the Captains and Venues lookup (routers/admin.match_lookup), so the
+    shared MatchLinkFinder draws it: ``game``, ``choose`` (a PlayHQ link, which carries a different
+    match id, with the club's games in its grade and season) or ``unknown`` with a message.
+    """
+    from app.routers.admin import _playhq_choices
+    from app.services.social_match_lookup import parse_reference
+    ref = parse_reference(link)
+    if not ref:
+        return {"kind": "unknown", "message": "That doesn't look like a match link. Paste the address of the "
+                "match from play.cricket.com.au, PlayHQ or your BetterCricket site."}
+    if ref.get("match_id"):
+        gid = ref["match_id"].lower()
+        players = await gx.team_list(db, club.id, gid)
+        if players:
+            first = players[0]
+            return {"kind": "game", "game": {
+                "game_id": gid, "played_at": first["played_at"], "home_team": first["home_team"],
+                "away_team": first["away_team"], "grade_name": first["grade_name"],
+                "season_name": first["season_name"], "players": players,
+                "reasons": [{"key": k, "label": v} for k, v in gx.REASONS.items()]}}
+        held = (await db.execute(text("SELECT source FROM v_effective_games WHERE id = CAST(:g AS UUID)"),
+                                 {"g": gid})).scalar()
+        if held is None:
+            msg = "We don't hold that match yet. If it was played recently, it comes in with the next sync."
+        elif held != "api":
+            msg = "That game was typed in, uploaded or imported. Change who played it from Manual Games."
+        else:
+            msg = "None of your club's players are on the team sheet for that match."
+        return {"kind": "unknown", "message": msg}
+    choices = await _playhq_choices(db, str(club.id), ref)
+    if not choices:
+        return {"kind": "unknown", "message": "That's a PlayHQ link, which uses a different match id to "
+                "play.cricket.com.au, and none of your club's games fit its grade and season. Open the same "
+                "match on play.cricket.com.au and paste that link instead."}
+    return {"kind": "choose", "message": "That's a PlayHQ link, which uses a different match id to "
+            "play.cricket.com.au. Pick the game from your club's games in that grade and season.",
+            "matches": choices}
 
 
 @router.get("/club-admin/game-exclusions/sheets")

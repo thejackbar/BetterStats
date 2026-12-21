@@ -62,6 +62,9 @@ logger = logging.getLogger(__name__)
 # ─── vocabulary ──────────────────────────────────────────────────────────────
 
 GOAL_KINDS = ("none", "paid_module", "segment")
+#: What a campaign is for. Marketing respects the marketing unsubscribe; Service is functional email about the person's
+#: own account or trial, with no promotion, and ignores it. See ``is_service`` and ``comms_segments.service_where``.
+CATEGORIES = ("marketing", "service")
 RECIPIENT_MODES = ("primary_admin", "club_admins", "all_contacts", "segment_contacts", "roles")
 SCHEDULE_MODES = ("rolling", "recurring")
 FREQUENCIES = ("daily", "weekly", "fortnightly", "monthly")
@@ -75,6 +78,17 @@ SCAN_EVERY = timedelta(minutes=30)
 INTERRUPTED_AFTER = timedelta(minutes=30)
 MAX_STEPS = 30
 DEFAULT_TZ = "Australia/Perth"
+#: The ``cycle`` of a rolling campaign's enrolment made because the club registered again after its
+#: trial lapsed. A rolling campaign otherwise holds one enrolment per club with cycle ``""``; the unique
+#: key (sequence, club, cycle) needs a second value for the fresh start. Followed by the Perth date. Its
+#: sends are filed under their own Emails-screen row too: a recipient row is unique per email address per
+#: campaign email, so the club's second welcome cannot join the first one's row.
+REREGISTERED_CYCLE = "registered again "
+
+
+def is_reregistration(cycle: Optional[str]) -> bool:
+    return bool(cycle) and cycle.startswith(REREGISTERED_CYCLE)
+
 SEND_CONCURRENCY = 6
 
 
@@ -258,7 +272,8 @@ def _local_instant(day: date, at: time, tz: ZoneInfo) -> datetime:
 def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, object]:
     """When one step is due. ``("at", datetime)`` or ``("skip", reason)``.
 
-    ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
+    An enrolment-anchored step with 0 days goes out at the send time on the day the club joined, or straight away
+    the same day if that time has already passed. ``window`` is the club's ``TrialWindow`` or None. Trial steps are worked out from it live, so a
     trial extended after enrolment moves them; they are never written down.
     """
     tz = _tz(seq.timezone)
@@ -270,7 +285,17 @@ def compute_due(seq, step: dict, enrol, window, now: datetime) -> tuple[str, obj
         base = _aware(enrol.enrolled_at)
         if anchor == "previous_step" and enrol.last_step_at is not None:
             base = _aware(enrol.last_step_at)
+        if offset == 0 and anchor == "enrolment":
+            # The first email, "0 days after the club joins": at the campaign's send time on the day the club
+            # joined if that time is still ahead. If the send time has already passed, the club still gets it TODAY,
+            # straight away (the next pass), and a step whose email needs data that is not ready yet, such as the
+            # picture of the club's home page, is held for that data rather than pushed to tomorrow
+            # (``club_page_images.should_hold``, which counts from this due time).
+            day = base.astimezone(tz).date()
+            cand = _local_instant(day, at, tz)
+            return "at", (cand if cand > base else base)
         if offset == 0:
+            # "0 days after the previous email": straight after it, as before.
             return "at", base
         day = base.astimezone(tz).date() + timedelta(days=offset)
         return "at", _local_instant(day, at, tz)
@@ -366,22 +391,41 @@ def unit_key_for(contact) -> str:
     return f"club:{contact.marketing_club_id}" if contact.marketing_club_id else f"contact:{contact.id}"
 
 
-async def segment_units(s: AsyncSession, org, segment_id, cache: dict) -> Optional[dict]:
+def is_service(seq) -> bool:
+    """True for a Service campaign: functional email, no promotion. It uses ``comms_segments.service_where``
+    (the marketing unsubscribe does not stop it) instead of ``sendable_where``. Anything else is Marketing."""
+    return (getattr(seq, "category", None) or "marketing") == "service"
+
+
+async def segment_units(s: AsyncSession, org, segment_id, cache: dict, service: Optional[bool] = None,
+                        everyone: bool = False) -> Optional[dict]:
     """``unit_key -> Unit`` for a saved segment, or None when the segment no longer exists (or is
     not this org's). None is a hard stop for the caller: a missing segment must never read as
-    "everyone"."""
+    "everyone".
+
+    ``service`` picks the send gate the segment is resolved under: a Service campaign's entry segment keeps
+    a marketing-unsubscribed contact (it can still be sent a service email). Left as None it follows the
+    ``"__service__"`` flag on ``cache``, which a run or a preview sets from the campaign once; the result is
+    cached per gate, so a Marketing and a Service campaign never share one answer.
+
+    ``everyone`` skips the send gate altogether and returns every club the entry rule matches, whether or not any
+    of its people can be emailed. It exists only for the "cannot be emailed" report; never decide a send from it."""
     sid = _uuid_or_none(segment_id)
     if sid is None:
         return None
-    if sid in cache:
-        return cache[sid]
+    if service is None:
+        service = bool(cache.get("__service__"))
+    ckey = (sid, bool(service), bool(everyone))
+    if ckey in cache:
+        return cache[ckey]
     seg = await s.get(CommsSegment, sid)
     if seg is None or seg.organisation_id != org.id:
-        cache[sid] = None
+        cache[ckey] = None
         return None
     static = list((await s.execute(
         select(CommsSegmentMember.contact_id).where(CommsSegmentMember.segment_id == sid))).scalars().all())
-    contacts = await comms_segments.resolve_contacts(s, org, seg.definition or {}, static_ids=static)
+    contacts = await comms_segments.resolve_contacts(s, org, seg.definition or {}, static_ids=static,
+                                                     service=bool(service), sendable_only=not everyone)
     club_ids = {c.marketing_club_id for c in contacts if c.marketing_club_id}
     names = {}
     if club_ids:
@@ -396,7 +440,7 @@ async def segment_units(s: AsyncSession, org, segment_id, cache: dict) -> Option
             u = units[k] = Unit(k, c.marketing_club_id, None if c.marketing_club_id else c.id,
                                 label or c.email or "", [])
         u.contacts.append(c)
-    cache[sid] = units
+    cache[ckey] = units
     return units
 
 
@@ -440,7 +484,7 @@ async def goal_units(s: AsyncSession, org, seq, units: list[tuple], cache: dict)
         paid = set(paid)
         return {k for k, c in units if c in paid}, None
     if seq.goal_kind == "segment":
-        gu = await segment_units(s, org, seq.goal_segment_id, cache)
+        gu = await segment_units(s, org, seq.goal_segment_id, cache, service=is_service(seq))
         if gu is None:
             return set(), "The goal segment no longer exists, so goals are not being checked."
         return {k for k, _ in units if k in gu}, None
@@ -462,17 +506,27 @@ class Recipients:
     contacts: list = field(default_factory=list)
     dropped: list = field(default_factory=list)   # (contact, reason)
     note: Optional[str] = None
+    # Set when the chosen person(s) had unsubscribed and the step went to the club's other people instead.
+    # It is the sentence the Log shows beside each email sent this way.
+    fallback: Optional[str] = None
 
 
-def _why_unsendable(c: CommsContact) -> str:
-    if not c.subscribed:
-        return "Unsubscribed."
+def is_unsubscribed(c: CommsContact) -> bool:
+    """Opted out of marketing and nothing else. A hard bounce also clears ``subscribed``, so a bounced, complained or
+    excluded contact is NOT "unsubscribed": it cannot be emailed whatever it chooses, and it must not trigger the
+    fallback or be described as an opt-out."""
+    return not c.subscribed and not (c.bounced or c.complained or c.excluded)
+
+
+def _why_unsendable(c: CommsContact, service: bool = False) -> str:
     if c.bounced:
         return "The address has bounced."
     if c.complained:
         return "The person complained, so the address is suppressed."
     if c.excluded:
         return "Excluded from sending."
+    if not c.subscribed and not service:
+        return "Unsubscribed."
     return "The address is suppressed."
 
 
@@ -496,6 +550,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
     club_enrols = [e for e in enrolments if e.marketing_club_id]
     solo = [e for e in enrolments if not e.marketing_club_id and e.anchor_contact_id]
     mode, rule_roles = step_recipient_rule(seq, step)
+    service = is_service(seq)
 
     if solo:
         rows = (await s.execute(select(CommsContact).where(
@@ -558,7 +613,7 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
                     out[e.unit_key].note = f"Not on the BetterCricket contact list: {', '.join(missing)}."
                 cands[e.unit_key].extend(found)
         elif mode == "segment_contacts":
-            ents = await segment_units(s, org, seq.entry_segment_id, cache) or {}
+            ents = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq)) or {}
             for e in club_enrols:
                 u = ents.get(e.unit_key)
                 if u is not None:
@@ -585,8 +640,9 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
     all_ids = {c.id for v in cands.values() for c in v}
     ok_ids: set = set()
     if all_ids:
+        gate = comms_segments.service_where(org.id) if service else comms_segments.sendable_where(org.id)
         ok_ids = set((await s.execute(select(CommsContact.id).where(
-            *comms_segments.sendable_where(org.id), CommsContact.id.in_(all_ids)))).scalars().all())
+            *gate, CommsContact.id.in_(all_ids)))).scalars().all())
     for k, pool in cands.items():
         seen = set()
         for c in pool:
@@ -596,8 +652,57 @@ async def resolve_recipients(s: AsyncSession, org, seq, enrolments: list, cache:
             if c.id in ok_ids:
                 out[k].contacts.append(c)
             else:
-                out[k].dropped.append((c, _why_unsendable(c)))
+                out[k].dropped.append((c, _why_unsendable(c, service)))
+    if not service and mode in ("primary_admin", "club_admins"):
+        await _fallback_recipients(s, org, out, club_enrols, primary=mode == "primary_admin")
     return out
+
+
+async def _fallback_recipients(s: AsyncSession, org, out: dict, club_enrols: list, *, primary: bool) -> None:
+    """Marketing only. The chosen Club Admin(s) had unsubscribed and so nobody was left: send to the club's OTHER
+    Club Admin accounts first, and if none of them can be emailed either, to every other contact at the club who can.
+
+    It runs only when the rule produced nobody BECAUSE someone it chose had unsubscribed. A club with no admin at
+    all, an admin who is missing from the contact list, or an admin who merely bounced is not "unsubscribed" and
+    keeps the existing outcome. The unsubscribed person is never emailed: they stay in ``dropped`` so the Log still
+    says ``Unsubscribed.`` against them, and everyone who is emailed carries the reason in ``Recipients.fallback``."""
+    needy = [e for e in club_enrols
+             if not out[e.unit_key].contacts and any(is_unsubscribed(c) for c, _ in out[e.unit_key].dropped)]
+    if not needy:
+        return
+    club_ids = [e.marketing_club_id for e in needy]
+    org_by_club = {cid: oid for cid, oid in (await s.execute(
+        select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    org_ids = [o for o in org_by_club.values() if o]
+    admin_emails: dict = {}
+    if org_ids:
+        for oid, email in (await s.execute(
+                select(ClubMembership.club_id, User.email).join(User, User.id == ClubMembership.user_id)
+                .where(ClubMembership.club_id.in_(org_ids), ClubMembership.role == "club_admin"))).all():
+            if email:
+                admin_emails.setdefault(oid, set()).add(email.strip().lower())
+    pool_by_club: dict = {}
+    for c in (await s.execute(select(CommsContact).where(
+            *comms_segments.sendable_where(org.id),
+            CommsContact.marketing_club_id.in_(club_ids)).order_by(CommsContact.email))).scalars().all():
+        pool_by_club.setdefault(c.marketing_club_id, []).append(c)
+    for e in needy:
+        r = out[e.unit_key]
+        chosen_ids = {c.id for c, _ in r.dropped}
+        pool = [c for c in pool_by_club.get(e.marketing_club_id, []) if c.id not in chosen_ids]
+        admins = admin_emails.get(org_by_club.get(e.marketing_club_id), set())
+        others = [c for c in pool if (c.email or "").strip().lower() in admins]
+        if others:
+            r.contacts, where = others, "the club's other Club Admins"
+        elif pool:
+            r.contacts, where = pool, "the club's other contacts"
+        else:
+            continue
+        gone = [c.email for c, _ in r.dropped if is_unsubscribed(c) and c.email]
+        label = "Primary Club Admin" if primary and len(gone) == 1 else "Club Admin"
+        who = (f"The {label} ({gone[0]}) has" if len(gone) == 1
+               else f"The Club Admins ({', '.join(gone)}) have")
+        r.fallback = f"{who} unsubscribed, so this went to {where}."
 
 
 # ─── audit trail ─────────────────────────────────────────────────────────────
@@ -660,10 +765,44 @@ async def _enrol(s: AsyncSession, org, seq, units: dict, keys: list, cycle: str,
             status="active", enrolled_at=now, entry_criteria=crit, next_step=0)
         s.add(e)
         await s.flush()
-        _event(s, seq, e, "enrolled", at=now, criteria=crit,
-               reason=f"Qualified: {rule}" + (f" (run of {cycle})" if cycle else ""))
+        if is_reregistration(cycle):
+            why = (f"The club registered again on {cycle[len(REREGISTERED_CYCLE):]} after its trial lapsed, "
+                   f"so it starts the campaign afresh. Qualified: {rule}")
+        else:
+            why = f"Qualified: {rule}" + (f" (run of {cycle})" if cycle else "")
+        _event(s, seq, e, "enrolled", at=now, criteria=crit, reason=why)
         n += 1
     return n, skipped
+
+
+async def refresh_due_times(s: AsyncSession, seq, now: Optional[datetime] = None) -> int:
+    """Recompute ``next_due_at`` for every active enrolment against the campaign's CURRENT setup, and return how many
+    changed. The Overview and the Recipients tab read this stored time, and the background pass only refreshes it every
+    ten minutes, so a live save (a new send time, time zone, step timing) calls this to make what the screen reports
+    true at once. It changes only the stored time; it sends nothing and moves no club between steps."""
+    now = now or datetime.now(timezone.utc)
+    steps = seq.steps or []
+    enrols = (await s.execute(select(CommsSequenceEnrolment).where(
+        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.status == "active"))).scalars().all()
+    if not enrols:
+        return 0
+    windows = await _windows_for_units(s, [e.marketing_club_id for e in enrols], now)
+    club_ids = [e.marketing_club_id for e in enrols if e.marketing_club_id]
+    org_of = {}
+    if club_ids:
+        org_of = {cid: oid for cid, oid in (await s.execute(
+            select(MarketingClub.id, MarketingClub.existing_org_id).where(MarketingClub.id.in_(club_ids)))).all()}
+    changed = 0
+    for e in enrols:
+        if e.next_step >= len(steps):
+            new = None
+        else:
+            kind, val = compute_due(seq, steps[e.next_step], e, windows.get(org_of.get(e.marketing_club_id)), now)
+            new = val if kind == "at" else None
+        if new != e.next_due_at:
+            e.next_due_at = new
+            changed += 1
+    return changed
 
 
 async def _windows_for_units(s: AsyncSession, club_ids, now: datetime) -> dict:
@@ -684,25 +823,93 @@ async def scan_rolling(s: AsyncSession, org, seq, now: datetime, cache: dict, *,
     info = {"enrolled": 0, "at_goal": 0, "scanned": False}
     if not force and seq.last_scan_at is not None and now - _aware(seq.last_scan_at) < SCAN_EVERY:
         return info
-    units = await segment_units(s, org, seq.entry_segment_id, cache)
+    units = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq))
     if units is None:
         info["problem"] = "The entry segment no longer exists, so nobody new is being enrolled."
         return info
     info["scanned"] = True
     seq.last_scan_at = now
-    existing = set((await s.execute(select(CommsSequenceEnrolment.unit_key).where(
-        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.cycle == ""))).scalars().all())
-    baseline = set((await s.execute(select(CommsSequenceBaseline.unit_key).where(
-        CommsSequenceBaseline.sequence_id == seq.id))).scalars().all())
+    E = CommsSequenceEnrolment
+    rolling_cycle = (E.cycle == "") | E.cycle.startswith(REREGISTERED_CYCLE)
+    prior = {k: (last, active, cycles) for k, last, active, cycles in (await s.execute(
+        select(E.unit_key, func.max(E.enrolled_at), func.bool_or(E.status == "active"), func.array_agg(E.cycle))
+        .where(E.sequence_id == seq.id, rolling_cycle).group_by(E.unit_key))).all()}
+    existing = set(prior)
+    baseline_at = dict((await s.execute(select(CommsSequenceBaseline.unit_key, CommsSequenceBaseline.created_at).where(
+        CommsSequenceBaseline.sequence_id == seq.id))).all())
+    baseline = set(baseline_at)
     gone = [k for k in baseline if k not in units]
     if gone:
         await s.execute(delete(CommsSequenceBaseline).where(
             CommsSequenceBaseline.sequence_id == seq.id, CommsSequenceBaseline.unit_key.in_(gone)))
+
+    # A club whose trial lapsed and that registered again since the campaign last looked at it is a new
+    # signup: it comes off the "leave alone" list, or starts the series again after its earlier run.
+    # Without this a campaign whose entry segment describes history ("started a trial") never reaches it.
+    regs = await latest_registrations(s, [units[k].club_id for k in units if k in existing or k in baseline])
+    readmit, rerun = [], {}
+    for k in units:
+        reg = regs.get(units[k].club_id)
+        if reg is None:
+            continue
+        if k in existing:
+            last, _active, cycles = prior[k]
+            if last is not None and reg > _aware(last):
+                cyc = REREGISTERED_CYCLE + reg.astimezone(ZoneInfo(DEFAULT_TZ)).date().isoformat()
+                if cyc not in (cycles or []):
+                    rerun.setdefault(cyc, []).append(k)
+        elif k in baseline and reg > _aware(baseline_at[k]):
+            readmit.append(k)
+    if readmit:
+        await s.execute(delete(CommsSequenceBaseline).where(
+            CommsSequenceBaseline.sequence_id == seq.id, CommsSequenceBaseline.unit_key.in_(readmit)))
+        baseline -= set(readmit)
+
     new_keys = [k for k in units if k not in existing and k not in baseline]
     windows = await _windows_for_units(s, [units[k].club_id for k in new_keys], now)
     info["enrolled"], info["at_goal"] = await _enrol(
         s, org, seq, units, new_keys, "", now, cache, windows, "newly qualifying")
+    for cyc, keys in rerun.items():
+        await _end_for_reregistration(s, seq, keys, now)
+        w2 = await _windows_for_units(s, [units[k].club_id for k in keys], now)
+        n, g = await _enrol(s, org, seq, units, keys, cyc, now, cache, w2, "registered again")
+        info["enrolled"] += n
+        info["at_goal"] += g
     return info
+
+
+async def latest_registrations(s: AsyncSession, club_ids) -> dict:
+    """Directory club id -> when its club last completed a self-serve registration. The same rows the
+    Trial Summary and All Clubs read; a lapsed club registers again onto its old row, so this is the
+    only record of the new signup."""
+    ids = [c for c in set(club_ids) if c]
+    if not ids:
+        return {}
+    rows = (await s.execute(text("""
+        SELECT mc.id AS club_id, MAX(k.created_at) AS at
+        FROM marketing_clubs mc
+        JOIN self_serve_idempotency_keys k ON k.org_id = mc.existing_org_id AND k.status = 'completed'
+        WHERE mc.id = ANY(CAST(:ids AS uuid[]))
+        GROUP BY mc.id
+    """), {"ids": [str(i) for i in ids]})).all()
+    return {r.club_id: _aware(r.at) for r in rows if r.at is not None}
+
+
+async def _end_for_reregistration(s: AsyncSession, seq, keys: list, now: datetime) -> None:
+    """A club still part-way through its earlier run when it registered again: that run stops, with
+    what it had left recorded as cancelled, before the fresh one starts. History is kept."""
+    rows = (await s.execute(select(CommsSequenceEnrolment).where(
+        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.unit_key.in_(keys),
+        CommsSequenceEnrolment.status == "active"))).scalars().all()
+    steps = seq.steps or []
+    reason = "The club registered again, so this run stopped and the campaign starts afresh."
+    for e in rows:
+        for i in range(e.next_step, len(steps)):
+            _event(s, seq, e, "cancelled", step=i, step_name=steps[i].get("name"), reason=reason, at=now)
+        _event(s, seq, e, "stopped", reason=reason, at=now)
+        e.status, e.ended_at, e.end_reason, e.next_due_at, e.hold_reason = "stopped", now, reason, None, None
+    if rows:
+        await s.flush()
 
 
 async def run_due_cycle(s: AsyncSession, org, seq, now: datetime, cache: dict) -> dict:
@@ -712,7 +919,7 @@ async def run_due_cycle(s: AsyncSession, org, seq, now: datetime, cache: dict) -
     if due is None:
         return info
     key, _instant = due
-    units = await segment_units(s, org, seq.entry_segment_id, cache)
+    units = await segment_units(s, org, seq.entry_segment_id, cache, service=is_service(seq))
     if units is None:
         info["problem"] = "The entry segment no longer exists, so this run selected nobody."
         return info
@@ -838,7 +1045,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
         org = await s.get(Organisation, seq.organisation_id)
         if org is None or not org_is_outreach(org):
             return summary
-        cache: dict = {}
+        cache: dict = {"__service__": is_service(seq)}
         notes: list[str] = []
         await _recover_interrupted(s, seq, now)
 
@@ -936,6 +1143,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                 step = steps[idx]
                 variant, tpl, seg_name, vproblem = await choose_variant(s, org, step, e.unit_key, cache)
                 crit = {"recipient_rule": step_recipient_rule(seq, step)[0], "matched_segment": seg_name,
+                        "campaign_type": "service" if is_service(seq) else "marketing",
                         "trial_days_left": (club_trial_window.days_left(w.ends_at, now)
                                             if (w is not None and w.ends_at) else None),
                         "anchor": step.get("anchor"), "offset_days": step.get("offset_days")}
@@ -951,6 +1159,8 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                             still.append((e, w))
                     continue
                 r = recips_by_step[idx].get(e.unit_key) or Recipients()
+                if r.fallback:
+                    crit = {**crit, "recipient_fallback": r.fallback}
                 if not r.contacts:
                     # Nothing can go: every contact that was chosen but cannot be emailed is
                     # recorded by name with the reason, then the step as a whole.
@@ -1029,6 +1239,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                             "step_name": step.get("name"), "tpl_id": tpl.id, "tpl_name": tpl.name,
                             "contact_id": c.id, "email": c.email, "name": c.name, "camp_id": camp.id,
                             "club_id": e.marketing_club_id, "crit": crit,
+                            "fallback": crit.get("recipient_fallback"),
                         })
                     # Advance in THIS commit, before anything is sent.
                     e.next_step = idx + 1
@@ -1086,7 +1297,8 @@ async def _record_results(*, seq_id, results, summary: dict) -> None:
                 sent_by_club.setdefault(p["club_id"], set()).add(p["contact_id"])
                 ev = await s.get(CommsSequenceEvent, p["ev_id"])
                 if ev is not None and ev.event_type == "queued":
-                    ev.event_type, ev.reason, ev.created_at = "sent", "Sent.", now
+                    ev.event_type, ev.created_at = "sent", now
+                    ev.reason = "Sent." + (f" {p['fallback']}" if p.get("fallback") else "")
             else:
                 rec.status, rec.error = "failed", (res.error or "")[:500]
                 summary["failed"] += 1

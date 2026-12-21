@@ -184,7 +184,7 @@ async def season_topups_for_players(
              WHERE bs.player_id = ANY(CAST(:pids AS UUID[]))
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-             WHERE fs.player_id = ANY(CAST(:pids AS UUID[]))
+             WHERE fs.player_id = ANY(CAST(:pids AS UUID[])) AND NOT fs.sub_only
         ) ap
         JOIN v_effective_games g ON g.id = ap.game_id
         LEFT JOIN season_fold sf ON sf.raw_id = g.season_id

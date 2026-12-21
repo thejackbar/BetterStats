@@ -6,7 +6,7 @@ import Dropdown from '../../components/Dropdown'
 import { formatSeason } from '../../lib/cricketFormat'
 import { GRAND_FINAL_HELP, grandFinalMessage, withFinalTick, withGrandFinalTick } from '../../lib/grandFinal'
 import ManualGamesImportWizard from '../../components/admin/ManualGamesImportWizard'
-import { BigSheets, GamesToCheck, PlayerGamePicker } from '../../components/admin/GameExclusions'
+import { BigSheets, GameLinkMarker, GamesToCheck, PlayerGamePicker } from '../../components/admin/GameExclusions'
 import { ExcludedMatchesTab } from '../../components/admin/StatExclusions'
 import FillInRecords from '../../components/admin/FillInRecords'
 
@@ -2119,7 +2119,8 @@ export default function AdminManualEntries() {
         )}
 
         {activeTab === 'season' && (
-          <PlayerGamePicker key={tick + ':picker'} players={players} />
+          <><GameLinkMarker key={tick + ':link'} />
+          <PlayerGamePicker key={tick + ':picker'} players={players} /></>
         )}
         {activeTab === 'season' && (
           <SeasonAdjustmentsTab key={tick + ':season'} players={players} seasons={seasons} grades={grades} refreshAll={refreshAll} onPending={onPending} onSeasonCreated={onSeasonCreated} onGradeCreated={onGradeCreated} />

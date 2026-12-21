@@ -1123,3 +1123,78 @@ Asked after "how do you exclude all of the contacts of one or more clubs from al
 - **Proof.** `backend/verification/verify_comms_optout.py` (20 checks, real Postgres, real engine and route bodies; `VERIFY_CONTROL=noop` opts out nobody and fails 9, including "a campaign still emails the old contacts") and `frontend/verification/verify_segment_optout_browser.mjs` (15 checks: preview request, count and who, nothing applied before confirm, reason and count on the wire, stale 409, nothing-to-do, club screen has no button, 390px). The browser control is the missing button.
 - **Not built.** A "live" club block that follows criteria. Say if it is wanted for clubs that must never be emailed regardless of who sits on the committee.
 
+## A segment keeps listing contacts who have unsubscribed (v9.174.5)
+
+Reported straight after v9.174.3 went out: a "Specific club" segment showed 1 club and 3 contacts, then 0 and 0 once "Unsubscribe these" had been confirmed, so the contacts could not be found again.
+
+- **Cause.** Every segment query started from `sendable_where`, so an opted-out person stopped matching the segment at all. Right for sending, wrong for showing who is in it. The screen already had the Unsubscribed badge, the "reachable by email" figure and an `isSendable` mirror, so it was built for this; only the server withheld the people.
+- **Fix.** A `sendable_only` switch (default True) on `build_query` / `resolve_contacts` / `count`, passed False by the three display endpoints only, plus the figures and screen changes in guide rule 58a. The CSV export deliberately stays sendable-only, because a file can leave the system and be mailed from elsewhere.
+- **Older suites that encoded the old rule.** `verify_audience_clubs` asserts `clubs` means "where an email would land" and that the resolve route passes the FULL audience: kept, with a new `clubs_matching` beside it and the source-text guard updated to the new call. `verify_comms_segments_merge` asserted an unsubscribed contact is never counted "in"; its three counts moved by exactly one (the unsubscribed contact in its fixture) and now also assert `reachable`, which equals the old figure. `out_count` and the send-gate checks are unchanged.
+- **Proof.** `backend/verification/verify_comms_segment_shows_optouts.py` (14 checks on the user's own scenario, a club rule, opt out, show again; `VERIFY_CONTROL=sendable_only` brings back the 0 and 0 and fails 6), the six older segment suites above, and 8 new browser checks in `verify_segment_optout_browser.mjs`.
+
+## Duplicate a campaign (v9.174.8)
+
+Asked for: "the ability to Duplicate an existing Campaign". Modelled on Duplicate for Segments (`duplicate_segment`), but a campaign has a past a segment does not, so the rule is in guide rule 59: copy the setup, never the history. The easy way to get this wrong is a copy that inherits the original's baseline of clubs left alone (the copy would silently never enrol them) or its enrolments; both are asserted absent.
+
+- **Proof.** `backend/verification/verify_comms_duplicate.py` (14 checks on a running campaign with a baseline and send history: setup and steps equal bar ids, fresh step ids, no enrolments, events, baseline or run state, original untouched, "(copy 2)" and copy-of-a-copy names, an ended campaign can be copied, 404 on an unknown id, the copy previews, activates and enrols its own clubs while the original is unchanged; `VERIFY_CONTROL=no_duplicate` fails). Browser checks in `verify_comms_campaigns_browser.mjs` (one POST, opens the copy on Setup, toast, both in the list, ended campaigns too).
+
+## Rename a campaign from its title (v9.174.8.1)
+
+Reported straight after Duplicate shipped: the copy is called "Trial Nurturing (copy)" and the heading, the one thing people try to click, was read-only. The name box in Setup was editable but needs "Save draft" at the bottom, which is easy to miss. The heading is now editable in place and saves on Enter or on clicking away, for any status including ended.
+
+- **Why a separate endpoint.** The full save validates the whole definition, and on a running campaign remaps clubs. Renaming a campaign whose setup is momentarily invalid, or an ended one, should still work, and should touch nothing else.
+- **Proof.** 11 new checks in `backend/verification/verify_comms_duplicate.py` (draft, running, ended; trimmed; same name; 409, 422 twice, 404; `updated_at`, steps, status and enrolments unchanged; `VERIFY_CONTROL=no_rename` fails) and 13 in `verify_comms_campaigns_browser.mjs` (editable title in every state, one request with just the name, the Setup box follows, an unsaved note survives, empty name put back, taken name refused).
+
+## The first email waits for the send time, and "only new" means new today (v9.174.11)
+
+Asked for, after the Trial Nurturing campaign was started before its 17:30 send time and the club that qualified that day was not emailed: when a campaign starts running, check at once whether each club meets the entry criteria today; if the first email is "0 days after the club joins" and the send time is still ahead, send at the send time today, otherwise the next day.
+
+Logic confirmed with the user before building. Their answers: "Only new clubs" must include clubs that started qualifying earlier today (it was leaving them out because its cut-off was the moment of activation); "Any club which has ever met the criteria" stays as it is, because it would email every club that ever qualified; "criteria" means the campaign's entry segment; the same rule applies to every club that newly qualifies later; a later step set to 0 days after the previous email stays immediate. Defaults taken for the rest: next calendar day with no weekend skipping, other steps and recurring campaigns unchanged, clubs already waiting get re-timed.
+
+- **Before.** `compute_due` returned the enrolment instant for any 0-day step, so a first email went out at the next 10 minute pass regardless of the send time.
+- **The hard part.** "Started qualifying today" cannot be read off a segment, which has no history. Options considered: a per-club "first qualified at" ledger (a campaign created today for a long-standing segment would treat every club as new today, a mass email), evaluating the segment as of midnight (only works for the trial-day fields), and a daily record of the segment at the start of the day. The record was chosen because every failure mode leaves clubs out, not in. See guide rule 60 for exactly when it is trusted.
+- **Operational note.** The first record is taken at the next local midnight after deploy, so until then "only new" behaves as before (everyone qualifying now is left alone, and the Preview says so). A campaign has to exist as a draft at midnight to get a record for that day.
+- **Proof.** `backend/verification/verify_comms_first_email_timing.py` (34 checks: the rule at 10:00, 00:00, 17:29:59, exactly 17:30, 17:45 and 23:59, a weekend, Adelaide, a daylight saving change, previous-step and multi-day steps unchanged; the real engine activated before and after the send time with nothing sent early and once on time; a club qualifying at 09:00; the snapshot with each fallback and the nightly job; `VERIFY_CONTROL=old_timing` fails 16 and `VERIFY_CONTROL=no_snapshot` fails 4). The seven older campaign suites keep the old immediate first email through `verification/_legacy_timing.py`. Browser: the Preview checks in `verify_comms_campaigns_browser.mjs` were rewritten around the server's two views (124 checks).
+
+**Correction the same day.** The first cut of the rule sent the email at the NEXT day's send time when the send time had already passed (the user's first wording, and the default taken for the points they did not answer). The user corrected it: if the send time is earlier than the time the campaign launches, clubs that meet the criteria today must be emailed today, as soon as the data the email needs (for example the home page picture) is available, and not delayed until tomorrow. `compute_due` now returns the enrolment instant in that case, and the existing picture hold (`club_page_images.should_hold`, 24 hours from the due time) is what makes "as soon as the data is ready" true. `verify_comms_first_email_timing` grew to 37 checks, including a club held at 18:00 for a picture that is then drawn at 18:20 (sent that evening) and one whose picture never arrives (sent without it after the 24 hour limit); `VERIFY_CONTROL=next_day` (the first version of the rule) fails 9.
+
+## A new send time was not reflected in the Overview (v9.174.11.2)
+
+Reported: the send time of a running campaign was changed from 17:30 to 10:00 in Setup, and the Overview kept saying the next emails go out tomorrow at 17:30.
+
+Two causes, both needed fixing. (1) The server: the Overview reads the stored `next_due_at` of each active enrolment, which only the background pass rewrites (every 10 minutes), and a live save cleared it only for clubs whose step had moved. Now `update_sequence` recomputes it for every active enrolment through `refresh_due_times`. (2) The screen: the campaign detail loaded the Overview once, so even correct data would not show until a refresh; it now reloads on opening the tab and after a Setup save.
+
+Proof: `verify_comms_live_edit.py` (7 new checks: the Overview reports 10:00 at once after a send time change, every waiting club carries the new time, a time zone change and a step delay change move it at once, nothing is sent; `VERIFY_CONTROL=no_refresh` fails 4) and 3 browser checks (a Setup save reads the Overview again and shows the new time without a page refresh).
+
+
+## v9.176.3: a club that registers again starts a rolling campaign afresh
+
+A lapsed club registers onto its old row. A rolling campaign enrolled each club once (cycle `""`) and kept a "leave alone" baseline made at activation, which a club only leaves by stopping qualifying. For an entry segment that describes history (`trial_kind`), neither ever changes, so a returning club was never emailed again. `scan_rolling` now reads the newest completed `self_serve_idempotency_keys` row per club (`latest_registrations`). A registration newer than the baseline row takes the club off the baseline. A registration newer than its latest enrolment stops any active run (remaining steps cancelled) and enrols it with cycle `registered again YYYY-MM-DD` (Perth date). That cycle also keys its own `comms_campaigns` ledger row: `comms_recipients` is unique per (campaign, email), so a second welcome cannot share the first one's row (the suite hit this).
+
+Melville Cricket Club, the report behind this, was not blocked by it in the end: it was enrolled and held waiting for its home page picture.
+
+Proof: `backend/verification/verify_campaign_reregistration.py` 14 passed against real Postgres; `VERIFY_CONTROL=old` (engine blind to registrations) fails the 10 re-entry checks. `verify_comms_sequences.py` still 102 passed.
+
+## v9.176.3.1: the home page picture job reads the latest registration
+
+Melville Cricket Club's welcome sat "Held: waiting for the club's home page" because `club_page_images.candidates` only took clubs with `organisations.created_at` in the last `RECENT_DAYS` (60). A returning club keeps its first `created_at`, so its picture was never drawn and the step would only go out, without it, after `WAIT_HOURS`. The window now uses `GREATEST(created_at, newest completed self_serve_idempotency_keys row)`, and orders by the same. The existing schedule already retries: the picture tick runs just before each campaign pass and the pass re-checks the hold, so no separate retry or re-send is needed once the club is a candidate.
+
+Proof: `backend/verification/verify_club_page_candidates.py` 0 failures against real Postgres; `VERIFY_CONTROL=old` (the previous SQL) fails the returning-club checks. `verify_club_page_images.py` 0 failures.
+
+## v9.177.0: Marketing and Service campaigns, the unsubscribed-admin fallback, the registration choice
+
+Asked: what happens to a Trial Nurturing email meant for the club admin when that admin had unsubscribed from internal email and later registers a trial with the same address. Before this: the Welcome step was logged `skipped | Unsubscribed.`, the club finished the sequence having received nothing, and a club whose contacts had all unsubscribed was never enrolled and nothing was logged. The same unsubscribe flag also meant "no marketing", which cannot be honoured for the emails a person needs to use an account they hold, and the trial nurturing sequence mixes support with marketing. There was no way to tell the two apart.
+
+Built (all of it, as agreed):
+- Campaign type, Marketing (default) or Service, with the Service gate (`service_where`) and a warning and audit entry when Service is chosen. The Log and CSV carry the type per email (stored in `criteria.campaign_type`, so a later change of type does not rewrite history).
+- Marketing fallback to the club's other Club Admins, then its other contacts, with the reason on the email's Log row (rules 64 to 66 in the guide).
+- The "cannot be emailed" report on Recipients and Overview.
+- The /trial choice (rule 67), the `trial_service_only` tag, and the unsubscribe page and contact record wording. The page for BetterCricket emails says marketing stops and account and security emails continue.
+
+Design decisions worth keeping: (1) the unsubscribed person is never emailed by a Marketing campaign, the fallback only widens WHO ELSE at the club gets it; (2) the club participates in both campaigns when it has a declined registrant plus subscribed colleagues: the Marketing campaign emails the colleagues, the Service Only campaign emails the tagged person alone (entry rule on the tag, recipients `segment_contacts`); (3) the opt-in line is on the terms step, after the code check, because the code step auto-advances after 700 ms and the line must not appear before the mailbox is proved; (4) "unticked" and "not asked" are different on the wire (`marketing_opt_in` false versus absent) but behave the same for an unsubscribed address.
+
+Wording shown to the registrant (no dashes): line "Send me tips for getting the most from my trial, plus occasional BetterCricket news and offers. Unsubscribe any time. Account and security emails are always sent."; helper "You unsubscribed from BetterCricket marketing emails before. If you leave this unticked, you will not get marketing. You will still get account and security emails, such as sign-in codes and password resets, and emails that only help you set up and use your trial. Your trial works the same either way." The "emails that only help you set up" clause is only true while a live Service campaign exists.
+
+Known limit: an entry snapshot (`comms_entry_snapshots`) is per segment and day, so a Marketing and a Service campaign that share one entry segment share its "already qualifying at the start of today" record.
+
+Proof (real Postgres, each with a control run that fails): `verify_comms_service_campaigns.py` 46 passed, `VERIFY_CONTROL=no_service_gate` fails 3, `VERIFY_CONTROL=no_fallback` fails 7; `verify_trial_marketing_optin.py` 17 passed, `VERIFY_CONTROL=no_choice` fails 7; `verify_comms_sequences.py` expectations updated for the fallback (an unsubscribed admin's club now goes to its President). Browser: `verify_comms_service_browser.mjs` 24 passed, `verify_trial_marketing_optin_browser.mjs` 11 passed, 390px clean. `verify_admin_contact_list.py` has one failure that predates this change ("the trial countdown resolves too", fails identically on the previous commit).

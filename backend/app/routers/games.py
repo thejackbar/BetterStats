@@ -1490,12 +1490,52 @@ async def get_scorecard(
             # who never appear in any innings' batting array at all — a DNB row
             # so they're not silently dropped, attached to the first innings
             # their own team batted in.
-            our_dnb_inn = min(our_inn_nums, default=1)
-            opp_dnb_inn = min(opp_inn_nums, default=(2 if our_dnb_inn == 1 else 1))
-            for ros_pid_str in our_team_roster_pids - all_seen_batting_pids:
+            #
+            # A side that never batted at all (a drawn two-day game washed out
+            # before the reply, a forfeit) has no innings of its own. Its DNB
+            # rows used to default to innings 1 — the OTHER side's innings — so
+            # the match page listed the fielding side's whole team under the
+            # batting side's card. Such a side now gets an innings entry of its
+            # own after the real ones, marked `did_not_bat`, carrying the
+            # side's name and crest and no figures (runs, wickets, extras and
+            # overs all None: nothing was scored, so nothing is claimed).
+            # Only when the card names the batting team of EVERY innings: an
+            # innings with no battingTeamId says nothing about who batted, so
+            # "this side never batted" would be a guess and the old placement
+            # (ours in 1, theirs in 2) stands.
+            _dnb_next_inn = max(set(our_inn_nums) | set(opp_inn_nums), default=0)
+            _gr_innings = gr_data.get("innings") or []
+            _batting_sides_known = bool(_gr_innings) and all(i.get("battingTeamId") for i in _gr_innings)
+
+            def _side_dnb_inn(side_nums: list[int], is_ours_side: bool, team_id) -> int:
+                nonlocal _dnb_next_inn
+                if side_nums:
+                    return min(side_nums)
+                if not _batting_sides_known:
+                    _ours_fallback = min(our_inn_nums, default=1)
+                    return _ours_fallback if is_ours_side else (2 if _ours_fallback == 1 else 1)
+                _dnb_next_inn += 1
+                _tid_dnb = team_id or ""
+                new_innings_totals[_dnb_next_inn] = {
+                    "runs": None, "wickets": None, "extras": None,
+                    "extras_breakdown": None, "overs": None,
+                    "batting_team": gr_team_name_by_id.get(_tid_dnb)
+                                    or (our_display_name if is_ours_side else opp_display_name),
+                    "logo_url": (_our_logo if is_ours_side else None) or gr_team_logo_by_id.get(_tid_dnb),
+                    "club_slug": (org.slug if (is_ours_side and org) else
+                                  (opp_club_by_tid[_tid_dnb].slug if _tid_dnb in opp_club_by_tid else None)),
+                    "did_not_bat": True,
+                }
+                return _dnb_next_inn
+
+            _our_dnb_pids = [p for p in our_team_roster_pids - all_seen_batting_pids if pid_to_name.get(p)]
+            _opp_dnb_pids = [p for p in opp_roster_pids - all_seen_batting_pids if pid_to_name.get(p)]
+            _opp_tids = {opp_pid_team.get(p) for p in _opp_dnb_pids} - {None}
+            our_dnb_inn = _side_dnb_inn(our_inn_nums, True, _our_tid) if _our_dnb_pids else None
+            opp_dnb_inn = (_side_dnb_inn(opp_inn_nums, False, next(iter(_opp_tids)) if len(_opp_tids) == 1 else None)
+                           if _opp_dnb_pids else None)
+            for ros_pid_str in _our_dnb_pids:
                 name = pid_to_name.get(ros_pid_str)
-                if not name:
-                    continue
                 dnb_base = {
                     "innings_number": our_dnb_inn, "runs": None, "balls": None, "fours": None,
                     "sixes": None, "strike_rate": None, "dismissal_type": None,
@@ -1511,10 +1551,8 @@ async def get_scorecard(
                     new_batting.append({**dnb_base, "player_id": None, "player_name": _disp_name,
                                          "is_fill_in": _is_fi, "is_redacted": _is_red,
                                          "grassroots_participant_id": ros_pid_str if _is_fi else None})
-            for dnb_pid_str in opp_roster_pids - all_seen_batting_pids:
+            for dnb_pid_str in _opp_dnb_pids:
                 name = pid_to_name.get(dnb_pid_str)
-                if not name:
-                    continue
                 new_opp_batting.append({
                     "innings_number": opp_dnb_inn, **_opp_link(dnb_pid_str, name),
                     "runs": None, "balls": None, "fours": None, "sixes": None,
@@ -1635,6 +1673,13 @@ async def get_scorecard(
                 extras_overrides.overlay(innings_totals, await extras_overrides.load(db, org.id, game.id))
         except Exception as e:
             logger.warning(f"get_scorecard: club extras not applied for {game_id}: {e}")
+        # How the club's own batters were out, where the club typed it (services/dismissal_overrides.py).
+        try:
+            async with db.begin_nested():
+                from app.services import dismissal_overrides
+                dismissal_overrides.overlay_scorecard(batting_flat, await dismissal_overrides.load(db, org.id, game.id))
+        except Exception as e:
+            logger.warning(f"get_scorecard: club dismissals not applied for {game_id}: {e}")
     # Hat-tricks recorded against this match (services/match_honours.py). A hat-trick is the bowler's own
     # honour, recorded by the bowler's club, so it is read for every linked bowler on the card, from
     # either side: a shared fixture read from the other club's side (whoever synced it first) still tags

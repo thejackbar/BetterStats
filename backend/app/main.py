@@ -19,11 +19,13 @@ from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
+from app.routers import season_review as season_review_router
 from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
 from app.routers import public_captain_availability
 from app.routers import club_links as club_links_router
+from app.routers import hq_widget as hq_widget_router
 from app.routers import privacy_requests as privacy_requests_router
 from app.routers import card_review, player_games, auth, organisations, players, games, game_fow, match_corrections, game_exclusions, stat_exclusions, webhooks, leaderboard, records, admin, achievements, clubs, club_admin, statlab, yearbooks, award_definitions, images, og_preview, notifications, seo, families, manual_entries, imports, cricketstatz, player_import, usage, fees, fixtures, teams, availability, selection, selection_rules, ladders, iq, public_availability, public_player_register, public_player_cards, player_cards_admin, player_dashboard_admin, public_net_checkin, net_manager, rotation, public_rotation, fines, website, comms, public_comms, public_ses, public_contact, public_trusted_clubs, public_teaser, public_webinar, klubpro_migration, bookmarks, merch, public_square, public_xero, fantasy, public_fantasy, marketing, login_attempts, trial_summary, meta_ads, self_serve_trial, public_self_serve, onboarding_wizard, wizard_analytics, billing, public_stripe, public_billing, discount_coupons, backup_admin, crm, committee, volunteers, qualifications, events, assets, \
     stripe_connect, public_stripe_connect, public_player_pay, club_payments, member_portal_admin, public_member_portal, public_merch_store, \
@@ -3529,14 +3531,18 @@ async def lifespan(app: FastAPI):
                 id, game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'api'::text AS source,
-                player_name
+                player_name,
+                -- services/game_exclusion_ddl.SUB_ONLY: superseded_ddl re-issues this view with the real
+                -- value later in the lifespan; the column must already be here or that replace fails.
+                FALSE AS sub_only
             FROM fielding_stats
             UNION ALL
             SELECT
                 id, manual_game_id AS game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'manual'::text AS source,
-                player_name
+                player_name,
+                FALSE AS sub_only
             FROM manual_fielding_stats
         """))
         # Trial lifecycle notifications + onboarding nudges dedupe ledger
@@ -4851,6 +4857,15 @@ async def lifespan(app: FastAPI):
         from app.services.match_corrections_ddl import STATEMENTS as _MATCH_CORRECTIONS_DDL
         for _stmt in _MATCH_CORRECTIONS_DDL:
             await conn.execute(text(_stmt))
+        # Migration 425: how a batter was out, typed by the club for a synced match
+        # (dismissal_overrides_ddl). Same one-copy rule as 419.
+        from app.services.dismissal_overrides_ddl import STATEMENTS as _DISMISSAL_OVERRIDES_DDL
+        for _stmt in _DISMISSAL_OVERRIDES_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 426: the Mid Season Review's saved words (season_review_ddl). Same one-copy rule.
+        from app.services.season_review_ddl import STATEMENTS as _SEASON_REVIEW_DDL
+        for _stmt in _SEASON_REVIEW_DDL:
+            await conn.execute(text(_stmt))
         # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
         # Same one-copy rule: this and alembic's 420 both run the one list.
         from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL
@@ -5018,6 +5033,18 @@ async def lifespan(app: FastAPI):
         # (services/contact_optout_ddl.STATEMENTS, also run by alembic's 422).
         from app.services.contact_optout_ddl import STATEMENTS as _CONTACT_OPTOUT_DDL
         for _stmt in _CONTACT_OPTOUT_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 423: a once-a-day record of who is already in each campaign entry segment at the start of the day
+        # (services/comms_entry_snapshot_ddl.STATEMENTS, also run by alembic's 423).
+        from app.services.comms_entry_snapshot_ddl import STATEMENTS as _ENTRY_SNAPSHOT_DDL
+        for _stmt in _ENTRY_SNAPSHOT_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 427: a campaign is Marketing or Service
+        # (services/comms_campaign_type_ddl.STATEMENTS, also run by alembic's 427).
+        from app.services.comms_campaign_type_ddl import STATEMENTS as _CAMPAIGN_TYPE_DDL
+        for _stmt in _CAMPAIGN_TYPE_DDL:
             await conn.execute(text(_stmt))
 
         # Migration 298: the crawl re-reads an existing club's associations.
@@ -6845,6 +6872,7 @@ app.include_router(records.router)
 app.include_router(honours.router)
 app.include_router(webhooks.router)
 app.include_router(performance_router.router)  # Association Socials Performance Tracker (before admin's /admin/* routes)
+app.include_router(season_review_router.router)  # Mid Season Review (clubs, BetterSocials)
 app.include_router(association_router.router)  # BetterAssociation saved links, grades and weekends (before admin's /admin/* routes)
 app.include_router(admin.router)
 app.include_router(social_media.router)   # BetterSocials media library + brand kit
@@ -6900,6 +6928,7 @@ app.include_router(product_updates.router)  # Super-admin: daily product update 
 app.include_router(club_links_router.router)  # Super Admin: link clubs so Club Admins can switch between them
 app.include_router(privacy_requests_router.router)  # Super Admin: find a person, download the PDF of what we hold about them
 app.include_router(meta_ads.router)  # Meta Ads HQ dashboard (super-admin) — BetterCricket's own ad spend
+app.include_router(hq_widget_router.router)  # Meta Ads HQ phone widget feed (read only, X-Widget-Token, 404 when unset)
 app.include_router(self_serve_trial.router)  # Self-serve club trial registration (internal, flag-gated — see docs/self-serve-trial-onboarding-plan.md)
 app.include_router(public_self_serve.router)  # Public self-serve trial registration (unauthenticated, same flag — the /trial ad-campaign landing page)
 app.include_router(onboarding_wizard.router)  # Club onboarding wizard (flag-gated — see docs/self-serve-trial-onboarding-plan.md Phase 15)

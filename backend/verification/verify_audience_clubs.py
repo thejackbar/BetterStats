@@ -180,7 +180,7 @@ async def main() -> int:
         src = open(os.path.join(REPO, "backend/app/routers/comms.py")).read()
         body = src.split("async def resolve_segment")[1].split("@router.get")[0]
         check("resolve passes the FULL audience to the figures, not the capped rows",
-              "audience_figures(contacts)" in body and "audience_figures(rows)" not in body)
+              "audience_figures(contacts, sendable)" in body and "audience_figures(rows" not in body)
         check("...and still caps the contact list it ships",
               "contacts[:5000]" in body)
 

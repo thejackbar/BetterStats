@@ -2738,14 +2738,15 @@ async def preview_segment(
     """Live count for an unsaved definition + draft static set (the UNION)."""
     await reconcile_contacts_from_directory(db, club)
     static = await _validate_contact_ids(db, club, data.static_member_ids)
-    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static)
+    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static,
+                                                     sendable_only=False)
     return {
         "count": len(contacts),
         "sample": [{"email": c.email, "name": c.name} for c in contacts[:8]],
     }
 
 
-def audience_figures(contacts) -> dict:
+def audience_figures(contacts, sendable=None) -> dict:
     """The readout under a segment or a list: how many match, how many can
     actually be emailed, and how many distinct clubs that reaches.
 
@@ -2762,6 +2763,20 @@ def audience_figures(contacts) -> dict:
     screen computes from its own (uncapped) membership rows.
     """
     reachable = [c for c in contacts if (c.email or "").strip()]
+    if sendable is not None:
+        # A segment SCREEN lists everyone who matches, including people who opted out, so "reachable" is
+        # narrowed to those who can be emailed. ``sendable`` is the set of ids ``comms_segments.sendable_ids``
+        # let through. `clubs` keeps its meaning (where an email would land); `clubs_matching` is the clubs the
+        # segment spans, which is what a person looking for an opted-out committee wants to see.
+        reach = [c for c in reachable if c.id in sendable]
+        return {
+            "reachable": len(reach),
+            "other_route": 0,
+            "clubs": len({c.marketing_club_id for c in reach if c.marketing_club_id}),
+            "clubs_matching": len({c.marketing_club_id for c in contacts if c.marketing_club_id}),
+            "not_emailable": len(contacts) - len(reach),
+            "unsubscribed": sum(1 for c in contacts if not c.subscribed),
+        }
     return {
         "reachable": len(reachable),
         "other_route": 0,   # a comms contact always has an address; kept for shape
@@ -2782,25 +2797,32 @@ async def resolve_segment(
     computed before the cap (see audience_figures)."""
     await reconcile_contacts_from_directory(db, club)
     static = await _validate_contact_ids(db, club, data.static_member_ids)
-    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static)
+    # Everyone who MATCHES, including the unsubscribed, so a person who opted out is still found here and marked.
+    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static,
+                                                     sendable_only=False)
+    sendable = await comms_segments.sendable_ids(db, contacts)
+    # Subscribed and otherwise fine, yet not sendable: the address is on the global suppression list.
+    globally_suppressed = {c.id for c in contacts if c.subscribed and not c.bounced and not c.complained
+                           and not c.excluded and c.id not in sendable}
     rows = contacts[:5000]
     mc_map = await _mc_map(db, rows)
     # The total sendable population, so the screen's two tiles ("in this segment"
     # / "not in this segment") are drawn from one universe and add up: out =
     # universe − count.
     universe = await comms_segments.sendable_universe(db, club)
+    # The "not in this segment" tile is drawn from the SENDABLE population, so subtract only the sendable members.
     return {
         "count": len(contacts),
         "universe": universe,
-        "out_count": max(0, universe - len(contacts)),
+        "out_count": max(0, universe - len(sendable)),
         # The FULL set of in-segment contact ids (ids only, not the capped rows
         # below). The screen partitions its OWN complete contact list into the
         # "in" and "not in" lists with this — deriving membership from the capped
         # `contacts` sample instead made those lists disagree with the exact
         # counts (a contact past the 5000 cap read as "not in" though it was in).
         "member_ids": [str(c.id) for c in contacts],
-        **audience_figures(contacts),
-        "contacts": [_contact_out(c, mc_map.get(c.marketing_club_id)) for c in rows],
+        **audience_figures(contacts, sendable),
+        "contacts": [_contact_out(c, mc_map.get(c.marketing_club_id), suppressed=c.id in globally_suppressed) for c in rows],
     }
 
 
@@ -3005,7 +3027,7 @@ async def segment_size(
     seg = await _segment_or_404(db, club, segment_id)
     static = await _segment_static_ids(db, seg.id)
     n = await comms_segments.count(db, club, seg.definition or {}, static_ids=static,
-                                   _seen=frozenset({seg.id}))
+                                   _seen=frozenset({seg.id}), sendable_only=False)
     return {"count": n}
 
 

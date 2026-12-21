@@ -288,6 +288,10 @@ async def attach(db: AsyncSession, org_id, game_id, scorecard: dict, wanted: dic
                                 stumpings=row.get("stumpings") or 0))
             n["fielding"] += 1
     await db.flush()
+    if n["batting"]:
+        # A batting row added here for a spot the club typed a how-out for takes the typed one.
+        from app.services import dismissal_overrides
+        await dismissal_overrides.apply_in_sync(db, org_id, gid)
     return n
 
 

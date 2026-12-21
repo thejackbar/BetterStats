@@ -61,6 +61,7 @@ await page.route(/fonts\.(googleapis|gstatic)\.com/, async (route) => {
 })
 await page.goto('file://' + path.join(tmp, 'index.html'))
 await page.waitForFunction(() => window.__ids)
+if (process.env.DEBUG_FIT) await page.evaluate(() => { window.__debugFit = true })
 await page.evaluate((f) => Promise.all([`40px '${f}'`, "40px 'Anton'", "20px 'JetBrains Mono'", "20px 'Inter'"].map((q) => document.fonts.load(q))), process.env.FONT || 'Anton')
 const only = process.argv.slice(2)
 const ids = (await page.evaluate(() => window.__ids)).filter((id) => !only.length || only.includes(id)).sort()

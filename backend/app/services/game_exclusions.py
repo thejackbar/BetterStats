@@ -36,6 +36,19 @@ game: `v_effective_fielding_stats` leaves the row out (services/superseded_ddl.p
 that reads a fielding line as a match played follows, and so do the season view's reserve rule
 and fees. The scorecard itself still shows the catch. Only a synced game of this club can be marked:
 an uploaded or imported card is edited from Manual entries.
+
+SUBSTITUTE FIELDERS
+-------------------
+Tristram Fletcher (Applecross) read 318 games against Play Cricket's 315. Play Cricket does not
+count a game a player only fielded in as a sub, and CA's scorecard has no sub marker to read. The
+club marks the game with the reason "Substitute fielder", and a club setting
+(`organisations.count_sub_fielder_games`, off by default) decides whether the GAME counts: off takes it
+off the player; on counts it, and the mark stays only as a label on the team list. The CATCH is the
+sub's either way (v9.174.14): the fielding view keeps the line and flags it `sub_only`, and every reader
+that counts a fielding line as a game played leaves a `sub_only` line out. Any other reason with a
+fielding line takes the line off as before (`game_exclusion_ddl.takes_fielding_sql`).
+`game_exclusion_ddl.in_force_sql` is the one copy of "does the game come off", and
+`apply_sub_fielder_setting` writes the flags again when the club changes it.
 """
 from __future__ import annotations
 
@@ -47,6 +60,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.club_grades import club_game_sql
+from app.services.game_exclusion_ddl import SUB_FIELDER, in_force_sql
 from app.services.game_status import not_played_game_sql
 from app.services.season_kind import season_kind_sql
 
@@ -56,6 +70,7 @@ REASONS: dict[str, str] = {
     "twelfth_man": "12th man",
     "thirteenth_man": "13th man",
     "late_withdrawal": "Late withdrawal",
+    SUB_FIELDER: "Substitute fielder",
     "other": "Did not play",
 }
 
@@ -69,14 +84,16 @@ GAME_NOT_PLAYED = "game_not_played"  # the fixture was called off or never start
 AUTO_RESERVE = "auto_reserve"     # the app read the player as 12th man (slot 12 or later)
 AUTO_WITHDRAWN = "auto_withdrawn"  # the app read the player as dropped from the final sheet
 NAMED = "named"                   # named, nothing recorded, counted: the club can mark it
+SUB_COUNTED = "sub_counted"       # marked as a substitute fielder by a club that counts those games
 
-COUNTS = {PLAYED, FIELDED, NAMED}
+COUNTS = {PLAYED, FIELDED, NAMED, SUB_COUNTED}
 
 _REAPPLY = """
     UPDATE game_appearances ga SET is_reserve = TRUE
       FROM game_exclusions e
      WHERE e.game_id = ga.game_id AND e.player_id = ga.player_id
        AND ga.is_reserve IS NOT TRUE
+       AND """ + in_force_sql("e") + """
 """
 
 
@@ -105,7 +122,7 @@ def _status(r) -> str:
     if r["has_bat_bowl"]:
         return PLAYED
     if r["exclusion_id"] is not None:
-        return MARKED
+        return MARKED if r["in_force"] else SUB_COUNTED
     if r["has_field"]:
         return FIELDED
     if r["not_played"]:
@@ -128,7 +145,8 @@ def _rows_sql(where: str) -> str:
                EXISTS (SELECT 1 FROM fielding_stats f WHERE f.game_id = ga.game_id AND f.player_id = ga.player_id)
                  AS has_field,
                {not_played_game_sql('rg')} AS not_played,
-               e.id AS exclusion_id, e.reason, e.note, e.entered_at, e.source
+               e.id AS exclusion_id, e.reason, e.note, e.entered_at, e.source,
+               ({in_force_sql('e')}) AS in_force
           FROM game_appearances ga
           JOIN players p ON p.id = ga.player_id AND p.organisation_id = CAST(:org AS UUID)
           JOIN v_effective_games g ON g.id = ga.game_id AND g.source = 'api'
@@ -229,15 +247,15 @@ async def mark(db: AsyncSession, org_id, user_id, game_id, player_id, reason: st
     Does not commit. Raises `MarkRefused` with a reason a club admin can act on.
     """
     if reason not in REASONS:
-        raise MarkRefused("Pick a reason: 12th man, 13th man, late withdrawal or other.", 422)
+        raise MarkRefused("Pick a reason: 12th man, 13th man, late withdrawal, substitute fielder or other.", 422)
     row = await one(db, org_id, game_id, player_id)
     if row is None:
         raise MarkRefused("That player is not on this club's team sheet for that match, "
                           "or the match is not one of this club's synced games.", 404)
     if row["status"] == PLAYED:
         raise MarkRefused(f"{row['player_name']} batted or bowled in this game, so it counts as played.")
-    if row["status"] == MARKED:
-        raise MarkRefused(f"{row['player_name']} is already marked as not having played this game.")
+    if row["status"] in (MARKED, SUB_COUNTED):
+        raise MarkRefused(f"{row['player_name']} is already marked for this game.")
     if row["status"] == GAME_NOT_PLAYED:
         raise MarkRefused("This match was called off or never started, so it is already not counted "
                           "for anyone who recorded nothing in it.")
@@ -265,10 +283,45 @@ async def mark(db: AsyncSession, org_id, user_id, game_id, player_id, reason: st
         {"org": str(org_id), "g": str(game_id), "p": str(player_id), "r": reason,
          "n": (note or "").strip() or None, "prior": prior, "sw": swapped, "src": source,
          "u": str(user_id) if user_id else None})).scalar()
-    await db.execute(text(
-        "UPDATE game_appearances SET is_reserve = TRUE WHERE game_id = CAST(:g AS UUID) AND player_id = CAST(:p AS UUID)"),
-        {"g": str(game_id), "p": str(player_id)})
+    # A substitute fielder mark of a club that counts those games is a label only: the flag stays.
+    await db.execute(text(f"""
+        UPDATE game_appearances ga SET is_reserve = TRUE
+          FROM game_exclusions e
+         WHERE e.id = :i AND ga.game_id = e.game_id AND ga.player_id = e.player_id
+           AND {in_force_sql('e')}"""), {"i": new_id})
     return await snapshot(db, new_id)
+
+
+async def apply_sub_fielder_setting(db: AsyncSession, org_id) -> int:
+    """Write the flags again for the club's substitute fielder marks after it changes
+    `count_sub_fielder_games`. Off: the mark takes the game off (flag TRUE). On: the app's own
+    reading before the mark comes back, as when a mark is taken off. Returns the rows changed.
+    Does not commit. The fielding view reads the setting live, so it needs nothing here.
+    """
+    on = await db.execute(text(f"""
+        UPDATE game_appearances ga SET is_reserve = TRUE
+          FROM game_exclusions e
+         WHERE e.organisation_id = CAST(:org AS UUID) AND e.reason = :sub
+           AND ga.game_id = e.game_id AND ga.player_id = e.player_id
+           AND ga.is_reserve IS NOT TRUE AND {in_force_sql('e')}"""),
+        {"org": str(org_id), "sub": SUB_FIELDER})
+    off = await db.execute(text(f"""
+        UPDATE game_appearances ga SET is_reserve = e.prior_is_reserve
+          FROM game_exclusions e
+         WHERE e.organisation_id = CAST(:org AS UUID) AND e.reason = :sub
+           AND ga.game_id = e.game_id AND ga.player_id = e.player_id
+           AND ga.is_reserve IS TRUE AND e.prior_is_reserve IS NOT TRUE
+           AND NOT {in_force_sql('e')}"""),
+        {"org": str(org_id), "sub": SUB_FIELDER})
+    return (on.rowcount or 0) + (off.rowcount or 0)
+
+
+async def sub_fielder_players(db: AsyncSession, org_id) -> list:
+    """The players with a substitute fielder mark, so their milestones can be worked out again."""
+    res = await db.execute(text(
+        "SELECT DISTINCT player_id FROM game_exclusions WHERE organisation_id = CAST(:org AS UUID) AND reason = :sub"),
+        {"org": str(org_id), "sub": SUB_FIELDER})
+    return [r[0] for r in res.fetchall()]
 
 
 async def snapshot(db: AsyncSession, exclusion_id: int) -> Optional[dict]:
@@ -281,9 +334,13 @@ async def snapshot(db: AsyncSession, exclusion_id: int) -> Optional[dict]:
     return out
 
 
-async def unmark(db: AsyncSession, org_id, exclusion_id: int) -> Optional[dict]:
+async def unmark(db: AsyncSession, org_id, exclusion_id: int, remember: bool = True) -> Optional[dict]:
     """Take a mark off: the app's own judgement of the appearance comes back, and a season
-    adjustment the mark absorbed is restored. Returns the snapshot of what was removed. No commit."""
+    adjustment the mark absorbed is restored. Returns the snapshot of what was removed. No commit.
+
+    A mark the app made from CA's grade total (source `ca_matched`) is remembered as kept as played, so
+    it is not made again; `remember=False` is for the script that undoes a whole run of them.
+    """
     snap = await snapshot(db, exclusion_id)
     if snap is None or snap["organisation_id"] != str(org_id):
         return None
@@ -299,13 +356,23 @@ async def unmark(db: AsyncSession, org_id, exclusion_id: int) -> Optional[dict]:
              WHERE id = :i AND organisation_id = CAST(:org AS UUID)"""),
             {"i": snap["swapped_adjustment_id"], "org": str(org_id)})
     await db.execute(text("DELETE FROM game_exclusions WHERE id = :i"), {"i": exclusion_id})
+    if remember and snap.get("source") == "ca_matched":
+        # The app made this mark (services/ca_matched_extras) and a person took it off: keep the game as
+        # played, so the next sync does not mark it again. The same row "Keep as played" writes.
+        await db.execute(text("""
+            INSERT INTO game_check_dismissals (organisation_id, game_id, player_id, dismissed_by)
+            SELECT CAST(:org AS UUID), CAST(:g AS UUID), CAST(:p AS UUID), NULL
+             WHERE NOT EXISTS (SELECT 1 FROM game_check_dismissals
+                                WHERE organisation_id = CAST(:org AS UUID)
+                                  AND game_id = CAST(:g AS UUID) AND player_id = CAST(:p AS UUID))"""),
+            {"org": str(org_id), "g": snap["game_id"], "p": snap["player_id"]})
     return snap
 
 
 async def restore(db: AsyncSession, org_id, snap: dict) -> Optional[dict]:
     """Put back a mark that was taken off (undo of an unmark). Skips one that would no longer hold."""
     row = await one(db, org_id, snap["game_id"], snap["player_id"])
-    if row is None or row["status"] in (PLAYED, MARKED):
+    if row is None or row["status"] in (PLAYED, MARKED, SUB_COUNTED):
         return None
     return await mark(db, org_id, snap.get("entered_by"), snap["game_id"], snap["player_id"],
                       snap["reason"], snap.get("note"),
@@ -339,7 +406,8 @@ async def suggestions(db: AsyncSession, org_id, limit: int = 500) -> dict:
                     OR EXISTS (SELECT 1 FROM bowling_spells w WHERE w.game_id = ga.game_id AND w.player_id = ga.player_id)
                     OR EXISTS (SELECT 1 FROM fielding_stats f WHERE f.game_id = ga.game_id AND f.player_id = ga.player_id
                                AND NOT EXISTS (SELECT 1 FROM game_exclusions x
-                                                WHERE x.game_id = f.game_id AND x.player_id = f.player_id))
+                                                WHERE x.game_id = f.game_id AND x.player_id = f.player_id
+                                                  AND {in_force_sql('x')}))
                    ) AS has_row,
                    {not_played_game_sql('rg')} AS not_played
               FROM game_appearances ga
@@ -383,6 +451,27 @@ async def suggestions(db: AsyncSession, org_id, limit: int = 500) -> dict:
         if row is None or not row["can_mark"]:
             continue
         out.append({**row, "our_season_total": int(f["ours"]), "ca_season_total": int(f["ca"])})
+    # The same test per GRADE, against CA's per-grade total (`ca_matched_extras.grade_gaps`). Sharper
+    # than the season (one grade, not a whole season of candidates), and it reaches a game where the
+    # player's only line is fielding: a substitute fielder's catch, which the season test above reads as
+    # a game played. What the sync could not settle by itself (more extras than the gap, or none on the
+    # card) lands here. No scorecard is read.
+    from app.services import ca_matched_extras
+    by_key = {(r["player_id"], r["game_id"]): r for r in out}
+    for grp in await ca_matched_extras.grade_gaps(db, org_id):
+        for c in grp["candidates"]:
+            key = (grp["player_id"], c["game_id"])
+            row = by_key.get(key)
+            if row is None:
+                if len(out) >= limit:
+                    truncated = True
+                    break
+                row = await one(db, org_id, c["game_id"], grp["player_id"])
+                if row is None or not row["can_mark"]:
+                    continue
+                out.append(row)
+                by_key[key] = row
+            row.update(our_grade_total=grp["held"], ca_grade_total=grp["ca"], gap_grade_name=grp["grade_name"])
     out.sort(key=lambda r: (r["player_name"] or "", r["played_at"] or ""))
     return {"items": out, "truncated": truncated}
 
@@ -444,7 +533,8 @@ async def big_sheets(db: AsyncSession, org_id, limit: int = 200) -> dict:
                     OR EXISTS (SELECT 1 FROM bowling_spells w WHERE w.game_id = ga.game_id AND w.player_id = ga.player_id)
                     OR EXISTS (SELECT 1 FROM fielding_stats f WHERE f.game_id = ga.game_id AND f.player_id = ga.player_id
                                AND NOT EXISTS (SELECT 1 FROM game_exclusions x
-                                                WHERE x.game_id = f.game_id AND x.player_id = f.player_id))
+                                                WHERE x.game_id = f.game_id AND x.player_id = f.player_id
+                                                  AND {in_force_sql('x')}))
                    ) AS has_row,
                    {not_played_game_sql('rg')} AS not_played
               FROM game_appearances ga

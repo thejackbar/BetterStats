@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../../lib/api'
 import AdminLayout from '../../components/admin/AdminLayout'
 import { DEFAULT_SORT, SORT_COLUMNS, nextSort, sortClubs } from '../../lib/trialSummarySort'
+import TrialSummaryCalendar from './TrialSummaryCalendar'
 
 // Better HQ > Reporting > Trial Summary. One row per club that signed up or went on a trial
 // (services/trial_summary.py): when it signed up, what it is trialling, how much its own people
@@ -212,6 +214,19 @@ export default function SuperTrialSummary() {
   const [chip, setChip] = useState('active')
   const [sort, setSort] = useState(DEFAULT_SORT)
   const [q, setQ] = useState('')
+  // List or Calendar, and the calendar's view, layout and date, live in the address so a link opens the same view.
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'calendar' ? 'calendar' : 'list'
+  const calView = ['month', 'week', 'day'].includes(params.get('cal')) ? params.get('cal') : 'month'
+  const calLayout = params.get('layout') === 'grid' ? 'grid' : 'timeline'
+  const calDate = /^\d{4}-\d{2}-\d{2}$/.test(params.get('date') || '') ? params.get('date') : null
+  const [focus, setFocus] = useState(null)
+  const setParam = (changes) => setParams((cur) => {
+    const next = new URLSearchParams(cur)
+    Object.entries(changes).forEach(([k, v]) => (v == null ? next.delete(k) : next.set(k, v)))
+    return next
+  }, { replace: true })
+  const openInList = (orgId) => { setFocus(orgId); setParam({ view: null }) }
 
   useEffect(() => {
     api.superTrialSummary()
@@ -228,6 +243,15 @@ export default function SuperTrialSummary() {
     return sortClubs(clubs.filter((c) => test(c, now) && (!needle || (c.name || '').toLowerCase().includes(needle))), sort)
   }, [clubs, chip, sort, q, now])
   const recentDays = data?.recent_days || 7
+
+  // A club opened from the calendar: bring its row into view and mark it for a moment.
+  useEffect(() => {
+    if (!focus || view !== 'list') return undefined
+    const row = document.getElementById(`trial-row-${focus}`)
+    if (row) row.scrollIntoView({ block: 'center' })
+    const t = setTimeout(() => setFocus(null), 2500)
+    return () => clearTimeout(t)
+  }, [focus, view, shown])
 
   return (
     <AdminLayout>
@@ -247,6 +271,13 @@ export default function SuperTrialSummary() {
         {error && <p className="text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 mb-4">{error}</p>}
 
         <div className="flex flex-wrap items-center gap-1.5 mb-3">
+          <span className="inline-flex rounded-lg border border-pb-hairline overflow-hidden mr-2" role="group" aria-label="View">
+            {[['list', 'List'], ['calendar', 'Calendar']].map(([k, label]) => (
+              <button key={k} type="button" data-testid={`trial-view-${k}`} aria-pressed={view === k}
+                onClick={() => setParam({ view: k === 'calendar' ? 'calendar' : null })}
+                className={`px-3 py-1 text-xs ${view === k ? 'bg-pb-surface2 text-pb-text' : 'text-pb-dim hover:text-pb-text'}`}>{label}</button>
+            ))}
+          </span>
           {CHIPS.map((ch) => (
             <button key={ch.key} type="button" data-testid={`trial-chip-${ch.key}`} aria-pressed={chip === ch.key} onClick={() => setChip(ch.key)}
               className={`px-2 py-1 rounded-full border font-mono text-[10px] ${chip === ch.key ? 'border-pb-accent bg-pb-accent/15 text-pb-text' : 'border-pb-hairline text-pb-dim hover:border-pb-dim'}`}>
@@ -267,7 +298,15 @@ export default function SuperTrialSummary() {
           <div className="pb-card p-6 text-center text-sm text-pb-dim" data-testid="trial-no-match">No club matches those filters.</div>
         )}
 
-        {shown.length > 0 && (
+        {view === 'calendar' && data && shown.length > 0 && (
+          <TrialSummaryCalendar clubs={shown} view={calView} layout={calLayout} cursor={calDate}
+            onChange={(c) => setParam({ ...('cal' in c ? { cal: c.cal === 'month' ? null : c.cal } : {}),
+              ...('layout' in c ? { layout: c.layout === 'timeline' ? null : c.layout } : {}),
+              ...('date' in c ? { date: c.date } : {}) })}
+            onOpenClub={openInList} />
+        )}
+
+        {view === 'list' && shown.length > 0 && (
           <div className="pb-card overflow-x-auto" data-testid="trial-table">
             <table className="w-full text-sm">
               <thead>
@@ -281,7 +320,8 @@ export default function SuperTrialSummary() {
               </thead>
               <tbody>
                 {shown.map((c) => (
-                  <tr key={c.org_id} data-testid="trial-row" className={`border-b pb-hairline align-top hover:bg-pb-surface2/40 ${c.ending_soon ? 'bg-amber-500/5' : ''}`}>
+                  <tr key={c.org_id} id={`trial-row-${c.org_id}`} data-testid="trial-row" data-focused={focus === c.org_id ? 'true' : undefined}
+                    className={`border-b pb-hairline align-top hover:bg-pb-surface2/40 ${focus === c.org_id ? 'bg-violet-500/15' : c.ending_soon ? 'bg-amber-500/5' : ''}`}>
                     <td className="px-3 py-2.5 min-w-[180px] max-w-[260px]">
                       <span className="block font-medium text-pb-text">
                         {c.slug ? <a href={`/${c.slug}`} target="_blank" rel="noopener noreferrer" className="hover:underline">{c.name}</a> : c.name}
@@ -314,7 +354,7 @@ export default function SuperTrialSummary() {
             </table>
           </div>
         )}
-        {data && <p className="font-mono text-[10px] text-pb-faintest mt-3">{shown.length} of {clubs.length} clubs</p>}
+        {data && <p className="font-mono text-[10px] text-pb-faintest mt-3">{shown.length} of {clubs.length} clubs{view === 'calendar' ? ' match the filters; the calendar shows those whose trial falls in this period' : ''}</p>}
       </div>
     </AdminLayout>
   )

@@ -26,6 +26,9 @@ const ZONES = [
 
 const STATUS_TONE = { draft: 'calm', active: 'ok', paused: 'warn', ended: 'calm' }
 const STATUS_LABEL = { draft: 'Draft', active: 'Running', paused: 'Paused', ended: 'Ended' }
+// In the campaign list the state word is coloured, so a live campaign is not mistaken for a draft: green while it is running,
+// amber while it is paused. Draft and ended stay quiet.
+const STATUS_LEAD_COLOR = { active: 'var(--pb-positive-ink)', paused: '#f5b542' }
 
 const GOAL_OPTIONS = [
   { key: 'none', label: 'No goal. The sequence just runs to the end.' },
@@ -110,6 +113,7 @@ function emptyStep(n) {
 function formFrom(seq) {
   return {
     name: seq.name || '',
+    category: seq.category || 'marketing',
     description: seq.description || '',
     goal_kind: seq.goal_kind || 'none',
     goal_label: seq.goal_label || '',
@@ -180,7 +184,7 @@ function describeStepTiming(step, i) {
   if (step.anchor === 'trial_end') return n === 0 ? 'On the day the trial ends' : `${days} before the trial ends`
   if (step.anchor === 'trial_end_after') return n === 0 ? 'On the day the trial ended' : `${days} after the trial ended`
   if (step.anchor === 'previous_step') return i === 0 ? 'After the previous email' : `${days} after the previous email`
-  return n === 0 ? 'As soon as the club joins' : `${days} after the club joins`
+  return n === 0 ? 'At the send time on the day the club joins, or straight away if that time has passed' : `${days} after the club joins`
 }
 
 /* ── The campaign list ───────────────────────────────────────────────── */
@@ -342,6 +346,16 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
   const base = useRef(JSON.stringify(formFrom(seq)))
   const dirty = JSON.stringify(form) !== base.current
   const set = patch => setForm(f => ({ ...f, ...patch }))
+  // The name can also be changed from the title above. Follow it here, but only if this box has not been edited, and
+  // never restart the form: that would drop whatever else has been typed and not saved.
+  const shownName = useRef(seq.name)
+  useEffect(() => {
+    if (seq.name === shownName.current) return
+    const was = shownName.current
+    shownName.current = seq.name
+    setForm(f => (f.name === was ? { ...f, name: seq.name } : f))
+    base.current = JSON.stringify({ ...JSON.parse(base.current), name: seq.name })
+  }, [seq.name])
 
   // What the chosen entry segment qualifies right now, so the choice is never made blind.
   const [entrySummary, setEntrySummary] = useState(null)
@@ -349,9 +363,9 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
     setEntrySummary(null)
     if (!form.entry_segment_id) return undefined
     let live = true
-    api.commsSeqSegmentSummary(form.entry_segment_id).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
+    api.commsSeqSegmentSummary(form.entry_segment_id, form.category).then(r => { if (live) setEntrySummary(r) }).catch(() => {})
     return () => { live = false }
-  }, [form.entry_segment_id])
+  }, [form.entry_segment_id, form.category])
 
   const setStep = (i, step) => setForm(f => ({ ...f, steps: f.steps.map((s, j) => (j === i ? step : s)) }))
   const moveStep = (i, d) => setForm(f => {
@@ -380,6 +394,9 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
     const entryChanged = form.entry_segment_id !== was.entry_segment_id
     const toRolling = was.schedule_mode !== 'rolling' && form.schedule_mode === 'rolling'
     const lines = []
+    if (form.category !== was.category) lines.push(form.category === 'service'
+      ? 'The campaign is now a Service campaign. It will email people who unsubscribed from marketing, so every email in it must be about their account or trial, with no promotion. This change is recorded.'
+      : 'The campaign is now a Marketing campaign. People who unsubscribed from marketing will no longer be emailed by it.')
     if (added) lines.push(`${added} new email${added === 1 ? '' : 's'} added. Clubs already past that point are not sent it.`)
     if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
     if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
@@ -454,6 +471,24 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
         <Field label="Campaign name">
           <TextInput value={form.name} onChange={e => set({ name: e.target.value })} disabled={!editable} />
         </Field>
+        <Field label="Campaign type" hint="Marketing respects the marketing unsubscribe. Service is for functional email about a person's own account or trial.">
+          <Select value={form.category} onChange={e => set({ category: e.target.value })} disabled={!editable} data-testid="campaign-type">
+            <option value="marketing">Marketing (never emails someone who unsubscribed)</option>
+            <option value="service">Service (account and trial help, no promotion)</option>
+          </Select>
+        </Field>
+        {form.category === 'service' ? (
+          <div data-testid="service-warning"><Note toneKey="warn" title="No promotion in a Service campaign">
+            A Service campaign still emails people who unsubscribed from marketing, because it only helps them use their account or trial.
+            Keep every email functional: no offers, no news, no upgrade pitches. It still stops for a bounce, a complaint, an exclusion or a
+            suppressed address. Choosing Service is recorded with your name and the time.
+          </Note></div>
+        ) : (
+          <div className="text-[12px] text-pb-faint -mt-1">
+            If the person an email is meant for (for example the Primary Club Admin) has unsubscribed, it goes to the club's other Club
+            Admins instead, then to the club's other contacts. The Log says why. The person who unsubscribed is never emailed.
+          </div>
+        )}
         <Field label="Notes" hint="Only your team sees this.">
           <TextArea value={form.description} onChange={e => set({ description: e.target.value })} disabled={!editable} rows={2} />
         </Field>
@@ -628,7 +663,7 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
                 <Caption>Clubs that already qualify</Caption>
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input type="radio" name="live-existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                  <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> Clubs that started qualifying today join. Clubs already qualifying at the start of today are left alone (when the entry segment has just been changed, every club that qualifies now is left alone).</span>
                 </label>
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input type="radio" name="live-existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
@@ -650,18 +685,25 @@ const PREVIEW_COLS = 'minmax(180px,1.2fr) minmax(220px,1.6fr) minmax(150px,1fr) 
 const PREVIEW_MIN = 760
 
 function PreviewModal({ seq, onClose, onActivated }) {
-  const [data, setData] = useState(null)
+  // Two views of the same campaign: every club that qualifies now ("any club"), and only the clubs that started
+  // qualifying today ("only new"). The screen shows the one that is chosen and quotes both in the choices.
+  const [views, setViews] = useState({ all: null, only: null })
   const [error, setError] = useState('')
   const [includeExisting, setIncludeExisting] = useState(false) // the default: only new clubs meeting the criteria
   const [busy, setBusy] = useState(false)
+  const rolling = seq.schedule_mode === 'rolling'
   useEffect(() => {
     let live = true
-    api.commsSeqPreview(seq.id).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
+    const all = api.commsSeqPreview(seq.id)
+    const only = rolling ? api.commsSeqPreview(seq.id, { onlyNew: true }) : Promise.resolve(null)
+    Promise.all([all, only])
+      .then(([a, o]) => { if (live) setViews({ all: a, only: o }) })
+      .catch(e => { if (live) setError(e.message) })
     return () => { live = false }
-  }, [seq.id])
+  }, [seq.id, rolling])
 
+  const data = rolling && !includeExisting ? (views.only || views.all) : views.all
   const blocking = data?.blocking || []
-  const rolling = seq.schedule_mode === 'rolling'
   const activate = async () => {
     setBusy(true)
     setError('')
@@ -673,8 +715,10 @@ function PreviewModal({ seq, onClose, onActivated }) {
       setBusy(false)
     }
   }
-  // "Only new clubs meeting the criteria" leaves today's qualifying clubs alone, so nothing is enrolled now.
-  const enrolNow = !rolling || includeExisting
+  // Whether any club would start today under the chosen option. "Only new" can legitimately enrol nobody today.
+  const enrolNow = !rolling || (data?.clubs_to_enrol || 0) > 0
+  const onlyView = views.only
+  const everyone = views.all ? Math.max(0, (views.all.clubs_qualify || 0) - (views.all.already_at_goal || 0)) : 0
   const canActivate = !!data && !data.problem && blocking.length === 0 && !busy
   return (
     <Modal
@@ -699,14 +743,15 @@ function PreviewModal({ seq, onClose, onActivated }) {
             <Note toneKey="warn" className="mb-3">
               {data.trial_ended_clubs} of the clubs that qualify today have a trial that has already ended. {includeExisting || !rolling
                 ? 'If you activate with them included, they get the first email.'
-                : 'They are left alone because you chose only clubs that qualify from now on, but a club whose trial has ended would still join if it newly matched the entry segment.'}
+                : 'Under only new clubs, a club that started qualifying today would still join even if its trial has ended.'}
               {' '}If this campaign is for clubs trialling now, add a rule such as Trial status is in trial to the entry segment.
             </Note>
           )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <StatCard value={data.clubs_qualify} label="Clubs qualify" />
-            <StatCard value={enrolNow ? data.clubs_to_enrol : 0} label="Would be enrolled now" detail={!enrolNow ? 'Only clubs that qualify later are added' : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
-            <StatCard value={enrolNow ? data.contacts_first_email : 0} label="Contacts get the first email" />
+            <StatCard value={data.clubs_to_enrol} label="Would be enrolled now"
+              detail={data.only_new && data.left_alone > 0 ? `${data.left_alone} already qualifying before today left alone` : (data.already_at_goal ? `${data.already_at_goal} already at the goal` : undefined)} />
+            <StatCard value={data.contacts_first_email} label="Contacts get the first email" />
             <StatCard value={data.clubs_without_recipients} label="Clubs with nobody to email" ink={data.clubs_without_recipients ? '#f5b542' : undefined} />
           </div>
           {rolling && (
@@ -714,11 +759,15 @@ function PreviewModal({ seq, onClose, onActivated }) {
               <Caption>Clubs that already qualify</Caption>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={includeExisting} onChange={() => setIncludeExisting(true)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {data.clubs_to_enrol} {data.clubs_to_enrol === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
+                <span><strong className="text-pb-text font-semibold">Any club which has ever met the criteria.</strong> The {everyone} {everyone === 1 ? 'club that qualifies' : 'clubs that qualify'} now start the sequence, then newly qualifying clubs are added.</span>
               </label>
               <label className="flex items-start gap-2.5 text-[13px] text-pb-dim cursor-pointer">
                 <input type="radio" name="existing" checked={!includeExisting} onChange={() => setIncludeExisting(false)} className="mt-1" />
-                <span><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong> The clubs that qualify today are left alone.</span>
+                <span data-testid="only-new-text"><strong className="text-pb-text font-semibold">Only new clubs meeting the criteria.</strong>{' '}
+                  {onlyView?.enrol_basis === 'start_of_today'
+                    ? <>The {onlyView.clubs_to_enrol} {onlyView.clubs_to_enrol === 1 ? 'club' : 'clubs'} that started qualifying today {onlyView.clubs_to_enrol === 1 ? 'starts' : 'start'} the sequence. The {onlyView.left_alone} already qualifying at the start of today {onlyView.left_alone === 1 ? 'is' : 'are'} left alone.</>
+                    : 'There is no start-of-day record for this segment yet, so the clubs that qualify now are left alone. Only clubs that qualify from now on join.'}
+                </span>
               </label>
             </div>
           )}
@@ -731,7 +780,6 @@ function PreviewModal({ seq, onClose, onActivated }) {
               </div>
               <div className="space-y-2">
                 {data.step_plan.map(p => {
-                  const first = p.anchor === 'enrolment' && !p.offset_days
                   return (
                     <div key={p.step} className="rounded-lg border border-pb-hairline px-3.5 py-3" data-testid={`plan-step-${p.step}`}>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -752,7 +800,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                         {enrolNow ? (
                           <>
                             <div className="text-[11.5px] text-pb-faint">
-                              {p.clubs > 0 ? 'For the clubs that qualify today:' : ''}{' '}
+                              {p.clubs > 0 ? (data.only_new ? 'For the clubs that started qualifying today:' : 'For the clubs that qualify today:') : ''}{' '}
                               <strong className="text-pb-text" data-testid={`plan-clubs-${p.step}`}>{p.clubs}</strong> {p.clubs === 1 ? 'club' : 'clubs'}
                               {' · '}
                               <strong className="text-pb-text" data-testid={`plan-contacts-${p.step}`}>{p.contacts}</strong> {p.contacts === 1 ? 'contact' : 'contacts'}
@@ -760,7 +808,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                             {p.dates.length === 0 && <div className="text-pb-faint">No email would go out for this step today.</div>}
                             {p.dates.slice(0, 4).map(d => (
                               <div key={d.date} className="flex flex-wrap justify-between gap-x-4 text-pb-dim">
-                                <span>{first ? 'As soon as you activate' : fmtDay(d.first_at, seq.timezone)}</span>
+                                <span>{fmtDay(d.first_at, seq.timezone)}</span>
                                 <span className="text-pb-faint">{d.clubs} {d.clubs === 1 ? 'club' : 'clubs'}, {d.contacts} {d.contacts === 1 ? 'contact' : 'contacts'}</span>
                               </div>
                             ))}
@@ -768,7 +816,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                           </>
                         ) : (
                           <div className="text-[11.5px] text-pb-faint">
-                            No club is enrolled today. Each club that qualifies later gets this email on its own date.
+                            No club is enrolled today. Each club that qualifies later gets this email on its own date: at the send time that day if it is still ahead, otherwise straight away that day.
                           </div>
                         )}
                         {enrolNow && p.clubs_skipped > 0 && (
@@ -787,14 +835,14 @@ function PreviewModal({ seq, onClose, onActivated }) {
           {!rolling && (
             <Note className="mb-4">This campaign picks its audience afresh on each scheduled run. The table shows who would be picked today.</Note>
           )}
-          {data.rows.length === 0 ? <Empty>No club qualifies today.</Empty> : (
+          {data.rows.length === 0 ? <Empty>{data.only_new && data.left_alone > 0 ? `No club started qualifying today. The ${data.left_alone} already qualifying are left alone.` : 'No club qualifies today.'}</Empty> : (
             <>
-              {!enrolNow && (
+              {data.only_new && data.left_alone > 0 && (
                 <Note className="mb-2" toneKey="calm">
-                  These clubs qualify today and would be left alone. They are listed so you can check the entry segment. Nothing is sent to them.
+                  {data.left_alone} {data.left_alone === 1 ? 'club was' : 'clubs were'} already qualifying at the start of today and {data.left_alone === 1 ? 'is' : 'are'} left alone. They are not listed.
                 </Note>
               )}
-              <div className={enrolNow ? '' : 'opacity-50'} data-testid="preview-rows">
+              <div data-testid="preview-rows">
               <TableWrap>
                 <TableHead cols={PREVIEW_COLS} minWidth={PREVIEW_MIN}>
                   <Cell head first>Club</Cell>
@@ -815,6 +863,7 @@ function PreviewModal({ seq, onClose, onActivated }) {
                       {r.not_emailable.length > 0 && (
                         <div className="text-[11.5px] text-pb-faint">Left out: {r.not_emailable.map(c => `${c.email} (${c.reason})`).join(', ')}</div>
                       )}
+                      {r.fallback && <div className="text-[11.5px]" style={{ color: '#f5b542' }}>{r.fallback}</div>}
                     </Cell>
                     <Cell className="text-pb-dim">
                       {r.send_at ? fmtWhen(r.send_at, seq.timezone) : <span className="text-pb-faint">{r.note || 'Not scheduled'}</span>}
@@ -836,6 +885,62 @@ function PreviewModal({ seq, onClose, onActivated }) {
         </>
       )}
     </Modal>
+  )
+}
+
+/* ── Clubs the campaign cannot reach ─────────────────────────────────── */
+
+// A club whose only matching contacts have unsubscribed (or cannot be emailed) never enters the campaign, and nothing
+// is logged against it. This reads the entry rule without the send gate so those clubs are not invisible.
+function useCannotBeEmailed(seq) {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    let live = true
+    setData(null)
+    api.commsSeqCannotBeEmailed(seq.id).then(r => { if (live) setData(r) }).catch(() => { if (live) setData({ count: 0, rows: [], failed: true }) })
+    return () => { live = false }
+  }, [seq.id, seq.entry_segment_id, seq.category, seq.updated_at])
+  return data
+}
+
+function UnreachableLine({ seq }) {
+  const d = useCannotBeEmailed(seq)
+  if (!d || d.failed || !d.count) return null
+  return (
+    <div className="text-[12.5px]" style={{ color: '#f5b542' }} data-testid="unreachable-line">
+      {d.count} {d.count === 1 ? 'club matches' : 'clubs match'} the entry criteria but {d.count === 1 ? 'has' : 'have'} nobody who can be emailed, so
+      {d.count === 1 ? ' it is' : ' they are'} not in this campaign. Open Recipients to see why.
+    </div>
+  )
+}
+
+function UnreachablePanel({ seq }) {
+  const d = useCannotBeEmailed(seq)
+  if (!d || d.failed || !d.count) return null
+  return (
+    <details className="mb-4 rounded-xl border border-pb-hairline px-3 py-2.5" data-testid="unreachable-panel">
+      <summary className="cursor-pointer text-[13px] font-semibold text-pb-text">
+        {d.count} {d.count === 1 ? 'club matches' : 'clubs match'} the entry criteria but cannot be emailed
+      </summary>
+      <div className="mt-2 text-[12.5px] text-pb-faint">
+        {seq.category === 'service'
+          ? 'Every contact at these clubs is bounced, suppressed or excluded.'
+          : 'Everyone who could receive this campaign at these clubs has unsubscribed or cannot be emailed, so they never enter it and nothing is logged for them. '
+            + 'If the person registers for a trial and leaves the tips tick empty, a Service campaign can still reach them.'}
+      </div>
+      <div className="mt-2 divide-y divide-pb-hairline">
+        {d.rows.map(r => (
+          <div key={r.unit_key} className="py-2" data-testid="unreachable-row">
+            <div className="font-semibold text-pb-text break-words">{r.club}</div>
+            <div className="text-[12.5px] text-pb-dim break-words">{r.reason}</div>
+            <div className="text-[11.5px] text-pb-faint break-words">
+              {r.contacts.map(c => `${c.email || 'No email'} (${c.why.replace(/\.$/, '')})`).join(', ')}
+            </div>
+          </div>
+        ))}
+      </div>
+      {d.count > d.rows.length && <div className="mt-2 text-[11.5px] text-pb-faint">Showing the first {d.rows.length} of {d.count}.</div>}
+    </details>
   )
 }
 
@@ -869,6 +974,7 @@ function Overview({ seq, ov }) {
         <div className="text-[12.5px] text-pb-faint">Last run {fmtWhen(ov.last_run_at, seq.timezone)}{ov.last_run_note ? `. ${ov.last_run_note}` : ''}</div>
       )}
       {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped when the campaign ended or paused for good.</div>}
+      <UnreachableLine seq={seq} />
     </div>
   )
 }
@@ -915,6 +1021,7 @@ function Recipients({ seq, onOpen }) {
           ))}
         </div>
       </div>
+      <UnreachablePanel seq={seq} />
       {error && <div className="text-pb-red text-sm mb-2">{error}</div>}
       {!data && !error && <Empty>Loading…</Empty>}
       {data && data.rows.length === 0 && <Empty>{q || state ? 'Nobody matches that.' : 'No club has been enrolled yet.'}</Empty>}
@@ -1126,8 +1233,10 @@ function CampaignLog({ seq, onOpen }) {
                     {r.entry_segment ? ` · Entered via ${r.entry_segment}` : ''}
                   </div>
                   {r.reason && r.result !== 'sent' && <div className="text-pb-faint break-words">{r.reason}</div>}
+                  {r.recipient_fallback && <div className="break-words" style={{ color: '#f5b542' }} data-testid="log-fallback">{r.recipient_fallback}</div>}
                 </div>
                 <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <Badge toneKey="calm">{r.campaign_type === 'service' ? 'Service' : 'Marketing'}</Badge>
                   <Badge toneKey={LOG_RESULT_TONE[r.result] || 'calm'}>{LOG_RESULT_LABEL[r.result] || r.result}</Badge>
                   {r.delivery && r.delivery !== 'sent' && <DeliveryBadge value={r.delivery} />}
                 </div>
@@ -1299,7 +1408,7 @@ function StepResults({ seq }) {
 
 /* ── One campaign, in the detail pane ───────────────────────────────── */
 
-function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
+function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setToast }) {
   const [seq, setSeq] = useState(null)
   const [ov, setOv] = useState(null)
   const [tab, setTab] = useState(null)
@@ -1308,6 +1417,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   const [openEnrolment, setOpenEnrolment] = useState(null)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [title, setTitle] = useState('')   // the editable heading; saved when you press Enter or click away
 
   const loadSeq = useCallback(async () => {
     const s = await api.commsSeqGet(id)
@@ -1326,6 +1436,26 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
     loadOverview()
     return () => { live = false }
   }, [id, loadOverview])
+
+  useEffect(() => { if (seq) setTitle(seq.name) }, [seq?.name])   // eslint-disable-line react-hooks/exhaustive-deps
+  // The Overview's figures (next email due, clubs enrolled) change as the campaign runs and as its setup is edited, so they are read
+  // again each time the tab is opened, not only when the page loads.
+  useEffect(() => { if (tab === 'overview') loadOverview() }, [tab, loadOverview])
+  const commitTitle = async () => {
+    if (!seq) return
+    const next = title.trim()
+    if (next === seq.name) { setTitle(seq.name); return }
+    if (!next) { setTitle(seq.name); setToast({ title: 'Give the campaign a name', body: 'The name was left as it was.' }); return }
+    try {
+      const saved = await api.commsSeqRename(id, next)
+      setSeq(saved)
+      onChanged()
+      setToast({ title: 'Renamed', body: `The campaign is now called "${saved.name}".` })
+    } catch (e) {
+      setTitle(seq.name)
+      setToast({ title: 'Could not rename', body: e.message })
+    }
+  }
 
   const act = async (fn, done) => {
     setBusy(true)
@@ -1355,6 +1485,18 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       {status === 'active' && <Button size="sm" disabled={busy} icon="pause" onClick={() => act(() => api.commsSeqPause(id), { title: 'Paused', body: 'Nothing will send until you resume.' })}>Pause</Button>}
       {status === 'paused' && <Button size="sm" variant="primary" disabled={busy} icon="play" onClick={() => act(() => api.commsSeqResume(id), { title: 'Resumed', body: 'The campaign picks up where it left off.' })}>Resume</Button>}
       {(status === 'active' || status === 'paused') && <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirmEnd(true)}>End campaign</Button>}
+      <Button size="sm" disabled={busy} title="A new draft with the same setup. It starts with no clubs and no history."
+        onClick={async () => {
+          setBusy(true)
+          try {
+            const copy = await api.commsSeqDuplicate(id)
+            setToast({ title: 'Duplicated', body: `"${copy.name}" is a new draft with the same setup. Nothing is sent until you activate it.` })
+            onDuplicated(copy)
+          } catch (e) {
+            setToast({ title: 'Could not duplicate', body: e.message })
+            setBusy(false)
+          }
+        }}>Duplicate</Button>
       {status === 'draft' && !everRan && (
         <Button size="sm" variant="quiet-danger" disabled={busy} onClick={async () => {
           if (!window.confirm('Delete this draft campaign?')) return
@@ -1374,8 +1516,9 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
   return (
     <>
       <RecordTitleRow
-        readOnly name={seq.name}
-        blurb={`${STATUS_LABEL[status] || status} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
+        name={title} onName={setTitle} placeholder="Name this campaign" ariaLabel="Campaign name"
+        onSubmit={() => document.activeElement?.blur()} onBlur={commitTitle}
+        blurb={`${STATUS_LABEL[status] || status} · ${seq.category === 'service' ? 'Service' : 'Marketing'} · ${seq.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${seq.steps?.length || 0} step${(seq.steps?.length || 0) === 1 ? '' : 's'}`}
         actions={actions}
       />
       <div className="mt-4 mb-5 overflow-x-auto pb-scroll">
@@ -1387,7 +1530,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, setToast }) {
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
         <SetupForm key={`${seq.id}:${seq.updated_at}:${seq.status}`} seq={seq} options={options} editable={editable} live={live}
-          onSaved={s => { setSeq(s); onChanged() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
+          onSaved={s => { setSeq(s); onChanged(); loadOverview() }} onPreview={() => setPreviewing(true)} onToast={setToast} />
       )}
 
       {previewing && (
@@ -1446,7 +1589,9 @@ export default function CommsSequences() {
   const items = (rows || []).map(r => ({
     id: r.id,
     name: r.name,
-    sub: `${STATUS_LABEL[r.status] || r.status} · ${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
+    lead: STATUS_LABEL[r.status] || r.status,
+    leadColor: STATUS_LEAD_COLOR[r.status],
+    sub: `${r.category === 'service' ? 'Service' : 'Marketing'} · ${r.schedule_mode === 'recurring' ? 'Recurring' : 'Rolling'} · ${r.steps?.length || 0} step${(r.steps?.length || 0) === 1 ? '' : 's'}`,
   }))
   const running = (rows || []).filter(r => r.status === 'active').length
 
@@ -1475,7 +1620,8 @@ export default function CommsSequences() {
           {error && <Note toneKey="block" className="mb-4">{error}</Note>}
           {id
             ? <CampaignDetail key={id} id={id} options={options} setToast={setToast} onChanged={reload}
-                onDeleted={() => { reload(); navigate('/admin/comms/campaigns', { replace: true }) }} />
+                onDeleted={() => { reload(); navigate('/admin/comms/campaigns', { replace: true }) }}
+                onDuplicated={copy => { reload(); navigate(`/admin/comms/campaigns/${copy.id}`) }} />
             : <Empty>{rows && rows.length === 0 ? 'No campaigns yet. Start one with New campaign.' : 'Pick a campaign, or start a new one.'}</Empty>}
         </DetailPane>
       </CrudPanes>

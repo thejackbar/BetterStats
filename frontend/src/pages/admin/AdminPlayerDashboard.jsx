@@ -9,6 +9,7 @@ import { PageModules } from './betterselect/SelfServiceLinkPanel'
 import CustomModulesPanel from './playerdash/CustomModulesPanel'
 import DashboardLayoutPanel from './playerdash/DashboardLayoutPanel'
 import FeesPaymentPanel from './playerdash/FeesPaymentPanel'
+import MissingPhonesNote from '../../components/admin/MissingPhonesNote'
 
 // Player Dashboard (BetterStats): the page each player opens with a link and the last four digits of
 // their mobile. It holds their Player Cards and their season, so it needs BetterStats and nothing
@@ -170,9 +171,9 @@ export default function AdminPlayerDashboard() {
                     <b className="text-pb-text">{cov.with_phone}</b> of <b className="text-pb-text">{cov.total}</b> active players have a mobile on file{cfg.require_pin ? ' and can sign in.' : '.'}
                   </div>
                   {cfg.require_pin && noPhone > 0 && (
-                    <div className="mt-2 text-[12.5px] rounded-lg px-3 py-2" style={{ background: 'color-mix(in srgb, var(--pb-amber) 12%, transparent)', color: 'var(--pb-amber)' }}>
-                      {noPhone} player{noPhone === 1 ? '' : 's'} can't sign in without a mobile number. Add numbers on the Players page so they can.
-                    </div>
+                    <MissingPhonesNote count={noPhone} missing={cov.missing}>
+                      {noPhone} player{noPhone === 1 ? '' : 's'} can't sign in without a mobile number. Add their numbers on the Players page so they can.
+                    </MissingPhonesNote>
                   )}
                 </div>
               </div>

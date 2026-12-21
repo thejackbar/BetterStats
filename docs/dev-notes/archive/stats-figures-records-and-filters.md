@@ -3211,7 +3211,52 @@ Proof: `verify_captain_fills.py` 31 passed; against the previous commit 4 passed
 - **Screens.** A found game whose card names a captain or ground shows it with an "On the scorecard" badge and Change; once changed, a line says what it replaces and that Clear goes back to the scorecard. The list pages' copy no longer says the scorecard wins.
 - **Proof.** `verify_typed_captain_wins.py` 18 of 18 on a real Postgres through the route bodies, the view, `iq_team._captaincy`, `votes.eligible_players` and `venue_sql`; the previous commit fails 13 and finishes. `verify_captain_fills` 31 and `verify_statlab_venue` 62 had a "card wins" check each, rewritten to the new rule. `verify_premierships_auto` now builds `v_game_roles` in its harness: 85 pass, and the same 4 fail on the previous commit (its harness lacks `game_exclusions`). `verify_captain_availability` 44, `verify_captain_stats_manual` 18, `verify_manual_game_roles` 57, `verify_match_link_lookup` 23, `verify_vote_landing_own_games` 16. Browser: `verify_match_link_finder_browser.mjs` 28 (Change on a scorecard captain and ground, the wire bodies with `override`), venues 36, captains 17.
 
-### v9.174.3.1: StatLab Dismissal filter "Not out" (Dec 2026)
+## Two stale checks corrected (16 Dec 2026, after v9.174.13)
+
+Two checks failed identically on main and were first reported as app bugs. Neither is.
+
+- `verify_fees_aggregate_players`: "named but with no line in a game called off after play: not charged" predates v9.134.5, which counts a game CA marks ABANDONED after play started for every named player (CA's own totals do: Shaylyn Wijesinghe, 97 against 98), and fees follow `appearance_counts_as_match`. The check now expects the charge.
+- `verify_game_exclusions` "the batting board agrees": the board serves kept rows (`leaderboard_cache`). The mark route rebuilds them through `public_cache.rebuild_after`, which a direct call to the route body skips, so the check read rows kept before the mark (4). Read straight from `get_batting_leaderboard_extended` and the grid, the figure was already 3. `board()` in the suite now rebuilds the kept rows first, as the dependency's job does. A suite that reads a kept board after a direct route-body call must do the same.
+
+## v9.174.17.1: a partnership listed twice on Records (name spelt two ways)
+
+Reported: the club's record stand (254 for the 1st wicket, One Day Grade 2, 2016/17) showed as rows 1 and 2 of the Top 25, as "Matt Campbell & Mark Hullett" and "Matthew Campbell & Mark Hullett". One row came from the scorecard and the other from the club's typed or CSV-imported `manual_partnership_records` row, which keeps the name as typed. `dedup_partnerships` keyed on the exact name pair, so the two survived on the top 25 and each wicket's top 10. The best-per-grade table keeps one row per wicket, which is why the stand doubled on some boards and not others.
+
+The de-dup now matches a pair by player ids, exact names, or surname plus first initial, under the same runs, wicket, grade and season, and a typed record linked to a match against that match's row. Game rows still come first, so the scorecard row (with its `game_id`) is the one kept. A typed record the import could not match to players ("Campbell, M") is caught by the loose key.
+
+Not changed: the CSV import's own duplicate check (`club_admin.py`, partnership records import) still compares typed names to typed names and needs a grade name match to see a synced stand, so the typed row stays stored. It is the club's hand-typed data and is left alone; it is now hidden only where it repeats a scorecard stand.
+
+Check: `backend/verification/verify_records_partnership_name_variant_dedup.py` (9 pass; control on the previous commit fails the three duplicate checks with the reported two rows).
+
+## StatLab: a filter with no number says so, Bottom N, partnerships of 0 (v9.174.18)
+
+Reported with a screenshot: Partnerships with "Runs exactly 0" still listed 254, 244 and so on, and the badge read "No filters". The backend always handled 0 (the control run's "runs equal 0 returns only zeros" passed on the old code). The value box's placeholder was "0", so an empty box looked typed, and `treeLeafCount` correctly left the empty leaf out of the request.
+
+- `FilterLeaf` placeholder is now "number" with `aria-label="Filter value"`; a leaf with a metric and no value gets an amber border, and `FilterBar` shows `empty-filter-note` ("One filter has no number yet, so it is left out of the results...").
+- `dirLabel`/`limitLabel`: direction buttons read "Highest first"/"Lowest first" ("Newest"/"Oldest" for a date sort), the Limit select reads "Top N", "Bottom N" when ascending, "First N" for a date sort. The preset description reads "Sorted by X, highest first."
+- `partnership_list` gains `sort_extra: ("played_at",)`; `query_partnership_list` orders `{sort} NULLS LAST, runs DESC, played_at DESC, partnership_row_id`. New quick start "Partnerships of 0" (date, newest first, 500 rows, runs eq 0). Presets can now carry `limit`. `frontend/verification/fixtures/statlab_schema.json` regenerated (only that sort changed).
+
+Checks: `frontend/verification/verify_statlab_zero_partnerships_browser.mjs` 19/0 (control build 7/12, failing on the placeholder 0, the wording and the missing quick start), `backend/verification/verify_dismissal_overrides_statlab.py` section 2.
+
+## StatLab Families reports said "System refreshing" (v9.174.18.1)
+
+Reported (Applecross, screenshot): Most matches by family (career) in StatLab showed "System refreshing. Please wait a moment…". That text is nginx's `@backend_down` answer when the backend has not replied to `/api/` inside 60 seconds (`frontend/nginx.conf`), so the query was timing out, not failing.
+
+`query_family_career` and `query_family_season` join `v_effective_player_season_stats` to `players` by `player_id`, and since 30d47af (8 December 2026) `_family_covered_ctes` joins `v_effective_batting_innings` and `v_effective_bowling_spells` the same way. None of those joins is pushed into the views, so each request read every club's season rows and innings on the platform (rule 11). On the 36,000-game harness with the views as the lifespan leaves them, the old code took 3.3s for each career report and 76 to 82s for each season report; production holds more.
+
+Fix: `_family_member_ids` reads the club's family members once, and every view read in the two targets adds `player_id = ANY(CAST(:fam_pids AS uuid[]))` (in the pss join condition for career, so a family whose rows are all out of scope still lists at zero). The list is not scoped by `players.organisation_id`; each query keeps its own scoping. `family_grade` reads through `_player_agg_innings_cte` and was already about 2s; unchanged.
+
+Check: `backend/verification/verify_statlab_family_speed.py` (reuses `verify_statlab_speed.py`'s platform build, applies `superseded_ddl` and the lifespan's two `family_members` indexes, seeds one family per three players in every club). Fixed: 13 pass, career 0.75s, season 1.5s, grade 1.9s. Control on the previous commit with `CONTROL=1`: career 3.3s, season about 80s; without it the season reports fail the 5s bound. The two row dumps are byte-identical. Harness traps: the base build makes the views from migration text, which lacks the fielding view's `sub_only` (family_grade fails on it), and `create_all` makes neither `ix_family_members_player` nor `ix_family_members_family`, without which the covered CTEs probe the unique index and career reads 3s on fixed code too.
+
+## StatLab: Partnerships by family members (v9.175.5)
+
+Asked for (Applecross): partnerships by family members in the Families list. New derived report `family_partnerships`, "Partnerships by family members", last in the Families group of `StatLab.jsx`, in `PAIR_DERIVED` (rows read "A & B", the count says PAIRS) and `DERIVED_GUIDE` (match filters only, no player picker). One row per stand where both batters are in one of the club's families (`families`/`family_members`, by organisation), both batters the club's players, club innings only, biggest first. A pair listed together in two families reads under `MIN(name)`. Columns: pair, FAMILY, RUNS, WKT, VS, GRADE, DATE.
+
+Plan trap: the first version bound `_family_member_ids` into `v_effective_partnerships` (`batter1_id = ANY(...) AND batter2_id = ANY(...)`). Correct, but the planner estimated two stands for 40,000, materialised them and looped the 36,000-game universe over them: 95s on the suite, 161s under EXPLAIN ANALYZE. The shipped query reads the way `query_partnership_list` does (game universe, stands by `game_id`, then a hash join to a materialised `fam_pairs` CTE of every ordered pair of two members of one family): 0.48s.
+
+Checks: `backend/verification/verify_statlab_family_partnerships.py` (14 pass on the 36,000-game database with 720,000 seeded stands; the expected list is worked out from the base tables; a cross-family stand is shown left out while `partnership_list` has it; a season filter narrows it). Control on the previous commit: the route answers 400 "Unknown derived query". `frontend/verification/verify_statlab_family_partnerships_browser.mjs` 10 pass on the production build (listed after the seven presets, the request on the wire, the pair and FAMILY columns, 390px). `fixtures/statlab_schema.json` regenerated from `statlab.schema()`; the only difference is the new report.
+
+### v9.177.0.1: StatLab Dismissal filter "Not out" (Dec 2026)
 
 - **Report.** Payneham, Lily Thompson: 38 not outs in StatLab, 4 with Dismissal set to Not out (Neil guessed retired not out).
 - **Cause.** The Not Outs column counts `bi.not_out` (services/dismissal.py: not out, retired not out, retired hurt). `_dismissal_match_sql` fell through to an exact text match, `LOWER(dismissal_type) = 'not out'`, which keeps only CA's plain not outs. A club scorecard stores a not out with a blank dismissal, and a retirement carries its own text, so both fell out.

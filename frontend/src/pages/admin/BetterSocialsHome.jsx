@@ -11,6 +11,7 @@ const BRAND = moduleBrand('socials')
 // or shows an upsell when the plan doesn't include it.
 
 function ModuleName({ name }) {
+  if (!name.startsWith('Better')) return <span className="font-display font-bold text-lg">{name}</span>
   return (
     <span className="font-display font-bold text-lg">
       Better<span style={{ color: 'var(--pb-accent)' }}>{name.slice('Better'.length)}</span>
@@ -65,6 +66,10 @@ export default function BetterSocialsHome() {
           <SubCard
             name="BetterPosts" to="/admin/social-post" entitled={hasModule(MODULE.SOCIALS)}
             blurb="Auto-post lineups, scorecards, milestones and match summaries."
+          />
+          <SubCard
+            name="Mid Season Review" to="/admin/season-review" entitled={hasModule(MODULE.SOCIALS)}
+            blurb="Your season so far, read live from your games, turned into a carousel of posts."
           />
         </div>
       </div>

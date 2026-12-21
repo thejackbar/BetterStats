@@ -22,6 +22,9 @@
 //   * Log: every filter (dates, club, contact, template, segment, step, result) reaches the wire, rows are grouped under
 //     date headings, Export CSV asks for the same filters, a row opens the history drawer, and nothing overflows at 390px;
 //   * Steps and templates renders a row per template with delivered and bounced;
+//   * The title is editable in any state: Enter or clicking away sends one rename request, an empty name is put back, a taken
+//     name shows the server's message, and the Setup name box follows without dropping other unsaved edits;
+//   * Duplicate (running or ended) POSTs once, opens the new draft on Setup and says nothing is sent until it is activated;
 //   * A running campaign's Setup is editable: Save changes asks first and explains what happens to clubs in it, the entry
 //     segment choice reaches the wire, steps keep their ids; Pause POSTs /pause and the campaign stays editable;
 //   * End campaign asks first, then POSTs /end;
@@ -56,8 +59,11 @@ const OPTIONS = {
 }
 let SEQS = []
 let ROLE = 'super_admin'
+let RENAME_CONFLICT = false
+let NEXT_AT = null   // the stubbed 'next email due', changed to stand for the server recalculating it
+let ONLY_NEW_FALLBACK = false   // no start-of-day record for the segment: everyone qualifying now is left alone
 let INTERNAL = true
-const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [] }
+const sent = { summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [], overview: 0 }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -106,7 +112,7 @@ const OVERVIEW = {
   enrolled: 3, unique_clubs: 3, active: 2, completed: 0, goal_reached: 1, stopped: 0, held: 0,
   unique_contacts_emailed: 3, clubs_emailed: 3, emails_sent: 7, emails_failed: 1, emails_skipped: 1, emails_in_flight: 0, delivered: 5, bounced: 1,
 }
-const PREVIEW = { clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
+const PREVIEW = { only_new: false, enrol_basis: null, left_alone: 0, clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 11, clubs_with_recipients: 10, clubs_without_recipients: 1,
   contacts_first_email: 10, trial_ended_clubs: 4,
   step_plan: [
     { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, recipient_mode: 'primary_admin', recipient_roles: [], clubs: 10, contacts: 10, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 1, skip_reasons: [],
@@ -132,6 +138,16 @@ const LOG = {
       template: 'Trial welcome', segment: null, entry_segment: 'Trialling now', result: 'sent', reason: null, delivery: 'sent' },
   ],
 }
+
+// "Only new clubs meeting the criteria": one club started qualifying today, ten were already qualifying at the start of today.
+const PREVIEW_ONLY = { only_new: true, enrol_basis: 'start_of_today', left_alone: 10, clubs_qualify: 12, already_at_goal: 1, clubs_to_enrol: 1,
+  clubs_with_recipients: 1, clubs_without_recipients: 0, contacts_first_email: 1, trial_ended_clubs: 0,
+  step_plan: [
+    { step: 0, name: 'Welcome', anchor: 'enrolment', offset_days: 0, recipient_mode: 'primary_admin', recipient_roles: [], clubs: 1, contacts: 1, clubs_skipped: 0, clubs_no_template: 0, clubs_no_recipient: 0, skip_reasons: [],
+      dates: [{ date: '2026-12-09', first_at: '2026-12-09T09:30:00+00:00', clubs: 1, contacts: 1 }], templates: [{ template: 'Trial welcome', clubs: 1, contacts: 1 }] },
+  ], shown: 1, problem: null, blocking: [],
+  rows: [{ unit_key: 'club:2', club: 'Bravo CC', already_enrolled: false, recipients: [{ name: 'Bob Admin', email: 'bob@bravo.test' }],
+    not_emailable: [], note: null, send_at: '2026-12-09T09:30:00+00:00', step: 'Welcome', template: 'Trial welcome', matched_segment: null, trial_days_left: 14 }] }
 
 const routes = (page) => page.route('**/api/**', async (route) => {
   const req = route.request()
@@ -172,7 +188,25 @@ const routes = (page) => page.route('**/api/**', async (route) => {
         return json(live ? { ...SEQS[0], impact: { clubs_in_campaign: 3, clubs_moved: 1, clubs_finishing: 0, enrolled_now: 0, notes: [] } } : SEQS[0])
       }
     }
-    if (/\/preview$/.test(path)) { sent.preview++; return json(PREVIEW) }
+    if (/\/name$/.test(path) && method === 'PATCH') {
+      const nm = JSON.parse(body).name
+      sent.rename.push(nm)
+      if (RENAME_CONFLICT) return json({ detail: 'A campaign with that name already exists.' }, 409)
+      SEQS[0] = { ...SEQS[0], name: nm.trim() }
+      return json(SEQS[0])
+    }
+    if (/\/duplicate$/.test(path)) {
+      sent.dup++
+      const copy = baseSeq({ id: 'seq-dup', name: `${SEQS[0].name} (copy)`, status: 'draft', entry_segment_id: SEQS[0].entry_segment_id, steps: SEQS[0].steps })
+      SEQS = [...SEQS, copy]
+      return json(copy)
+    }
+    if (/\/preview$/.test(path)) {
+      const onlyNew = new URL(url).searchParams.get('only_new') === 'true'
+      sent.preview++; sent.previewModes.push(onlyNew ? 'only' : 'all')
+      if (onlyNew && ONLY_NEW_FALLBACK) return json({ ...PREVIEW_ONLY, enrol_basis: 'activation_moment', clubs_to_enrol: 0, left_alone: 11, contacts_first_email: 0, step_plan: [], rows: [] })
+      return json(onlyNew ? PREVIEW_ONLY : PREVIEW)
+    }
     if (/\/activate$/.test(path)) {
       sent.activate = JSON.parse(body)
       SEQS[0] = { ...SEQS[0], status: 'active', activated_at: '2026-12-08T20:00:00+00:00' }
@@ -180,7 +214,7 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     }
     if (/\/pause$/.test(path)) { sent.pause++; SEQS[0] = { ...SEQS[0], status: 'paused' }; return json({ status: 'paused' }) }
     if (/\/end$/.test(path)) { sent.end++; SEQS[0] = { ...SEQS[0], status: 'ended' }; return json({ status: 'ended' }) }
-    if (/\/overview$/.test(path)) return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft' })
+    if (/\/overview$/.test(path)) { sent.overview++; return json({ ...OVERVIEW, status: SEQS[0]?.status || 'draft', next_activity_at: NEXT_AT || OVERVIEW.next_activity_at }) }
     if (/\/log\.csv$/.test(path)) {
       sent.csv.push(Object.fromEntries(new URL(url).searchParams))
       return route.fulfill({ status: 200, contentType: 'text/csv', headers: { 'content-disposition': 'attachment; filename="trial-onboarding-log.csv"' }, body: 'Date,Time\n2026-12-09,09:00\n' })
@@ -327,16 +361,25 @@ const run = async () => {
     // ── Preview and activate ────────────────────────────────────────────────
     await clickIf(page, 'button:has-text("Preview and activate")', 1200)
     t = await text(page)
-    check('the safe choice is pre-selected: only new clubs meeting the criteria, and nobody is enrolled now',
-      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked())
-        && /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 300))
+    check('the safe choice is pre-selected: only new clubs meeting the criteria',
+      (await page.locator('input[name="existing"]').nth(1).isChecked()) && !(await page.locator('input[name="existing"]').nth(0).isChecked()), t.slice(0, 300))
+    check('opening the preview asks the server for both views: every club, and only the clubs that started qualifying today',
+      sent.previewModes.includes('all') && sent.previewModes.includes('only') && sent.preview === 2, JSON.stringify(sent.previewModes))
+    check('by default it shows only the club that started qualifying today, and how many were already qualifying',
+      /1\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /10 already qualifying before today left alone/i.test(t) && /12\s*\n?\s*CLUBS QUALIFY/i.test(t), t.slice(0, 500))
+    check('the choice says who joins: the clubs that started qualifying today, and the ones already qualifying at the start of today are left alone',
+      /The 1 club that started qualifying today starts the sequence\. The 10 already qualifying at the start of today are left alone/.test(await page.locator('[data-testid="only-new-text"]').innerText().then(x => x.replace(/\n/g, ' '))), t.slice(0, 500))
+    check('only the new club is listed, with its first send at the send time, and the others are not listed',
+      /Bravo CC/.test(t) && !/Alpha CC/.test(t) && /10 clubs were already qualifying at the start of today and are left alone\. They are not listed/.test(t.replace(/\n/g, ' ')), t.slice(0, 600))
+    check('the step plan says it is for the clubs that started qualifying today',
+      /For the clubs that started qualifying today:/.test(t) && (await page.locator('[data-testid="plan-clubs-0"]').innerText()) === '1', t.slice(0, 600))
     await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
     await page.waitForTimeout(300)
     t = await text(page)
-    check('Preview POSTs /preview and shows the three figures',
-      sent.preview === 1 && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
+    check('choosing "any club" shows everyone who qualifies and no left-alone note',
+      /11\s*\n?\s*WOULD BE ENROLLED/i.test(t) && /12\s*\n?\s*CLUBS QUALIFY/i.test(t) && /10\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t) && !/left alone\. They are not listed/.test(t.replace(/\n/g, ' ')), t.slice(0, 400))
     check('the preview names the club, recipient, template and send date', /Alpha CC/.test(t) && /ann@alpha\.test/.test(t) && /Trial welcome/.test(t))
-    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on/.test(t))
+    check('the preview offers both enrolment choices', /Any club which has ever met the criteria/.test(t) && /Only new clubs meeting the criteria/.test(t) && !/Include them/.test(t) && !/qualify from now on\.<\/strong>/.test(t))
     check('the preview warns that clubs with a finished trial would be emailed',
       /4 of the clubs that qualify today have a trial that has already ended/i.test(t) && /they get the first email/i.test(t), t.slice(0, 300))
     check('the preview shows, per email step, how many clubs and contacts get it and the dates',
@@ -345,24 +388,10 @@ const run = async () => {
     check('each step in the preview says who it goes to',
       /To: The Primary Club Admin/.test(await page.locator('[data-testid="plan-to-0"]').innerText()) && /To: contacts with the role Treasurer/.test(await page.locator('[data-testid="plan-to-1"]').innerText()))
     check('a step says how many clubs skip it and why', /2 clubs skip this step: This step was for 7 days left/.test(t))
-    await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
-    await page.waitForTimeout(300)
-    t = await text(page)
-    check('choosing "only from now on" drops the per-step dates and says each later club gets its own',
-      (await page.locator('[data-testid="plan-clubs-0"]').count()) === 0 && /No club is enrolled today\. Each club that qualifies later gets this email on its own date/.test(t)
-        && !/Wed, 9 Dec 2026/.test(t))
+    check('the first email is timed in words: at the send time on the day the club joins, or straight away if it has passed',
+      /At the send time on the day the club joins, or straight away if that time has passed/.test(t) && !/As soon as the club joins/.test(t) && !/As soon as you activate/.test(t), t.slice(0, 500))
     check('each step states its timing in words, and the section says dates move per club',
-      /3 days before the trial ends|7 days before the trial ends/.test(t) && /As soon as the club joins/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
-    check('choosing "only from now on" shows nothing enrolled now and no first emails (the figures follow the choice)',
-      /0\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && /0\s*\n?\s*CONTACTS GET THE FIRST EMAIL/i.test(t), t.slice(0, 400))
-    check('the club list is marked as left alone and dimmed', /would be left alone/i.test(t)
-      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) < 1)
-    await page.locator('input[name="existing"]').nth(0).check().catch(() => {})
-    await page.waitForTimeout(300)
-    t = await text(page)
-    check('choosing "include them" brings the figures back and removes the dimming',
-      /11\s*\n?\s*WOULD BE ENROLLED NOW/i.test(t) && !/would be left alone/i.test(t)
-      && (await page.locator('[data-testid="preview-rows"]').evaluate(el => getComputedStyle(el).opacity)) === '1', t.slice(0, 400))
+      /3 days before the trial ends|7 days before the trial ends/.test(t) && /A club that joins later gets its own\s+dates/.test(t.replace(/\n/g, ' ')), t.slice(0, 300))
     await page.locator('input[name="existing"]').nth(1).check().catch(() => {})
     await clickIf(page, 'button:has-text("Activate campaign")', 1200)
     check('choosing "only from now on" sends include_existing:false', sent.activate && sent.activate.include_existing === false, JSON.stringify(sent.activate))
@@ -489,6 +518,14 @@ const run = async () => {
       const a = list.getBoundingClientRect(), b = detail && detail.getBoundingClientRect()
       return b ? { listLeft: a.left, listRight: a.right, detailLeft: b.left, sameRow: Math.abs(a.top - b.top) < 4 } : null
     })
+    const leads = await page.evaluate(() => Array.from(document.querySelectorAll('.ch-listpane [data-testid="row-lead"]')).map(e => ({ t: e.innerText.trim().toLowerCase(), c: getComputedStyle(e).color, w: getComputedStyle(e).fontWeight })))
+    const green = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return !!m && +m[2] > +m[1] + 30 && +m[2] > +m[3] + 20 }
+    const amber = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return !!m && +m[1] > 200 && +m[2] > 140 && +m[3] < 120 }
+    const run = leads.find(l => l.t === 'running'), pau = leads.find(l => l.t === 'paused'), dra = leads.find(l => l.t === 'draft')
+    if (process.env.SHOTS) await page.locator('.ch-listpane').screenshot({ path: `${process.env.SHOTS}/campaigns-rail-status.png` })
+    check('in the list a RUNNING campaign is green and bold, so it cannot be mistaken for a draft', !!run && green(run.c) && +run.w >= 600, JSON.stringify(leads))
+    check('a paused campaign is amber', !!pau && amber(pau.c), JSON.stringify(leads))
+    check('a draft is not coloured like a running one', !!dra && !green(dra.c) && !amber(dra.c), JSON.stringify(leads))
     check('the detail pane sits to the right of the rail on the same row', layout && layout.sameRow && layout.detailLeft >= layout.listRight - 1, JSON.stringify(layout))
     let t = await text(page)
     check('the selected campaign shows in the detail pane', /Trial onboarding/.test(t) && /Overview/.test(t))
@@ -520,10 +557,10 @@ const run = async () => {
     let t = await text(page)
     check('a running campaign can be edited: Setup says so and offers Save changes (no Preview and activate)',
       /you can change any part of it/i.test(t) && /Save changes/.test(t) && !/Preview and activate/.test(t) && !/cannot be edited/.test(t), t.slice(0, 300))
-    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]').isEnabled().catch(() => false))
+    check('the fields of a running campaign are enabled', await page.locator('input[value="Trial onboarding"]:not([aria-label="Campaign name"])').isEnabled().catch(() => false))
     // Rename, add an email, remove the existing one's template row: the confirm says what will happen.
     sent.updates = []
-    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v2').catch(() => {})
+    await page.fill('input[value="Trial onboarding"]:not([aria-label="Campaign name"])', 'Trial onboarding v2').catch(() => {})
     check('Save changes waits until something changed', !(await page.locator('button:has-text("Save changes")').first().isDisabled()))
     await clickIf(page, 'button:has-text("Add an email")', 300)
     await clickIf(page, 'button:has-text("Save changes")', 500)
@@ -566,6 +603,123 @@ const run = async () => {
     await ctx.close()
   }
 
+  // ── No start-of-day record: the safe fallback is said out loud ───────────────
+  {
+    SEQS = [baseSeq({ status: 'draft', entry_segment_id: 'seg-trial',
+      steps: [{ id: 's1', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    ONLY_NEW_FALLBACK = true
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    await clickIf(page, 'button:has-text("Preview and activate")', 1200)
+    const t = (await text(page)).replace(/\n/g, ' ')
+    check('with no start-of-day record it says so, and that clubs qualifying now are left alone',
+      /There is no start-of-day record for this segment yet, so the clubs that qualify now are left alone/.test(t) && /0\s*WOULD BE ENROLLED NOW/i.test(t), t.slice(0, 600))
+    check('and the list says nobody is enrolled today', /No club qualifies today|No club started qualifying today/.test(t), t.slice(0, 600))
+    check('no page errors in the fallback view', errors.length === 0, errors.join(' | '))
+    ONLY_NEW_FALLBACK = false
+    await ctx.close()
+  }
+
+  // ── The Overview follows a change made in Setup, without a refresh ────────────
+  {
+    NEXT_AT = null
+    SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    let t = await text(page)
+    check('the Overview shows the next email time the server reports', /Next email due: 15 Dec 2026, 6:00 am/.test(t), t.slice(0, 300))
+    const before = sent.overview
+    await clickIf(page, 'button:has-text("Setup")', 600)
+    await page.fill('input[value="09:00"]', '10:00').catch(() => {})
+    NEXT_AT = '2026-12-16T02:00:00+00:00'           // 10:00 Perth, as the server now reports after the save
+    await clickIf(page, 'button:has-text("Save changes")', 500)
+    await page.locator('div[role="dialog"] button:has-text("Save changes")').click().catch(() => {})
+    await page.waitForTimeout(900)
+    check('saving in Setup reads the Overview again', sent.overview > before, `${before} -> ${sent.overview}`)
+    await clickIf(page, 'button:has-text("Overview")', 800)
+    t = await text(page)
+    check('the Overview then shows the new next email time (10:00 am), with no page refresh', /Next email due: 16 Dec 2026, 10:00 am/.test(t), t.slice(0, 400))
+    check('no page errors when the setup changes', errors.length === 0, errors.join(' | '))
+    NEXT_AT = null
+    await ctx.close()
+  }
+
+  // ── Rename from the title, in any state ──────────────────────────────────────
+  {
+    SEQS = [baseSeq({ name: 'Trial Nurturing (copy)', status: 'draft', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'enrolment', offset_days: 0, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    sent.rename = []; sent.updates = []; RENAME_CONFLICT = false
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    const title = page.locator('input[aria-label="Campaign name"]')
+    check('the campaign title is editable', (await title.count()) === 1 && await title.isEditable(), String(await title.count()))
+    check('it shows the current name', (await title.inputValue()) === 'Trial Nurturing (copy)')
+    // Something typed in Setup and not yet saved must survive a rename from the title.
+    await page.locator('textarea').first().fill('keep this note').catch(() => {})
+    await title.fill('Trial Nurturing - Group1')
+    check('typing in the title sends nothing yet', sent.rename.length === 0)
+    await title.press('Enter')
+    await page.waitForTimeout(900)
+    check('Enter saves the new name with one request carrying just the name', sent.rename.length === 1 && sent.rename[0] === 'Trial Nurturing - Group1' && sent.updates.length === 0, JSON.stringify(sent.rename))
+    let t = await text(page)
+    check('a toast says it was renamed', /Renamed/.test(t) && /Trial Nurturing - Group1/.test(t), t.slice(0, 300))
+    const rail = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('the list on the left shows the new name', /Trial Nurturing - Group1/.test(rail) && !/\(copy\)/.test(rail), rail.slice(0, 160))
+    check('the name box in Setup follows the title', (await page.locator('input[value="Trial Nurturing - Group1"]').count()) >= 2, String(await page.locator('input[value="Trial Nurturing - Group1"]').count()))
+    check('and a note typed in Setup and not saved is still there', (await page.locator('textarea').first().inputValue()) === 'keep this note')
+    // Clicking away saves too; an empty name is put back, with no request.
+    sent.rename = []
+    await title.fill('   ')
+    await page.locator('h1, body').first().click({ position: { x: 5, y: 5 } }).catch(() => {})
+    await page.locator('button:has-text("Duplicate")').focus().catch(() => {})
+    await page.waitForTimeout(700)
+    check('an empty name is put back and nothing is sent', sent.rename.length === 0 && (await title.inputValue()) === 'Trial Nurturing - Group1', `${sent.rename.length} ${await title.inputValue()}`)
+    // A name that is taken is refused with the server's words, and the old name returns.
+    RENAME_CONFLICT = true
+    await title.fill('Taken name')
+    await title.press('Enter')
+    await page.waitForTimeout(800)
+    t = await text(page)
+    check('a taken name says so and the old name comes back', /already exists/.test(t) && (await title.inputValue()) === 'Trial Nurturing - Group1', await title.inputValue())
+    check('no page errors when renaming', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+  for (const [status, extra] of [['active', { activated_at: '2026-12-08T20:00:00+00:00' }], ['ended', { activated_at: '2026-12-01T20:00:00+00:00', ended_at: '2026-12-05T20:00:00+00:00' }]]) {
+    SEQS = [baseSeq({ name: 'Old name', status, entry_segment_id: 'seg-trial', steps: [], ...extra })]
+    sent.rename = []; RENAME_CONFLICT = false
+    const { ctx, page } = await open(browser, '/admin/comms/campaigns/seq-1')
+    const title = page.locator('input[aria-label="Campaign name"]')
+    await title.fill('New name')
+    await title.press('Enter')
+    await page.waitForTimeout(800)
+    check(`a ${status} campaign can be renamed from its title`, sent.rename.length === 1 && sent.rename[0] === 'New name', JSON.stringify(sent.rename))
+    await ctx.close()
+  }
+
+  // ── Duplicate: a running campaign becomes a new draft, opened for editing ─────
+  {
+    SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
+      steps: [{ id: 'step-welcome', name: 'Welcome', anchor: 'trial_end', offset_days: 14, variants: [{ template_id: 'tpl-welcome', segment_id: null }] }] })]
+    sent.dup = 0
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns/seq-1')
+    check('a running campaign has a Duplicate button', (await page.locator('button:has-text("Duplicate")').count()) === 1)
+    await page.locator('button:has-text("Duplicate")').click().catch(() => {})
+    await page.waitForTimeout(1200)
+    let t = await text(page)
+    check('Duplicate POSTs to the duplicate route once', sent.dup === 1, String(sent.dup))
+    check('it opens the new copy (the URL is the copy\'s id)', /\/admin\/comms\/campaigns\/seq-dup$/.test(page.url()), page.url())
+    check('the toast says it is a new draft and nothing is sent until it is activated', /Duplicated/.test(t) && /Nothing is sent until you activate it/.test(t), t.slice(0, 300))
+    check('the copy opens as an editable draft on Setup', /1\. NAME AND GOAL/i.test(t) && /Preview and activate/.test(t) && /Save draft/.test(t), t.slice(0, 300))
+    const rail = await page.evaluate(() => (document.querySelector('.ch-listpane') || {}).innerText || '')
+    check('both the original and the copy are in the list', /Trial onboarding \(copy\)/.test(rail) && /Trial onboarding\b/.test(rail), rail.slice(0, 200))
+    check('no page errors when duplicating', errors.length === 0, errors.join(' | '))
+    await ctx.close()
+  }
+  {
+    SEQS = [baseSeq({ status: 'ended', activated_at: '2026-12-01T20:00:00+00:00', ended_at: '2026-12-05T20:00:00+00:00', entry_segment_id: 'seg-trial', steps: [] })]
+    const { ctx, page } = await open(browser, '/admin/comms/campaigns/seq-1')
+    check('an ended campaign can be duplicated too', (await page.locator('button:has-text("Duplicate")').count()) === 1)
+    await ctx.close()
+  }
+
   // ── 390px: nothing may push the page sideways ─────────────────────────────
   {
     SEQS = [baseSeq({ status: 'active', activated_at: '2026-12-08T20:00:00+00:00', entry_segment_id: 'seg-trial',
@@ -580,7 +734,7 @@ const run = async () => {
       check(`${tab} has no horizontal page overflow at 390px`, (await overflow(page)) <= 1, String(await overflow(page)))
     }
     await clickIf(page, 'button:has-text("Setup")', 600)
-    await page.fill('input[value="Trial onboarding"]', 'Trial onboarding v3').catch(() => {})
+    await page.fill('input[value="Trial onboarding"]:not([aria-label="Campaign name"])', 'Trial onboarding v3').catch(() => {})
     await clickIf(page, 'button:has-text("Add an email")', 300)
     await clickIf(page, 'button:has-text("Save changes")', 600)
     check('the running-campaign save confirmation shows at 390px', (await page.locator('[data-testid="live-save-confirm"]').count()) === 1)

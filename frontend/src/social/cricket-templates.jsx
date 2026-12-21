@@ -20,6 +20,7 @@ import { pickHero } from '../lib/playerShots'
 import { realComp as realCompOf, tileCode } from './postText'
 import { FitLine } from './kit'
 import { EDGE, CREDIT_H } from './postTokens'
+import { Hollow } from './hollowText'
 
 // The BetterCricket credit mark used in every template's footer — the real
 // brand logo (black on a light footer, white on a dark one), no wordmark text.
@@ -73,8 +74,25 @@ function widestTextLine(node) {
       if (l) { l.left = Math.min(l.left, b.left); l.right = Math.max(l.right, b.right) } else lines.push({ mid: (b.top + b.bottom) / 2, left: b.left, right: b.right })
     }
   }
-  return lines.reduce((w, l) => Math.max(w, l.right - l.left), 0)
+  // Client rects are drawn size: in the editor the poster sits inside a scaled
+  // preview, so bring the width back to the layout's own pixels before comparing
+  // it with clientWidth.
+  const drawn = node.getBoundingClientRect().width
+  const scale = node.offsetWidth > 0 && drawn > 0 ? drawn / node.offsetWidth : 1
+  return lines.reduce((w, l) => Math.max(w, l.right - l.left), 0) / scale
 }
+
+// Room a fitted line keeps for the phone export. A phone draws each letter a
+// little wider than the screen it was measured on (the audit models it as 2.5% of
+// the font size per letter), and the export pins the box, so a line fitted to the
+// last pixel loses its last letter or two (or a headline wraps onto one more
+// line). `slack={EXPORT_SLACK}` fits the text with its letters already that much
+// wider, so a short word keeps its size and a long name gives up only what it
+// needs. Mark the row it shares with other text `data-fit-row` and that text is
+// widened too while measuring, since it takes more of the row in the export.
+// verification/check_text_fit.mjs PINCH=1 finds the lines that need it.
+export const EXPORT_SLACK = 'export'
+export const EXPORT_PINCH = 0.025
 
 // `slack` keeps that share of the width free (0.04 = 4%) for a line that must
 // survive a device drawing it wider when the PNG is made; 0 fits to the edge.
@@ -109,6 +127,35 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       if (lines > 1) { node.style.display = 'block'; node.style.webkitLineClamp = 'unset' }
       let next = max
       node.style.fontSize = next + 'px'
+      // EXPORT_SLACK: measure with the letters drawn as wide as the phone export
+      // draws them, so the size chosen still fits (and still wraps to the same
+      // lines) there. Restored once the size is found.
+      const pinch = slack === EXPORT_SLACK
+      const prevLs = node.style.letterSpacing
+      let lsPx = 0, lsEm = 0
+      if (pinch) {
+        const declared = String(prevLs || '')
+        const computed = parseFloat(getComputedStyle(node).letterSpacing) || 0
+        if (declared.endsWith('em')) lsEm = parseFloat(declared) || 0
+        else lsPx = computed
+      }
+      const widen = () => { if (pinch) node.style.letterSpacing = (lsPx + (lsEm + EXPORT_PINCH) * next) + 'px' }
+      widen()
+      // Text beside this line grows in the export too: a figure at the end of a
+      // row, a big XI beside a wordmark. Inside a row marked data-fit-row, draw
+      // that text as wide while measuring, so the room it takes is counted.
+      const neighbours = []
+      const row = pinch ? node.closest('[data-fit-row]') : null
+      if (row) {
+        for (const el of [row, ...row.querySelectorAll('*')]) {
+          if (el === node || node.contains(el) || !el.style) continue
+          if (![...el.childNodes].some((n) => n.nodeType === 3 && /\S/.test(n.data))) continue
+          const cs = getComputedStyle(el)
+          const ls = cs.letterSpacing === 'normal' ? 0 : parseFloat(cs.letterSpacing) || 0
+          neighbours.push([el, el.style.letterSpacing])
+          el.style.letterSpacing = (ls + parseFloat(cs.fontSize) * EXPORT_PINCH) + 'px'
+        }
+      }
       let guard = 0
       while (guard++ < 400 && next > min) {
         // MEASURE AGAINST THE NODE'S OWN BOX, NOT THE PARENT'S. `clientWidth`
@@ -122,8 +169,11 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         // Headroom is measured on the text itself: a block's scrollWidth never
         // drops below its own width, so it cannot show the text is 4% short.
         let textW = 0
-        if (slack > 0) textW = widestTextLine(node)
-        const overflowW = node.scrollWidth > boxW + 0.5 || textW > (boxW - (pad || 0)) * (1 - slack) + 0.5
+        let overflowW = node.scrollWidth > boxW + 0.5
+        if (slack > 0) {
+          textW = widestTextLine(node)
+          overflowW = overflowW || textW > (boxW - (pad || 0)) * (1 - slack) + 0.5
+        }
         // For multi-line, `lines` is a HARD clamp — the render never shows more
         // than `lines` lines, so the text must be shrunk until it WRAPS to at
         // most that many. During measurement the node is a plain (unclamped)
@@ -143,8 +193,16 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
         if (!overflowW && !overflowH) break
         next -= 1
         node.style.fontSize = next + 'px'
+        widen()
       }
+      if (pinch) node.style.letterSpacing = prevLs
+      for (const [el, ls] of neighbours) el.style.letterSpacing = ls
       if (lines > 1) { node.style.display = prevDisplay; node.style.webkitLineClamp = prevClamp }
+      // The measuring loop writes the size straight onto the node, and React only
+      // rewrites a style it sees change. When the group's size lands, this effect
+      // runs again (report changes with it) after React has drawn the group size,
+      // so leaving the node at its own size here undid the group on screen.
+      node.style.fontSize = (cap != null && cap < next ? cap : next) + 'px'
       setSize(next)
       report(next)
     }
@@ -157,7 +215,7 @@ export function AutoFitText({ text, children, max, min = 8, lines = 1, pad = 0, 
       document.fonts.ready.then(fit)
     }
     return () => { cancelled = true }
-  }, [text, max, min, lines, pad, slack, lineSlack, report, ...measureDeps])
+  }, [text, max, min, lines, pad, slack, lineSlack, report, cap, ...measureDeps])
 
   return (
     <div
@@ -1126,13 +1184,12 @@ export function T3_SideNumbered({ width = 1080, height = 1080, team, opponent, m
       </div>
       {/* Anchored to the middle of the canvas rather than a fixed 540, so the
           word still runs up the centre of the seam on a taller post. */}
-      <div style={{
+      <Hollow color={pc(parts, 't3SpineColor', palette.accent)} width={2} style={{
         position: 'absolute', left: strip - 20, top: Math.round(height / 2),
         transform: 'rotate(-90deg)', transformOrigin: 'left top',
         fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: spineSize, letterSpacing: 4,
-        color: 'transparent', WebkitTextStroke: `2px ${pc(parts, 't3SpineColor', palette.accent)}`,
         whiteSpace: 'nowrap', lineHeight: 0.8,
-      }}>{spine}</div>
+      }}>{spine}</Hollow>
       <div style={{ position: 'absolute', left: strip + 80, top: 50, right: 40, bottom: 40, display: 'flex', flexDirection: 'column' }}>
         <div style={{ textAlign: 'center', fontFamily: "var(--social-display-font, 'Anton', sans-serif)", fontSize: 30, letterSpacing: 2, color: pc(parts, 'clubColor', palette.ink), lineHeight: 1, marginBottom: 14 }}>{(team.fullName || team.name).toUpperCase()}</div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 26, marginBottom: 24 }}>
@@ -2282,13 +2339,13 @@ export function T10_TeamSheet({ width = 1080, height = 1080, team, opponent, mat
         color: palette.ink, opacity: 0.88, textTransform: 'uppercase',
       }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <AutoFitText text={meta || 'MATCH DAY'} max={13} min={8} lines={1} style={{ letterSpacing: 2.2, color: pc(parts, 'roundColor', undefined) }} />
+          <AutoFitText text={meta || 'MATCH DAY'} max={13} min={8} lines={1} slack={EXPORT_SLACK} style={{ letterSpacing: 2.2, color: pc(parts, 'roundColor', undefined) }} />
         </div>
         <div style={{ flex: 1.3, minWidth: 0, textAlign: 'center' }}>
-          <AutoFitText text={fixture} max={13} min={8} lines={1} style={{ letterSpacing: 2.2, textAlign: 'center', color: pc(parts, 'clubColor', undefined) }} />
+          <AutoFitText text={fixture} max={13} min={8} lines={1} slack={EXPORT_SLACK} style={{ letterSpacing: 2.2, textAlign: 'center', color: pc(parts, 'clubColor', undefined) }} />
         </div>
         <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
-          <AutoFitText text={(match.venue || '').toUpperCase()} max={13} min={8} lines={1} style={{ letterSpacing: 2.2, textAlign: 'right', color: pc(parts, 'subColor', undefined) }} />
+          <AutoFitText text={(match.venue || '').toUpperCase()} max={13} min={8} lines={1} slack={EXPORT_SLACK} style={{ letterSpacing: 2.2, textAlign: 'right', color: pc(parts, 'subColor', undefined) }} />
         </div>
       </div>
       <div style={{ position: 'absolute', left: 44, right: 44, top: 66, height: 1, background: pc(parts, 'headerRule', palette.ink), opacity: partPicked(parts, 'headerRule') ? 1 : 0.22, zIndex: 4 }} />
@@ -2300,7 +2357,7 @@ export function T10_TeamSheet({ width = 1080, height = 1080, team, opponent, mat
           ellipsis even though it had already been shrunk to fit. */}
       <div style={{ position: 'absolute', left: 42, top: HEAD_TOP, width: 500, height: HEAD_H, zIndex: 4 }}>
         <AutoFitText
-          text={(headline || 'XI').toUpperCase()} max={230} min={52} lines={3} pad={10}
+          text={(headline || 'XI').toUpperCase()} max={230} min={52} lines={3} pad={10} slack={EXPORT_SLACK}
           style={{
             fontFamily: "var(--social-display-font, 'Anton', sans-serif)",
             lineHeight: 0.84, letterSpacing: -4, color: pc(parts, 'title1Color', palette.ink),

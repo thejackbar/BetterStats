@@ -20,7 +20,7 @@
 // Every part is a root child with a `data-layer` name, so each is a layer in
 // the Layers panel and can be reordered or hidden.
 import { useLayoutEffect, useRef, useState } from 'react'
-import { AutoFitText, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, LINEUP_MAX } from './cricket-templates'
+import { AutoFitText, EXPORT_PINCH, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, LINEUP_MAX } from './cricket-templates'
 import { mixHex } from './split-template'
 import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
@@ -187,7 +187,8 @@ function useSharedNameSize(listRef, cap) {
         const prev = el.style.fontSize
         el.style.fontSize = `${cap}px`
         const room = (el.parentElement ? el.parentElement.clientWidth : 0) - 8
-        const need = el.offsetWidth
+        // Plus the room the phone export needs (EXPORT_PINCH in cricket-templates).
+        const need = el.offsetWidth + Array.from((el.textContent || '').trim()).length * EXPORT_PINCH * cap
         el.style.fontSize = prev
         if (need > room && need > 0) best = Math.min(best, (cap * room) / need)
       })

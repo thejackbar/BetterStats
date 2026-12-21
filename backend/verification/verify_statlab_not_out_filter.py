@@ -95,6 +95,12 @@ async def lily(session, **ctx) -> dict:
 
 async def main() -> int:
     await vr.build_schema()
+    # main's lifespan also runs these (v9.176+: the fielding view reads game_exclusions.sub_only)
+    from app.services.game_exclusion_ddl import STATEMENTS as GX_STATEMENTS
+    from app.services.superseded_ddl import STATEMENTS as VIEW_STATEMENTS
+    async with vr.engine.begin() as conn:
+        for stmt in list(GX_STATEMENTS) + list(VIEW_STATEMENTS):
+            await conn.execute(text(stmt))
     async with vr.Session() as session:
         await vr.seed(session)
         await seed(session)

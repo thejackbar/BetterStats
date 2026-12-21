@@ -349,6 +349,9 @@ class Organisation(Base):
     # all-time club records — those are already scoped to a `players` join
     # that a NULL player_id naturally never matches.
     include_fill_ins_in_stats = Column(Boolean, nullable=False, server_default="true", default=True)
+    # Raw-SQL column (services/game_exclusion_ddl.ORG_COLUMN): whether a game a player was marked as a
+    # substitute fielder in counts as one of their games.
+    count_sub_fielder_games = Column(Boolean, nullable=False, server_default="false", default=False)
     # Show the club crest beside the club name in public page headers
     # (migration 226). Opt-in: a club that has uploaded a logo used to see it
     # only in the menu bar, and turning this on for everyone would change every
@@ -5024,6 +5027,8 @@ class CommsSequence(Base):
     steps = Column(JSONB, nullable=False, server_default="[]", default=list)
     status = Column(Text, nullable=False, server_default="draft", default="draft")  # draft | active | paused | ended
     include_existing = Column(Boolean, nullable=False, server_default="true", default=True)
+    # marketing | service (migration 427): which send gate the campaign uses. See comms_campaign_type_ddl.
+    category = Column(Text, nullable=False, server_default="marketing", default="marketing")
     activated_at = Column(TIMESTAMP(timezone=True), nullable=True)
     activated_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     ended_at = Column(TIMESTAMP(timezone=True), nullable=True)

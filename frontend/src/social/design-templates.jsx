@@ -34,6 +34,13 @@ import { PastStrip, hasPast, RowForm } from './pastMeetings'
 import { FRAMES, framePoints, frameClip, burstPaths, speedPaths, brushPaths, tornPaperPaths, grungePaths, splatterPaths } from './designFx'
 import { realComp } from './postText'
 import { EDGE, creditSize, designCrest } from './postTokens'
+import { Hollow } from './hollowText'
+
+// One line of an echo stack: solid, or outline only (see hollowText.jsx).
+function EchoLine({ hollow, color, width, style, children }) {
+  return hollow ? <Hollow color={color} width={width} style={style}>{children}</Hollow> : <div style={{ ...style, color }}>{children}</div>
+}
+EchoLine.displayName = 'EchoLine'
 
 export const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 export const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -278,10 +285,9 @@ export function GamedayEcho({ width = 1080, height = 1080, team = {}, opponent =
       {texture && <Paths layer="Grunge" paths={grungePaths(width, height, 12)} color={ink} width={width} height={height} opacity={0.14} />}
       <div data-layer="Echo word" style={{ position: 'absolute', left: 0, right: 0, top: echoTop, textAlign: 'center' }}>
         {Array.from({ length: echoN }, (_, i) => i).sort((a, b) => (a === filled) - (b === filled)).map((i) => (
-          <div key={i} style={{
+          <EchoLine key={i} hollow={i !== filled} color={red} width={Math.max(2, Math.round(fs * 0.018))} style={{
             position: i === 0 ? 'relative' : 'absolute', left: 0, right: 0, top: i === 0 ? 0 : i * step, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap', letterSpacing: -2,
-            color: i === filled ? red : 'transparent', WebkitTextStroke: i === filled ? undefined : `${Math.max(2, Math.round(fs * 0.018))}px ${red}`,
-          }}>{word}</div>
+          }}>{word}</EchoLine>
         ))}
       </div>
       {photo ? (
@@ -366,7 +372,7 @@ export function GameDayCard({ width = 1080, height = 1080, team = {}, opponent =
       </div>
       <div data-layer="Game day word" style={{ position: 'absolute', left: inset + 30, top: wordTop, fontSize: wordFs, lineHeight: 0.86, letterSpacing: -2, color: ink }}>
         <div>{upper(pt(parts, 'dl8Word1', 'GAME'))}</div>
-        <div style={{ color: 'transparent', WebkitTextStroke: `${Math.max(3, Math.round(wordFs * 0.018))}px ${ink}` }}>{upper(pt(parts, 'dl8Word2', 'DAY'))}</div>
+        <Hollow color={ink} width={Math.max(3, Math.round(wordFs * 0.018))}>{upper(pt(parts, 'dl8Word2', 'DAY'))}</Hollow>
       </div>
       {photo && (
         <div data-layer="Player" style={{ position: 'absolute', left: Math.round(width * 0.36), top: cardTop - Math.round(40 * f), width: Math.round(width * 0.66), height: cardH + Math.round(20 * f) }}>
@@ -595,11 +601,10 @@ function RoundEcho({ width, height, palette, meta = {}, rows = [], club = {}, pa
       {texture && <Paths layer="Grunge" paths={grungePaths(width, height, 4)} color={ink} width={width} height={height} opacity={0.22} />}
       <div data-layer="Echo heading" style={{ position: 'absolute', left: EDGE, right: EDGE, top: g.top }}>
         {[2, 1, 0].map((i) => (
-          <div key={i} style={{
+          <EchoLine key={i} hollow={i !== 0} color={pc(parts, 'dlEchoColor', accent)} width={Math.max(2, Math.round(fs * 0.02))} style={{
             position: i === 0 ? 'relative' : 'absolute', left: 0, top: i === 0 ? 0 : i * step, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap',
-            color: i === 0 ? pc(parts, 'dlEchoColor', accent) : 'transparent', WebkitTextStroke: i === 0 ? undefined : `${Math.max(2, Math.round(fs * 0.02))}px ${pc(parts, 'dlEchoColor', accent)}`,
             opacity: i === 0 ? 1 : 0.5 - i * 0.14,
-          }}>{word}</div>
+          }}>{word}</EchoLine>
         ))}
       </div>
       <div data-layer="Round and date" style={{ position: 'absolute', right: EDGE, top: g.top + 14, textAlign: 'right', fontFamily: MONO, fontSize: Math.round(20 * f), letterSpacing: 2, color: ink, opacity: 0.85 }}>

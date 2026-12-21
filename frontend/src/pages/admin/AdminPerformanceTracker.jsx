@@ -6,6 +6,10 @@ import AssociationRoundPicker from '../../components/association/AssociationRoun
 import {
   roundView, roundText, winText, ordinal, pulledComps, LEADER_TABLES, seasonBoards, seasonBlocks, milestoneRows,
 } from '../../lib/performanceRound'
+import {
+  MAKEUP_KINDS, MAKEUP_LABELS, TOTW_MIN, TOTW_MAX, SHAPE_PRESETS, cleanShape, makeupSize, poolKinds, pickTeam, shortfallText, shapeParams, totwLine,
+} from '../../social/totwMakeup'
+import { smallestCap } from '../../components/admin/socialpost/CompetitionControls'
 
 // Round Tracker (BetterAssociation, began as the Performance Tracker). One page
 // per weekend across every grade the association follows. A weekend is pulled
@@ -166,6 +170,143 @@ function MilestoneTable({ rows }) {
   )
 }
 
+// ── Team of the Week ─────────────────────────────────────────────────────────
+// The round's team, read from the same pool and picked by the same rules as the
+// Team of the Week post (GET /admin/social/totw, social/totwMakeup.pickTeam), so
+// Make post opens the editor on exactly these players. The shape, the club cap
+// and the layout are saved with the round (`data.totw`).
+
+const TOTW_LAYOUTS = [
+  { id: 'TW1', label: 'Team Sheet', desc: 'Photo cards' },
+  { id: 'TW2', label: 'Ranked Board', desc: 'One row each, best first' },
+  { id: 'DL18', label: 'The Oval', desc: 'Placed round a ground' },
+  { id: 'TW3', label: 'Round Cards', desc: 'Crest and photo cards' },
+]
+// Batting-order reading of a set make-up.
+const SEAT_ORDER = ['BAT', 'WK', 'AR', 'BOWL']
+const SEAT_SHORT = { WK: 'WK', BAT: 'BAT', AR: 'AR', BOWL: 'BWL' }
+
+function totwName(p) {
+  return [p.first, p.last].filter(Boolean).join(' ') || p.short || 'Player'
+}
+
+function Stepper({ value, onChange, min, max, label, testid }) {
+  const btn = 'w-7 h-7 rounded border pb-hairline font-mono text-sm text-pb-text disabled:opacity-30'
+  return (
+    <span className="inline-flex items-center gap-1.5" data-testid={testid}>
+      <button type="button" className={btn} disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={`Fewer ${label}`}>−</button>
+      <span className="font-mono text-sm text-pb-text w-5 text-center" data-testid={testid ? `${testid}-count` : undefined}>{value}</span>
+      <button type="button" className={btn} disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={`More ${label}`}>+</button>
+    </span>
+  )
+}
+
+function TotwShapeControls({ shape, layout, onShape, onLayout, pool }) {
+  const total = makeupSize(shape.makeup)
+  const have = pool ? poolKinds(pool.players || []) : null
+  const capLeast = pool?.neutral ? smallestCap(pool.clubs || 0, shape.mode === 'makeup' ? total : shape.size) : 0
+  const seats = [...MAKEUP_KINDS, 'ANY']
+  const presetOn = (m) => seats.every(k => (Number(shape.makeup[k]) || 0) === (m[k] || 0))
+  return (
+    <div className="w-full grid gap-3 md:grid-cols-2" data-testid="totw-controls">
+      <div className="min-w-0">
+        <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">LAYOUT</p>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Post layout">
+          {TOTW_LAYOUTS.map(l => (
+            <button key={l.id} type="button" aria-pressed={layout === l.id} onClick={() => onLayout(l.id)} title={l.desc} data-testid={`totw-layout-${l.id}`}
+              className={`px-2.5 py-1 rounded-full border text-xs ${layout === l.id ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>{l.label}</button>
+          ))}
+        </div>
+        <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mt-3 mb-1.5">PICK THE TEAM BY</p>
+        <Tabs label="Team shape" value={shape.mode} onChange={(mode) => onShape({ mode })}
+          options={[{ key: 'makeup', label: 'Positions' }, { key: 'best', label: 'Best performers' }]} />
+        {pool?.neutral && (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mt-3 mb-1.5">MOST FROM ONE CLUB</p>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Most players from one club">
+              {[0, 1, 2, 3, 4].map(n => {
+                const off = n > 0 && capLeast > 0 && n < capLeast
+                return (
+                  <button key={n} type="button" aria-pressed={shape.cap === n} disabled={off} onClick={() => onShape({ cap: n })} data-testid={`totw-cap-${n}`}
+                    title={off ? `${pool.clubs} clubs cannot fill the team at ${n} each` : undefined}
+                    className={`px-2.5 py-1 rounded-full border text-xs disabled:opacity-40 ${shape.cap === n ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>
+                    {n === 0 ? 'No limit' : n}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
+      </div>
+      <div className="min-w-0">
+        {shape.mode === 'best' ? (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">PLAYERS</p>
+            <div className="flex items-center gap-2">
+              <Stepper value={shape.size} min={TOTW_MIN} max={TOTW_MAX} label="players" onChange={(size) => onShape({ size })} testid="totw-size" />
+              <span className="text-xs text-pb-dim">the top {shape.size} on points, whatever they did</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">POSITIONS · TEAM OF {total}</p>
+            <div className="flex flex-col gap-1">
+              {seats.map(k => {
+                const n = Number(shape.makeup[k]) || 0
+                return (
+                  <div key={k} className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs text-pb-text w-28 shrink-0">{MAKEUP_LABELS[k]}</span>
+                    <Stepper value={n} min={0} max={n + Math.max(0, TOTW_MAX - total)} label={MAKEUP_LABELS[k].toLowerCase()} testid={`totw-seat-${k}`}
+                      onChange={(v) => onShape({ makeup: { ...shape.makeup, [k]: v } })} />
+                    {have && k !== 'ANY' && <span className="font-mono text-[10px] text-pb-faint truncate">{have[k]} played</span>}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="flex flex-wrap gap-1 mt-2" role="group" aria-label="Make-up presets">
+              {SHAPE_PRESETS.map(p => (
+                <button key={p.key} type="button" aria-pressed={presetOn(p.makeup)} onClick={() => onShape({ makeup: { ...p.makeup } })} data-testid={`totw-preset-${p.key}`}
+                  className={`px-2 py-0.5 rounded-full border text-[11px] ${presetOn(p.makeup) ? 'border-pb-accent text-pb-accent' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>{p.label}</button>
+              ))}
+            </div>
+            {total < TOTW_MIN && <p className="text-xs text-amber-600 mt-1.5">A team of the week is at least {TOTW_MIN} players.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TotwTeam({ pool, shape, library }) {
+  const { picks, short, wanted } = pickTeam(pool.players || [], shape)
+  const warn = shape.mode === 'makeup' ? shortfallText(short, picks.length, wanted) : (picks.length < wanted ? `Only ${picks.length} players are in the pool for a team of ${wanted}.` : '')
+  const crestOf = (p) => p.clubLogo || (library || []).find(c => c.caOrgId && p.clubId && String(c.caOrgId).toLowerCase() === String(p.clubId).toLowerCase())?.logo || null
+  const rows = shape.mode === 'makeup'
+    ? SEAT_ORDER.flatMap(k => picks.filter(p => p.kind === k))
+    : picks
+  return (
+    <>
+      <ol className="divide-y pb-hairline" data-testid="totw-team">
+        {rows.map((p, i) => (
+          <li key={p.guid || i} className="flex items-center gap-3 py-2 min-w-0" data-testid="totw-player">
+            <span className="font-mono text-[10px] text-pb-faint w-8 shrink-0 text-right">{shape.mode === 'makeup' ? SEAT_SHORT[p.kind] || '' : i + 1}</span>
+            <Crest src={crestOf(p)} size={26} />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm text-pb-text truncate">{totwName(p)}{p.overCap ? <span className="ml-1.5 font-mono text-[9px] text-amber-600">PAST CLUB CAP</span> : null}</div>
+              <div className="text-xs text-pb-dim truncate">{[p.club, p.opp ? `v ${p.opp}` : ''].filter(Boolean).join(' · ')}</div>
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="font-mono text-sm text-pb-text">{totwLine(p)}</div>
+              <div className="font-mono text-[10px] text-pb-faint">{p.points} pts</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {warn && <p className="text-xs text-amber-600 mt-2" data-testid="totw-warn">{warn}</p>}
+    </>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export default function AdminPerformanceTracker() {
@@ -189,6 +330,8 @@ export default function AdminPerformanceTracker() {
   const [folded, setFolded] = useState(readFolded)
   const [newLink, setNewLink] = useState('')
   const [gradesOpen, setGradesOpen] = useState(false)
+  // Team of the Week pool (GET /admin/social/totw): { key, status: 'loading' | 'ok' | message, data, raised }.
+  const [totwPool, setTotwPool] = useState({ key: '', status: '', data: null })
   const saveTimer = useRef(null)
   const pending = useRef(null)
 
@@ -403,6 +546,44 @@ export default function AdminPerformanceTracker() {
     const next = ks.includes(key) ? ks.filter(k => k !== key) : [...ks, key]
     return next.length === comps.length ? [] : next
   })
+
+  // Team of the Week: the shape saved with the round, the picked grades' links
+  // pooled into one team (the same reading as an association's weekend pull).
+  const totwShape = cleanShape(data?.totw)
+  const totwLayout = TOTW_LAYOUTS.some(l => l.id === data?.totw?.layout) ? data.totw.layout : 'TW1'
+  const totwRefs = comps.filter(c => !keys || keys.includes(c.key)).map(c => (c.link || '').trim()).filter(Boolean).join(' ')
+  const totwKey = totwRefs ? `${totwRefs}|${totwShape.cap}|${pullStamp}` : ''
+  const setTotw = (patch) => update(p => ({ ...p, data: { ...p.data, totw: { ...cleanShape(p.data.totw), layout: p.data.totw?.layout || 'TW1', ...patch } } }))
+  useEffect(() => {
+    if (folded.totw || !totwKey || totwPool.key === totwKey) return undefined
+    let dead = false
+    setTotwPool(s => ({ ...s, key: totwKey, status: 'loading' }))
+    api.getSocialTotw(totwRefs, { cap: totwShape.cap })
+      .then(d => {
+        if (dead) return
+        if (d && d.kind === 'round' && (d.players || []).length) setTotwPool(s => ({ ...s, key: totwKey, status: 'ok', data: d }))
+        else setTotwPool(s => ({ ...s, key: totwKey, status: d?.message || 'No team this round yet.', data: null }))
+      })
+      .catch(e => { if (!dead) setTotwPool(s => ({ ...s, key: totwKey, status: e.message || 'Could not read the team', data: null })) })
+    return () => { dead = true }
+  }, [folded.totw, totwKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A cap the round's clubs cannot fill the team with (1 a club, 6 clubs, 11
+  // places) is raised to the smallest that can, the same rule as the post.
+  const totwData = totwPool.status === 'ok' && totwPool.key === totwKey ? totwPool.data : null
+  const totwSize = totwShape.mode === 'makeup' ? makeupSize(totwShape.makeup) : totwShape.size
+  const totwLeast = totwData?.neutral ? smallestCap(totwData.clubs || 0, totwSize) : 0
+  useEffect(() => {
+    if (totwData && totwShape.cap > 0 && totwLeast > totwShape.cap) {
+      setTotwPool(s => ({ ...s, raised: { from: totwShape.cap, to: totwLeast } }))
+      setTotw({ cap: totwLeast })
+    }
+  }, [totwData, totwLeast, totwShape.cap]) // eslint-disable-line react-hooks/exhaustive-deps
+  const makeTotwPost = async () => {
+    await flush()
+    const q = new URLSearchParams({ template: totwLayout, totw: totwRefs })
+    for (const [k, val] of Object.entries(shapeParams(totwShape))) if (val) q.set(k, val)
+    navigate(`/admin/social-post?${q.toString()}`)
+  }
 
   const copy = async () => {
     try {
@@ -637,6 +818,26 @@ export default function AdminPerformanceTracker() {
                       </ul>
                     </div>
                   )}
+                </Section>
+
+                <Section id="totw" title="Team of the Week" folded={folded.totw} onFold={() => fold('totw')}
+                  summary={totwData ? `${pickTeam(totwData.players, totwShape).picks.length} players · ${totwShape.mode === 'makeup' ? 'by position' : 'best performers'}` : ''}
+                  posts={totwData ? [{ template: totwLayout, label: 'Make post' }] : []} onPost={makeTotwPost}
+                  controls={<TotwShapeControls shape={totwShape} layout={totwLayout} pool={totwData} onShape={setTotw} onLayout={(layout) => setTotw({ layout })} />}>
+                  {!totwRefs ? <p className="text-sm text-pb-dim">These grades have no links to read a team from. Pull the weekend again.</p>
+                    : totwPool.status === 'loading' || totwPool.key !== totwKey ? <p className="text-sm text-pb-dim">Picking the team from every scorecard in the round…</p>
+                      : !totwData ? <p className="text-sm text-pb-dim" data-testid="totw-empty">{totwPool.status}</p>
+                        : (
+                          <>
+                            <TotwTeam pool={totwData} shape={totwShape} library={library} />
+                            {totwPool.raised && totwPool.raised.to === totwShape.cap && (
+                              <p className="text-[11px] text-pb-faint mt-2" data-testid="totw-cap-raised">{totwData.clubs} clubs cannot fill a team of {totwSize} at {totwPool.raised.from} each, so the cap is {totwPool.raised.to} a club.</p>
+                            )}
+                            <p className="text-[11px] text-pb-faint mt-2">
+                              Points are the same as Player of the Match, a player once with their best game of the round{keys && keys.length === 1 ? '' : ', across the grades shown'}. A keeper is whoever the scorecard lists as one; an all-rounder made 20 and took a wicket; the rest are batters or bowlers by what earned them more points. Make post opens this team on the chosen layout, ready to swap players or change the look.
+                            </p>
+                          </>
+                        )}
                 </Section>
 
                 <Section id="season" title="Season leaderboards" summary={boards?.runs?.[0] ? `${boards.runs[0].name} leads with ${boards.runs[0].value} runs` : ''}

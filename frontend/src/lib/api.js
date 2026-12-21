@@ -289,8 +289,24 @@ export const api = {
   associationUpdateSource: (id, fields) => request(`/admin/association/sources/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
   associationArchiveSource: (id) => request(`/admin/association/sources/${id}/archive`, { method: 'POST' }),
   associationGrades: (id, season) => request(`/admin/association/sources/${id}/grades${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  // Player spotlight (services/association_players.py): clubs in the saved associations, a club's
+  // players, and one player from one or more profiles (several = a temporary merge, never saved).
+  associationClubs: () => request('/admin/association/clubs'),
+  associationClubPlayers: (clubId) => request(`/admin/association/clubs/${encodeURIComponent(clubId)}/players`),
+  associationPlayer: (profiles, year) => request(`/admin/association/player?p=${encodeURIComponent(profiles)}${year ? `&year=${encodeURIComponent(year)}` : ''}`),
+  associationPlayerElsewhere: (profiles, read = false) => request(`/admin/association/player/elsewhere?p=${encodeURIComponent(profiles)}${read ? '&read=true' : ''}`),
   associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
+  // Mid Season Review (clubs): the season so far, read live, and the club's saved words.
+  seasonReview: ({ start, end, grades = [] } = {}) => {
+    const q = new URLSearchParams()
+    if (start) q.set('start', start)
+    if (end) q.set('end', end)
+    for (const g of grades) q.append('g', g)
+    return request(`/admin/season-review?${q.toString()}`)
+  },
+  seasonReviewNotes: (key) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`),
+  saveSeasonReviewNotes: (key, patch) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }),
   performanceCreateRound: () => request('/admin/performance/rounds', { method: 'POST' }),
   performanceRound: (id) => request(`/admin/performance/rounds/${id}`),
   performanceSaveRound: (id, fields) => request(`/admin/performance/rounds/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
@@ -572,6 +588,8 @@ export const api = {
   unmarkNotPlayed: (gameId, playerId) =>
     request(`/games/${gameId}/not-played/${playerId}`, { method: 'DELETE' }),
   getPlayerGamesForExclusion: (playerId) => request(`/club-admin/game-exclusions/players/${playerId}/games`),
+  // A pasted scorecard link: that game's team list ({kind: 'game' | 'choose' | 'unknown'}, as matchLookup)
+  findExclusionGame: (link) => request(`/club-admin/game-exclusions/find-game?link=${encodeURIComponent(link)}`),
   // A whole match the club leaves out of its players' stats (a friendly, a pre-season cup).
   getStatExclusions: () => request('/club-admin/stat-exclusions'),
   lookupStatExclusion: (link) => request(`/club-admin/stat-exclusions/lookup?link=${encodeURIComponent(link)}`),
@@ -599,6 +617,13 @@ export const api = {
   resetExtras: (gameId, innings) =>
     request(`/games/${gameId}/extras/${innings}`, { method: 'DELETE' }),
   // Hat-tricks recorded against a match, ticked per bowler.
+  // A club types how one of its batters was out where the synced card is blank or wrong.
+  getDismissalEditor: (gameId) => request(`/games/${gameId}/dismissals`),
+  // body: { method, fielder_name?, bowler_name?, caught_behind? }
+  saveDismissal: (gameId, innings, position, body) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetDismissal: (gameId, innings, position) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'DELETE' }),
   getHatTricks: (gameId) => request(`/games/${gameId}/hat-tricks`),
   setHatTrick: (gameId, playerId, on) =>
     request(`/games/${gameId}/hat-tricks/${playerId}`, { method: 'PUT', body: JSON.stringify({ hat_trick: on }) }),
@@ -2558,6 +2583,8 @@ export const api = {
   // Login-attempt audit log (super admin). opts: { limit, onlyFailures, q }
   // Better HQ > Reporting > Trial Summary: every club that signed up or went on a trial.
   superTrialSummary: () => request('/club-admin/super/trial-summary'),
+  // Its Calendar view: trial dates, emails sent, setup steps and admin use per Perth day, start to end inclusive.
+  superTrialCalendar: (start, end) => request(`/club-admin/super/trial-summary/calendar?start=${start}&end=${end}`),
   superListLoginAttempts: (opts = {}) => {
     const p = new URLSearchParams()
     if (opts.limit) p.set('limit', opts.limit)
@@ -4549,9 +4576,19 @@ export const api = {
   commsSeqGet: (id) => request(`/club-admin/comms/sequences/${id}`),
   commsSeqUpdate: (id, data) =>
     request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  // A new draft with the same setup and none of the original's clubs or history.
+  commsSeqDuplicate: (id) => request(`/club-admin/comms/sequences/${id}/duplicate`, { method: 'POST' }),
+  // Rename only, in any state. Not the full-definition save.
+  commsSeqRename: (id, name) =>
+    request(`/club-admin/comms/sequences/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
-  commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
-  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  commsSeqSegmentSummary: (segmentId, category = 'marketing') =>
+    request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}&category=${encodeURIComponent(category)}`),
+  // Clubs the entry segment matches that have nobody who can be emailed, with the reason for each.
+  commsSeqCannotBeEmailed: (id) => request(`/club-admin/comms/sequences/${id}/cannot-be-emailed`),
+  // onlyNew: what activating with "only new clubs meeting the criteria" would do (clubs that started qualifying today).
+  commsSeqPreview: (id, { onlyNew = false } = {}) =>
+    request(`/club-admin/comms/sequences/${id}/preview${onlyNew ? '?only_new=true' : ''}`, { method: 'POST' }),
   commsSeqActivate: (id, includeExisting) =>
     request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
   commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),

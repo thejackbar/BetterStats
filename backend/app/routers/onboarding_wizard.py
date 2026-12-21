@@ -66,6 +66,7 @@ from app.models.db import (
 )
 from app.routers.auth import get_current_club, get_current_user
 from app.services.audit_log import log_activity
+from app.services.session_safety import rollback_keeping
 from app.services.starter_brand import still_starter
 
 logger = logging.getLogger(__name__)
@@ -494,6 +495,22 @@ class StepUpdate(BaseModel):
     not_applicable: bool | None = None
 
 
+async def _log_detected(db: AsyncSession, club: Organisation, state, keys: set) -> None:
+    """Date each step the detectors have just found done, so the Trial Summary calendar can place
+    it. No user: whoever opened the page only noticed it, and who did the work is not known. Written
+    after the progress is committed, so a failure here never costs the club its progress."""
+    try:
+        for key in sorted(keys):
+            await db.execute(text(
+                "INSERT INTO audit_logs (org_id, user_id, action, target_type, target_id, details) "
+                "VALUES (:org, NULL, 'setup_wizard_step_detected', 'wizard_step', :step, CAST('{}' AS JSONB))"
+            ), {"org": str(club.id), "step": key})
+        await db.commit()
+    except Exception as e:  # the log is a nicety; the wizard must still load
+        logger.warning("onboarding_wizard: could not date detected steps for %s: %s", club.id, e)
+        await rollback_keeping(db, club, state)
+
+
 @router.get("/flow")
 async def get_flow(club: Organisation = Depends(get_current_club), db: AsyncSession = Depends(get_db)):
     """The full wizard: groups, steps, completion and progress.
@@ -520,6 +537,8 @@ async def get_flow(club: Organisation = Depends(get_current_club), db: AsyncSess
         flag_modified(state, "skipped_steps")
         flag_modified(state, "na_steps")
     await db.commit()
+    if newly:
+        await _log_detected(db, club, state, newly)
 
     entitled = org_entitled_modules(club)
     groups, done_n, addressed_n, total_n = [], 0, 0, 0

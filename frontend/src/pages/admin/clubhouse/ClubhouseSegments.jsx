@@ -89,14 +89,14 @@ export default function ClubhouseSegments() {
             <StaticMembersProvider
               segmentId={s.draft.id}
               memberIds={s.memberIds} inCount={s.total} outCount={s.outCount}
-              reachable={s.reachable}
+              reachable={s.reachable} notEmailable={s.notEmailable} unsubscribed={s.unsubscribed}
               onChanged={() => { s.reloadStaticMembers(s.draft.id); s.reload() }}
             >
               {(() => {
                 const kind = segmentKind(s.definition.rules.length, s.staticMembers.length)
                 return (
                   <SegmentTitleRow
-                    draft={s.draft} setDraft={s.setDraft} busy={s.busy} total={s.total}
+                    draft={s.draft} setDraft={s.setDraft} busy={s.busy} total={s.total} reachable={s.reachable}
                     onSave={() => s.save('Segment')}
                     saveLabel={s.busy ? 'Saving…' : s.draft.id ? 'Save changes' : 'Save segment'}
                     onDelete={() => s.remove(`Delete "${s.draft.name}"? Emails already sent to it are unaffected.`)}

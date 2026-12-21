@@ -239,26 +239,39 @@ async def _crawl_stopped(db: AsyncSession) -> bool:
         return False
 
 
+# The shape of a ``ca_club_careers.data`` entry. 1: ``[matches, runs, wickets,
+# catches, name]``. 2 adds the player's whole record, packed in
+# ``ca_player_stats.KEYS`` order, as a sixth item (BetterAssociation's player
+# page reads it). The first five never move, so a shape 1 reader still works.
+# The shape is kept in the data itself under ``SHAPE_KEY`` (never a participant
+# id); a row without it is shape 1, and a reader that needs 2 asks for a refetch.
+CAREER_SHAPE = 2
+SHAPE_KEY = "_shape"
+
+
+def career_shape(data) -> int:
+    if isinstance(data, str):
+        data = json.loads(data)
+    try:
+        return int((data or {}).get(SHAPE_KEY) or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
 async def _fetch_club_career(club_id: str) -> dict[str, list]:
-    """pid -> [matches, runs, wickets, catches, name] for every player the club has."""
+    """pid -> [matches, runs, wickets, catches, name, full record] for every
+    player the club has, plus ``SHAPE_KEY``."""
+    from app.services import ca_player_stats as cps
     base = f"{ph.BASE_URL}/participants/organisations/{club_id}"
-    out: dict[str, list] = {}
+    lists = {}
     async with httpx.AsyncClient() as client:
         for kind in ("batting", "bowling", "fielding"):
-            rows = await _stats_pages(client, f"{base}/{kind}-statistics", CAREER_MAX_PAGES, CAREER_PAGE_PAUSE)
-            for row in rows:
-                pid = str(row.get("id") or "").lower()
-                s = row.get("statistics") or {}
-                e = out.setdefault(pid, [0, 0, 0, 0, _person(row.get("name"))])
-                e[0] = max(e[0], int(s.get("matches") or 0))
-                if kind == "batting":
-                    e[1] = int(s.get("battingAggregate") or 0)
-                elif kind == "bowling":
-                    e[2] = int(s.get("bowlingWickets") or 0)
-                else:
-                    e[3] = int(s.get("fieldingTotalCatches") or 0)
+            lists[kind] = await _stats_pages(client, f"{base}/{kind}-statistics", CAREER_MAX_PAGES, CAREER_PAGE_PAUSE)
             await asyncio.sleep(CAREER_PAGE_PAUSE)
-    out.pop("", None)
+    recs = cps.from_rows(lists["batting"], lists["bowling"], lists["fielding"], person=_person)
+    out: dict = {pid: [r["matches"], r["runs"], r["wickets"], r["catches"], r["name"], cps.pack(r)]
+                 for pid, r in recs.items() if pid}
+    out[SHAPE_KEY] = CAREER_SHAPE
     return out
 
 
@@ -281,7 +294,7 @@ async def refresh_careers(clubs: list[tuple[str, str]]) -> None:
                     await db.execute(text(
                         "UPDATE ca_club_careers SET data = CAST(:d AS jsonb), players = :n, status = 'ready', "
                         "error = NULL, fetched_at = NOW(), name = :name WHERE ca_org_id = :id"),
-                        {"d": json.dumps(data), "n": len(data), "name": name, "id": club_id})
+                        {"d": json.dumps(data), "n": len(data) - (SHAPE_KEY in data), "name": name, "id": club_id})
                     await db.commit()
                 except Exception as exc:  # noqa: BLE001 - one club must not stop the rest
                     log.warning("career read failed for club %s: %s", club_id, exc)
@@ -299,13 +312,25 @@ async def refresh_careers(clubs: list[tuple[str, str]]) -> None:
             _inflight.discard(club_id)
 
 
-async def ensure_careers(db: AsyncSession, clubs: dict[str, str], last_day: date | None) -> dict[str, dict]:
+def _too_old_shape(row: dict | None, min_shape: int, now: datetime) -> bool:
+    """A row read before the shape a reader needs, and not being read now."""
+    if min_shape <= 1 or not row or row.get("fetched_at") is None:
+        return False
+    if row.get("status") == "fetching" and row.get("started_at") and now - row["started_at"] < CAREER_STALE_FETCH:
+        return False
+    return career_shape(row.get("data")) < min_shape
+
+
+async def ensure_careers(db: AsyncSession, clubs: dict[str, str], last_day: date | None,
+                         min_shape: int = 1) -> dict[str, dict]:
     """The career rows for these clubs (id -> name), and a background read
-    started for any missing, old, or read before the round ended."""
+    started for any missing, old, read before the round ended, or held in an
+    older shape than the reader needs (``min_shape``)."""
     ids = sorted(c for c in clubs if c)
     held = await _careers(db, ids)
     now = datetime.now(timezone.utc)
-    want = [c for c in ids if c not in _inflight and _needs_fetch(held.get(c), last_day, now)]
+    want = [c for c in ids if c not in _inflight
+            and (_needs_fetch(held.get(c), last_day, now) or _too_old_shape(held.get(c), min_shape, now))]
     if want:
         for c in want:
             await db.execute(text(
