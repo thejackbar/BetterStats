@@ -2345,6 +2345,21 @@ async def undo_edit(
         f = (await db.execute(select(ManualFieldingStat.player_id).where(ManualFieldingStat.manual_game_id == gid))).scalars().all()
         return {pid for pid in (list(b) + list(o) + list(f)) if pid}
 
+    if table == "import_batches" and action == "set_cut_off":
+        # The last season a career sheet covers, set after upload (services/import_cut_off.py,
+        # scripts/import_sheet_cut_off). Undo puts the earlier cut-off back; the deltas and the
+        # milestones are rebuilt below, after the commit.
+        from app.services import import_cut_off as _cut
+        try:
+            batch = await _cut.undo_cut_off(db, club.id, log, current_user.id)
+        except _cut.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        undo_player_ids |= set(await _cut.batch_player_ids(db, batch.id))
+        await db.commit()
+        from app.services.import_reconcile import reconcile_imported_totals
+        await reconcile_imported_totals(str(club.id))
+        await _recompute_milestones(db, club.id, undo_player_ids)
+        return {"undone": True}
     if table == "game_stat_exclusions" and action in ("create", "delete"):
         # A whole match the club left out of its players' stats (services/stat_exclusions.py).
         # Undoing the exclusion counts the match again; undoing "counted again" leaves it out again.
