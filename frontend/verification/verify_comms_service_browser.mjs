@@ -43,7 +43,7 @@ let RENAME_CONFLICT = false
 let NEXT_AT = null   // the stubbed 'next email due', changed to stand for the server recalculating it
 let ONLY_NEW_FALLBACK = false   // no start-of-day record for the segment: everyone qualifying now is left alone
 let INTERNAL = true
-const sent = { summaryCats: [], summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [], overview: 0 }
+const sent = { contactPatch: [], summaryCats: [], summary: [], create: null, update: null, activate: null, pause: 0, end: 0, preview: 0, recipients: [], enrolment: 0, steps: 0, log: [], csv: [], updates: [], dup: 0, rename: [], previewModes: [], overview: 0 }
 
 const summary = { enrolled: 0, active: 0, completed: 0, goal_reached: 0, unique_contacts_emailed: 0, emails_sent: 0, next_activity_at: null, next_activity_label: null }
 const baseSeq = (o) => ({
@@ -218,6 +218,10 @@ const routes = (page) => page.route('**/api/**', async (route) => {
     if (/\/steps$/.test(path)) { sent.steps++; return json(STEPS) }
     return json({})
   }
+  if (/\/comms\/contacts\/c-1$/.test(url) && method === 'PATCH') { sent.contactPatch.push(JSON.parse(body)); return json({ ok: true }) }
+  if (/\/comms\/contacts(\?|$)/.test(url) && method === 'GET') {
+    return json({ stats: { total: 1, subscribed: 0, unsubscribed: 1 }, contacts: [{ id: 'c-1', email: 'ann@alpha.test', name: 'Ann Admin', subscribed: false, unsubscribed_at: '2026-12-01T00:00:00+00:00', club: 'Alpha CC', tags: [], source: 'admin' }] })
+  }
   if (/\/comms\/campaigns$/.test(url)) return json([])
   if (/\/comms\/segments/.test(url)) return json([])
   if (/\/comms\/templates/.test(url)) return json([])
@@ -344,6 +348,35 @@ const run = async () => {
     await clickIf(page, 'button:has-text("Recipients")', 900)
     await page.locator('[data-testid="unreachable-panel"] summary').click().catch(() => {})
     check('no horizontal overflow on Recipients (panel open) at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
+    await ctx.close()
+  }
+
+  // ── Contacts in the Comms menu, below Campaigns ───────────────────────────
+  {
+    const { ctx, page, errors } = await open(browser, '/admin/comms/campaigns')
+    const labels = await page.evaluate(() => [...document.querySelectorAll('a')].map(a => (a.textContent || '').trim()))
+    const i = labels.indexOf('Campaigns')
+    check('the internal Comms menu has Contacts directly below Campaigns', i >= 0 && labels[i + 1] === 'Contacts', labels.join('|'))
+    await page.click('a:has-text("Contacts")')
+    await page.waitForTimeout(1200)
+    check('Contacts opens the contact screen', /\/admin\/comms\/contacts$/.test(page.url()) && /ann@alpha\.test/.test(await text(page)), page.url())
+    await page.locator('button', { hasText: /^unsubscribed$/i }).last().click()
+    await page.waitForTimeout(500)
+    check('the pill resubscribes through PATCH on that contact', sent.contactPatch.length === 1 && sent.contactPatch[0].subscribed === true, JSON.stringify(sent.contactPatch))
+    check('no page errors on Contacts', errors.length === 0, errors.join(' | '))
+    check('no horizontal overflow on Contacts at 1400px', (await overflow(page)) <= 1, String(await overflow(page)))
+    await ctx.close()
+  }
+  {
+    const { ctx, page } = await open(browser, '/admin/comms/contacts', 390)
+    check('no horizontal overflow on Contacts at 390px', (await overflow(page)) <= 1, String(await overflow(page)))
+    await ctx.close()
+  }
+  ROLE = 'club_admin'; INTERNAL = false
+  {
+    const { ctx, page } = await open(browser, '/admin/comms')
+    const labels = await page.evaluate(() => [...document.querySelectorAll('a')].map(a => (a.textContent || '').trim()))
+    check('a club admin with Comms also sees Contacts in the menu', labels.includes('Contacts'), labels.join('|'))
     await ctx.close()
   }
 
