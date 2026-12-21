@@ -408,3 +408,69 @@ These all need a **live club token** to settle:
 - "Match Detail API" PDF (full scorecard field list) — ECB.
 - Open-source clients (endpoint corroboration): `ewanharris12/pyplaycricket`,
   `c-m-hunt/play-cricket`, `Crickly/crickly-playcricket`.
+
+## 9. Endpoint and module gap analysis (Dec 2026, v3 docs)
+
+Source: the v3 reference pages on the ECB's GitHub docs site (every endpoint
+read). The help-centre per-endpoint articles still return 403 to our fetches.
+
+### 9.1 Endpoint map: what we call in Australia, and the Play-Cricket match
+
+| What we use in AU (client) | Used by | Play-Cricket v3 equivalent | Gap |
+|---|---|---|---|
+| `orgsproducts/organisation/search` (`playhq_client`), PlayHQ directory GraphQL (`playhq_directory_client`) | Club Directory, teasers, self-serve trial, scout, onboarding search | `clubs.json`, `league_sites.json`, `CCBs.json` | Scoped to orgs the token can see. Fields: id, name, county only. No contacts, address, logo, coordinates. No national search. |
+| `fixturesladders/organisations/{org}/seasons`, `/grades`, `/teams` | Sync discovery | `sites/{id}/teams.json` (stable team ids), `competitions.json` (per league per season, ids change yearly), `competition_teams.json` | Equivalent. Season is a year string, not an object. Friendlies have no competition. |
+| `scores/grades/{grade}/matches` (`get_grade_matches`) | Sync, fixtures, social rounds, fantasy, IQ opponent and scout, association players, performance round and season | `matches.json` and `result_summary.json` (paged, `site_id` + `season` + `division_id` or `team_id`) | Equivalent for our own matches. Any other club's grade: league token only. **No round field.** |
+| `scores/matches/{id}?includeScorecard` | Sync, scorecards, BetterPosts, lineups, cards | `match_detail.json` | Near parity, richer in places (9.2). One call per match. |
+| `scores/matches/{id}/balls` | `iq_phases` | none | **No ball by ball.** |
+| `fixturesladders/grades/{grade}/ladders` | Ladders page, IQ, performance round, teaser | `league_table.json?division_id=` | Columns are competition-defined (`headings` + `key`), so the renderer must be generic. Access on a club token unverified. |
+| `participants/organisations/{org}/batting/bowling/fielding-statistics` | `player_season_stats` (primary source), drift check, IQ scout, teaser, yearbooks | none | **No statistics endpoint.** Compute everything from cards. Seasons without uploaded cards have no figures. |
+| `playCommunity` national search (`scout_live_search`) | Scout, player discovery | none (`sites/{id}/players` is per site, scoped, `member_id` + `name` only) | **No national player search.** |
+| `scores/teams/{team}/matches` | (no live caller) | `matches.json?team_id=` | Equivalent. |
+| Live status (`LIVE`, `IN_PROGRESS`) and in-progress cards | Live card refresh, fantasy live points, `squad_next_game` | `result: "P"`; ECB says the API is not for real-time use | **No live use.** Post-match or end-of-day polling only. |
+
+### 9.2 Scorecard field parity (`match_detail` vs the CA card)
+
+Parity: batting (runs, balls, 4s, 6s, position, bowler, fielder), bowling
+(overs in cricket notation, maidens, runs, wides, no balls, wickets), FOW,
+team sheets with captain and keeper, start date and time, ground, match format,
+result. Ids are integers and stable (`member_id` is permanent across clubs, like
+CA's `participantId`).
+
+Play-Cricket is richer: toss and who batted first; full extras breakdown (CA
+gives `totalExtras` only); `batsman_in_runs` at each FOW; umpires, referee,
+scorers; league points including bonus and penalty; overs per innings,
+`no_of_days`, revised (DLS) targets, `forfeited_innings`; confirmed and locked
+flags; `match_notes`; club ids as well as team ids.
+
+Play-Cricket is poorer or different:
+- No `round`. Derive a round from the match date (week) per competition.
+- No `dismissalText`: build it from `how_out` + names (`ct` / `ct&b` / `st`...).
+- No per-player fielding rows. Derive catches, stumpings and run outs from
+  `bat[].fielder_id`. A run out records one fielder only. Keeper catches come
+  from `ct` where the fielder is the side's `wicket_keeper`.
+- `ret` does not say retired out or retired not out.
+- `sub` means absent. `dnb` and `sub` are not innings.
+- No twelfth man or non-playing members (only a `no_of_reserves` count).
+- Ground is name + id only (no address or coordinates).
+- Empty strings mean not recorded (balls and 4s often blank in lower grades), so
+  strike rate must handle missing balls.
+- Every number is a string.
+
+### 9.3 Module by module, on a club token
+
+| Module | Verdict | Gap and fix |
+|---|---|---|
+| Sync and data model | Build | New client + parser; namespaced game ids; season = calendar year; grade per team per competition, friendlies included; result codes W/L/T/D/A/C/Con; `status: Deleted` removes. |
+| BetterStats core (careers, records, milestones, filters, StatLab, profiles) | Works with build | Promote the computed rollup to the primary path for `player_season_stats` and the per-grade table. No drift check (nothing to compare). Careers start where the club's uploaded cards start; earlier history via CricketStatz-style import or adjustments. Match type filter maps from `match_type` + `no_of_days`. |
+| Scorecards, match page, Fixtures and Lineups | Works | Add toss, extras, umpires. Rounds derived. |
+| Ladders | Partial | Generic renderer for configurable columns; probe whether a club token may read its division's table. |
+| BetterSelect (selection, squads, availability, nets, kit) | Works | Needs our fixtures and team sheets only. DOB is hand-entered, as in AU. |
+| Votes and medals | Works | Our games only. |
+| BetterSocials, club BetterPosts | Works | Results, scorecards, milestones, fixtures. Round posts use derived rounds. Live posts not possible from the API. |
+| Association Socials (whole-grade posts) | League token only | Needs every match in the grade. |
+| BetterIQ | Head-to-head only | Opponent dossiers, scouting cards, trends for teams we haven't played need other clubs' matches: league token. Phase analysis needs ball by ball: none. Toss analysis becomes possible (new). |
+| BetterFantasyCricket | Works, post-match | No live points. Round calendar from derived rounds. |
+| Player Cards | Works | Figures from our cards. |
+| Sponsors, Clubhouse, BetterAdmin, BetterComms | Works | No upstream dependency, except fees reading `match_format` and the UK needing GBP and VAT. |
+| Club Directory crawl, teasers, scout feeds, self-serve trial search | Does not work | No open data, no contacts. Onboarding starts with the club's or league's token. |
