@@ -53,6 +53,7 @@ export default function PremiersTick({ gameId, onChanged }) {
     if (state.kind === 'grand_final' && state.players) note += ` Premiership recorded for ${state.players} players.`
   } else if (marked && state.players) {
     note = `Premiership recorded for ${state.players} player${state.players === 1 ? '' : 's'} from this match.`
+      + (state.via_cricket_australia ? ' It was recorded from the Cricket Australia game this card is linked to, so there is nothing more to write.' : '')
   } else if (marked && state.reason) {
     note = `Ticked, but no flag could be written: ${state.reason}.`
   }

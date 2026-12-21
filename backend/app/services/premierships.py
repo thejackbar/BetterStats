@@ -667,6 +667,21 @@ async def tag_state(db: AsyncSession, club: Organisation, game_id, _wins=None) -
          WHERE org_id = CAST(:o AS UUID) AND linked_game_id = CAST(:g AS UUID) AND category = :cat"""),
         {"o": str(club.id), "g": gid, "cat": CATEGORY})).scalar() or 0
     reason = None
+    via_ca = False
+    if tag and tag["kind"] == "grand_final" and not players:
+        # A scorebook card linked to a Cricket Australia game is counted from that game ("one match,
+        # one premiership"), so the honours link to the game's id, not the card's. Say so, never
+        # "the card shows the other side won" for a win that is already recorded.
+        twin = (await db.execute(text(
+            "SELECT superseded_by_game_id::text FROM manual_games "
+            "WHERE id = CAST(:g AS UUID) AND organisation_id = CAST(:o AS UUID)"),
+            {"o": str(club.id), "g": gid})).scalar()
+        if twin:
+            players = (await db.execute(text("""
+                SELECT COUNT(DISTINCT COALESCE(player_id::text, player_name)) FROM player_achievements
+                 WHERE org_id = CAST(:o AS UUID) AND linked_game_id = CAST(:g AS UUID) AND category = :cat"""),
+                {"o": str(club.id), "g": twin, "cat": CATEGORY})).scalar() or 0
+            via_ca = bool(players)
     if tag and tag["kind"] == "grand_final" and not players:
         wins, unresolved = _wins if _wins is not None else await grand_final_wins(db, club)
         reason = next((u["reason"] for u in unresolved if u["game_id"] == gid), None)
@@ -674,7 +689,7 @@ async def tag_state(db: AsyncSession, club: Organisation, game_id, _wins=None) -
             reason = ("the card shows the other side won" if not any(w["game_id"] == gid for w in wins)
                       else "nobody of the club's is on the team sheet for that match yet")
     return {"game_id": gid, "kind": tag["kind"] if tag else None, "won": bool(tag and tag["won"]),
-            "players": int(players), "reason": reason}
+            "players": int(players), "reason": reason, "via_cricket_australia": via_ca}
 
 
 async def tagged_matches(db: AsyncSession, club: Organisation) -> list[dict]:

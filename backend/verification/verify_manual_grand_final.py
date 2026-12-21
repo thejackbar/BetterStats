@@ -465,6 +465,34 @@ async def main() -> None:
     check("the premiership is written from the synced game", len(from_twin) == 2, str(len(from_twin)))
     check("and not a second time from the imported stand-in for it", from_manual == [], str(len(from_manual)))
 
+    print("\n-- S10: THE PREMIERS TICK ON A CARD THAT IS A COUNTED SYNCED GAME SAYS SO (Payneham, Mar 2026) --")
+    # The tick is saved on the card; the honours already exist under the synced game, so the card
+    # writes nothing more. It must report the 2 players recorded, not "the card shows the other side won".
+    from app.services.audit_ddl import STATEMENTS as AUDIT_DDL      # the lifespan's raw-SQL tables
+    from app.services.stand_breaks_ddl import STATEMENTS as TAG_DDL  # (club_match_tags lives here)
+    async with Session() as s:
+        for stmt in list(AUDIT_DDL) + list(TAG_DDL):
+            await s.execute(text(stmt))
+        await s.commit()
+    async with Session() as s:
+        c10, u10 = await s.get(Organisation, ORG), await s.get(User, USER)
+        st10 = await premierships.set_tag(s, c10, created9["id"], "grand_final", True, u10)
+    check("the tick is saved on the card", st10.get("kind") == "grand_final" and st10.get("won") is True, str(st10))
+    check("it reports the 2 players already recorded from the synced game", st10.get("players") == 2, str(st10.get("players")))
+    check("it says so (via_cricket_australia)", st10.get("via_cricket_australia") is True, str(st10.get("via_cricket_australia")))
+    check("and gives no 'other side won' reason", not st10.get("reason"), str(st10.get("reason")))
+    check("nothing is written a second time under the card", await honours_for(created9["id"]) == [])
+    check("the honours stay on the synced game", len(await honours_for(twin)) == 2)
+    # A card with no Cricket Australia twin: the tick itself writes the flag, so it is not "via" anything.
+    async with Session() as s:
+        c10, u10 = await s.get(Organisation, ORG), await s.get(User, USER)
+        solo10 = await create_on_form(ids, season="Summer 2013/14", grade="A grade", played="2014-03-22",
+                                      grand_final=False)
+        st10b = await premierships.set_tag(s, c10, solo10["id"], "grand_final", True, u10)
+    check("a tick on a card with no twin writes its own flag, not marked as via Cricket Australia",
+          st10b.get("players") == 4 and not st10b.get("via_cricket_australia") and not st10b.get("reason"),
+          str(st10b))
+
     print("\n-- RECONCILE IS STABLE, AND A DELETED GAME TAKES ITS AUTOMATIC HONOURS WITH IT --")
     before = await all_premiership_rows()
     async with Session() as s:
