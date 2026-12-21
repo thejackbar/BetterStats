@@ -955,6 +955,38 @@ async def update_season_adjustment(
     payload.pop("player_id", None)
     payload.pop("season_id", None)
     payload.pop("grade_id", None)
+
+    # The screen's Edit lets the season and grade be changed, and this route used to drop both
+    # silently, so a correction saved on the wrong grade could not be moved by editing it (Payneham,
+    # Dec 2026). A key that was not sent leaves the field alone; an explicit empty grade clears it
+    # back to "whole season".
+    sent = data.model_fields_set
+    new_season_id, new_grade_id = adj.season_id, adj.grade_id
+    if "season_id" in sent and data.season_id:
+        new_season_id = _to_uuid(data.season_id, "season")
+        if new_season_id != adj.season_id:
+            await _assert_season_in_org(db, new_season_id, club.id)
+    if "grade_id" in sent:
+        new_grade_id = _to_uuid(data.grade_id, "grade") if data.grade_id else None
+    if (new_season_id, new_grade_id) != (adj.season_id, adj.grade_id):
+        if new_grade_id:
+            await _assert_grade_in_season(db, new_grade_id, new_season_id)
+        clash = await db.execute(
+            select(ManualSeasonAdjustment.id).where(
+                ManualSeasonAdjustment.player_id == adj.player_id,
+                ManualSeasonAdjustment.season_id == new_season_id,
+                ManualSeasonAdjustment.grade_id.is_(None) if new_grade_id is None
+                else ManualSeasonAdjustment.grade_id == new_grade_id,
+                ManualSeasonAdjustment.id != adj.id,
+            )
+        )
+        if clash.first():
+            raise HTTPException(
+                status_code=409,
+                detail="An adjustment already exists for this player/season/grade — edit that one instead.",
+            )
+        adj.season_id, adj.grade_id = new_season_id, new_grade_id
+
     for k, v in payload.items():
         setattr(adj, k, v)
     adj.updated_at = datetime.now(timezone.utc)
