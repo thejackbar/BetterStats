@@ -32,7 +32,7 @@ import os
 import sys
 import uuid
 from contextlib import redirect_stdout
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -247,6 +247,12 @@ async def run_script(*args) -> tuple:
 async def main() -> int:
     await build_schema()
     await seed()
+    # The roster grid totals are remembered for two minutes once a request asks about
+    # 100 players or more, which a real club always does and three players never do.
+    # The server's first dry run read every career twice inside that memory and showed
+    # "300 -> 300" for a player whose lump had gone. Engage it here as it engages there.
+    from app.services import aggregations
+    aggregations._GRID_CACHE_MIN_IDS = 1
 
     print("\n-- the career sheet goes in (uploaded 19 Aug 2026, no cut-off), the way the club's did")
     pv = await import_sheet()
@@ -276,7 +282,14 @@ async def main() -> int:
                          detail="150 career matches", achieved_at=date(2026, 12, 19)))
         db.add(Milestone(player_id=KANE, milestone_type="matches", milestone_value=50,
                          detail="50 career matches", achieved_at=None))
+        # Real ones: 329 runs and 36 wickets from CA plus 1,000 and 150 from the scorecards.
+        for mt, v in (("runs", 500), ("runs", 1000), ("wickets", 100)):
+            db.add(Milestone(player_id=KANE, milestone_type=mt, milestone_value=v,
+                             detail=f"{v} career {mt}", achieved_at=date(2021, 1, 9)))
         await db.commit()
+    k_whole = await career(KANE)
+    check("Kane's milestone figure counts the scorecard seasons' runs and wickets (1,329 and 186)",
+          (int(k_whole.get("runs") or 0), int(k_whole.get("wickets") or 0)) == (1329, 186), str(k_whole))
 
     ms_before = await stored_matches_milestones(KANE)
     print("\n-- the script, dry run, with the sheet read as stopping at 2023/24")
@@ -287,6 +300,12 @@ async def main() -> int:
           and "22 -> 27" in out, out if code is not None else out)
     check("dry run proposes removing Kane's 150 matches", code is not None and "REMOVE milestone  Kane Keeper"
           in out and "150 matches" in out, out)
+    kane_line = next((l for l in (out or "").splitlines() if l.strip().startswith("Kane Keeper")), "")
+    check("dry run reads Kane's career afresh after the rebuild (130 -> 133), not the remembered 130",
+          "130 -> 133" in kane_line, kane_line or out)
+    check("dry run keeps Kane's real 500 and 1,000 runs and 100 wickets",
+          code is not None and " runs" not in "".join(l for l in out.splitlines() if "REMOVE" in l)
+          and " wickets" not in "".join(l for l in out.splitlines() if "REMOVE" in l), out)
     async with Session() as db:
         b = (await db.execute(select(ImportBatch).where(ImportBatch.organisation_id == ORG))).scalars().one()
         logs = (await db.execute(select(ManualEditLog).where(ManualEditLog.organisation_id == ORG,
@@ -328,6 +347,11 @@ async def main() -> int:
             Milestone.player_id == KANE, Milestone.milestone_type == "matches",
             Milestone.milestone_value == 100))).scalars().first()
     check("the filled-in '100 matches' is undated, so no 'just reached' email", hundred is None, str(hundred))
+    async with Session() as db:
+        kept = set((await db.execute(select(Milestone.milestone_type, Milestone.milestone_value).where(
+            Milestone.player_id == KANE, Milestone.milestone_type.in_(("runs", "wickets"))))).all())
+    check("Kane's real runs and wickets milestones are still stored after apply",
+          {("runs", 500), ("runs", 1000), ("wickets", 100)} <= kept, str(kept))
     check("the club's own sheet rows are untouched (3 players, 117 games for Kane)", await _sheet_rows() == 3
           and await _sheet_games(KANE) == 117, f"{await _sheet_rows()} {await _sheet_games(KANE)}")
 
@@ -350,10 +374,50 @@ async def main() -> int:
     code, out = await run_script("oak-park-test", "--undo", str(logs[0].id) if logs else "0")
     check("refused with a reason", code == 1 and "already been undone" in (out or ""), f"{code} {out}")
 
+    print("\n-- a player whose old seasons are held only as scorecards, playing this month (a sync)")
+    await sam_scorecards_only()
+
     print(f"\n{PASS} passed, {FAIL} failed")
     for f in FAILURES:
         print("  FAILED:", f)
     return 1 if FAIL else 0
+
+
+async def sam_scorecards_only() -> None:
+    """600 runs in 2015/16 held only as scorecards, and a game 5 days ago.
+
+    The figure must reach 500 runs, and the milestone must go in undated: it was
+    reached in 2015/16. "Before this season" read CA's season rows alone, so once
+    the scorecard seasons counted, a sync would have dated it today and the club
+    been emailed that a 2015 milestone was just reached.
+    """
+    sam = uuid.uuid4()
+    async with Session() as db:
+        db.add(Player(id=sam, organisation_id=ORG, name="Sam Scorecards"))
+        await db.flush()
+        days = [date(2015, 11, 1 + i) for i in range(20)] + [date.today() - timedelta(days=5)]
+        for d in days:
+            y = 2026 if d.year >= 2026 else 2015
+            g = uuid.uuid4()
+            db.add(Game(id=g, grade_id=GRADE[y], played_at=d, status="COMPLETED",
+                        home_team="Oak Park", away_team="Opp", home_org_id=ORG, away_org_id=OPP))
+            await db.flush()
+            db.add(BattingInnings(game_id=g, player_id=sam, innings_number=1, runs=30 if y == 2015 else 4,
+                                  batting_position=3, not_out=False, did_not_bat=False))
+        await db.commit()
+    got = await career(sam)
+    check("Sam's milestone figure counts his scorecard-only seasons (604 runs)",
+          int(got.get("runs") or 0) == 604, str(got))
+    from app.services import sync as sync_mod
+    async with Session() as db:
+        rep = await sync_mod._compute_milestones(db, [sam], ORG, reconcile=True)
+    async with Session() as db:
+        row = (await db.execute(select(Milestone.achieved_at).where(
+            Milestone.player_id == sam, Milestone.milestone_type == "runs",
+            Milestone.milestone_value == 500))).all()
+    check("a sync stores Sam's 500 runs", len(row) == 1, f"{row} {rep}")
+    check("... undated, because he passed it in 2015/16 (no 'just reached' email)",
+          len(row) == 1 and row[0][0] is None, f"{row} dated={rep.get('dated')}")
 
 
 async def _sheet_rows() -> int:

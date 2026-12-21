@@ -1170,4 +1170,8 @@ async def reconcile_in_session(session, org_uuid) -> int:
             written += 1
 
     await session.flush()
+    # The roster grid totals are remembered for a couple of minutes; the careers
+    # just changed, so anything measuring them next (the milestones) reads afresh.
+    from app.services.aggregations import forget_grid_cache  # lazy: aggregations imports a lot
+    forget_grid_cache(org_uuid)
     return written

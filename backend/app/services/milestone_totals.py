@@ -68,8 +68,19 @@ def _ids(pids: Iterable) -> list[str]:
     return sorted({str(p) for p in pids if p})
 
 
-async def _unscoped(session: AsyncSession, pids: list[str]) -> dict[str, dict]:
-    """The effective view's season totals — the profile's unfiltered figures."""
+async def _unscoped(session: AsyncSession, org_id, pids: list[str]) -> dict[str, dict]:
+    """The profile's unfiltered figures: the effective view's season totals,
+    raised by the scorecards we hold where CA's season total is short or absent.
+
+    The raise is the profile header's own (``held_topup``), so a club whose
+    seasons are held only as scorecards (Oak Park: nothing from CA between
+    2008/09 and 2023/24) measures milestones on the runs its profiles show.
+    Without it the figure was CA's season rows plus any imported career sheet,
+    and a sheet reconciled down to what the scorecards do not already hold took
+    those runs and wickets with it. Matches are raised to the profile's grid
+    in ``totals_under``, so they are not added here.
+    """
+    from app.services import held_topup  # lazy: held_topup imports aggregations
     rows = await session.execute(text(f"""
         SELECT pss.player_id::text AS pid,
                COALESCE(SUM(pss.runs), 0)    AS runs,
@@ -80,7 +91,17 @@ async def _unscoped(session: AsyncSession, pids: list[str]) -> dict[str, dict]:
         WHERE pss.player_id = ANY({_PIDS})
         GROUP BY pss.player_id
     """), {"pids": pids})
-    return {r["pid"]: {s: int(r[s] or 0) for s in STATS} for r in rows.mappings()}
+    out = {r["pid"]: {s: int(r[s] or 0) for s in STATS} for r in rows.mappings()}
+    if not org_id:
+        return out
+    topups = await held_topup.season_topups_for_players(session, pids, str(org_id))
+    for pid, seasons in topups.items():
+        row = out.setdefault(pid, _empty())
+        for t in seasons.values():
+            row["runs"] += int((t.get("bat") or {}).get("runs") or 0)
+            row["wickets"] += int((t.get("bowl") or {}).get("wickets") or 0)
+            row["catches"] += int((t.get("field") or {}).get("catches") or 0)
+    return out
 
 
 async def _scoped(session: AsyncSession, org_id, pids: list[str],
@@ -179,7 +200,7 @@ async def totals_under(session: AsyncSession, org_id, pids: Iterable,
     if scope is not None and scope.active:
         got = await _scoped(session, org_id, ids, scope)
     else:
-        got = await _unscoped(session, ids)
+        got = await _unscoped(session, org_id, ids)
     got = await _matches_like_profile(session, org_id, ids, scope, got)
     return {p: got.get(p) or _empty() for p in ids}
 

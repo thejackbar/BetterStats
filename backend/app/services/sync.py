@@ -3422,7 +3422,27 @@ async def _compute_milestones(session: AsyncSession, player_ids: list, org_id: u
                 SELECT MAX(year) FROM seasons WHERE organisation_id = CAST(:org AS uuid)), 0)
         GROUP BY pss.player_id
     """), {"pids": ids, "org": str(org_id)})).mappings().all()
-    before = {r["pid"]: r for r in before_rows}
+    before = {r["pid"]: {s: int(r[s] or 0) for s in ("runs", "wickets", "matches", "catches")}
+              for r in before_rows}
+    # The scorecards we hold count towards "before" as they count towards the
+    # figure itself (milestone_totals raises CA's season rows by them): a club
+    # whose old seasons exist only as scorecards would otherwise see every
+    # long-standing threshold first counted now dated today and emailed as just
+    # reached.
+    from app.services import held_topup
+    latest = (await session.execute(text(
+        "SELECT MAX(year) FROM seasons WHERE organisation_id = CAST(:org AS uuid)"
+    ), {"org": str(org_id)})).scalar() or 0
+    for pid, seasons in (await held_topup.season_topups_for_players(session, ids, str(org_id))).items():
+        b = before.setdefault(pid, {"runs": 0, "wickets": 0, "matches": 0, "catches": 0})
+        for t in seasons.values():
+            if int(t.get("year") or 0) >= int(latest):
+                continue
+            b["runs"] += int((t.get("bat") or {}).get("runs") or 0)
+            b["wickets"] += int((t.get("bowl") or {}).get("wickets") or 0)
+            b["catches"] += int((t.get("field") or {}).get("catches") or 0)
+            if not t.get("ca_has_row"):
+                b["matches"] += int(t.get("held_matches") or 0)
 
     scheme = await load_scheme(session, org_id)
     today = date.today()

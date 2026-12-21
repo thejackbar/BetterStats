@@ -2437,6 +2437,21 @@ _GRID_CACHE_MAX_KEYS = 40
 _GRID_CACHE: dict = {}
 
 
+def forget_grid_cache(org_id=None) -> None:
+    """Drop the remembered roster grid totals, for one club or all.
+
+    The two-minute memory assumes the answer only changes when a sync lands. A
+    write that changes a career in-process (an import's deltas rebuilt, then the
+    milestones measured straight after) must forget it, or the second read is
+    the first read again.
+    """
+    if org_id is None:
+        _GRID_CACHE.clear()
+        return
+    for k in [k for k in _GRID_CACHE if k and k[0] == str(org_id)]:
+        _GRID_CACHE.pop(k, None)
+
+
 def _scope_cache_key(scope: Optional[GradeScope]) -> tuple:
     if scope is None:
         return ("none",)
