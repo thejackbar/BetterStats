@@ -1,4 +1,5 @@
 import logging
+import os
 import asyncio
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -174,8 +175,11 @@ async def repair_effective_views():
         logger.info("Effective views: repaired %s", ", ".join(missing))
 
 
-async def sync_all_organisations():
+async def sync_all_organisations(only_midweek: bool = False):
     """Pull each eligible club's recent results.
+
+    `only_midweek` keeps it to the clubs that regularly play Monday to Thursday
+    (services/fixture_spread), for the extra weekday runs.
 
     Runs Sunday and Monday at 03:00 Perth time. Both firings do the same
     thing — fetch the fixtures played since this club's last successful sync —
@@ -198,6 +202,10 @@ async def sync_all_organisations():
 
     async with async_session_maker() as session:
         orgs, skipped = await auto_sync.eligible_clubs(session)
+        if only_midweek:
+            from app.services import fixture_spread
+            flagged = await fixture_spread.midweek_clubs(session, [o.id for o in orgs])
+            orgs = [o for o in orgs if str(o.id) in flagged]
 
     if skipped:
         by_reason: dict[str, int] = {}
@@ -920,6 +928,23 @@ def start_scheduler():
             minute=0,
             timezone=PERTH,
             id=_job_id,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    # The extra runs for clubs that regularly play Monday to Thursday, early Wednesday and early Friday. Extra
+    # unattended traffic to Cricket Australia, so OFF until BETTERSTATS_MIDWEEK_SYNC=1 is set. Same job as the
+    # weekend runs, so it asks only for what was played since the club's last sync and the cache is rebuilt after.
+    if os.environ.get("BETTERSTATS_MIDWEEK_SYNC", "0") in ("1", "true", "yes"):
+        scheduler.add_job(
+            sync_all_organisations,
+            trigger="cron",
+            kwargs={"only_midweek": True},
+            day_of_week="wed,fri",
+            hour=1,
+            minute=0,
+            timezone=PERTH,
+            id="midweek_results_sync",
             replace_existing=True,
             max_instances=1,
             coalesce=True,

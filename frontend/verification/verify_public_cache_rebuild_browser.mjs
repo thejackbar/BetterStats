@@ -32,10 +32,11 @@ const hoursAgo = (h) => new Date(Date.now() - h * 3600000).toISOString()
 const CLUBS = [
   club('alpha', 'Alpha CC', { module_subscriptions: [sub('core', 'active')], public_pages_built_at: hoursAgo(1), last_active_at: iso(-2) }),
   club('bravo', 'Bravo CC', { module_subscriptions: [sub('core', 'trial', { trial_ends_at: iso(10) })] }),
-  club('charlie', 'Charlie CC', { module_subscriptions: [sub('core', 'trial', { trial_ends_at: iso(2) })], public_pages_built_at: hoursAgo(72) }),
-  club('delta', 'Delta CC', { module_subscriptions: [sub('core', 'trial', { is_trial_expired: true, trial_ends_at: iso(-5) })], public_pages_built_at: hoursAgo(30) }),
-  club('foxtrot', 'Foxtrot Wanderers', { module_subscriptions: [sub('core', 'active'), sub('select', 'active')], public_pages_built_at: hoursAgo(80), last_active_at: iso(-10) }),
-  club('golf', 'Golf CC'),
+  club('charlie', 'Charlie CC', { module_subscriptions: [sub('core', 'trial', { trial_ends_at: iso(2) })], public_pages_built_at: hoursAgo(200) }),
+  club('delta', 'Delta CC', { module_subscriptions: [sub('core', 'trial', { is_trial_expired: true, trial_ends_at: iso(-5) })], public_pages_built_at: hoursAgo(190) }),
+  club('foxtrot', 'Foxtrot Wanderers', { module_subscriptions: [sub('core', 'active'), sub('select', 'active')], public_pages_built_at: hoursAgo(210), last_active_at: iso(-10),
+    fixture_spread: { midweek: 6, midweek_weeks: 4, friday: 0, weekend: 9, window_days: 42, needs_midweek_sync: true } }),
+  club('golf', 'Golf CC', { fixture_spread: { midweek: 1, midweek_weeks: 1, friday: 0, weekend: 9, window_days: 42, needs_midweek_sync: false } }),
 ]
 const ARCHIVED = [club('echo', 'Echo CC (old)', { archived_at: iso(-200), module_subscriptions: [sub('core', 'active')], public_pages_built_at: hoursAgo(500) })]
 
@@ -134,9 +135,15 @@ for (const width of [1440, 390]) {
   await chipText(page, 'Never built').click()
   ck(`${width}: never built = Bravo and Golf`,
     JSON.stringify((await names(page)).sort()) === JSON.stringify(['Bravo CC', 'Golf CC']), JSON.stringify(await names(page)))
-  await chipText(page, 'Not built in the last day').click()
-  ck(`${width}: not built in a day = everyone but Alpha`,
+  await chipText(page, 'Not built in the last week').click()
+  ck(`${width}: not built in a week = everyone but Alpha`,
     JSON.stringify((await names(page)).sort()) === JSON.stringify(['Bravo CC', 'Charlie CC', 'Delta CC', 'Foxtrot Wanderers', 'Golf CC']), JSON.stringify(await names(page)))
+  await chipText(page, 'Regular mid-week games').click()
+  ck(`${width}: regular mid-week games = Foxtrot only (Golf had one), with the badge`,
+    JSON.stringify(await names(page)) === JSON.stringify(['Foxtrot Wanderers'])
+    && (await page.getByTestId('rebuild-club-list').getByText('Mid-week', { exact: true }).count()) === 1, JSON.stringify(await names(page)))
+  ck(`${width}: no sideways scroll with the badge showing`, await noOverflow(page))
+  await page.getByTestId('public-cache-rebuild').screenshot({ path: `${SHOTS}/midweek-${width}.png` })
   await chipText(page, 'Admin active in the last 30 days').click()
   ck(`${width}: recently active = Alpha and Foxtrot`,
     JSON.stringify((await names(page)).sort()) === JSON.stringify(['Alpha CC', 'Foxtrot Wanderers']), JSON.stringify(await names(page)))

@@ -6,7 +6,7 @@ import uuid
 
 from app.services.venue_names import raw_venue_sql, venue_sql
 from app.services import milestone_cache, milestone_rules, milestone_scan
-from app.services.club_grades import club_game_clause, club_game_sql
+from app.services.club_grades import club_game_clause, club_game_ids, club_game_ids_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
     club_player_ids as _club_player_ids,
@@ -5299,20 +5299,10 @@ async def _club_results(
     self-corrects with the cross-club views) and replaces the retired
     PlayHQ Partner win/loss override.
     """
-    clauses = [
-        """(
-            g.organisation_id = CAST(:org_id AS UUID)
-            OR g.home_org_id = CAST(:org_id AS UUID)
-            OR g.away_org_id = CAST(:org_id AS UUID)
-            OR s.organisation_id = CAST(:org_id AS UUID)
-            OR EXISTS (
-                SELECT 1 FROM game_appearances ga
-                JOIN players p ON p.id = ga.player_id
-                WHERE ga.game_id = g.id AND p.organisation_id = CAST(:org_id AS UUID)
-            )
-        )""",
-    ]
-    params: dict = {"org_id": org_id}
+    # The rule above lives in club_grades.club_game_ids: resolved first and bound, so this reads the club's own
+    # games and not every game on the platform.
+    clauses = [club_game_ids_clause()]
+    params: dict = {"org_id": org_id, "club_game_ids": await club_game_ids(session, org_id)}
     if grade_id:
         clauses.append("""(
             gr.id = CAST(:grade_id AS UUID)

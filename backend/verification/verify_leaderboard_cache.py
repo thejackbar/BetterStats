@@ -383,9 +383,10 @@ async def main():
         await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
         check("another version is ignored: the read builds", stub.builds, 1)
         fake.rows[key] = {**snap}
-        lc.clear(); stub.builds = 0; now[0] += lc.PERSISTED_MAX_AGE_SECONDS + 10
-        await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
-        check("a board older than the stored-age cap is ignored", stub.builds, 1)
+        lc.clear(); stub.builds = 0; stub.gen = 2; now[0] += 90 * 24 * 3600
+        old = await read(params={"categories": "senior"}, scope="scope-senior"); await settle()
+        check("a stored board has no age limit: one from 90 days ago is served", old[0]["gen"], 1)
+        check("and one rebuild runs behind it", stub.builds, 1)
 
         print("a stored board past the TTL is served once and rebuilt behind the read")
         await reset(); stub.builds = 0; stub.gen = 6; now[0] = 40000.0

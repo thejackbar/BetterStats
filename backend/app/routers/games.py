@@ -12,6 +12,7 @@ from app.models.db import Game, Grade, Season, Organisation, BattingInnings, Bow
 from app.routers.auth import get_optional_user, public_junior_hiding, user_can_view_org_private
 from app.services import dismissal, grade_scope, merge_redirects, participant_names, stat_exclusions
 from app.services.aggregations import get_game_fall_of_wickets, get_game_partnerships
+from app.services.club_grades import club_game_ids, club_game_ids_clause
 from app.services.club_match import fixture_side
 from app.services.sync import _caught_by_keeper, _innings_keeper_names
 from app.services import rate_coverage as rc
@@ -177,22 +178,10 @@ async def list_games(
     # the org's name against the free-text home_team/away_team CA supplies
     # used to silently drop every game for a club whose CA-recorded team text
     # doesn't literally contain the org's first name-token.
-    clauses = [
-        """(
-            g.source = 'api'
-            AND (
-                g.home_org_id = CAST(:org_id AS UUID)
-                OR g.away_org_id = CAST(:org_id AS UUID)
-                OR s.organisation_id = CAST(:org_id AS UUID)
-                OR EXISTS (
-                    SELECT 1 FROM game_appearances ga
-                    JOIN players p ON p.id = ga.player_id
-                    WHERE ga.game_id = g.id AND p.organisation_id = CAST(:org_id AS UUID)
-                )
-            )
-        )""",
-    ]
-    params: dict = {"org_id": org_id, "limit": limit}
+    # That rule is club_grades.club_game_ids, resolved first and bound so the
+    # list reads our own games only, not every game on the platform.
+    clauses = ["g.source = 'api'", club_game_ids_clause()]
+    params: dict = {"org_id": org_id, "limit": limit, "club_game_ids": await club_game_ids(db, org_id)}
     if season_id:
         clauses.append("""(
             s.id = CAST(:season_id AS UUID)

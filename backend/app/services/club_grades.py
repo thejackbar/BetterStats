@@ -67,6 +67,43 @@ def club_game_clause(alias: str = "g", param: str = "club_org") -> str:
     return " AND " + club_game_sql(alias, param)
 
 
+CLUB_GAME_IDS_SQL = """
+    SELECT g.id FROM games g WHERE g.home_org_id = CAST(:club_org AS UUID)
+    UNION
+    SELECT g.id FROM games g WHERE g.away_org_id = CAST(:club_org AS UUID)
+    UNION
+    SELECT g.id FROM seasons s
+      JOIN grades gr ON gr.season_id = s.id
+      JOIN games g ON g.grade_id = gr.id
+     WHERE s.organisation_id = CAST(:club_org AS UUID)
+    UNION
+    SELECT ga.game_id FROM players p
+      JOIN game_appearances ga ON ga.player_id = p.id
+     WHERE p.organisation_id = CAST(:club_org AS UUID)
+    UNION
+    SELECT mg.id FROM manual_games mg
+      LEFT JOIN seasons s ON s.id = mg.season_id
+     WHERE mg.organisation_id = CAST(:club_org AS UUID) OR s.organisation_id = CAST(:club_org AS UUID)
+"""
+
+
+async def club_game_ids(session: AsyncSession, org_id) -> list:
+    """Every game that is this club's, by the WIDE rule: a side of the fixture, the season's owner, one of our
+    players named in it, or a hand-entered game of ours. Ids only; read them through `v_effective_games`, which
+    decides which of them count.
+
+    Bind the result (:func:`club_game_ids_clause`). The same rule written as one OR with an
+    `EXISTS (... game_appearances ...)` cannot use an index: Postgres reads every appearance and every game on the
+    platform, so a 200-game club waited as long as the biggest one (5 to 6 seconds on the live site, twice per
+    home page). Each arm here is an index lookup."""
+    return list((await session.execute(text(CLUB_GAME_IDS_SQL), {"club_org": str(org_id)})).scalars())
+
+
+def club_game_ids_clause(alias: str = "g", param: str = "club_game_ids") -> str:
+    """"This game is one of the ids :func:`club_game_ids` returned", as a bare condition."""
+    return f"{alias}.id = ANY(CAST(:{param} AS uuid[]))"
+
+
 class ClubGrade:
     """One grade row as this club sees it."""
 

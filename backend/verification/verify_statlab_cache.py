@@ -419,10 +419,12 @@ async def main():
         check("the first rebuild after a restart re-reads which requests the club was asked for (all three)", stub.builds, 3)
         check("and the rebuilt payloads are the new ones", (await read())["rows"][0]["gen"], 5)
         for r in fake.rows.values():
-            r["built"] -= scache.PERSISTED_MAX_AGE_SECONDS + 10
-        scache.clear(); stub.builds = 0
-        await read()
-        check("a stored payload older than a day is not served (built again)", stub.builds, 1)
+            r["built"] -= 90 * 24 * 3600
+        scache.clear(); stub.gen = 6; stub.builds = 0
+        r = await read()
+        check("a stored payload has no age limit: one from 90 days ago is served", r["rows"][0]["gen"], 5)
+        await settle()
+        check("and one rebuild runs behind it", stub.builds, 1)
         await reset()
         await read(); await settle()
         for r in fake.rows.values():

@@ -22,8 +22,8 @@ history. The answers only move when the club's records do, so they are kept here
     background refresh starts. Hand edits (a typed game, an adjustment, a club setting) therefore show within one
     TTL plus one load, as in the other kept lists; a sync shows at once.
   * KEPT ACROSS RESTARTS in table `kept_player_pages` (zlib-compressed bodies) and `kept_stats_cache` (the warm
-    set and recipes). Memory is a size-bounded accelerator over it. A stored page older than
-    `PERSISTED_MAX_AGE_SECONDS` is never served.
+    set and recipes). Memory is a size-bounded accelerator over it. A stored page has no
+    age limit: it is served until a rebuild replaces it (kept_store).
 
 Nothing here raises into a request: a failure to read, store or refresh behaves as if there were no cache.
 """
@@ -57,7 +57,6 @@ PREWARM = os.environ.get("BETTERSTATS_PLAYER_PAGE_PREWARM", "1") not in ("0", "f
 RETRY_AFTER_SECONDS = 30.0
 
 VERSION = 1                                  # bump when the shape of a kept response changes (stats guide rule 17)
-PERSISTED_MAX_AGE_SECONDS = 24 * 3600        # a kept page older than this is never served
 WARM_PER_BOARD = 5                           # the home page shows five of each board
 WARM_MILESTONES = 6                          # the dashboard shows five; one spare for a hidden player
 MAX_WARM_PER_ORG = 30
@@ -199,8 +198,6 @@ async def _lookup(key: tuple) -> _Page | None:
                 logger.warning("kept player page: damaged body for %s", key[2])
             page = _pages.get(key)
     if page is None:
-        return None
-    if _clock() - page.built_at > PERSISTED_MAX_AGE_SECONDS:
         return None
     _pages.move_to_end(key)
     return page

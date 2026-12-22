@@ -29,7 +29,7 @@ from app.services.venue_names import venue_sql
 from app.services.grade_labels import suggest_category
 from app.services import iq_filters
 from app.services import rate_coverage as rc
-from app.services.club_grades import club_game_sql
+from app.services.club_grades import club_game_ids, club_game_ids_clause, club_game_sql
 from app.services.iq_filters import (
     grade_canonical_label,
     grade_match_clause,
@@ -334,17 +334,7 @@ async def _per_game(session: AsyncSession, org_id: str, season_id: str | None, g
                 -- carries innings_totals = NULL, same as an old api-sourced
                 -- game synced before this column existed.
                 LEFT JOIN games gg ON gg.id = g.id
-                WHERE (
-                    g.organisation_id = CAST(:org AS UUID)
-                    OR g.home_org_id = CAST(:org AS UUID)
-                    OR g.away_org_id = CAST(:org AS UUID)
-                    OR s.organisation_id = CAST(:org AS UUID)
-                    OR EXISTS (
-                        SELECT 1 FROM game_appearances ga
-                        JOIN players gp ON gp.id = ga.player_id
-                        WHERE ga.game_id = g.id AND gp.organisation_id = CAST(:org AS UUID)
-                    )
-                ) {season_clause}
+                WHERE {club_game_ids_clause()} {season_clause}
             ),
             bat AS (
                 -- OUR rows only. A shared both-synced fixture is ONE games row
@@ -406,7 +396,8 @@ async def _per_game(session: AsyncSession, org_id: str, season_id: str | None, g
             ) it ON og.innings_totals IS NOT NULL AND b.our_innings_nums IS NOT NULL
             """
         ),
-        {"org": org_id, "season": season_id, "grade": grade_id},
+        {"org": org_id, "season": season_id, "grade": grade_id,
+         "club_game_ids": await club_game_ids(session, org_id)},
     )
     rows = []
     for r in res.mappings():

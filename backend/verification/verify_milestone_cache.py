@@ -256,9 +256,10 @@ async def main():
         stub.scheme = ("steps", 100)
         fake.rows[key] = {**saved}
         mc.clear(); stub.builds = 0
-        now[0] += mc.PERSISTED_MAX_AGE_SECONDS + 10
+        now[0] += 90 * 24 * 3600
         r = await mc.upcoming_career_milestones(s, "org-A"); await settle()
-        check("a list older than the stored-age cap is ignored", stub.builds, 1)
+        check("a stored list has no age limit: one from 90 days ago is served", r[0]["gen"] != 5)
+        check("and one rebuild runs behind it", stub.builds, 1)
 
         print("a stored list past the TTL is served once and rebuilt behind the read")
         await reset(); stub.builds = 0; stub.gen = 6; now[0] = 9000.0

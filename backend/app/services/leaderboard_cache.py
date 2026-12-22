@@ -73,8 +73,6 @@ FAMILY_REFRESH_SECONDS = 3600.0     # how often a read touches the sub-groups of
 
 # The stored copy's shape. Bump it when the shape of a row, a key or a stored request changes (stats guide rule 17).
 VERSION = 2
-# A stored board older than this is not used (a read builds instead). See milestone_cache.PERSISTED_MAX_AGE_SECONDS.
-PERSISTED_MAX_AGE_SECONDS = 24 * 3600
 _STORE = "board"
 
 _clock = time.time  # wall clock, so a stored board's age survives a restart; replaced by the suite
@@ -272,8 +270,6 @@ async def _from_store(key: tuple) -> "_Entry | None":
     if got is None:
         return None
     built_at, rows, _meta_unused = got
-    if _clock() - built_at > PERSISTED_MAX_AGE_SECONDS:
-        return None
     entry = _Entry(built_at, rows, _size(rows))
     _set_entry(key, entry)
     if _clock() - built_at > TTL_SECONDS:

@@ -41,6 +41,8 @@ from typing import Any, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.club_grades import club_game_ids, club_game_ids_clause
+
 # How many rows a board carries. Matches routers/records.py's own `_LIMIT`.
 BOARD_LIMIT = 25
 
@@ -98,17 +100,7 @@ WITH our_games AS (
     -- one). LEFT JOIN so a manual-sourced effective row simply carries NULL,
     -- which is the same fall-back-to-the-bat-sum case as a pre-233 game.
     LEFT JOIN games gg ON gg.id = g.id
-    WHERE (
-        g.organisation_id = CAST(:org AS UUID)
-        OR g.home_org_id = CAST(:org AS UUID)
-        OR g.away_org_id = CAST(:org AS UUID)
-        OR s.organisation_id = CAST(:org AS UUID)
-        OR EXISTS (
-            SELECT 1 FROM game_appearances ga
-            JOIN players gp ON gp.id = ga.player_id
-            WHERE ga.game_id = g.id AND gp.organisation_id = CAST(:org AS UUID)
-        )
-    )
+    WHERE {ours}
     -- A washout or an abandoned fixture has no team total to record and no
     -- result to streak on, so it never reaches a record book.
     AND g.result IS NOT NULL
@@ -245,7 +237,7 @@ async def per_game(
     copy here is how the record book and the rest of the page start
     disagreeing about which games a renamed grade covers.
     """
-    params: dict = {"org": org_id}
+    params: dict = {"org": org_id, "club_game_ids": await club_game_ids(db, org_id)}
     if extra_params:
         params.update(extra_params)
 
@@ -266,6 +258,7 @@ async def per_game(
 
     sql = _GAMES_SQL.format(
         stored_cte=await _stored_cte(db),
+        ours=club_game_ids_clause("g"),
         season_clause=season_clause,
         grade_clause=grade_clause,
         finals_clause=" AND g.is_final IS TRUE" if finals_only else "",

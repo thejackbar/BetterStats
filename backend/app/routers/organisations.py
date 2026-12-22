@@ -14,6 +14,7 @@ from app.services import fonts as font_service
 from app.services import grade_scope
 from app.services.season_kind import season_kind
 from app.services import game_sides
+from app.services.club_grades import club_game_ids, club_game_ids_clause
 from app.services import player_visibility
 from app.services.sync import sync_organisation, upsert_organisation
 from app.services.aggregations import get_upcoming_milestones_for_org, get_recently_achieved_milestones_for_org, get_club_summary
@@ -1009,19 +1010,9 @@ async def get_org_results(
         FROM v_effective_games g
         LEFT JOIN grades gr ON gr.id = g.grade_id
         LEFT JOIN seasons s ON s.id = g.season_id
-        WHERE (
-            g.organisation_id = CAST(:org_id AS UUID)
-            OR g.home_org_id = CAST(:org_id AS UUID)
-            OR g.away_org_id = CAST(:org_id AS UUID)
-            OR s.organisation_id = CAST(:org_id AS UUID)
-            OR EXISTS (
-                SELECT 1 FROM game_appearances ga
-                JOIN players p ON p.id = ga.player_id
-                WHERE ga.game_id = g.id AND p.organisation_id = CAST(:org_id AS UUID)
-            )
-        )
+        WHERE {club_game_ids_clause()}
     """
-    params: dict = {"org_id": org_id}
+    params: dict = {"org_id": org_id, "club_game_ids": await club_game_ids(db, org_id)}
 
     if season_id:
         query += """ AND (

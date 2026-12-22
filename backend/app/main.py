@@ -4668,6 +4668,11 @@ async def lifespan(app: FastAPI):
         from app.services.public_cache_schedule_ddl import STATEMENTS as _PC_SCHEDULE_DDL
         for _stmt in _PC_SCHEDULE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 428: games by grade and grades by season are indexed. Same one-copy rule: this list and
+        # alembic's 428 both run services/club_games_index_ddl.STATEMENTS.
+        from app.services.club_games_index_ddl import STATEMENTS as _CLUB_GAMES_INDEX_DDL
+        for _stmt in _CLUB_GAMES_INDEX_DDL:
+            await conn.execute(text(_stmt))
         # Migration 407: an event registration records adults and kids separately. Same one-copy rule: this
         # list and alembic's 407 both run services/event_headcount_ddl.STATEMENTS.
         from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
@@ -6699,6 +6704,15 @@ async def lifespan(app: FastAPI):
         _cache_schedule_task.add_done_callback(_BACKGROUND_TASKS.discard)
     except Exception:
         logger.exception("could not start the public cache schedule loop")
+    # The nightly top-up of clubs whose public pages nothing has built (services/public_cache_topup.run_forever).
+    _cache_topup_task = None
+    try:
+        from app.services import public_cache_topup as _pc_topup
+        _cache_topup_task = asyncio.create_task(_pc_topup.run_forever(), name="public_cache_topup")
+        _BACKGROUND_TASKS.add(_cache_topup_task)
+        _cache_topup_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    except Exception:
+        logger.exception("could not start the public cache top-up loop")
     # Apply the super-admin-set CRM sweep cadences (Tier 2 / Tier 3) to the
     # just-started scheduler — the jobs were registered with the defaults, this
     # reconciles them to the persisted values so a restart keeps a custom cadence.
@@ -6721,6 +6735,8 @@ async def lifespan(app: FastAPI):
         _teaser_images_task.cancel()
     if _cache_schedule_task is not None:
         _cache_schedule_task.cancel()
+    if _cache_topup_task is not None:
+        _cache_topup_task.cancel()
     stop_scheduler()
     # Cancelling requests and tasks does not stop their queries in Postgres; end this app's own sessions so a
     # leftover read cannot hold up the next container's boot (services/boot_guard.py).

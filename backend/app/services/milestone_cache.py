@@ -18,8 +18,8 @@ ran it again on every load. The answer only moves when the club's records do, so
 
 Kept in memory for speed AND in the database (`kept_store`, table `kept_stats_cache`), so a deploy or a restart
 does not empty it. On a read the memory copy wins; with none, the stored copy is used if it is the current
-`VERSION`, was built under the same scheme and is under `PERSISTED_MAX_AGE_SECONDS` old (one older than the
-TTL is served once and rebuilt behind the read, as in memory); otherwise the read builds. Every build is
+`VERSION` and was built under the same scheme, whatever its age (one older than the TTL is served and rebuilt
+behind the read, as in memory); otherwise the read builds. Every build is
 written behind itself and never waits for the write. Callers get a deep copy, so one request's edits to its
 rows never reach the next.
 Notifications and the admin report keep calling `milestone_scan` directly: they want the figures as they
@@ -50,10 +50,6 @@ RETRY_AFTER_SECONDS = 30.0
 # The stored copy's shape. Bump it when the shape of a row changes (stats guide rule 17): a stored list of
 # another version is ignored.
 VERSION = 1
-# A stored list older than this is not used at all (a read builds instead). Syncs rewrite it, so only a club
-# that has neither synced nor been visited for this long is affected; the cap is what stops a list from before
-# a hand edit made days ago being served, even once.
-PERSISTED_MAX_AGE_SECONDS = 24 * 3600
 _STORE = "milestones"
 
 _clock = time.time  # wall clock, because a stored list's age must survive a restart; replaced by the suite
@@ -108,7 +104,7 @@ async def _from_store(org: str, scheme) -> _Entry | None:
     if got is None:
         return None
     built_at, rows, meta = got
-    if meta.get("scheme") != repr(scheme) or _clock() - built_at > PERSISTED_MAX_AGE_SECONDS:
+    if meta.get("scheme") != repr(scheme):
         return None
     entry = _Entry(built_at, scheme, rows)
     _entries[org] = entry

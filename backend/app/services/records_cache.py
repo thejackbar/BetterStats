@@ -70,7 +70,6 @@ MAX_TEXT = 300                 # longest filter text kept (competition ids can b
 
 # The stored copy's shape. Bump it when the shape of a payload, a key or a stored request changes (rule 17).
 VERSION = 1
-PERSISTED_MAX_AGE_SECONDS = 24 * 3600
 _STORE = "records"
 
 _clock = time.time  # wall clock, so a stored payload's age survives a restart; replaced by the suite
@@ -238,8 +237,6 @@ async def _from_store(key: tuple) -> "_Entry | None":
     if got is None:
         return None
     built_at, payload, _meta = got
-    if _clock() - built_at > PERSISTED_MAX_AGE_SECONDS:
-        return None
     entry = _Entry(built_at, payload, _size(payload))
     _set_entry(key, entry)
     if _clock() - built_at > TTL_SECONDS:

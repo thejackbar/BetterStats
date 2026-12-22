@@ -2281,6 +2281,7 @@ def _club_payload(
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
     public_pages_built_at=None,
+    fixture_spread: dict | None = None,
     last_registered_at=None,
 ) -> dict:
     return {
@@ -2363,8 +2364,11 @@ def _club_payload(
         "engagement_actions": engagement_actions or {},
         # When the club's newest kept public-page answer (home boards, Leaderboard, Records, StatLab,
         # player pages) was built, epoch seconds as an ISO time. NULL = nothing kept yet. Drives the
-        # All Clubs "not built yet / older than a day" filter for the bulk rebuild.
+        # All Clubs "not built yet / older than a week" filter for the bulk rebuild.
         "public_pages_built_at": public_pages_built_at,
+        # The days this club has played on lately and whether it needs a mid-week sync
+        # (services/fixture_spread). NULL = no game in the window, so nothing is claimed.
+        "fixture_spread": fixture_spread,
     }
 
 
@@ -2403,6 +2407,7 @@ async def list_all_clubs(
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
 
+    spread_by_org: dict = {}           # org_id (str) -> services/fixture_spread row
     built_at_by_org: dict = {}         # org_id -> ISO time of the newest kept public-page answer
     engagement_by_org: dict = {}       # org_id -> (score, tier, scored_at)
     mc_trial_signal_by_org: dict = {}  # org_id -> True when the marketing row carries trial interest
@@ -2461,6 +2466,12 @@ async def list_all_clubs(
         )
         grades_by_org = {row[0]: row[1] for row in grades_rows.all()}
 
+        try:
+            from app.services import fixture_spread as _fixture_spread
+            async with db.begin_nested():
+                spread_by_org = await _fixture_spread.by_club(db, org_ids)
+        except Exception:
+            _logging.getLogger(__name__).exception("All Clubs: could not read the fixture spread")
         for _oid, _epoch in (await public_cache.built_at_by_club(db)).items():
             if _epoch:
                 built_at_by_org[_oid] = _datetime.fromtimestamp(float(_epoch), _timezone.utc).isoformat()
@@ -2625,6 +2636,7 @@ async def list_all_clubs(
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
             public_pages_built_at=built_at_by_org.get(o.id),
+            fixture_spread=spread_by_org.get(str(o.id)),
             last_registered_at=registered_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
