@@ -47,7 +47,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.club_grades import club_grade_rows
-from app.services.grade_labels import _JUNIOR
+from app.services.grade_labels import is_junior_name
 
 # Bump when the shape of what is cached changes.
 CACHE_VERSION = 1
@@ -69,7 +69,7 @@ def guess_is_junior(*names) -> bool:
     Junior Cricket Association" reads junior with nobody having to say so. Only
     ever a suggestion: an admin's own tag always beats it.
     """
-    return any(bool(n) and bool(_JUNIOR.search(str(n))) for n in names)
+    return any(is_junior_name(n) for n in names)
 
 
 def effective_is_junior(tag: Optional[bool], *names) -> bool:

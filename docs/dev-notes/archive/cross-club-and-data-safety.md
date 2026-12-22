@@ -1037,3 +1037,17 @@ Fix. Before the player loop, `merge_organisation` clears `player_id` on the sour
 Also found by the test: a refused pair's rollback undid every plain player move since the last commit, leaving those players under the archived source club. The loop now commits before each pair merge.
 
 Verification: `verify_org_merge_shared_players.py` now carries the 223/253 constraint as the lifespan runs it and two linked member rows. 25 checks pass, three runs in a row. Control against v9.172.11.4 (`31e81ef`): fails on `fk_fee_members_player_same_org`, the production error word for word.
+
+## Merge Clubs left the old club on its games; junior grades stored as senior (v9.177.2.1, 2026-12-22)
+
+Reported by Oak Park St Francis de Sales (St Francis was merged into Oak Park in August 2026): milestone alerts called players "5 from 200, excluding junior matches" when they were on about 156.
+
+Cause 1, missing games. `merge_organisation` never moved `games.home_org_id`/`away_org_id`. A St Francis game that Craigieburn had synced first hangs off Craigieburn's grade, so that column was the only thing making it ours, and it still named the archived club. On the live site 86 of Craigieburn's 91 games against St Francis were listed under the old St Francis id, including all 7 of one player's missing games. The merge now calls `move_game_sides`. A game the two merging clubs played each other keeps the old id on its other side: it already counts, and moving it would put one club on both sides.
+
+Cause 2, junior read as senior. `grade_labels` matched `u\d+` but not "U 14 B", "U/16", "U12A", or a bare age ("16 B", "McCabe Shield 16 A"). `is_junior_name` reads those, and `junior_hiding.guess_is_junior` uses it too. A number owned by a word such as Division or Section is a grade number, not an age. Tried on 287 real grade and competition names from the clubs involved: every one that changed was an age group.
+
+Repair. The category is stored at first sync, so the rule alone fixes nothing already held. `scripts/repair_club_figures` (dry run by default, `--apply`, `--only`, `--keep-senior`, `--undo`) fixes both through `services/club_figure_repairs`, one audit entry each, undone from the audit page or the script. A grade row changes only when it holds exactly what the old rule wrote. The classify screen keeps no log, so a club that chose Men's for a grade with a junior-looking name cannot be told apart from the old rule: that is what the printed list and `--keep-senior` are for. New milestones are undated.
+
+Side effect to know: a club that played the merged-away club (Craigieburn) now sees those old games listed against the merged club.
+
+Verification: `verify_repair_club_figures.py`, real Postgres, through `merge_club`, the script and `undo_edit`. The control on `7584bf6` fails on the names, the merge (38 games left on the old club) and the totals (32 of 38 games), and does not crash. `verify_player_grade_filter` and `verify_hide_juniors` cannot build their harness on either commit (`fs.sub_only does not exist`: their views come from the migrations only, without `superseded_ddl`). Not fixed here.

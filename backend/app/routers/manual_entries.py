@@ -2360,6 +2360,21 @@ async def undo_edit(
         await reconcile_imported_totals(str(club.id))
         await _recompute_milestones(db, club.id, undo_player_ids)
         return {"undone": True}
+    if action in ("reclassify_junior_grades", "move_merged_club_games"):
+        # Stored rows put right by scripts/repair_club_figures (services/club_figure_repairs.py).
+        # Either moves figures for the whole club, so every player is recomputed.
+        from app.services import club_figure_repairs as _cfr
+        try:
+            await _cfr.undo(db, club.id, log, current_user.id)
+        except _cfr.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        club_id = club.id  # read before the commit expires it
+        everyone = (await db.execute(select(Player.id).where(Player.organisation_id == club_id))).scalars().all()
+        await db.commit()
+        from app.services.import_reconcile import reconcile_imported_totals
+        await reconcile_imported_totals(str(club_id))
+        await _compute_milestones(db, everyone, club_id, reconcile=True, catch_up=True)
+        return {"undone": True}
     if table == "game_stat_exclusions" and action in ("create", "delete"):
         # A whole match the club left out of its players' stats (services/stat_exclusions.py).
         # Undoing the exclusion counts the match again; undoing "counted again" leaves it out again.

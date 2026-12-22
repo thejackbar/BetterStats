@@ -57,6 +57,19 @@ _JUNIOR = re.compile(
     r"|milo|blaster|master[\s-]?blaster|kanga|in2cricket|woolworths)\b",
     re.I,
 )
+# The same age written apart or with a side letter on it: "U 14 B", "U/16", "U-12s", "U12A". The age is held
+# to 7 to 23, so a side called "Melb U 2" is not read as an age group.
+_JUNIOR_SPACED = re.compile(
+    r"\b(?:under|u)[\s./-]{0,2}(?:[7-9]|1\d|2[0-3])(?:'?s|\s?[A-H])?\b", re.I)
+# A bare age and a side letter ending the name: "16 B", "McCabe Shield 16 A". North West
+# (Vic) grades were named this way for years (Oak Park St Francis de Sales, Dec 2026: 61 of
+# one player's junior matches counted as senior). A number that a competition word owns
+# ("Division 10 A", "Section 12 B") is a grade number, not an age.
+_JUNIOR_BARE_AGE = re.compile(r"(?:^|\s)(?:1[0-9])\s?[A-H]$", re.I)
+_NUMBERED_GRADE = re.compile(
+    r"\b(?:div(?:ision)?|section|sect?|grade|group|pool|round|region|zone|level|tier|league"
+    r"|conference|lo[cp]|xi|no|number|team|t20|over|overs|one[\s-]?day|two[\s-]?day)\.?\s*1[0-9]\s?[A-H]$"
+    r"|\b(?:men'?s?|seniors?|open)\b", re.I)
 _WOMENS = re.compile(
     r"\b(?:women'?s?|woman|ladies|lady|girls?|female|pswl)\b",
     re.I,
@@ -80,6 +93,19 @@ def normalise_category(value) -> str | None:
     return v if v in GRADE_CATEGORIES else None
 
 
+def is_junior_name(name) -> bool:
+    """Does this grade, competition or association name say junior cricket?"""
+    n = str(name or "").strip()
+    if not n:
+        return False
+    if _JUNIOR.search(n) or _JUNIOR_SPACED.search(n):
+        return True
+    bare = strip_sponsor_suffix(n)
+    return bool(_JUNIOR_BARE_AGE.search(bare)
+                and not _NUMBERED_GRADE.search(bare)
+                and not _MASTERS.search(bare))
+
+
 def suggest_categories(name) -> tuple[str, ...]:
     """Every category a grade name suggests, in canonical order.
 
@@ -92,7 +118,7 @@ def suggest_categories(name) -> tuple[str, ...]:
         return ("senior",)
     n = str(name)
     found = []
-    if _JUNIOR.search(n):
+    if is_junior_name(n):
         found.append("junior")
     if _WOMENS.search(n):
         found.append("womens")
