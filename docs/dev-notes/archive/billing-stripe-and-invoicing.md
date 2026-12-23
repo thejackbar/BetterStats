@@ -697,3 +697,13 @@ Follow-up to v9.139.5.1, by direct instruction. One renewal date per club: Bette
 Not tested against live Stripe: the Checkout `billing_cycle_anchor` with `create_prorations` and automatic tax. The preview figure is a days-based estimate; Stripe's own proration is by the second, so it can differ by cents, and GST is added on Stripe's page. Run one test-mode checkout before relying on it.
 
 Proved by `backend/verification/verify_manual_core_checkout.py` (53 checks; control run against v9.139.5.1 fails 19). `verify_invoice_billing.py` still passes (103).
+
+## v9.177.2.2: a restart no longer marks hand-set modules as Stripe-billed
+
+Found while reconciling Stripe payments against `org_module_subscriptions`. Kalamunda Cricket Club's BetterStats was set Active by hand and its only Stripe payment was a part-year of BetterSocials, yet both rows read `billing_source = 'stripe'`.
+
+Cause: migration 308's backfill (`billing_source = 'stripe'` on every paid row with no source, where the club has a `stripe_subscription_id`) sat in `invoice_billing_ddl.STATEMENTS`, which the lifespan re-runs on every boot. Fair once, when the column was new. After that a NULL means "set by hand", so each restart relabelled any hand-set module of a club that also had a subscription. That undid the v9.139.5.1 guard: `_paid_through_stripe` would have passed Core into `add_modules_to_subscription`'s existing keys on the next add-on, and every renewal would have extended Core unpaid.
+
+Fix: the backfill moved to `ONE_OFF_BACKFILL`, run by migration 308 only. `app/scripts/repair_billing_source.py` (org, slug or `all`, dry run by default) clears stamps already written wrongly. The lines on the Stripe subscription decide, not our own metadata. It skips a club whose subscription is unreadable, cancelled or has an unknown line, writes an audit entry, never writes to Stripe, and reports a subscription whose `billing_keys` metadata lists a module it does not bill. Run it after the deploy: before it, the next restart stamps the rows again.
+
+Proved by `backend/verification/verify_billing_source_boot.py` (17 checks). Control run against the previous commit fails on the relabelled row and on the add-on's `existing` list. `verify_invoice_billing.py` (103) and `verify_manual_core_checkout.py` (53) still pass. The repair script has not been run against live Stripe.

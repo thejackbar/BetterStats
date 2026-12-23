@@ -66,7 +66,7 @@
 45. Commission: a one-off invoice's `billing_reason` is 'manual' (earns nothing), so `_upsert_invoice` takes an override: initial to `subscription_create`, addon to `subscription_update`, renewal to `subscription_cycle`.
 46. Pay link `GET /public/billing/pay/{token}` (unauthenticated, token-scoped) asks Stripe whether the invoice is still payable before redirecting; once paid or voided it lands on the Account page, so a late webhook cannot cause a second payment.
 47. The console email provider is not a send: with no provider the invoice is raised, `email_error` records it, the Account page offers the pay link.
-48. DDL lives once in `services/invoice_billing_ddl.py`, run by alembic 308 and the lifespan mirror.
+48. DDL lives once in `services/invoice_billing_ddl.py`, run by alembic 308 and the lifespan mirror. `STATEMENTS` is schema only. A backfill goes in `ONE_OFF_BACKFILL`, which only the migration runs: `billing_source` NULL means "set by hand", and a backfill re-run on every boot overwrote it with 'stripe'. Correct a wrong stamp with `python -m app.scripts.repair_billing_source` (the lines on the Stripe subscription decide).
 
 ## Traps and failure signatures
 - `No such coupon: ...; a similar object exists in test mode, but a live mode key was used` (or "No such customer"): cached Stripe id from the other mode. Rules 31 to 33.
@@ -76,6 +76,7 @@
 - Abandoned Checkout Session leaves a redemption `pending` and the code reads as used: Super Admin revokes it in the Redemptions modal.
 
 ## How to verify a change here
+- Postgres: `backend/verification/verify_billing_source_boot.py` (a hand-set module survives a restart, and the repair script).
 - Postgres: `backend/verification/verify_manual_core_checkout.py` (hand-set Core and modules, prorating, Super Admin setter; control run fails 19) and `backend/verification/verify_invoice_billing.py` (Stripe and email stubbed). Control run: previous commit must REPORT the feature absent; with lapse scope, the setting filter and replace-on-reissue neutered, checks fail.
 - Browser: `frontend/verification/verify_invoice_billing_browser.mjs` (control run fails the new checks).
 

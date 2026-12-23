@@ -405,6 +405,13 @@ async def retrieve_subscription(subscription_id: str):
     return await stripe.Subscription.retrieve_async(subscription_id)
 
 
+async def retrieve_subscription_with_products(subscription_id: str):
+    """A subscription with each item's Product filled in, so the caller can tell
+    which modules it really bills (app.scripts.repair_billing_source)."""
+    _require_configured()
+    return await stripe.Subscription.retrieve_async(subscription_id, expand=["items.data.price.product"])
+
+
 async def retrieve_invoice(invoice_id: str):
     """One invoice, for the sales-commission backfill (app.scripts.
     backfill_invoice_commission) — the live webhook is handed the invoice by

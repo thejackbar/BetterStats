@@ -1,9 +1,14 @@
 """Schema for BetterCricket's own annual invoicing (migration 308).
 
 The ONE copy of these statements — alembic's 308 and the ``main.py`` lifespan
-mirror both run this list, in this order, per the ``vote_medal_ddl`` rule. Every
+mirror both run STATEMENTS, in this order, per the ``vote_medal_ddl`` rule. Every
 statement is idempotent because the lifespan re-runs the whole list on every
 boot.
+
+ONE_OFF_BACKFILL is the exception: only the migration runs it. It guesses what
+pays for a module from whether the club has a Stripe subscription, which was fair
+once, when the column was new. A NULL written since then means "set by hand", and
+running the guess again on every boot turned those into 'stripe'.
 """
 
 STATEMENTS = [
@@ -21,17 +26,6 @@ STATEMENTS = [
     # before this, which is right: nothing has been invoice-billed yet, and a
     # NULL row is never renewed or lapsed by the invoice job.
     "ALTER TABLE org_module_subscriptions ADD COLUMN IF NOT EXISTS billing_source TEXT",
-    # A card club's existing paid modules are carried by its Stripe
-    # Subscription. Stamped so a later switch to invoice billing can never
-    # mistake them for modules it should invoice.
-    """
-    UPDATE org_module_subscriptions s SET billing_source = 'stripe'
-      FROM organisations o
-     WHERE o.id = s.organisation_id
-       AND o.stripe_subscription_id IS NOT NULL
-       AND s.status IN ('active', 'past_due')
-       AND s.billing_source IS NULL
-    """,
     "ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS billing_method TEXT",
     "ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS invoice_kind TEXT",
     "ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS invoice_number TEXT",
@@ -62,6 +56,20 @@ STATEMENTS = [
     """
     CREATE INDEX IF NOT EXISTS ix_billing_invoices_org_open
         ON billing_invoices (organisation_id) WHERE status = 'open'
+    """,
+]
+
+# Migration 308 only, never the lifespan. A card club's existing paid modules were
+# carried by its Stripe Subscription, stamped so a later switch to invoice billing
+# could not mistake them for modules it should invoice.
+ONE_OFF_BACKFILL = [
+    """
+    UPDATE org_module_subscriptions s SET billing_source = 'stripe'
+      FROM organisations o
+     WHERE o.id = s.organisation_id
+       AND o.stripe_subscription_id IS NOT NULL
+       AND s.status IN ('active', 'past_due')
+       AND s.billing_source IS NULL
     """,
 ]
 
