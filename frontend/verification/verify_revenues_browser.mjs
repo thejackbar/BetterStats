@@ -35,7 +35,10 @@ const PAYLOAD = (basis) => {
       { key: p2, label: p2, payments: 2, clubs: 2, ex_cents: 49899, inc_cents: 54889 },
     ],
     all_time: { payments: 3, clubs: 2, ex_cents: 99899, inc_cents: 109889, estimated_payments: 1 },
-    recurring: { arr_cents: 109600, mrr_cents: 9133, clubs: 2, past_due_arr_cents: 39900, hand_arr_cents: 39900, hand_clubs: 1 },
+    recurring: { arr_cents: 109600, mrr_cents: 9133, clubs: 2, past_due_arr_cents: 39900, direct_arr_cents: 0, direct_clubs: 0, hand_arr_cents: 39900, hand_clubs: 1 },
+    methods: [{ key: 'bank_transfer', label: 'Bank transfer (EFT)' }, { key: 'cash', label: 'Cash' }],
+    prices: [{ key: 'core', name: 'BetterStats', cents: 39900 }, { key: 'socials', name: 'BetterSocials', cents: 14900 }],
+    all_clubs: [{ id: 'b', name: 'Bravo St Francis de Sales Cricket Club', held: ['core'] }, { id: 'c', name: 'Hand Cricket Club', held: ['core'] }, { id: 't', name: 'Trial Cricket Club', held: [] }],
     modules: [
       mod('core', 'BetterStats', { [p1]: 36405, [p2]: 39900 }, 76305, 2, 399, 1),
       mod('select', 'BetterSelect', {}, 0, 0, 149),
@@ -55,17 +58,17 @@ const PAYLOAD = (basis) => {
       club({ org_id: 'b', name: 'Bravo St Francis de Sales Cricket Club', by_period: { [p2]: 39900 }, total_cents: 39900, total_inc_cents: 43890, arr_cents: 39900, past_due: true, renews: '2027-09-01',
         modules: [{ key: 'core', name: 'BetterStats', by_period: { [p2]: 39900 }, total_cents: 39900, arr_cents: 39900, held: 'billed' }],
         payments: [pay('p3', '2026-09-05', 39900, 'First payment', ['BetterStats'], { method: 'Invoice' })], unpaid: [{ date: '2026-10-20', inc_cents: 16352 }] }),
-      club({ org_id: 'c', name: 'Hand Cricket Club', hand_arr_cents: 39900,
+      club({ org_id: 'c', name: 'Hand Cricket Club', hand_arr_cents: 39900, past_due_by_hand: true,
         modules: [{ key: 'core', name: 'BetterStats', by_period: {}, total_cents: 0, arr_cents: 39900, held: 'hand' }] }),
     ],
   }
 }
 
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || '/opt/pw-browsers/chromium' })
-async function open(path, { width = 1400, allowed = true, broken = false, scale = 1 } = {}) {
+async function open(path, { width = 1400, allowed = true, broken = false, scale = 1, duplicate = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1500 }, deviceScaleFactor: scale })
   const page = await ctx.newPage()
-  const errors = [], wire = []
+  const errors = [], wire = [], sent = []
   page.on('pageerror', (e) => errors.push(String(e)))
   await page.route('**/api/**', async (route) => {
     const u = new URL(route.request().url())
@@ -73,13 +76,18 @@ async function open(path, { width = 1400, allowed = true, broken = false, scale 
     wire.push(route.request().method() + ' ' + p + u.search)
     const json = (b, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) })
     if (/\/auth\/me/.test(p)) return json({ id: 'u', username: allowed ? 'jack' : 'sam', display_name: 'U', role: 'super_admin', can_view_revenues: allowed, entitlements: { modules: [], status: 'active' } })
+    if (/revenues\/payments/.test(p)) {
+      sent.push({ path: p, body: route.request().postDataJSON() })
+      if (duplicate && sent.length === 1) return json({ detail: 'A payment of that amount on that day is already recorded for this club' }, 409)
+      return json({ id: 'x', set_active: ['core'] })
+    }
     if (/super\/revenues/.test(p)) return broken ? json({ detail: 'You do not have access to Revenues' }, 403) : json(PAYLOAD(u.searchParams.get('basis')))
     return json([])
   })
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' })
   await page.locator('h1').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
   await page.waitForTimeout(800)
-  return { page, ctx, errors, asked: () => wire.filter((w) => /revenues/.test(w)) }
+  return { page, ctx, errors, sent, asked: () => wire.filter((w) => /revenues/.test(w)) }
 }
 const tile = (page) => page.locator('main a[href="/admin/super/crm/revenues"], a.pb-card[href="/admin/super/crm/revenues"]')
 
@@ -107,14 +115,14 @@ const tile = (page) => page.locator('main a[href="/admin/super/crm/revenues"], a
   ck('it asks once, for tax years', asked().join() === 'GET /club-admin/super/revenues?basis=fy', asked().join())
   ck('all time total', /\$998\.99/.test(await t('card-all-time')) && /\$1,098\.89 with GST, 3 payments from 2 clubs/.test(await t('card-all-time')), await t('card-all-time'))
   ck('this tax year', /tax year 2026-27/i.test(await t('card-current')) && /\$498\.99/.test(await t('card-current')), await t('card-current'))
-  ck('ARR and what is past due', /\$1,096/.test(await t('card-arr')) && /\$399 of it past due/.test(await t('card-arr')), await t('card-arr'))
+  ck('ARR and what is past due', /\$1,096/.test(await t('card-arr')) && /2 paying clubs, \$399 past due/.test(await t('card-arr')), await t('card-arr'))
   ck('MRR', /\$91\.33/.test(await t('card-mrr')), await t('card-mrr'))
   ck('by year has both years and an all time row', /2025-26 1 1 \$500 \$550/.test(await t('by-year')) && /All time 3 2 \$998\.99/.test(await t('by-year')), await t('by-year'))
   ck('by module shows each year, all time, clubs, ARR and MRR', /BetterStats \$364\.05 \$399 \$763\.05 2 \$798 \$66\.50 1 club, \$399/.test(await t('module-core')), await t('module-core'))
   const rows = page.locator('[data-testid="revenue-club"]')
   ck('three clubs', (await rows.count()) === 3)
   ck('an unpaid invoice is called out', /\$163\.52 unpaid since 20 Oct 2026 · past due/.test(await textOf(rows.nth(1))), await textOf(rows.nth(1)))
-  ck('a hand-set club says no payment is recorded', /no payment recorded/.test(await textOf(rows.nth(2))) && /\$399 set by hand/.test(await textOf(rows.nth(2))), await textOf(rows.nth(2)))
+  ck('a hand-set club says no payment is recorded', /no payment recorded · marked Past due by hand/.test(await textOf(rows.nth(2))) && /\$399 set by hand/.test(await textOf(rows.nth(2))), await textOf(rows.nth(2)))
   ck('modules are closed to begin with', !(await has(page.locator('[data-testid="revenue-club-module"]'))))
   await clickIf(rows.nth(0).locator('button'))
   const mods = page.locator('[data-testid="revenue-club-module"]')
@@ -140,6 +148,45 @@ const tile = (page) => page.locator('main a[href="/admin/super/crm/revenues"], a
 {
   const { page, ctx } = await open('/admin/super/crm/revenues', { broken: true })
   ck('a refusal from the server is shown', /do not have access to Revenues/.test(await textOf(page.locator('body'))))
+  await ctx.close()
+}
+{
+  const { page, ctx, errors, sent, asked } = await open('/admin/super/crm/revenues', { scale: 2, duplicate: true })
+  const form = page.locator('[data-testid="payment-form"]')
+  const save = form.locator('button[type="submit"]')
+  await clickIf(page.locator('[data-testid="revenue-club"]').nth(2).locator('button'))
+  await clickIf(page.getByRole('button', { name: 'Record a payment' }).nth(1))
+  ck('recording from a club opens the form on that club', await has(form) && (await page.locator('#pay-club').inputValue().catch(() => '')) === 'c')
+  if (await has(form)) {
+    ck('with the modules it holds ticked', (await form.locator('fieldset input:checked').count()) === 1)
+    ck('it cannot be saved without an amount', await save.isDisabled())
+    await page.fill('#pay-amount', '$438.90')
+    await page.fill('#pay-date', '2026-08-10')
+    ck('the cover date follows the payment by a year', (await page.locator('#pay-until').inputValue()) === '2027-08-10')
+    ck('GST is worked out as it is typed', /\$399\.00 before/.test(await textOf(form)))
+    await page.fill('#pay-ref', 'EFT 114')
+    if (SHOTS) await form.screenshot({ path: `${SHOTS}/record-payment.png` })
+    await save.click()
+    await page.waitForTimeout(400)
+    ck('a repeat is questioned', /already recorded for this club/.test(await textOf(form)))
+    await clickIf(form.getByRole('button', { name: 'Record it anyway' }))
+    await page.waitForTimeout(600)
+    const want = { organisation_id: 'c', paid_on: '2026-08-10', amount_cents: 43890, gst_included: true, method: 'bank_transfer', modules: ['core'], covers_until: '2027-08-10', reference: 'EFT 114', note: null, set_active: true }
+    ck('exactly what was typed is sent', JSON.stringify(sent[0]?.body) === JSON.stringify({ ...want, allow_duplicate: false }), JSON.stringify(sent[0]))
+    ck('and sent again only when told to', sent.length === 2 && JSON.stringify(sent[1].body) === JSON.stringify({ ...want, allow_duplicate: true }), JSON.stringify(sent))
+    ck('then the form closes and the figures are read again', !(await has(form)) && asked().filter((w) => w.startsWith('GET')).length === 2, asked().join())
+    await page.click('[data-testid="record-payment"]')
+    await page.selectOption('#pay-club', 'b')
+    ck('a club with an unpaid Stripe invoice is warned about', /unpaid Stripe invoice for \$163\.52/.test(await textOf(form)))
+  }
+  ck('no page errors from the form', errors.length === 0, errors.join(' | '))
+  await ctx.close()
+}
+{
+  const { page, ctx } = await open('/admin/super/crm/revenues', { width: 390 })
+  await clickIf(page.locator('[data-testid="record-payment"]'))
+  const box = await page.locator('[data-testid="payment-form"]').boundingBox().catch(() => null)
+  ck('the form fits a phone', !!box && box.x >= 0 && box.x + box.width <= 390 && (await page.evaluate(() => document.documentElement.scrollWidth)) <= 390, JSON.stringify(box))
   await ctx.close()
 }
 await browser.close()

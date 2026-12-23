@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
 import AdminLayout from '../../components/admin/AdminLayout'
+import RecordPaymentModal from '../../components/admin/RecordPaymentModal'
 
 // Better HQ > CRM > Revenues. What clubs have paid, by year, module and club
 // (services/revenues.py). Named people only: the server refuses anyone else, and this
@@ -53,11 +54,13 @@ function ClubNote({ c }) {
   c.unpaid.forEach((u) => bits.push(`${dollars(u.inc_cents)} unpaid since ${fmtDate(u.date)}`))
   if (!c.payments.length) bits.push('no payment recorded')
   if (c.past_due) bits.push('past due')
+  if (c.past_due_by_hand) bits.push('marked Past due by hand')
+  if (c.lapsed_on) bits.push(`last payment covered to ${fmtDate(c.lapsed_on)}`)
   if (!bits.length) return null
   return <span className="block text-[11px] text-amber-300 whitespace-normal">{bits.join(' · ')}</span>
 }
 
-function ClubRows({ c, periods, open, onToggle }) {
+function ClubRows({ c, periods, open, onToggle, onRecord, onVoid }) {
   return (
     <>
       <tr className="border-b border-pb-hairline hover:bg-pb-surface2/40" data-testid="revenue-club">
@@ -78,6 +81,7 @@ function ClubRows({ c, periods, open, onToggle }) {
         <tr key={m.key} className="bg-pb-surface2/30 text-[12px]" data-testid="revenue-club-module">
           <td className="pl-10 pr-3 py-1.5 text-pb-dim">
             {m.name}
+            {m.held === 'direct' && <span className="text-pb-faint"> (paid outside Stripe)</span>}
             {m.held === 'hand' && <span className="text-pb-faint"> (set by hand)</span>}
             {!m.held && <span className="text-pb-faint"> (not held now)</span>}
           </td>
@@ -89,13 +93,23 @@ function ClubRows({ c, periods, open, onToggle }) {
       {open && (
         <tr className="bg-pb-surface2/30 border-b border-pb-hairline">
           <td colSpan={periods.length + 4} className="pl-10 pr-3 pt-1 pb-3 text-[12px] text-pb-faint">
-            {c.payments.length === 0 ? 'No payment recorded through Stripe.' : c.payments.map((p) => (
+            {c.payments.length === 0 ? 'No payment recorded.' : c.payments.map((p) => (
               <div key={p.id} className="py-0.5" data-testid="revenue-payment">
                 <span className="text-pb-dim">{fmtDate(p.date)}</span>
                 {' · '}{dollars(p.ex_cents)} ({dollars(p.inc_cents)} with GST) · {p.reason} · {p.modules.join(', ')} · {p.method}
                 {p.coupon && ` · code ${p.coupon}`}
+                {p.reference && ` · ref ${p.reference}`}
+                {p.recorded && ` · covers to ${fmtDate(p.covers_until)}`}
+                {p.recorded_by && ` · by ${p.recorded_by}`}
+                {p.recorded && (
+                  <button type="button" onClick={() => onVoid(p, c)} className="ml-2 underline hover:text-pb-text">Remove</button>
+                )}
+                {p.note && <span className="block pl-3">{p.note}</span>}
               </div>
             ))}
+            <button type="button" onClick={() => onRecord(c.org_id)} className="mt-2 px-2.5 py-1 rounded border border-pb-hairline text-pb-dim hover:text-pb-text">
+              Record a payment
+            </button>
           </td>
         </tr>
       )}
@@ -108,6 +122,8 @@ function Revenues() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(() => new Set())
+  const [reload, setReload] = useState(0)
+  const [recording, setRecording] = useState(null) // null | { orgId }
 
   useEffect(() => {
     let alive = true
@@ -116,13 +132,23 @@ function Revenues() {
       .then((d) => { if (alive) setData(d) })
       .catch((e) => { if (alive) setError(e.message || 'Could not load revenues') })
     return () => { alive = false }
-  }, [basis])
+  }, [basis, reload])
 
   const toggle = (id) => setOpen((prev) => {
     const next = new Set(prev)
     if (!next.delete(id)) next.add(id)
     return next
   })
+
+  const voidPayment = async (p, c) => {
+    if (!window.confirm(`Remove the ${dollars(p.inc_cents)} payment recorded for ${c.name} on ${fmtDate(p.date)}? The club's modules stay as they are.`)) return
+    try {
+      await api.superVoidPayment(p.id)
+      setReload((n) => n + 1)
+    } catch (e) {
+      setError(e.message || 'Could not remove the payment')
+    }
+  }
 
   const periods = data?.periods || []
   const all = data?.all_time
@@ -137,12 +163,15 @@ function Revenues() {
           <div>
             <h1 className="font-display font-bold text-2xl text-pb-text">Revenues</h1>
             <p className="text-sm text-pb-faint mt-1 max-w-2xl">
-              Money received through Stripe, by card or invoice, on the day it was paid. Figures are before GST
-              unless they say otherwise. Refunds and Stripe&rsquo;s fees are not taken off, and bank transfers are not
-              included because no amount is recorded for them.
+              Money received through Stripe, plus payments recorded here by hand, on the day they were paid. Figures
+              are before GST unless they say otherwise. Refunds and Stripe&rsquo;s fees are not taken off.
             </p>
           </div>
-          <div className="flex gap-1" role="group" aria-label="Year">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Year">
+            <button type="button" onClick={() => setRecording({ orgId: '' })} disabled={!data} data-testid="record-payment"
+              className="px-3 py-1.5 mr-2 rounded border border-pb-accent text-pb-accent-ink text-[12px] disabled:opacity-50">
+              Record a payment
+            </button>
             {[['fy', 'Tax year'], ['season', 'Season']].map(([k, label]) => (
               <button key={k} type="button" onClick={() => setBasis(k)} aria-pressed={basis === k} data-testid={`basis-${k}`}
                 className={`px-3 py-1.5 rounded border text-[12px] ${basis === k ? 'border-pb-accent text-pb-text' : 'border-pb-hairline text-pb-faint hover:text-pb-text'}`}>
@@ -163,7 +192,7 @@ function Revenues() {
               <Card testid="card-current" label={`${season ? '' : 'Tax year '}${now.label}${season && now.key === now.label ? ' season' : ''}`} value={dollars(now.ex_cents)}
                 sub={`${dollars(now.inc_cents)} with GST, ${plural(now.payments, 'payment')}`} />
               <Card testid="card-arr" label="ARR" value={dollars(rec.arr_cents)}
-                sub={`${plural(rec.clubs, 'club')} billed through Stripe${rec.past_due_arr_cents ? `, ${dollars(rec.past_due_arr_cents)} of it past due` : ''}`} />
+                sub={`${plural(rec.clubs, 'paying club')}${rec.direct_arr_cents ? `, ${dollars(rec.direct_arr_cents)} paid outside Stripe` : ''}${rec.past_due_arr_cents ? `, ${dollars(rec.past_due_arr_cents)} past due` : ''}`} />
               <Card testid="card-mrr" label="MRR" value={dollars(rec.mrr_cents)} sub="ARR divided by 12. Every plan is billed yearly." />
             </div>
 
@@ -231,7 +260,7 @@ function Revenues() {
             </Section>
 
             <Section title="By club" testid="by-club"
-              note="Open a club for its modules and payments. “Set by hand” means a super admin made it Active: nothing here says whether the club paid, so it is left out of ARR.">
+              note="Open a club for its modules and payments. “Set by hand” means a super admin made it Active: nothing here says whether the club paid, so it is left out of ARR until a payment is recorded.">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-pb-faint border-b border-pb-hairline text-right">
@@ -242,7 +271,8 @@ function Revenues() {
                 </thead>
                 <tbody>
                   {data.clubs.map((c) => (
-                    <ClubRows key={c.org_id} c={c} periods={periods} open={open.has(c.org_id)} onToggle={() => toggle(c.org_id)} />
+                    <ClubRows key={c.org_id} c={c} periods={periods} open={open.has(c.org_id)} onToggle={() => toggle(c.org_id)}
+                      onRecord={(orgId) => setRecording({ orgId })} onVoid={voidPayment} />
                   ))}
                   {data.clubs.length === 0 && <tr><td colSpan={periods.length + 4} className="px-3 py-4 text-pb-faint">No club has paid or holds a paid module yet.</td></tr>}
                 </tbody>
@@ -262,6 +292,10 @@ function Revenues() {
               </p>
             )}
           </>
+        )}
+        {recording && data && (
+          <RecordPaymentModal data={data} orgId={recording.orgId} onClose={() => setRecording(null)}
+            onSaved={() => { setRecording(null); setReload((n) => n + 1) }} />
         )}
       </div>
     </AdminLayout>

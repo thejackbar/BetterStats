@@ -1,19 +1,19 @@
 """What BetterCricket has been paid: by year, by module and by club.
 
 Read by one page (Better HQ > CRM > Revenues) that only the people in
-auth/revenue_access.REVENUE_VIEWERS may open. Everything is derived from ``billing_invoices`` and the
-modules clubs hold, on read; nothing is stored.
+auth/revenue_access.REVENUE_VIEWERS may open. Everything is derived on read from ``billing_invoices``
+(Stripe), ``manual_payments`` (typed in on this page) and the modules clubs hold.
 
 What each figure is:
 
-* Revenue is money received through Stripe, on a card or a BetterCricket invoice, and
-  is counted on the day it was paid (Perth), before GST. A bank transfer leaves no
-  record of an amount, so it is not here.
+* Revenue is money received through Stripe, on a card or a BetterCricket invoice, plus
+  payments recorded by hand, counted on the day it was paid (Perth), before GST.
 * A payment is split across modules in proportion to the invoice's own lines. Stripe
   takes a discount off the invoice as a whole, so each module carries its share of it.
-* ARR is what the modules billed through Stripe renew at: list price, since the bundle
-  discount is for the first payment only. Modules set Active by hand are kept apart,
-  because nothing here says whether that club paid.
+* ARR is what paid modules renew at: list price, since the bundle discount is for the
+  first payment only. A module is paid if Stripe or a BetterCricket invoice bills it, or
+  if a payment recorded by hand still covers it. The rest were set Active by hand and are
+  kept apart, because nothing here says whether that club paid.
 """
 from __future__ import annotations
 
@@ -28,13 +28,13 @@ from app.auth.modules import (
     ACTIVE_STATUSES, BILLABLE_MODULE_NAMES, BILLABLE_MODULES, DEFAULT_STATUS, PAID_STATUSES,
     STATUS_PAST_DUE, billing_key_for,
 )
-from app.models.db import BillingInvoice, Organisation
-from app.services import billing_pricing
+from app.models.db import BillingInvoice, Organisation, User
+from app.services import manual_payments
 from app.services.invoice_billing import METHOD_INVOICE, PERTH, perth_today
 
 OTHER = "other"
 MODULE_NAMES = {**BILLABLE_MODULE_NAMES, OTHER: "Not matched to a module"}
-YEARLY_PRICE = {m["key"]: m["price"] for m in [billing_pricing.CORE, *billing_pricing.PRICED_MODULES, billing_pricing.FANTASY]}
+YEARLY_PRICE = manual_payments.YEARLY_PRICE
 
 # Stripe words a line "1 × BetterCricket — BetterSocials (at $149.00 / year)" or
 # "Remaining time on BetterCricket — BetterSocials after 15 Oct 2026".
@@ -96,9 +96,9 @@ def ex_gst_cents(inv) -> tuple[int, bool]:
     return round(inv.amount_paid / 1.1), True
 
 
-def split_by_module(inv, cents: int) -> dict[str, int]:
-    """``cents`` shared over the invoice's modules. Always adds back to ``cents``."""
-    lines = {k: v for k, v in _lines(inv).items() if v > 0}
+def split_by_module(lines: dict[str, int], cents: int) -> dict[str, int]:
+    """``cents`` shared over the payment's modules. Always adds back to ``cents``."""
+    lines = {k: v for k, v in lines.items() if v > 0}
     total = sum(lines.values())
     if not total:
         return {OTHER: cents}
@@ -115,8 +115,10 @@ def _counts_for_arr(org) -> bool:
     )
 
 
-def _held(org) -> dict[str, dict]:
-    """Billable module -> how a club that holds it as paid is paying for it."""
+def _held(org, covered: dict[str, date], today: date) -> dict[str, dict]:
+    """Billable module -> how a club that holds it as paid is paying for it: 'billed' (Stripe or a
+    BetterCricket invoice), 'direct' (a recorded payment still covers it) or 'hand' (no payment known).
+    ``covered`` is module -> the last day a recorded payment runs to."""
     out: dict[str, dict] = {}
     if not _counts_for_arr(org):
         return out
@@ -128,6 +130,9 @@ def _held(org) -> dict[str, dict]:
         cur["billed"] = cur["billed"] or row.billing_source in ("stripe", "invoice")
         cur["past_due"] = cur["past_due"] or row.status == STATUS_PAST_DUE
         cur["renews"] = min(filter(None, (cur["renews"], row.renewal_date)), default=None)
+    for key, cur in out.items():
+        until = covered.get(key)
+        cur["how"] = "billed" if cur["billed"] else "direct" if until and until >= today else "hand"
     return out
 
 
@@ -150,14 +155,45 @@ async def build(session: AsyncSession, basis: str = "fy") -> dict:
         ).order_by(Organisation.name)
     )).scalars().all()
 
+    recorded = await manual_payments.live(session)
+    covered: dict = {}
+    for p in recorded:
+        mine = covered.setdefault(p.organisation_id, {})
+        for key in p.modules:
+            mine[key] = max(mine.get(key, p.covers_until), p.covers_until)
+    names = dict((await session.execute(
+        select(User.id, User.username).where(User.id.in_({p.recorded_by_user_id for p in recorded} - {None}))
+    )).all())
+
     current = period_for(today, basis)
     periods = {current["key"]: {**current, "payments": 0, "clubs": set(), "ex": 0, "inc": 0}}
-    modules = {k: {"by_period": {}, "total": 0, "billed": 0, "hand": 0} for k in [*BILLABLE_MODULES, OTHER]}
+    modules = {k: {"by_period": {}, "total": 0, "paying": 0, "hand": 0} for k in [*BILLABLE_MODULES, OTHER]}
     by_club: dict = {}
     estimated = 0
 
     def club_row(org_id):
         return by_club.setdefault(org_id, {"by_period": {}, "ex": 0, "inc": 0, "modules": {}, "payments": [], "unpaid": []})
+
+    def add_payment(org_id, day: date, ex: int, inc: int, lines: dict[str, int], detail: dict) -> None:
+        found = period_for(day, basis)
+        p = periods.setdefault(found["key"], {**found, "payments": 0, "clubs": set(), "ex": 0, "inc": 0})
+        p["payments"] += 1
+        p["clubs"].add(org_id)
+        p["ex"] += ex
+        p["inc"] += inc
+        club = club_row(org_id)
+        _add(club["by_period"], p["key"], ex)
+        club["ex"] += ex
+        club["inc"] += inc
+        split = split_by_module(lines, ex)
+        for key, cents in split.items():
+            _add(modules[key]["by_period"], p["key"], cents)
+            modules[key]["total"] += cents
+            _add(club["modules"].setdefault(key, {}), p["key"], cents)
+        club["payments"].append({
+            "date": day.isoformat(), "ex_cents": ex, "inc_cents": inc,
+            "modules": [MODULE_NAMES[k] for k in MODULE_NAMES if k in split], **detail,
+        })
 
     for inv in invoices:
         if inv.status == "open":
@@ -169,65 +205,62 @@ async def build(session: AsyncSession, basis: str = "fy") -> dict:
             continue
         if inv.amount_paid <= 0:
             continue
-        day = paid_on(inv)
         ex, guessed = ex_gst_cents(inv)
         estimated += guessed
-        found = period_for(day, basis)
-        p = periods.setdefault(found["key"], {**found, "payments": 0, "clubs": set(), "ex": 0, "inc": 0})
-        p["payments"] += 1
-        p["clubs"].add(inv.organisation_id)
-        p["ex"] += ex
-        p["inc"] += inv.amount_paid
-        club = club_row(inv.organisation_id)
-        _add(club["by_period"], p["key"], ex)
-        club["ex"] += ex
-        club["inc"] += inv.amount_paid
-        split = split_by_module(inv, ex)
-        for key, cents in split.items():
-            _add(modules[key]["by_period"], p["key"], cents)
-            modules[key]["total"] += cents
-            _add(club["modules"].setdefault(key, {}), p["key"], cents)
-        club["payments"].append({
-            "id": str(inv.id), "date": day.isoformat(), "ex_cents": ex, "inc_cents": inv.amount_paid,
-            "estimated": guessed, "reason": _REASONS.get(inv.billing_reason or "", "Payment"),
-            "coupon": inv.coupon_code, "method": "Invoice" if inv.billing_method == METHOD_INVOICE else "Card",
-            "modules": [MODULE_NAMES[k] for k in MODULE_NAMES if k in split],
+        add_payment(inv.organisation_id, paid_on(inv), ex, inv.amount_paid, _lines(inv), {
+            "id": str(inv.id), "recorded": False, "estimated": guessed,
+            "reason": _REASONS.get(inv.billing_reason or "", "Payment"), "coupon": inv.coupon_code,
+            "method": "Stripe invoice" if inv.billing_method == METHOD_INVOICE else "Card",
+        })
+    for row in recorded:
+        add_payment(row.organisation_id, row.paid_on, row.amount_ex_tax_cents, row.amount_cents, row.modules, {
+            "id": str(row.id), "recorded": True, "estimated": False, "reason": "Recorded by hand", "coupon": None,
+            "method": manual_payments.METHODS.get(row.method, row.method), "reference": row.reference, "note": row.note,
+            "covers_until": row.covers_until.isoformat(), "recorded_by": names.get(row.recorded_by_user_id),
         })
 
     clubs = []
-    arr = hand_arr = past_due_arr = billed_clubs = hand_clubs = 0
+    arr = direct_arr = hand_arr = past_due_arr = paying_clubs = direct_clubs = hand_clubs = 0
     order = {k: i for i, k in enumerate(MODULE_NAMES)}
     for org in orgs:
-        held = _held(org)
+        held = _held(org, covered.get(org.id, {}), today)
         money = by_club.get(org.id)
         if not held and money is None:
             continue
         money = money or club_row(org.id)
-        club_arr = club_hand = 0
+        club_arr = club_direct = club_hand = 0
         for key, h in held.items():
             price = YEARLY_PRICE[key] * 100
-            modules[key]["billed" if h["billed"] else "hand"] += 1
-            if h["billed"]:
+            modules[key]["hand" if h["how"] == "hand" else "paying"] += 1
+            if h["how"] != "hand":
                 club_arr += price
+                club_direct += price if h["how"] == "direct" else 0
                 past_due_arr += price if h["past_due"] else 0
             else:
                 club_hand += price
         arr += club_arr
         hand_arr += club_hand
-        billed_clubs += bool(club_arr)
+        direct_arr += club_direct
+        paying_clubs += bool(club_arr)
+        direct_clubs += bool(club_direct)
         hand_clubs += bool(club_hand)
         clubs.append({
             "org_id": str(org.id), "name": org.name,
             "by_period": money["by_period"], "total_cents": money["ex"], "total_inc_cents": money["inc"],
             "arr_cents": club_arr, "hand_arr_cents": club_hand,
-            "past_due": any(h["past_due"] for h in held.values()),
+            "past_due": any(h["past_due"] and h["how"] == "billed" for h in held.values()),
+            # Nothing was billed, so nothing is owed: a super admin picked the status.
+            "past_due_by_hand": any(h["past_due"] and h["how"] != "billed" for h in held.values()),
+            # Recorded payments that have run out on a module the club still holds.
+            "lapsed_on": max((covered[org.id][k].isoformat() for k, h in held.items()
+                              if h["how"] == "hand" and k in covered.get(org.id, {})), default=None),
             "renews": min((h["renews"].isoformat() for h in held.values() if h["renews"]), default=None),
             "modules": [
                 {
                     "key": k, "name": MODULE_NAMES[k], "by_period": money["modules"].get(k, {}),
                     "total_cents": sum(money["modules"].get(k, {}).values()),
                     "arr_cents": YEARLY_PRICE[k] * 100 if k in held else 0,
-                    "held": None if k not in held else "billed" if held[k]["billed"] else "hand",
+                    "held": held[k]["how"] if k in held else None,
                 }
                 for k in sorted({*held, *money["modules"]}, key=order.get)
             ],
@@ -253,15 +286,25 @@ async def build(session: AsyncSession, basis: str = "fy") -> dict:
             "estimated_payments": estimated,
         },
         "recurring": {
-            "arr_cents": arr, "mrr_cents": round(arr / 12), "clubs": billed_clubs,
+            "arr_cents": arr, "mrr_cents": round(arr / 12), "clubs": paying_clubs,
+            "direct_arr_cents": direct_arr, "direct_clubs": direct_clubs,
             "past_due_arr_cents": past_due_arr, "hand_arr_cents": hand_arr, "hand_clubs": hand_clubs,
         },
         "modules": [
             {"key": k, "name": MODULE_NAMES[k], "by_period": m["by_period"], "total_cents": m["total"],
-             "clubs": m["billed"], "arr_cents": m["billed"] * YEARLY_PRICE.get(k, 0) * 100,
-             "mrr_cents": round(m["billed"] * YEARLY_PRICE.get(k, 0) * 100 / 12),
+             "clubs": m["paying"], "arr_cents": m["paying"] * YEARLY_PRICE.get(k, 0) * 100,
+             "mrr_cents": round(m["paying"] * YEARLY_PRICE.get(k, 0) * 100 / 12),
              "hand_clubs": m["hand"], "hand_arr_cents": m["hand"] * YEARLY_PRICE.get(k, 0) * 100}
             for k, m in modules.items() if k != OTHER or m["total"]
         ],
         "clubs": clubs,
+        # For the Record a payment form. ``held`` is what the club has now, billed or not.
+        "methods": [{"key": k, "label": v} for k, v in manual_payments.METHODS.items()],
+        "prices": [{"key": k, "name": MODULE_NAMES[k], "cents": v * 100} for k, v in YEARLY_PRICE.items()],
+        "all_clubs": [
+            {"id": str(o.id), "name": o.name, "held": sorted({
+                billing_key_for(s.module_key) for s in o.module_subscriptions or [] if s.status in ACTIVE_STATUSES
+            } & set(YEARLY_PRICE))}
+            for o in orgs if o.archived_at is None and o.workspace_kind is None and not o.is_marketing_outreach
+        ],
     }

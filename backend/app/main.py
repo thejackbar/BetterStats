@@ -3392,6 +3392,10 @@ async def lifespan(app: FastAPI):
         from app.services.invoice_billing_ddl import STATEMENTS as _INVOICE_BILLING_DDL
         for _stmt in _INVOICE_BILLING_DDL:
             await conn.execute(text(_stmt))
+        # Migration 431: payments received outside Stripe.
+        from app.services.manual_payments_ddl import STATEMENTS as _MANUAL_PAYMENTS_DDL
+        for _stmt in _MANUAL_PAYMENTS_DDL:
+            await conn.execute(text(_stmt))
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS idx_billing_invoices_coupon_code ON billing_invoices(coupon_code) "
             "WHERE coupon_code IS NOT NULL"

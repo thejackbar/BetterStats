@@ -721,3 +721,17 @@ Asked for: revenue in aggregate, by club and by module, by year, with an all tim
 Not covered: bank transfers (no amount is recorded anywhere), refunds and Stripe fees. A club that is permanently deleted takes its invoices with it, and so leaves the all time total; archiving does not.
 
 Proved by `backend/verification/verify_revenues.py` (41 checks, the real router over HTTP) and `frontend/verification/verify_revenues_browser.mjs` (25). `audit_route_access` classes the route as staff.
+
+## v9.177.5: record a payment made outside Stripe
+
+Asked for: some clubs pay by EFT straight to our bank account, and there was nowhere to record that it arrived or how.
+
+- Revenues has a Record a payment button (and one inside each club): club, amount, with or without GST, date received, method, modules, covers until (a year by default), reference and note. Same three people as the page. `POST /club-admin/super/revenues/payments` and `/payments/{id}/void`.
+- Table `manual_payments` (migration 431). `modules` keeps the list prices of the day, so a later price change does not re-split an old payment. The same club, day and amount is questioned with a 409, and can be sent again with `allow_duplicate`.
+- A recorded payment counts as revenue on the day received. While it covers a module, that module counts in ARR as "paid outside Stripe". Once it runs out the module goes back to "set by hand" and the club row says when.
+- Ticking "Set these modules to Active" sets status and renewal date. A module with a live `billing_source` is skipped, and a renewal date only moves forward. Removing a payment does not undo it.
+- The club row used to say "past due" for a status picked by hand. It now says "marked Past due by hand", since nothing was billed.
+
+Not covered: a recorded payment does not settle an open Stripe invoice (the form warns if there is one), and nothing pauses a club when its recorded payment runs out.
+
+Proved by `verify_revenues.py` and `verify_revenues_browser.mjs`, both extended.

@@ -12,7 +12,7 @@ import asyncio
 import os
 import sys
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DB_URL = os.environ.get("VERIFY_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/bs_revenues")
@@ -53,6 +53,11 @@ async def main() -> int:
         await conn.execute(text("DROP SCHEMA public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
         await conn.run_sync(Base.metadata.create_all)
+        # The table as production makes it, not as the ORM would; twice, as every boot re-runs it.
+        from app.services import manual_payments_ddl
+        await conn.execute(text("DROP TABLE manual_payments"))
+        for stmt in manual_payments_ddl.STATEMENTS * 2:
+            await conn.execute(text(stmt))
         # Raw-SQL lifespan tables /auth/me reads.
         from app.services import access_ddl, association_access_ddl, club_link_ddl
         for ddl in (club_link_ddl, association_access_ddl, access_ddl):
@@ -198,6 +203,117 @@ async def main() -> int:
     check("each club's modules add up to the club", all(sum(m["total_cents"] for m in cl["modules"]) == cl["total_cents"] for cl in fy["clubs"]))
     r = await get("jack", "?basis=calendar")
     check("an unknown year type is refused", r.status_code == 422)
+
+    print("\n── Payments made outside Stripe ──────────────────────────────")
+    async with Session() as db:
+        for name, rows in (
+            ("Eft", {"core": ("past_due", None), "socials": ("trial", None)}),
+            ("Mixed", {"core": ("active", "stripe"), "iq": ("active", None)}),
+        ):
+            org = Organisation(id=uuid.uuid4(), name=name, slug=name.lower(), is_active=True)
+            db.add(org)
+            await db.flush()
+            for key, (status, source) in rows.items():
+                db.add(OrgModuleSubscription(organisation_id=org.id, module_key=key, status=status, billing_source=source,
+                                             renewal_date=date(2027, 9, 1) if source else None))
+            ids[name] = org.id
+        await db.commit()
+
+    today = revenues.perth_today()
+    paid_day = today - timedelta(days=30)
+    until = today + timedelta(days=335)
+
+    async def post(username, path, **body):
+        who["u"] = users[username]
+        return await client.post(f"/club-admin/super/revenues/payments{path}", json=body)
+
+    good = dict(organisation_id=str(ids["Eft"]), paid_on=paid_day.isoformat(), amount_cents=55000, method="bank_transfer",
+                modules=["socials", "core"], covers_until=until.isoformat(), reference=" INV 7 ", set_active=True)
+
+    async def club_of(name, qs=""):
+        r = (await get("jack", qs)).json()
+        return r, next((x for x in r["clubs"] if x["name"] == name), None)
+
+    before, eft = await club_of("Eft")
+    check("a hand-set Past due club is called that, not past due",
+          eft and eft["past_due_by_hand"] and not eft["past_due"] and eft["arr_cents"] == 0, str(eft))
+    check("a club Stripe could not charge is past due", {c["name"]: c["past_due"] for c in before["clubs"]}["Bravo"])
+    for name in ("sam", "rep", "clubadmin"):
+        r = await post(name, "", **good)
+        check(f"{name} cannot record a payment", r.status_code == 403, str(r.status_code))
+    for label, bad in (("no modules", {"modules": []}), ("an unknown module", {"modules": ["core", "nope"]}),
+                       ("no amount", {"amount_cents": 0}), ("an unknown method", {"method": "iou"}),
+                       ("a date in the future", {"paid_on": (today + timedelta(days=1)).isoformat()}),
+                       ("a cover date before the payment", {"covers_until": paid_day.isoformat()}),
+                       ("an unknown club", {"organisation_id": str(uuid.uuid4())})):
+        r = await post("jack", "", **{**good, **bad})
+        check(f"{label} is refused", r.status_code == 422, f"{r.status_code} {r.text[:80]}")
+    r, _ = await club_of("Eft")
+    check("nothing refused was stored", r["all_time"] == before["all_time"])
+
+    r = await post("jack", "", **good)
+    pid = r.json().get("id")
+    check("a payment is recorded and its modules switched on", r.status_code == 200 and r.json()["set_active"] == ["core", "socials"], r.text)
+    after, eft = await club_of("Eft")
+    check("it adds to all time, before and with GST",
+          (after["all_time"]["ex_cents"] - before["all_time"]["ex_cents"], after["all_time"]["inc_cents"] - before["all_time"]["inc_cents"],
+           after["all_time"]["payments"] - before["all_time"]["payments"]) == (50000, 55000, 1))
+    key = revenues.period_for(paid_day, "fy")["key"]
+    check("in the year it was received", eft["by_period"] == {key: 50000}, str(eft["by_period"]))
+    check("shared by list price", {m["key"]: m["total_cents"] for m in eft["modules"]} == {"core": round(50000 * 399 / 548), "socials": 50000 - round(50000 * 399 / 548)},
+          str(eft["modules"]))
+    p = eft["payments"][0]
+    check("showing how, by whom and the reference", (p["method"], p["recorded_by"], p["reference"], p["recorded"]) == ("Bank transfer (EFT)", "jack", "INV 7", True), str(p))
+    check("the club now counts towards ARR", eft["arr_cents"] == 54800 and eft["hand_arr_cents"] == 0 and not eft["past_due_by_hand"], str(eft))
+    check("and is counted apart from Stripe", (after["recurring"]["direct_arr_cents"], after["recurring"]["direct_clubs"],
+          after["recurring"]["arr_cents"] - before["recurring"]["arr_cents"]) == (54800, 1, 54800), str(after["recurring"]))
+    check("the modules still add up to every period", all(
+        sum(m["by_period"].get(q["key"], 0) for m in after["modules"]) == q["ex_cents"]
+        == sum(c["by_period"].get(q["key"], 0) for c in after["clubs"]) for q in after["periods"]))
+
+    async def subs(name):
+        async with Session() as db:
+            rows = (await db.execute(select(OrgModuleSubscription).where(OrgModuleSubscription.organisation_id == ids[name]))).scalars()
+            return {s.module_key: (s.status, s.billing_source, s.renewal_date) for s in rows}
+    check("the club's modules are Active, renewing when the payment runs out",
+          await subs("Eft") == {"core": ("active", None, until), "socials": ("active", None, until)}, str(await subs("Eft")))
+
+    r = await post("jack", "", **good)
+    check("the same payment twice is questioned", r.status_code == 409, str(r.status_code))
+    r2 = await post("jack", "", **{**good, "allow_duplicate": True, "covers_until": (today + timedelta(days=10)).isoformat()})
+    check("and can be recorded anyway", r2.status_code == 200, r2.text)
+    check("an earlier cover date does not pull the renewal back", (await subs("Eft"))["core"][2] == until)
+    r = await post("jack", f"/{r2.json()['id']}/void")
+    after2, _ = await club_of("Eft")
+    check("a removed payment leaves the figures", r.status_code == 200 and after2["all_time"] == after["all_time"], str(after2["all_time"]))
+    async with Session() as db:
+        kept = (await db.execute(text("SELECT voided_by_user_id FROM manual_payments WHERE voided_at IS NOT NULL"))).scalars().all()
+    check("but the row is kept with who removed it", kept == [users["jack"].id], str(kept))
+    check("only the three can remove one", (await post("sam", f"/{pid}/void")).status_code == 403)
+    check("removing an unknown one is a 404", (await post("jack", f"/{uuid.uuid4()}/void")).status_code == 404)
+
+    held = await subs("Mixed")
+    r = await post("eltonb", "", **{**good, "organisation_id": str(ids["Mixed"]), "modules": ["core", "iq"], "gst_included": False})
+    now_held = await subs("Mixed")
+    _, mixed = await club_of("Mixed")
+    check("a module Stripe bills is left alone", r.json()["set_active"] == ["iq"] and now_held["core"] == held["core"] and now_held["iq"][2] == until, str(now_held))
+    check("no GST means the whole amount", mixed["total_cents"] == 55000)
+    r = await post("elton", "", **{**good, "organisation_id": str(ids["Mixed"]), "modules": ["select"], "amount_cents": 100, "set_active": False})
+    check("without the tick no module changes", r.json()["set_active"] == [] and "select" not in await subs("Mixed"))
+
+    old = today - timedelta(days=400)
+    hand = next(c for c in before["clubs"] if c["name"] == "Hand")
+    r = await post("jack", "", **{**good, "organisation_id": hand["org_id"], "paid_on": old.isoformat(), "covers_until": None, "modules": ["core"]})
+    _, lapsed = await club_of("Hand")
+    check("a payment that has run out is revenue but not ARR", lapsed["total_cents"] == 50000 and lapsed["arr_cents"] == 0
+          and lapsed["hand_arr_cents"] == 39900 and r.json()["set_active"] == [], str(lapsed))
+    check("and says when it ran out, a year after it was paid", lapsed["lapsed_on"] == old.replace(year=old.year + 1).isoformat(), str(lapsed["lapsed_on"]))
+    async with Session() as db:
+        n = (await db.execute(text("SELECT COUNT(*) FROM billing_invoices WHERE organisation_id = :o"), {"o": ids["Eft"]})).scalar()
+    check("the club's own billing history is untouched", n == 0)
+    listed = {c["name"] for c in after["all_clubs"]}
+    check("the form offers live clubs, trials included, and no outreach or archived one",
+          {"Eft", "Trial"} <= listed and not {"Home", "Gone"} & listed, str(listed))
 
     print("\n── The paid date ─────────────────────────────────────────────")
     paid = int(at(2027, 7, 3).timestamp())

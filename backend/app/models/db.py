@@ -1160,6 +1160,28 @@ class BillingInvoice(Base):
     organisation = relationship("Organisation")
 
 
+class ManualPayment(Base):
+    """A payment received outside Stripe, recorded on the Revenues page (migration 431,
+    services/manual_payments.py). ``modules`` is {billable module: list price in cents that day}.
+    Voided, never deleted."""
+    __tablename__ = "manual_payments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    paid_on = Column(Date, nullable=False)
+    amount_cents = Column(Integer, nullable=False)          # as received
+    amount_ex_tax_cents = Column(Integer, nullable=False)
+    method = Column(Text, nullable=False)
+    modules = Column(JSONB, nullable=False)
+    covers_until = Column(Date, nullable=False)
+    reference = Column(Text, nullable=True)
+    note = Column(Text, nullable=True)
+    recorded_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    recorded_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    voided_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    voided_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class DiscountCoupon(Base):
     """A BetterCricket-managed discount coupon (migration 156). Super Admin
     owns the full lifecycle entirely inside BetterCricket — never in the

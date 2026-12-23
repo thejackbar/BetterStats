@@ -2928,6 +2928,8 @@ export const api = {
   },
   // Named people only — routers/revenues.py. basis: 'fy' | 'season'.
   superRevenues: (basis) => request(`/club-admin/super/revenues?basis=${encodeURIComponent(basis)}`),
+  superRecordPayment: (body) => request('/club-admin/super/revenues/payments', { method: 'POST', body: JSON.stringify(body) }),
+  superVoidPayment: (id) => request(`/club-admin/super/revenues/payments/${id}/void`, { method: 'POST' }),
   // Setup Wizard analytics (super-admin) — routers/wizard_analytics.py.
   superWizardAnalytics: () => request('/club-admin/super/wizard-analytics'),
   // BetterCricket-managed discount coupons (migration 154) —

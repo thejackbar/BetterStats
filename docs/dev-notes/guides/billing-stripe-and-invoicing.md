@@ -71,7 +71,9 @@
 **Revenues page (`services/revenues.py`, `/admin/super/crm/revenues`)**
 49. Named people only: `auth/revenue_access.REVENUE_VIEWERS` (usernames), on top of super admin. The gate is `routers/revenues.require_revenue_viewer`; `/auth/me` `can_view_revenues` only hides the tile. Do not put these figures on a route that other super admins can call.
 50. A payment is filed by `revenues.paid_on`: `billing_invoices.paid_at` (Stripe's time, migration 430), never `period_start`, which on a renewal is the start of the year just finished. Every breakdown must add back to the total: an invoice line that names no module goes to "Not matched to a module", and May to August is its own period in the season view.
-51. Revenue is before GST. ARR is list price for modules with a `billing_source` (the bundle discount is first payment only). Hand-set modules are never added to ARR.
+51. Revenue is before GST. ARR is list price (the bundle discount is first payment only) for modules with a `billing_source`, or that a recorded payment still covers. Any other hand-set module stays out of ARR.
+52. Money received outside Stripe goes in `manual_payments` (`services/manual_payments.py`, migration 431), never in `billing_invoices`, which mirrors Stripe. A row is voided, never edited or deleted. It earns no commission (that is Stripe payments only) and the club does not see it. Recording one may set its modules Active, but never touches a module Stripe or an invoice bills.
+53. `past_due` has two writers: a failed Stripe subscription payment, and a super admin picking it. Without a `billing_source` it was picked by hand and nothing is owed. It keeps the module and the public page live with no end date.
 
 ## Traps and failure signatures
 - `No such coupon: ...; a similar object exists in test mode, but a live mode key was used` (or "No such customer"): cached Stripe id from the other mode. Rules 31 to 33.
