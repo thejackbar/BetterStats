@@ -78,6 +78,8 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
   // (`competitionFilter`) and there is more than one competition to choose from.
   const [showCompetitionFilters, setShowCompetitionFilters] = useState(false)
   const [defaultCategories, setDefaultCategories] = useState(null)
+  // What the club leaves out of its senior tally, for the note under the filters.
+  const [notSenior, setNotSenior] = useState(null)
   const [gradeType, setGradeType] = useState(null)
   const [matchFormat, setMatchFormat] = useState(null)
   const [competition, setCompetition] = useState(null)
@@ -93,13 +95,14 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
     api.orgGradeCategories(orgId)
       .then(({ available: av, default: def, available_formats: fmts,
               available_competitions: comps,
-              show_competition_filters: showComps }) => {
+              show_competition_filters: showComps, not_senior: left }) => {
         if (cancelled) return
         setAvailable(av || [])
         setAvailableFormats(fmts || [])
         setAvailableCompetitions(comps || [])
         setShowCompetitionFilters(!!showComps)
         setDefaultCategories(def || [])
+        setNotSenior(left || null)
         setReady(true)
       })
       .catch(() => {
@@ -109,6 +112,7 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
         setAvailableCompetitions([])
         setShowCompetitionFilters(false)
         setDefaultCategories(null)
+        setNotSenior(null)
         setReady(true)
       })
     return () => { cancelled = true }
@@ -129,6 +133,7 @@ export function useGradeFilters(orgId, { competitionFilter = false } = {}) {
     showCompetitionFilter: competitionFilterOn,
     ready,
     defaultCategories,
+    notSenior,
     gradeType,
     setGradeType,
     matchFormat,

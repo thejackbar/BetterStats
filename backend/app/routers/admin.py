@@ -35,6 +35,7 @@ from app.services.grade_labels import (
 from app.services.import_ingest import _name_parts, _middles_compatible, is_short_form
 from app.services.player_aliases import seed_alias_on_rename
 from app.services import junior_hiding
+from app.services import public_cache
 from app.services import merge_carry
 from app.services import merge_profile
 from app.services import merge_safety
@@ -828,6 +829,7 @@ async def list_grades_with_stats(org_id: str, db: AsyncSession = Depends(get_db)
             SELECT gr.name AS grade_name,
                    ARRAY_REMOVE(ARRAY_AGG(DISTINCT c), NULL)  AS categories,
                    ARRAY_REMOVE(ARRAY_AGG(DISTINCT f), NULL)  AS match_formats,
+                   BOOL_AND(gr.counts_senior IS NOT FALSE)    AS counts_senior,
                    ARRAY_REMOVE(ARRAY_AGG(DISTINCT mf), NULL) AS seen_formats
             FROM grades gr
             JOIN seasons s ON s.id = gr.season_id
@@ -879,6 +881,7 @@ async def list_grades_with_stats(org_id: str, db: AsyncSession = Depends(get_db)
             "match_formats": set(),
             "seen_formats": set(),
             "is_public": True,
+            "counts_senior": True,
             "display_order": None,
         })
         cls = classification.get(name) or {}
@@ -899,6 +902,9 @@ async def list_grades_with_stats(org_id: str, db: AsyncSession = Depends(get_db)
             slot["category"] = normalise_category(row["category"])
         # A merged group is public only if every grade in it is public.
         slot["is_public"] = slot["is_public"] and bool(row["is_public"])
+        # As services/senior_tally reads it: one season's row saying no is the
+        # answer for the name, so a new season's row cannot undo it.
+        slot["counts_senior"] = slot["counts_senior"] and cls.get("counts_senior") is not False
         # display_order is written identically across a merged group, but take
         # the lowest seen defensively rather than assume that always holds.
         if row["display_order"] is not None and (
@@ -1104,6 +1110,9 @@ class GradeClassifyRequest(BaseModel):
     # unchanged; an empty list clears back to what the games themselves say.
     match_formats: list[str] | None = None
     is_public: bool | None = None   # omit to leave unchanged
+    # Whether this grade counts towards the club's senior tally
+    # (services/senior_tally.py). Omit to leave unchanged.
+    counts_senior: bool | None = None
     # The club's reading order for this grade — 1 = first. Pass -1 to clear it
     # back to unordered (a plain None can't mean "clear" here, since None is
     # already what "leave unchanged" means for every other field on this model).
@@ -1177,6 +1186,9 @@ async def classify_grade(
     if req.is_public is not None:
         sets.append("is_public = :is_public")
         params["is_public"] = req.is_public
+    if req.counts_senior is not None:
+        sets.append("counts_senior = :counts_senior")
+        params["counts_senior"] = req.counts_senior
     if req.display_order is not None:
         sets.append("display_order = :display_order")
         params["display_order"] = None if req.display_order < 0 else req.display_order
@@ -1194,10 +1206,20 @@ async def classify_grade(
         """),
         params,
     )
+    if req.counts_senior is not None:
+        from app.services.audit_log import log_activity
+        await log_activity(
+            db, org_id=org_id, user_id=current_user.id,
+            action="grade_counts_senior", target_type="grade", target_id=req.grade_name,
+            details={"counts_senior": req.counts_senior},
+        )
     await db.commit()
+    if req.counts_senior is not None:
+        public_cache.schedule(org_id, "senior_tally", reset=True)
     return {
         "updated": result.rowcount,
         "grade_name": req.grade_name,
+        "counts_senior": params.get("counts_senior"),
         "category": params.get("category"),
         "categories": params.get("categories"),
         "match_formats": params.get("match_formats"),
@@ -1582,6 +1604,36 @@ async def tag_competition_junior(
     await db.commit()
     junior_hiding.forget(club.id)
     return {"status": "tagged", "is_junior_tag": req.is_junior}
+
+
+class CompetitionCountsSenior(BaseModel):
+    counts_senior: bool
+
+
+@router.patch("/competitions/{competition_id}/counts-senior")
+async def set_competition_counts_senior(
+    competition_id: str,
+    req: CompetitionCountsSenior,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cap(MANAGE_MERGES)),
+    club: Organisation = Depends(get_current_club),
+):
+    """Whether a competition's games count towards the senior tally (services/senior_tally.py)."""
+    from app.services import competitions as comp_svc
+    club_id = str(club.id)
+    try:
+        await comp_svc.set_competition_counts_senior(db, club_id, competition_id, req.counts_senior)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=club_id, user_id=current_user.id,
+        action="competition_counts_senior", target_type="competition",
+        target_id=competition_id, details={"counts_senior": req.counts_senior},
+    )
+    await db.commit()
+    public_cache.schedule(club_id, "senior_tally", reset=True)
+    return {"status": "saved", "counts_senior": req.counts_senior}
 
 
 @router.get("/juniors/preview")

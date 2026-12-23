@@ -199,7 +199,7 @@ async def _resolve_player_scope(
         db, player.organisation_id, str(player.id), categories, formats=formats,
         competitions=competitions, grades=grades,
         auto_widen=bool(org.stats_auto_show_played_grades) if org else True,
-        hidden_grade_ids=_hidden_grades(),
+        hidden_grade_ids=_hidden_grades(), senior_tally=True,
     )
     return scope
 
@@ -372,7 +372,7 @@ async def get_player_stats(
         db, player.organisation_id, player_id, categories, formats=formats,
         competitions=competitions, grades=grades,
         auto_widen=bool(org.stats_auto_show_played_grades) if org else True,
-        hidden_grade_ids=_hidden_grades(),
+        hidden_grade_ids=_hidden_grades(), senior_tally=True,
     )
     use_game_filter = last_n_games or start_date or end_date
     if use_game_filter:
@@ -421,6 +421,16 @@ async def get_player_stats(
             logging.getLogger(__name__).exception(
                 "match coverage failed for player %s", player_id)
 
+    left_out = []
+    if scope.tally_active and not use_game_filter and not season_id:
+        try:
+            left_out = await milestone_totals.senior_left_out(
+                db, player.organisation_id, player_id, scope)
+        except Exception:
+            await rollback_keeping(db, player, org)
+            logging.getLogger(__name__).exception(
+                "left-out games failed for player %s", player_id)
+
     return {
         "player": {"id": str(player.id), "name": player.name, "display_name": player.display_name, "claimed": player.claimed, "organisation_id": str(player.organisation_id), "playhq_id": player.playhq_id, "photo_url": player.photo_url, "hero_photo_url": player.hero_photo_url, "action_photo_url": player.action_photo_url, "hero_source": player.hero_source, "is_overseas": player.is_overseas, "overseas_country": player.overseas_country, **(await _public_player_attrs(db, player))},
         "career_batting": _str_keys(batting),
@@ -457,6 +467,9 @@ async def get_player_stats(
             # rest of the site.
             "auto_shown": auto_shown,
         },
+        # The games the club does not count as senior, on their own lines, so
+        # nothing goes missing. Present only where some were left out.
+        **({"left_out": left_out} if left_out else {}),
     }
 
 
@@ -732,7 +745,7 @@ async def get_player_seasons(
         db, player.organisation_id, player_id, categories, formats=formats,
         competitions=competitions, grades=grades,
         auto_widen=bool(org.stats_auto_show_played_grades) if org else True,
-        hidden_grade_ids=_hidden_grades(),
+        hidden_grade_ids=_hidden_grades(), senior_tally=True,
     )
     rows = await get_season_by_season(db, player_id, include_prior=True, scope=scope)
     # The header is raised to the Analysis grid's total, so each season row is raised to the

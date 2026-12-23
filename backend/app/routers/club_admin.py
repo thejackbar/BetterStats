@@ -49,6 +49,7 @@ from app.services.milestone_rules import (
 )
 from app.services import sponsor_tiers
 from app.services import section_names
+from app.services import senior_tally
 from app.services import club_trial_window
 from app.services import honour_layout
 from app.services import honours as honours_service
@@ -947,6 +948,9 @@ class SettingsPatch(BaseModel):
     # clear back to the platform default of everything-except-junior. An empty
     # list would hide every stat the club has, so it clears rather than saves.
     stats_grade_categories: Optional[list[str]] = None
+    # Match types that do not count towards the senior tally (services/senior_tally.py).
+    # An empty list means they all count.
+    senior_excluded_formats: Optional[list[str]] = None
     # When the default would leave a player with nothing (a junior who has never
     # played a senior game), show them the grades they did play (migration 229).
     stats_auto_show_played_grades: Optional[bool] = None
@@ -1149,6 +1153,8 @@ async def get_settings(
             await grade_scope.club_default_categories(db, club.id)
         ),
         "available_grade_categories": await grade_scope.org_available_categories(db, club.id),
+        "senior_excluded_formats": list(club.senior_excluded_formats or []),
+        "available_match_formats": await grade_scope.org_available_formats(db, club.id),
         "stats_auto_show_played_grades": bool(club.stats_auto_show_played_grades),
         "stats_min_rate_innings": club.stats_min_rate_innings,
         "stats_min_rate_spells": club.stats_min_rate_spells,
@@ -1236,6 +1242,14 @@ async def patch_settings(
         # nothing but junk keys — is stored as NULL rather than saved. Honouring
         # it would leave the club looking at empty stats with no obvious way back.
         club.stats_grade_categories = list(picked) if picked else None
+    tally_changed = False
+    if data.senior_excluded_formats is not None:
+        try:
+            left_out = senior_tally.clean_formats(data.senior_excluded_formats)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        tally_changed = (left_out or []) != list(club.senior_excluded_formats or [])
+        club.senior_excluded_formats = left_out
     if data.stats_auto_show_played_grades is not None:
         club.stats_auto_show_played_grades = bool(data.stats_auto_show_played_grades)
     # Present-but-null means "back to the platform default", which `is not None`
@@ -1302,10 +1316,12 @@ async def patch_settings(
         details={"changed_fields": changed},
     )
 
+    club_id = str(club.id)
     await db.commit()
+    if tally_changed:
+        public_cache.schedule(club_id, "senior_tally", reset=True)
     if sub_players:
         from app.routers.manual_entries import _recompute_milestones
-        from app.services import public_cache
         await _recompute_milestones(db, club.id, sub_players)
         public_cache.schedule(club.id, "exclusion")
     return {"status": "updated"}

@@ -403,6 +403,10 @@ class Organisation(Base):
     # means no club preference, and the platform default applies: everything
     # except junior. Read through services/grade_scope.py, never directly.
     stats_grade_categories = Column(JSONB, nullable=True)
+    # Match types that do NOT count towards the club's senior tally (migration
+    # 429), a JSONB list of grade_labels.MATCH_FORMATS keys. NULL means all of
+    # them count. Read through services/senior_tally.py, never directly.
+    senior_excluded_formats = Column(JSONB, nullable=True)
     # When the club default would leave out every grade category a player has
     # actually played, show them the categories they did play rather than a page
     # of zeroes (migration 229). Only ever affects the default, never an explicit
@@ -1369,6 +1373,8 @@ class ClubCompetition(Base):
     # True on a row this app seeded, cleared the moment a person edits it, so a
     # later re-seed can never overwrite a club's own naming.
     is_seeded = Column(Boolean, nullable=False, server_default="false", default=False)
+    # FALSE = nothing in this competition counts towards the senior tally (migration 429).
+    counts_senior = Column(Boolean, nullable=True)
     # Junior or senior cricket (migration 315). NULL = nobody has said, and the
     # reader guesses from the name (services/junior_hiding.py). A person's
     # TRUE/FALSE is never overwritten by sync or a re-seed.
@@ -1416,6 +1422,9 @@ class Grade(Base):
     # (games.match_format), then to the grade name. Distinct from `fee_format`,
     # which is a BetterFees billing override with its own extra values.
     match_formats = Column(ARRAY(Text), nullable=True)
+    # FALSE = the club does not count this grade towards its senior tally
+    # (migration 429). NULL and TRUE both count. Attaches to the grade NAME.
+    counts_senior = Column(Boolean, nullable=True)
     # Whether this grade is shared on the club's public site (migration 123).
     # Defaults true so nothing is hidden until a club explicitly opts a grade
     # (e.g. their whole junior programme) out of public grade surfaces.

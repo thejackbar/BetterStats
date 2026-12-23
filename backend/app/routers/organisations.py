@@ -16,6 +16,7 @@ from app.services.season_kind import season_kind
 from app.services import game_sides
 from app.services.club_grades import club_game_ids, club_game_ids_clause
 from app.services import player_visibility
+from app.services import senior_tally
 from app.services.sync import sync_organisation, upsert_organisation
 from app.services.aggregations import get_upcoming_milestones_for_org, get_recently_achieved_milestones_for_org, get_club_summary
 from app.services.fixtures_source import org_grassroots_fixtures
@@ -383,9 +384,14 @@ async def get_org_grade_categories(
         # worse than no pill.
         available = [c for c in available if c != "junior"]
         competitions = [c for c in competitions if c["id"] not in hiding.competition_ids]
+    tally = await senior_tally.load_rules(db, org_id)
     return {
         "juniors_hidden": bool(hiding.active),
         "available": available,
+        # What this club leaves out of its senior tally, so a board can say so.
+        # Same shape as `grade_scope.not_senior`. None for a club that counts it all.
+        "not_senior": ({"formats": list(tally.formats),
+                        "names": [*tally.competition_names, *tally.grade_names]} if tally.any else None),
         "default": list(await grade_scope.club_default_categories(db, org_id)),
         "available_formats": await grade_scope.org_available_formats(db, org_id),
         # The club's competitions, so a page can draw the third filter row from
@@ -529,7 +535,7 @@ async def get_org_summary(
     hiding = await public_junior_hiding(db, viewer, org_id, with_players=False)
     scope = await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hiding.grade_ids,
+        hidden_grade_ids=hiding.grade_ids, senior_tally=True,
     )
     summary = await get_club_summary(db, org_id, season_id, grade_id, scope=scope)
     summary["scope"] = scope.as_meta()

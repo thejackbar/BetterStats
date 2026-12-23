@@ -35,7 +35,7 @@ async def _scope(db: AsyncSession, viewer, org_id, categories, formats, competit
     hiding = await public_junior_hiding(db, viewer, org_id, with_players=False)
     return await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hiding.grade_ids,
+        hidden_grade_ids=hiding.grade_ids, senior_tally=True,
     )
 
 

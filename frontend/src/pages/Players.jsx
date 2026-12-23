@@ -44,7 +44,7 @@ export default function Players() {
   const fmt = useNameFormat(club)
   const { org, seasons, grades, selectedSeason, setSelectedSeason, selectedGrade, setSelectedGrade, finalsOnly, setFinalsOnly, loading: clubLoading } = useClubData(orgId)
   const {
-    available: availableCategories, availableFormats, defaultCategories,
+    available: availableCategories, availableFormats, defaultCategories, notSenior,
     gradeType, setGradeType, matchFormat, setMatchFormat,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
@@ -156,6 +156,7 @@ export default function Players() {
             availableCategories={availableCategories}
             availableFormats={availableFormats}
             defaultCategories={defaultCategories}
+            notSenior={notSenior}
             showCompetitionFilter={showCompetitionFilter}
             showGradeTypeFilter
             showMatchFormatFilter

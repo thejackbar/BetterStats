@@ -70,8 +70,40 @@ function joinLabels(keys) {
 export function scopeNote(scope, control = 'Include') {
   if (!scope || !scope.active) return null
   const left = joinLabels(scope.excluded_categories)
-  if (!left) return null
-  return `${left} grades are not counted here. Use ${control} above to add them back.`
+  const lines = [
+    left && `${left} grades are not counted here. Use ${control} above to add them back.`,
+    notSeniorNote(scope.not_senior),
+  ].filter(Boolean)
+  return lines.join(' ') || null
+}
+
+// What the club leaves out of its senior tally (Club Settings, and the switches
+// on Grades & Competitions): `{ formats, names }` from the server, null where
+// nothing is left out. Figures only: match lists show every game.
+export function notSeniorNote(notSenior) {
+  if (!notSenior) return null
+  const words = notSeniorWords(notSenior)
+  if (!words) return null
+  return `${words} matches do not count towards senior figures at this club. Pick them in a filter to see them.`
+}
+
+export function notSeniorWords(notSenior) {
+  return joinLabels([
+    ...(notSenior?.formats || []).map(f => FORMAT_LABELS[f] || f),
+    ...(notSenior?.names || []),
+  ])
+}
+
+// The same line for a board, which works out from its own filters whether the
+// rule applies: a senior selection, and nothing named that would show the games
+// anyway. Mirrors backend/app/services/senior_tally.py.
+export function boardNotSenior(notSenior, { categories, matchFormat, grade, competition }) {
+  if (!notSenior || grade || competition) return null
+  const cats = categories || []
+  if (cats.includes('junior') || !(cats.includes('senior') || cats.includes('womens'))) return null
+  const formats = matchFormat ? [] : (notSenior.formats || [])
+  const names = notSenior.names || []
+  return formats.length || names.length ? { formats, names } : null
 }
 
 // The profile-only case: this player has never played in any category the club

@@ -83,6 +83,7 @@ from app.services.grade_labels import (
     org_grade_category_sets,
     org_grade_format_sets,
 )
+from app.services import senior_tally as senior
 
 # What counts when nobody has said otherwise: everything except junior.
 #
@@ -241,7 +242,8 @@ class GradeScope:
         "excluded_labels", "format_fallback_ids", "param", "competitions",
         "competition_names", "competition_extra_ids", "hidden_grade_ids",
         "grades", "grade_names", "grade_pick_ids", "explicit_categories",
-        "competitions_all",
+        "competitions_all", "tally_active", "skip_formats", "tally_format_ids",
+        "tally_grade_ids", "tally_labels", "tally_names", "_base_excluded_ids",
     )
 
     def __init__(
@@ -262,8 +264,25 @@ class GradeScope:
         grade_pick_ids: Sequence = (),
         explicit_categories: bool = False,
         competitions_all: bool = False,
+        tally_active: bool = False,
+        skip_formats: Sequence[str] = (),
+        tally_format_ids: Sequence = (),
+        tally_grade_ids: Sequence = (),
+        tally_labels: Sequence[str] = (),
+        tally_names: Sequence[str] = (),
     ):
         self.categories = tuple(categories)
+        # What the club does not count towards its senior tally
+        # (services/senior_tally.py), already decided to apply to this
+        # selection. A grade that is flagged, or that plays nothing but a match
+        # type that does not count, is left out by id like any other excluded
+        # grade; `skip_formats` leaves out the T20s of a grade that plays both.
+        self.tally_active = bool(tally_active)
+        self.skip_formats = tuple(skip_formats)
+        self.tally_format_ids = list(tally_format_ids)
+        self.tally_grade_ids = list(tally_grade_ids)
+        self.tally_labels = tuple(tally_labels)
+        self.tally_names = tuple(tally_names)
         # True when a person PICKED the categories (Juniors, Masters...) rather
         # than the club default applying. Decides what a residual with no grade
         # at all is shown under: see `clause`.
@@ -276,7 +295,9 @@ class GradeScope:
         # put them back: picking a grade (or "all categories") is a choice
         # between what a club shows, never a way past what it hides.
         self.hidden_grade_ids = list(hidden_grade_ids)
-        self.excluded_ids = list(dict.fromkeys([*excluded_ids, *self.hidden_grade_ids]))
+        self._base_excluded_ids = list(dict.fromkeys([*excluded_ids, *self.hidden_grade_ids]))
+        self.excluded_ids = list(dict.fromkeys(
+            [*self._base_excluded_ids, *self.tally_format_ids, *self.tally_grade_ids]))
         self.excluded_categories = tuple(excluded_categories)
         # Import residual grade_labels (free text, e.g. "Division 3") whose
         # category is out of scope. An import residual carries no grade_id, so
@@ -285,7 +306,7 @@ class GradeScope:
         # imported before Cricket Australia's per-grade data reads as juniors,
         # women's and masters all at once. Classified by its own label instead;
         # see `resolve_scope` and the `label_column` branch of `clause`.
-        self.excluded_labels = tuple(excluded_labels)
+        self.excluded_labels = tuple(dict.fromkeys([*excluded_labels, *self.tally_labels]))
         # Grades whose format is unambiguous, for a game whose own match_format
         # was never recorded. See :meth:`format_clause`.
         self.format_fallback_ids = list(format_fallback_ids)
@@ -324,7 +345,7 @@ class GradeScope:
 
     @property
     def category_active(self) -> bool:
-        return bool(self.excluded_ids)
+        return bool(self.excluded_ids or self.tally_labels)
 
     @property
     def format_active(self) -> bool:
@@ -348,7 +369,7 @@ class GradeScope:
         (Cricket Australia's season aggregates carry no grade, so they can say
         nothing about which competition a run was scored in).
         """
-        return (self.category_active or self.format_active
+        return (self.category_active or self.format_active or bool(self.skip_formats)
                 or self.competition_active or self.grade_active)
 
     @property
@@ -384,6 +405,34 @@ class GradeScope:
     @property
     def _grade_param(self) -> str:
         return f"{self.param}_picked_grades"
+
+    @property
+    def _skip_param(self) -> str:
+        return f"{self.param}_skip_formats"
+
+    @property
+    def _base_param(self) -> str:
+        return f"{self.param}_base"
+
+    def skipped_format_clause(self, alias: str = "g") -> str:
+        """The games a mixed grade played in a match type that does not count (leading AND)."""
+        return f" AND ({format_sql_case(alias)}) = ANY(:{self._skip_param})" if self.skip_formats else ""
+
+    def held_clause(self, column: str = "g.grade_id", *, game_alias: Optional[str] = None) -> str:
+        """``clause`` for "do we hold this player's scorecards for that year at all".
+
+        A Cricket Australia season total is added back for a year the club holds
+        no scorecards for (services/summary_only_seasons). A year whose only
+        scorecards are games left out of the senior tally IS held: judging it by
+        the tally would call it empty and bring the whole season total back, the
+        left-out games in it.
+        """
+        if not self.tally_active:
+            return self.clause(column, game_alias=game_alias)
+        out = self.competition_clause(column) + self.grade_clause(column)
+        if self._base_excluded_ids:
+            out += f" AND ({column} IS NULL OR NOT ({column} = ANY(:{self._base_param})))"
+        return out + self.format_clause(game_alias or column.split(".")[0])
 
     def clause(
         self,
@@ -454,6 +503,11 @@ class GradeScope:
                 )
             else:
                 out += f" AND ({column} IS NULL OR NOT ({column} = ANY(:{self.param})))"
+        if self.skip_formats and kind == "game":
+            # An EXCLUSION of games known to be one of these, never an include
+            # list: a game nobody recorded a match type for is kept.
+            alias = game_alias or column.split(".")[0]
+            out += f" AND COALESCE(NOT (({format_sql_case(alias)}) = ANY(:{self._skip_param})), TRUE)"
         if not self.format_active:
             return out
         if kind == "game":
@@ -543,6 +597,10 @@ class GradeScope:
         if self.category_active:
             params[self.param] = self.excluded_ids
             params[self._label_param] = list(self.excluded_labels)
+        if self.skip_formats:
+            params[self._skip_param] = list(self.skip_formats)
+        if self.tally_active and self._base_excluded_ids:
+            params[self._base_param] = self._base_excluded_ids
         if self.format_active:
             params[self._fmt_param] = list(self.formats)
             if self.format_fallback_ids:
@@ -557,6 +615,8 @@ class GradeScope:
 
     def formats_only(self) -> "GradeScope":
         """This scope with the CATEGORY half dropped and the format half kept.
+
+        The senior tally goes with it: naming a grade shows the grade.
 
         For the call sites where an explicitly picked grade beats the category
         default: someone who chose "Under 14s" from the dropdown plainly wants
@@ -597,7 +657,34 @@ class GradeScope:
             "juniors_hidden": bool(self.hidden_grade_ids),
             "format_active": self.format_active,
             "competition_active": self.competition_active,
+            # What the club leaves out of its senior tally, only while it is
+            # being left out of these figures, so a page can say so.
+            "not_senior": ({"formats": list(self.skip_formats), "names": list(self.tally_names)}
+                           if self.tally_active else None),
         }
+
+    def left_out_scopes(self) -> list[tuple[str, "GradeScope"]]:
+        """The games this scope's senior tally leaves out, as scopes of their own.
+
+        One for the match types and one for the flagged grades, with no overlap
+        (a T20 in a flagged grade is the grade's), so a profile can show each on
+        its own line.
+        """
+        def make(extra_ids=(), **kw):
+            return GradeScope(
+                self.categories, [*(i for i in self._base_excluded_ids), *extra_ids],
+                self.excluded_categories, self.param, hidden_grade_ids=self.hidden_grade_ids,
+                competitions=self.competitions, competition_names=self.competition_names,
+                competition_extra_ids=self.competition_extra_ids,
+                competitions_all=self.competitions_all, **kw)
+        out = []
+        if self.skip_formats:
+            out.append(("formats", make(self.tally_grade_ids, formats=self.skip_formats,
+                                        format_fallback_ids=self.tally_format_ids)))
+        if self.tally_grade_ids:
+            out.append(("grades", make(grades=self.tally_names or ("",), grade_names=self.tally_names,
+                                       grade_pick_ids=self.tally_grade_ids)))
+        return out
 
 
 async def _resolve_competitions(session: AsyncSession, org_id, wanted):
@@ -678,8 +765,14 @@ async def resolve_scope(
     param: str = "gs_excluded_grade_ids",
     judge_primary: bool = False,
     hidden_grade_ids: Sequence = (),
+    senior_tally: bool = False,
 ) -> GradeScope:
     """Turn a category and/or format selection into the grade ids it leaves out.
+
+    ``senior_tally`` applies what the club does not count towards senior
+    figures (services/senior_tally.py, which says when it applies). OPT-IN: it is for a
+    reader of players' or the club's FIGURES. A fixture list, a match list or
+    BetterIQ's analysis must still see a T20 the club played.
 
     ``judge_primary`` reads an explicit selection the way the club DEFAULT is
     read — on each grade's primary category — rather than as an inclusion that
@@ -755,10 +848,18 @@ async def resolve_scope(
         # to be told "nothing" because the default leaves that category out.
         category_filter = False
         wanted = GRADE_CATEGORIES
+    # Decided on the selection as it stands, so a picked grade (which sets
+    # `wanted` to everything just above) switches it off. The check on a picked
+    # competition waits until we know whether it is the page's own "All".
+    rules = senior.NONE
+    if senior_tally and org_id and senior.is_senior_selection(wanted):
+        rules = await senior.load_rules(session, org_id)
+        if wanted_formats is not None:
+            rules = rules._replace(formats=())
     # The grade walk below is also what finds the shared fixtures a competition
     # filter has to reach, so a competition-only scope runs it too.
     if not org_id or (not category_filter and wanted_formats is None
-                      and not comp_ids and wanted_grades is None):
+                      and not comp_ids and wanted_grades is None and not rules.any):
         return GradeScope(
             wanted, [], [], param, formats=wanted_formats,
             competitions=comp_ids, competition_names=comp_names,
@@ -772,7 +873,7 @@ async def resolve_scope(
     )
     name_formats = (
         await org_grade_format_sets(session, org_id)
-        if wanted_formats is not None else {}
+        if wanted_formats is not None or rules.formats else {}
     )
     # EVERY grade this club's games can land in, not just the ones it owns.
     # A fixture between two synced clubs is one `games` row pointing at
@@ -793,6 +894,10 @@ async def resolve_scope(
     if comp_ids:
         offered = {str(c["id"]) for c in await org_available_competitions(session, org_id)}
         comps_all = bool(offered) and offered <= {str(c) for c in comp_ids}
+    if wanted_competitions is not None and not comps_all:
+        rules = senior.NONE  # a named competition shows everything in it
+    tally_format_ids: list = []
+    tally_grade_ids: list = []
     excluded_ids = []
     excluded_categories = set()
     fallback_ids = []
@@ -803,7 +908,7 @@ async def resolve_scope(
         if (comp_ids and not row.is_own and row.competition_id is not None
                 and str(row.competition_id) in comp_ids_set):
             comp_grade_ids.append(grade_id)
-        if not category_filter and wanted_formats is None:
+        if not category_filter and wanted_formats is None and not rules.any:
             continue
         cats = categories_for_name(name_categories, name)
         # A grade carrying several categories is in scope if ANY of them is
@@ -815,6 +920,15 @@ async def resolve_scope(
             excluded_ids.append(grade_id)
             excluded_categories.update(cats)
             continue
+        if row.key in rules.grade_keys or (
+                row.competition_id is not None and str(row.competition_id) in rules.competition_ids):
+            tally_grade_ids.append(grade_id)
+            continue
+        if rules.formats:
+            plays = formats_for_name(name_formats, name)
+            if plays and plays <= set(rules.formats):
+                tally_format_ids.append(grade_id)
+                continue
         if wanted_formats is not None:
             # Only a single-format grade can stand in for a game whose own
             # match_format was never recorded. A mixed grade (Applecross 1st
@@ -834,7 +948,9 @@ async def resolve_scope(
     # category filter is active, and only the labels themselves — no per-row
     # cost. See `GradeScope.clause`'s `label_column` branch.
     excluded_labels: list[str] = []
-    if category_filter:
+    tally_labels: list[str] = []
+    label_aliases = await grade_alias_map(session, org_id) if rules.grade_keys else {}
+    if category_filter or rules.any:
         label_rows = await session.execute(
             text(
                 "SELECT DISTINCT grade_label FROM import_effective_deltas"
@@ -846,8 +962,13 @@ async def resolve_scope(
         for (label,) in label_rows.fetchall():
             cats = categories_for_name(name_categories, label)
             judged = cats if explicit else {primary_category(cats)}
-            if not (judged & set(wanted)):
+            if category_filter and not (judged & set(wanted)):
                 excluded_labels.append(label)
+                continue
+            plays = formats_for_name(name_formats, label) if rules.formats else set()
+            if (label_aliases.get(grade_key(label), grade_key(label)) in rules.grade_keys
+                    or (plays and plays <= set(rules.formats))):
+                tally_labels.append(label)
 
     return GradeScope(
         wanted,
@@ -866,6 +987,12 @@ async def resolve_scope(
         grade_pick_ids=pick_ids,
         explicit_categories=explicit,
         competitions_all=comps_all,
+        tally_active=rules.any,
+        skip_formats=rules.formats,
+        tally_format_ids=tally_format_ids,
+        tally_grade_ids=tally_grade_ids,
+        tally_labels=tally_labels,
+        tally_names=(*rules.competition_names, *rules.grade_names),
     )
 
 
@@ -942,6 +1069,7 @@ async def resolve_scope_for_player(
     auto_widen: bool = True,
     param: str = "gs_excluded_grade_ids",
     hidden_grade_ids: Sequence = (),
+    senior_tally: bool = False,
 ) -> tuple[GradeScope, bool]:
     """A scope for one player's own page, widened if the default would empty it.
 
@@ -968,7 +1096,7 @@ async def resolve_scope_for_player(
     scope = await resolve_scope(
         session, org_id, categories, formats=formats,
         competitions=competitions, grades=grades, param=param,
-        hidden_grade_ids=hidden_grade_ids,
+        hidden_grade_ids=hidden_grade_ids, senior_tally=senior_tally,
     )
     if explicit or not auto_widen or not scope.category_active:
         return scope, False
@@ -978,7 +1106,7 @@ async def resolve_scope_for_player(
     widened = await resolve_scope(
         session, org_id, sorted(set(scope.categories) | played),
         formats=formats, competitions=competitions, grades=grades, param=param,
-        hidden_grade_ids=hidden_grade_ids,
+        hidden_grade_ids=hidden_grade_ids, senior_tally=senior_tally,
     )
     return widened, True
 
