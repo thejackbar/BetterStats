@@ -23,6 +23,7 @@ from app.routers import season_review as season_review_router
 from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
+from app.routers import revenues as revenues_router
 from app.routers import public_captain_availability
 from app.routers import club_links as club_links_router
 from app.routers import hq_widget as hq_widget_router
@@ -6941,6 +6942,7 @@ app.include_router(admin_broadcasts.router)  # Super-admin messages on the club 
 app.include_router(support_chat_router.admin_router)   # Help window identity (Chatwoot)
 app.include_router(support_chat_router.public_router)  # Chatwoot agent bot webhook (secret in the path)
 app.include_router(product_updates.router)  # Super-admin: daily product update (Stop switch, log)
+app.include_router(revenues_router.router)  # Revenues: named super admins only (auth/revenue_access)
 app.include_router(club_links_router.router)  # Super Admin: link clubs so Club Admins can switch between them
 app.include_router(privacy_requests_router.router)  # Super Admin: find a person, download the PDF of what we hold about them
 app.include_router(meta_ads.router)  # Meta Ads HQ dashboard (super-admin) — BetterCricket's own ad spend

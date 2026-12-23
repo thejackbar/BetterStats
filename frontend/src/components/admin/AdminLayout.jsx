@@ -158,7 +158,7 @@ export default function AdminLayout({ children }) {
   // link to that item; a multi-item section renders as a hub button. Badge
   // counts are summed onto the section button.
   const visibleSuperSections = SUPER_SECTIONS.map(section => {
-    const items = visibleSectionItems(section, { selfServeEnabled })
+    const items = visibleSectionItems(section, { selfServeEnabled, canViewRevenues: user?.can_view_revenues })
     return {
       ...section,
       items,

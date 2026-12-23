@@ -11,6 +11,13 @@ once, when the column was new. A NULL written since then means "set by hand", an
 running the guess again on every boot turned those into 'stripe'.
 """
 
+# Migration 429: the moment Stripe says an invoice was paid, which is what files a payment
+# into a year. NULL on every payment recorded before it (services/revenues.paid_on).
+PAID_AT_STATEMENTS = [
+    "ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",
+]
+PAID_AT_DOWNGRADE = ["ALTER TABLE billing_invoices DROP COLUMN IF EXISTS paid_at"]
+
 STATEMENTS = [
     # How a club pays: 'card' (Stripe Checkout + Stripe Subscription, the flow
     # every club is on today, so that is the default) or 'invoice'.
@@ -57,6 +64,7 @@ STATEMENTS = [
     CREATE INDEX IF NOT EXISTS ix_billing_invoices_org_open
         ON billing_invoices (organisation_id) WHERE status = 'open'
     """,
+    *PAID_AT_STATEMENTS,
 ]
 
 # Migration 308 only, never the lifespan. A card club's existing paid modules were

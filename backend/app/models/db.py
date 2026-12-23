@@ -1148,6 +1148,8 @@ class BillingInvoice(Base):
     email_error = Column(Text, nullable=True)
     issued_by_user_id = Column(UUID(as_uuid=True), nullable=True)
     coupon_redemption_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 429. Stripe's own paid time; NULL on payments recorded before it.
+    paid_at = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 

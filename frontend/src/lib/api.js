@@ -2920,6 +2920,8 @@ export const api = {
     const qs = params.toString()
     return request(`/club-admin/billing/discount-report${qs ? `?${qs}` : ''}`)
   },
+  // Named people only — routers/revenues.py. basis: 'fy' | 'season'.
+  superRevenues: (basis) => request(`/club-admin/super/revenues?basis=${encodeURIComponent(basis)}`),
   // Setup Wizard analytics (super-admin) — routers/wizard_analytics.py.
   superWizardAnalytics: () => request('/club-admin/super/wizard-analytics'),
   // BetterCricket-managed discount coupons (migration 154) —

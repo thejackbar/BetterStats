@@ -68,6 +68,11 @@
 47. The console email provider is not a send: with no provider the invoice is raised, `email_error` records it, the Account page offers the pay link.
 48. DDL lives once in `services/invoice_billing_ddl.py`, run by alembic 308 and the lifespan mirror. `STATEMENTS` is schema only. A backfill goes in `ONE_OFF_BACKFILL`, which only the migration runs: `billing_source` NULL means "set by hand", and a backfill re-run on every boot overwrote it with 'stripe'. Correct a wrong stamp with `python -m app.scripts.repair_billing_source` (the lines on the Stripe subscription decide).
 
+**Revenues page (`services/revenues.py`, `/admin/super/crm/revenues`)**
+49. Named people only: `auth/revenue_access.REVENUE_VIEWERS` (usernames), on top of super admin. The gate is `routers/revenues.require_revenue_viewer`; `/auth/me` `can_view_revenues` only hides the tile. Do not put these figures on a route that other super admins can call.
+50. A payment is filed by `revenues.paid_on`: `billing_invoices.paid_at` (Stripe's time, migration 429), never `period_start`, which on a renewal is the start of the year just finished. Every breakdown must add back to the total: an invoice line that names no module goes to "Not matched to a module", and May to August is its own period in the season view.
+51. Revenue is before GST. ARR is list price for modules with a `billing_source` (the bundle discount is first payment only). Hand-set modules are never added to ARR.
+
 ## Traps and failure signatures
 - `No such coupon: ...; a similar object exists in test mode, but a live mode key was used` (or "No such customer"): cached Stripe id from the other mode. Rules 31 to 33.
 - Renewals carry the bundle discount, or two identical checkouts leave two Coupon objects: `forever` duration, coupon minted per attempt. Rule 24.
@@ -76,6 +81,7 @@
 - Abandoned Checkout Session leaves a redemption `pending` and the code reads as used: Super Admin revokes it in the Redemptions modal.
 
 ## How to verify a change here
+- Revenues: `backend/verification/verify_revenues.py` and `frontend/verification/verify_revenues_browser.mjs`.
 - Postgres: `backend/verification/verify_billing_source_boot.py` (a hand-set module survives a restart, and the repair script).
 - Postgres: `backend/verification/verify_manual_core_checkout.py` (hand-set Core and modules, prorating, Super Admin setter; control run fails 19) and `backend/verification/verify_invoice_billing.py` (Stripe and email stubbed). Control run: previous commit must REPORT the feature absent; with lapse scope, the setting filter and replace-on-reissue neutered, checks fail.
 - Browser: `frontend/verification/verify_invoice_billing_browser.mjs` (control run fails the new checks).

@@ -10,6 +10,7 @@ import secrets
 import uuid
 
 from app.models.db import User, ClubMembership, Organisation, get_db
+from app.auth.revenue_access import may_view_revenues
 from app.config.settings import settings
 from app.services import player_audit, junior_hiding
 from app.services import access as access_service
@@ -695,6 +696,8 @@ async def _build_me(current_user: User, db: AsyncSession) -> dict:
             list(getattr(membership, "view_only_caps", None) or []) if role == "club_member" else []
         ),
         "entitlements": entitlement_summary(club, role),
+        # Revenues is for named people, not every super admin (routers/revenues.py).
+        "can_view_revenues": may_view_revenues(current_user.username, role),
         # Super-admin club-switch context. can_switch_clubs gates the UI switcher;
         # acting_as_club is true only while scoped to a club other than home.
         "can_switch_clubs": is_super,

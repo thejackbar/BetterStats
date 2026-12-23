@@ -213,6 +213,7 @@ const SuperUnpauseRequests = lazy(() => import('./pages/admin/SuperUnpauseReques
 const SuperBackups = lazy(() => import('./pages/admin/SuperBackups'))
 const SuperCoupons = lazy(() => import('./pages/admin/SuperCoupons'))
 const SuperDiscountReport = lazy(() => import('./pages/admin/SuperDiscountReport'))
+const SuperRevenues = lazy(() => import('./pages/admin/SuperRevenues'))
 const SuperWizardAnalytics = lazy(() => import('./pages/admin/SuperWizardAnalytics'))
 const SuperSelfServeTrial = lazy(() => import('./pages/admin/SuperSelfServeTrial'))
 const SuperMetaAds = lazy(() => import('./pages/admin/SuperMetaAds'))
@@ -585,6 +586,7 @@ export default function App() {
           <Route path="/admin/crm/people" element={<ProtectedRoute requireModule="crm"><BetterCrmPeople /></ProtectedRoute>} />
           <Route path="/admin/crm/:pipelineId" element={<ProtectedRoute requireModule="crm"><BetterCrmTracker /></ProtectedRoute>} />
           <Route path="/admin/super/crm" element={<ProtectedRoute requireRole="super_admin"><SuperCrm /></ProtectedRoute>} />
+          <Route path="/admin/super/crm/revenues" element={<ProtectedRoute requireRole="super_admin"><SuperRevenues /></ProtectedRoute>} />
           <Route path="/admin/super/crm/targets" element={<ProtectedRoute requireRole="super_admin"><SuperCrmTargets /></ProtectedRoute>} />
           <Route path="/admin/super/crm/automation" element={<ProtectedRoute requireRole="super_admin"><SuperCrmAutomation /></ProtectedRoute>} />
           <Route path="/admin/super/crm/engagement-params" element={<ProtectedRoute requireRole="super_admin"><SuperEngagementParams /></ProtectedRoute>} />
