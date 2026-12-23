@@ -11,7 +11,7 @@ once, when the column was new. A NULL written since then means "set by hand", an
 running the guess again on every boot turned those into 'stripe'.
 """
 
-# Migration 429: the moment Stripe says an invoice was paid, which is what files a payment
+# Migration 430: the moment Stripe says an invoice was paid, which is what files a payment
 # into a year. NULL on every payment recorded before it (services/revenues.paid_on).
 PAID_AT_STATEMENTS = [
     "ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",

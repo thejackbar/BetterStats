@@ -182,7 +182,7 @@ async def main():
     saved_resolve = grade_scope.resolve_scope
     resolved = {"as": None}
 
-    async def fake_resolve(session, org, categories, formats=None, competitions=None, hidden_grade_ids=()):
+    async def fake_resolve(session, org, categories, formats=None, competitions=None, hidden_grade_ids=(), **_kw):
         return resolved["as"] if resolved["as"] is not None else f"scope-{categories}"
     grade_scope.resolve_scope = fake_resolve
     s = FakeSession()

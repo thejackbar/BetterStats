@@ -253,7 +253,7 @@ async def record(db: AsyncSession, org_id: str, player_id: str, season_id: str |
     scope, _ = await grade_scope.resolve_scope_for_player(
         db, uuid.UUID(org_id), player_id, None,
         auto_widen=bool(getattr(org, "stats_auto_show_played_grades", True)) if org else True,
-        hidden_grade_ids=hiding.grade_ids if hiding.enabled else (),
+        hidden_grade_ids=hiding.grade_ids if hiding.enabled else (), senior_tally=True,
     )
     bat = await get_career_batting(db, player_id, season_id, scope=scope)
     bowl = await get_career_bowling(db, player_id, season_id, scope=scope)

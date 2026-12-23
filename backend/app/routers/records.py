@@ -419,7 +419,7 @@ async def build_records(
         "resolve_scope",
         grade_scope.resolve_scope(
             db, org_id, categories, formats=formats, competitions=competitions,
-            hidden_grade_ids=hidden_grade_ids,
+            hidden_grade_ids=hidden_grade_ids, senior_tally=True,
         ),
     )
     if grade_id or grade_name:
@@ -2375,7 +2375,7 @@ async def build_club_records(
     viewer it depends on, and `services/records_cache.py` keeps it under that key."""
     scope = await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hidden_grade_ids)
+        hidden_grade_ids=hidden_grade_ids, senior_tally=True)
     if grade_id or grade_name:
         # An explicitly picked grade beats the CATEGORY default and keeps the
         # FORMAT half — the same rule get_records applies above.

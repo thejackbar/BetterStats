@@ -70,7 +70,7 @@
 
 **Revenues page (`services/revenues.py`, `/admin/super/crm/revenues`)**
 49. Named people only: `auth/revenue_access.REVENUE_VIEWERS` (usernames), on top of super admin. The gate is `routers/revenues.require_revenue_viewer`; `/auth/me` `can_view_revenues` only hides the tile. Do not put these figures on a route that other super admins can call.
-50. A payment is filed by `revenues.paid_on`: `billing_invoices.paid_at` (Stripe's time, migration 429), never `period_start`, which on a renewal is the start of the year just finished. Every breakdown must add back to the total: an invoice line that names no module goes to "Not matched to a module", and May to August is its own period in the season view.
+50. A payment is filed by `revenues.paid_on`: `billing_invoices.paid_at` (Stripe's time, migration 430), never `period_start`, which on a renewal is the start of the year just finished. Every breakdown must add back to the total: an invoice line that names no module goes to "Not matched to a module", and May to August is its own period in the season view.
 51. Revenue is before GST. ARR is list price for modules with a `billing_source` (the bundle discount is first payment only). Hand-set modules are never added to ARR.
 
 ## Traps and failure signatures

@@ -131,7 +131,7 @@ def _residual_totals_cte(scope: GradeScope, season_ids, params: dict) -> str:
     season_clause = " AND pss.season_id = ANY(:season_ids)" if season_ids else ""
     # The caller binds `club_player_ids` (see _club_player_ids) beside `org_id`.
     held = _held_years_cte(
-        f"{_OURS_GAMES}{scope.clause('g.grade_id')}",
+        f"{_OURS_GAMES}{scope.held_clause('g.grade_id')}",
         lambda a: f"{a}.player_id = ANY(CAST(:club_player_ids AS uuid[]))")
     return f"""
         {held}, residual_totals AS (
@@ -204,7 +204,7 @@ async def _career_residuals(
     if _scoped(scope):
         params["club_org"] = await _player_org_id(session, player_id)
         held = "WITH" + _held_years_cte(
-            "TRUE" + scope.clause("g.grade_id") + club_game_clause("g"),
+            "TRUE" + scope.held_clause("g.grade_id") + club_game_clause("g"),
             lambda a: f"{a}.player_id = CAST(:pid AS UUID)")
         summary_clause = _summary_only_seasons_clause(scope)
     res = await session.execute(
@@ -1920,12 +1920,19 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
     scope_active = bool(scope and scope.active)
     game_scope_clause = ""
     grade_agg_clause = ""
+    skipped_clause = ""
+    uncounted_clause = None
     if scope_active:
         scope.bind(params)
         # The category half is expressed against the joined `grades` row while
         # the format is still read off each game's own match_format, so the
         # games alias has to be named explicitly.
         game_scope_clause = scope.clause("gr.id", game_alias="g")
+        # The games of an in-scope grade that were a match type the club does
+        # not count towards its senior tally. Empty when it leaves none out.
+        if scope.skip_formats:
+            uncounted_clause = scope.clause("gr.id", "aggregate")
+            skipped_clause = uncounted_clause + scope.skipped_format_clause("g")
         grade_agg_clause = scope.clause("gr.id", "aggregate")
     # A game is this club's when it owns the fixture or is one of the two sides
     # — the same predicate `_club_game_clause` and `iq_trends._ours_clause` use,
@@ -1949,7 +1956,10 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
         scope.clause("pss.grade_id", "aggregate", label_column="pss.grade_label") if scope_active else "")
     return {
         "params": params, "scope_active": scope_active, "without_season_clause": without_season_clause,
-        "game_scope_clause": game_scope_clause, "grade_agg_clause": grade_agg_clause,
+        "game_scope_clause": game_scope_clause, "skipped_clause": skipped_clause,
+        # Named-not-played games come off CA's claim whatever match type they were.
+        "uncounted_clause": game_scope_clause if uncounted_clause is None else uncounted_clause,
+        "grade_agg_clause": grade_agg_clause,
         "club_games_clause": club_games_clause, "season_clause_gr": season_clause_gr,
         "season_clause_pss": season_clause_pss, "season_ids": season_ids,
     }
@@ -1958,7 +1968,7 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
 def _empty_grid_inputs() -> dict:
     return {"season_grade_games": {}, "exact": {}, "season_aggregate": {},
             "manual_by_season": {}, "mixed_seasons": set(), "without_season": 0,
-            "uncounted": {}}
+            "uncounted": {}, "skipped": {}}
 
 
 # The relations the grid reads, by default the effective views. A caller that has already
@@ -2290,7 +2300,7 @@ async def _grid_inputs(session: AsyncSession, player_ids: list, org_id, gc: dict
             WHERE ga.player_id = ANY(CAST(:pids AS uuid[]))
               AND rows.game_id IS NULL
               AND (ga.is_reserve IS TRUE OR {called_off_sql('g')})
-              {club_games_clause}{season_clause_gr}{game_scope_clause}
+              {club_games_clause}{season_clause_gr}{gc["uncounted_clause"]}
             GROUP BY ga.player_id, gr.season_id, {_GRID_GRADE_NAME}
         """),
         params,
@@ -2299,6 +2309,24 @@ async def _grid_inputs(session: AsyncSession, player_ids: list, org_id, gc: dict
         per = out[str(r["player_id"])]["uncounted"].setdefault(_canonical_season(r["season_id"]), {})
         gn = r["grade_name"]
         per[gn] = per.get(gn, 0) + int(r["games"] or 0)
+
+    # LEFT OUT OF THE SENIOR TALLY: matches of an in-scope grade played in a match type the club does
+    # not count (services/senior_tally.py). CA's per-grade claim counts them, so they come off it.
+    if gc.get("skipped_clause"):
+        skipped_rows = await session.execute(
+            text(f"""{appearances}
+                SELECT ap.player_id, gr.season_id AS season_id, {_GRID_GRADE_NAME} AS grade_name,
+                       COUNT(DISTINCT ap.game_id) AS games
+                FROM appearances ap
+                JOIN {rels['games']} g ON g.id = ap.game_id{_GRID_GR_JOIN_AP}{_GRID_GRADE_NAME_JOINS}
+                WHERE TRUE {club_games_clause}{season_clause_gr}{gc["skipped_clause"]}
+                GROUP BY ap.player_id, gr.season_id, {_GRID_GRADE_NAME}
+            """),
+            params,
+        )
+        for r in skipped_rows.mappings():
+            per = out[str(r["player_id"])]["skipped"].setdefault(_canonical_season(r["season_id"]), {})
+            per[r["grade_name"]] = per.get(r["grade_name"], 0) + int(r["games"] or 0)
 
     # The club's own corrections, entered against one season and one grade
     # (Manual Entries -> Adjustments). Additive, so a -1 takes a match off the
@@ -2363,9 +2391,10 @@ def _attribute_cells(gi: dict) -> tuple:
             # CA's own per-grade count is the source of truth, but never below
             # the number of scorecards we actually hold for that grade.
             uncounted = gi.get("uncounted", {}).get(sid, {})
+            skipped = gi.get("skipped", {}).get(sid, {})
             for gn in set(scorecards) | set(exact):
                 held = scorecards.get(gn, 0)
-                claimed = exact.get(gn, 0)
+                claimed = max(exact.get(gn, 0) - skipped.get(gn, 0), 0)
                 # CA counts a 12th man, and a washed-out fixture, about as often as it leaves one
                 # out. Whatever its claim runs past the games we can show were played, up to the
                 # games that do not count, is one of them: take it off, never below what we hold.
@@ -2455,7 +2484,12 @@ def forget_grid_cache(org_id=None) -> None:
 def _scope_cache_key(scope: Optional[GradeScope]) -> tuple:
     if scope is None:
         return ("none",)
-    return tuple(repr(getattr(scope, a, None)) for a in GradeScope.__slots__)
+    # The senior tally joins the key only where a club uses it, so every other
+    # club's kept answers keep the key they were stored under.
+    tally = ("tally_active", "skip_formats", "tally_format_ids", "tally_grade_ids",
+             "tally_labels", "tally_names", "_base_excluded_ids")
+    base = tuple(repr(getattr(scope, a, None)) for a in GradeScope.__slots__ if a not in tally)
+    return base + (tuple(repr(getattr(scope, a)) for a in tally) if scope.tally_active else ())
 
 
 async def grid_matches_for_players(
@@ -2955,7 +2989,7 @@ async def _season_by_season_scoped(
               + await _club_game_clause(session, player_id, params))
     resid_clause = scope.clause("pss.grade_id", "aggregate", label_column="pss.grade_label")
     held = _held_years_cte(
-        "TRUE" + scope.clause("g.grade_id") + club_game_clause("g"),
+        "TRUE" + scope.held_clause("g.grade_id") + club_game_clause("g"),
         lambda a: f"{a}.player_id = CAST(:pid AS UUID)")
     params["club_org"] = await _player_org_id(session, player_id)
     fold = _SEASON_FOLD_CTE.rstrip() + ",\n"

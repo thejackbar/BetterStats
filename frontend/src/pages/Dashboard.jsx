@@ -134,7 +134,7 @@ export default function Dashboard() {
   const gradeFilters = useGradeFilters(orgId, { competitionFilter: true })
   const {
     gradeType, setGradeType, matchFormat, setMatchFormat,
-    available: availableCategories, availableFormats, defaultCategories,
+    available: availableCategories, availableFormats, defaultCategories, notSenior,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
   } = gradeFilters
@@ -300,6 +300,7 @@ export default function Dashboard() {
             availableCategories={availableCategories}
             availableFormats={availableFormats}
             defaultCategories={defaultCategories}
+            notSenior={notSenior}
             showCompetitionFilter={showCompetitionFilter}
             showGradeTypeFilter
             showMatchFormatFilter

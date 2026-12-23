@@ -71,6 +71,15 @@ _SEASON_SCOPE_KEY = "_season_scope"
 _SEASON_PICK_KEYS = ("season_id", "season_ids")
 
 
+def wants_senior_tally(ctx: dict) -> bool:
+    """Whether what the club leaves out of its senior tally applies to this query.
+
+    Naming a grade shows everything in it (services/senior_tally.py), and StatLab's
+    Grade picker rides in the context rather than in the scope.
+    """
+    return not any((ctx or {}).get(k) for k in ("grade_id", "grade_ids", "grade_name", "grade_names"))
+
+
 def _ctx_scope(ctx: dict):
     """The resolved GradeScope for this query, or None."""
     scope = (ctx or {}).get(_SCOPE_KEY)

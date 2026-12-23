@@ -12,7 +12,7 @@ import {
 import { validateImageFile } from '../../lib/validation'
 import { FontRoleField, PrimaryAdminCard } from '../../components/admin/settingsKit'
 import { BASE_URL } from '../../data/marketing'
-import { CATEGORY_LABELS } from '../../lib/gradeCategories'
+import { CATEGORY_LABELS, FORMAT_LABELS, MATCH_FORMATS } from '../../lib/gradeCategories'
 
 const INPUT_CLS = 'w-full bg-pb-surface2 border pb-hairline text-pb-text text-sm rounded px-3 py-2 focus:outline-none focus:border-pb-accent'
 const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
@@ -113,6 +113,49 @@ function ColorField({ label, hint, value, fallback, onChange, onReset }) {
 
 const FONT_ROLE_LABEL = { display: 'Heading', body: 'Body', mono: 'Numbers' }
 
+// "We don't count T20s in our senior games": which match types count towards the
+// club's senior tally. Offers only the match types the club has played, plus any
+// it already unticked. Never lets the last one go, which the server refuses too.
+function SeniorMatchTypes({ value, available, countsJuniors, onChange }) {
+  const offered = MATCH_FORMATS.filter(f => available.includes(f) || value.includes(f))
+  if (offered.length < 2) return null
+  const counted = offered.filter(f => !value.includes(f))
+  return (
+    <div className="pt-5 pb-hairline-t" id="senior-match-types" data-testid="senior-match-types">
+      <label className={LABEL}>Match types that count as senior</label>
+      <p className="font-mono text-[10px] text-pb-faintest mb-3">
+        Untick a match type your club does not count in a player's senior games, runs and wickets.
+        It comes out of senior figures on profiles, the leaderboard and Records, and out of senior
+        milestones and their emails. The games stay in the match list, the player's profile shows
+        them on a line of their own, and picking the match type in a filter brings them back.
+      </p>
+      <div className="space-y-2">
+        {offered.map(key => {
+          const on = !value.includes(key)
+          return (
+            <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={on && counted.length === 1}
+                onChange={() => onChange(on ? [...value, key] : value.filter(f => f !== key))}
+                className="accent-pb-accent shrink-0 disabled:opacity-50" />
+              <span className="text-pb-text text-sm">{FORMAT_LABELS[key]} matches count as senior</span>
+            </label>
+          )
+        })}
+      </div>
+      <p className="font-mono text-[10px] text-pb-faintest mt-2">
+        {countsJuniors
+          ? "Your stats count juniors by default, so a profile opens on every game a player has played and this does not change it. The senior figure is under Grade Type, Men's, and beside the full one on milestones."
+          : 'A game with no match type on record still counts, unless its grade only plays a match type you have unticked.'}
+        {' '}To leave out one grade or competition, use{' '}
+        <Link to="/admin/grades" className="text-pb-accent hover:underline">Grades &amp; Competitions</Link>.
+      </p>
+    </div>
+  )
+}
+
 export default function AdminSettings() {
   const [settings, setSettings] = useState(null)
   const [form, setForm] = useState({})
@@ -158,6 +201,7 @@ export default function AdminSettings() {
         include_fill_ins_in_stats: !!s.include_fill_ins_in_stats,
         count_sub_fielder_games: !!s.count_sub_fielder_games,
         stats_grade_categories: s.effective_stats_grade_categories || [],
+        senior_excluded_formats: s.senior_excluded_formats || [],
         stats_auto_show_played_grades: s.stats_auto_show_played_grades !== false,
         // Blank means "no club preference", which is not the same as 0 (no
         // qualification), so an unset value stays an empty string here rather
@@ -718,6 +762,13 @@ export default function AdminSettings() {
               </span>
             </label>
           </div>
+
+          {/* --- Which match types count as senior --- */}
+          <SeniorMatchTypes
+            value={form.senior_excluded_formats || []}
+            available={settings.available_match_formats || []}
+            countsJuniors={(form.stats_grade_categories || []).includes('junior')}
+            onChange={v => setForm(f => ({ ...f, senior_excluded_formats: v }))} />
 
           {/* --- Which grades count towards stats --- */}
           {(settings.available_grade_categories || []).length > 1 && (

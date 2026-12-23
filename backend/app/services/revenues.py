@@ -66,7 +66,7 @@ def period_for(day: date, basis: str) -> dict:
 
 def paid_on(inv) -> date:
     """The Perth day an invoice was paid. ``paid_at`` is Stripe's own answer, stored
-    since migration 429. Before it, a card payment was recorded as it happened
+    since migration 430. Before it, a card payment was recorded as it happened
     (``created_at``) and a BetterCricket invoice was last touched when it was paid."""
     when = inv.paid_at or (inv.updated_at if inv.billing_method == METHOD_INVOICE else inv.created_at)
     if when.tzinfo is None:

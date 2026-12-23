@@ -91,7 +91,37 @@ async def _src_milestone_achieved(session: AsyncSession, org_id, config: dict) -
     """), {"org": str(org_id), "cutoff": cutoff, "cap": MAX_PER_EVENT * 3})).mappings().all()
 
     out = []
+    # A club that leaves T20s or a grade out of its senior tally is told when
+    # THAT figure gets there too, and not told about a total its own profiles
+    # do not show. None, and no change at all, for every other club.
+    senior = await milestone_scan.senior_recently_reached(session, str(org_id), cutoff)
+    for r in (senior or {}).get("reached", [])[:MAX_PER_EVENT]:
+        if not is_displayable(r["type"], r["milestone_value"], scheme):
+            continue
+        stat = _MILESTONE_STAT_LABELS.get(r["type"], r["type"])
+        out.append({
+            "dedupe_key": f"milestone:{r['player_id']}:{r['type']}:{r['milestone_value']}:senior",
+            "title": f"{r['player_name']} reached {r['milestone_value']:,} {stat}"
+                     f" ({milestone_scan.split_label(r)})",
+            "body": milestone_split_body(r),
+            "link": f"/admin/players?player={r['player_id']}",
+            "payload": {"player_id": r["player_id"], "player_name": r["player_name"],
+                        "milestone_type": r["type"], "milestone_value": r["milestone_value"]},
+            "occurred_at": datetime.now(timezone.utc),
+        })
     for r in rows:
+        person = (senior or {}).get("people", {}).get(str(r["player_id"]))
+        split = (person or {}).get("split") or {}
+        stat_key = r["milestone_type"]
+        both = ""
+        if person and split.get("leaves_out"):
+            shown = int(person.get(milestone_scan.STAT_COLUMNS.get(stat_key, ""), 0) or 0)
+            if shown < r["milestone_value"]:
+                continue
+            both = " " + milestone_split_body({"current": shown, "junior_split": {
+                "with_junior": int(split["with_junior"].get(stat_key) or 0),
+                "without_junior": int(split["without_junior"].get(stat_key) or 0),
+                "leaves_out": split["leaves_out"]}})
         # The stored table keeps smaller, retired thresholds (10 matches, 100
         # runs) that no screen draws any more. Announcing one would be telling a
         # club about a milestone its own Records page does not recognise.
@@ -101,7 +131,7 @@ async def _src_milestone_achieved(session: AsyncSession, org_id, config: dict) -
         out.append({
             "dedupe_key": f"milestone:{r['player_id']}:{r['milestone_type']}:{r['milestone_value']}",
             "title": f"{r['player_name']} reached {r['milestone_value']:,} {stat}",
-            "body": f"Passed on {r['achieved_at'].strftime('%-d %b %Y')}.",
+            "body": f"Passed on {r['achieved_at'].strftime('%-d %b %Y')}.{both}",
             "link": f"/admin/players?player={r['player_id']}",
             "payload": {
                 "player_id": str(r["player_id"]),
@@ -125,7 +155,7 @@ def milestone_split_body(r: dict) -> str:
     if not split:
         return body
     w, wo = split["with_junior"], split["without_junior"]
-    return (f"{body} {w:,} including junior matches, "
+    return (f"{body} {w:,} including {split.get('leaves_out') or 'junior'} matches, "
             f"{wo:,} excluding them.")
 
 
@@ -144,7 +174,7 @@ async def _src_milestone_upcoming(session: AsyncSession, org_id, config: dict) -
         # The variant's basis is in its key: it is a different fact from the
         # headline figure reaching the same threshold.
         variant = f":{r['counts']}" if r.get("variant") else ""
-        qualifier = (f" ({milestone_scan.SPLIT_LABELS[r['counts']]})"
+        qualifier = (f" ({milestone_scan.split_label(r)})"
                      if r.get("variant") and r.get("counts") in milestone_scan.SPLIT_LABELS
                      else "")
         out.append({

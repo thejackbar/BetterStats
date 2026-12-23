@@ -420,6 +420,11 @@ export const api = {
     request(`/admin/competitions/${id}/junior`, {
       method: 'PATCH', body: JSON.stringify({ is_junior: isJunior }),
     }),
+  // Whether games in a competition count towards the club's senior tally (migration 429).
+  adminSetCompetitionCountsSenior: (id, countsSenior) =>
+    request(`/admin/competitions/${id}/counts-senior`, {
+      method: 'PATCH', body: JSON.stringify({ counts_senior: countsSenior }),
+    }),
   // What "hide juniors" would hide right now, whether or not it is switched on.
   adminJuniorsPreview: () => request('/admin/juniors/preview'),
   // Is anything still outside the club's competitions, and is a job running.
@@ -774,7 +779,7 @@ export const api = {
     request(`/admin/fill-ins/links/${linkId}/show-name`, { method: 'POST', body: JSON.stringify({ show }) }),
 
   // Grade category label + public visibility
-  classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
+  classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order, counts_senior } = {}) =>
     request('/admin/grades/classify', {
       method: 'PATCH',
       // Only send what the caller actually set: the endpoint reads an omitted
@@ -787,6 +792,7 @@ export const api = {
         ...(match_formats !== undefined ? { match_formats } : {}),
         ...(is_public !== undefined ? { is_public } : {}),
         ...(display_order !== undefined ? { display_order } : {}),
+        ...(counts_senior !== undefined ? { counts_senior } : {}),
       }),
     }),
   applyGradeSuggestions: () =>

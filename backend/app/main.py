@@ -4398,6 +4398,13 @@ async def lifespan(app: FastAPI):
         for _stmt in _JUNIOR_HIDING_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 429: what a club does not count towards its senior tally.
+        # Same one-copy rule: this list and alembic's 429 both run
+        # services/senior_tally_ddl.STATEMENTS. Must follow the competitions DDL.
+        from app.services.senior_tally_ddl import STATEMENTS as _SENIOR_TALLY_DDL
+        for _stmt in _SENIOR_TALLY_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 316: hide a player at their own request. Three columns on
         # `players` recording that the person asked. Same one-copy rule: this
         # list and alembic's 316 both run services/player_privacy_ddl.STATEMENTS.

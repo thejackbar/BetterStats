@@ -1,4 +1,4 @@
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
 import { api } from '../../lib/api'
@@ -286,6 +286,9 @@ function TagPicker({ options, value, suggested, confirmed, disabled, onChange, e
   )
 }
 
+// A grade that is only junior is never in the senior tally, so it has no switch.
+const isJuniorOnly = g => (g.categories || []).length > 0 && g.categories.every(c => c === 'junior')
+
 function GradeList({ grades, onChanged }) {
   const [savingName, setSavingName] = useState(null)
   const [applyingAll, setApplyingAll] = useState(false)
@@ -433,14 +436,15 @@ function GradeList({ grades, onChanged }) {
       {error && (
         <div className="mb-3 font-mono text-[11px] text-pb-red bg-pb-red/10 border border-pb-red/30 rounded px-3 py-2">{error}</div>
       )}
-      <div className="pb-card overflow-hidden">
-        <table className="w-full text-[13px]">
+      <div className="pb-card overflow-x-auto">
+        <table className="w-full text-[13px] min-w-[820px]">
           <thead>
             <tr className="text-pb-faint font-mono text-[10px] tracking-wide3 text-left bg-pb-surface2/40">
               <th className="font-medium py-2.5 pl-5 w-16">ORDER</th>
               <th className="font-medium py-2.5">GRADE</th>
               <th className="font-medium py-2.5">GRADE TYPE</th>
               <th className="font-medium py-2.5">MATCH TYPE</th>
+              <th className="font-medium py-2.5 text-center">SENIOR TALLY</th>
               <th className="font-medium py-2.5 text-center">PUBLIC</th>
               <th className="font-medium py-2.5 text-right">GAMES</th>
               <th className="font-medium py-2.5 pr-5 text-right">RUNS</th>
@@ -506,6 +510,25 @@ function GradeList({ grades, onChanged }) {
                       onChange={match_formats => save(g.grade_name, { match_formats })}
                       emptyHint="not known"
                     />
+                  </td>
+                  <td className="py-2.5 text-center">
+                    {isJuniorOnly(g) ? (
+                      <span className="font-mono text-[10px] text-pb-faintest" title="Junior grades are never in the senior tally">Junior</span>
+                    ) : (
+                      <button
+                        onClick={() => save(g.grade_name, { counts_senior: g.counts_senior === false })}
+                        disabled={busy}
+                        aria-pressed={g.counts_senior !== false}
+                        aria-label={`${g.display_name} counts towards the senior tally`}
+                        className={`font-mono text-[10px] tracking-wide2 rounded px-2.5 py-1 border transition-colors whitespace-nowrap disabled:opacity-50 ${
+                          g.counts_senior !== false
+                            ? 'text-pb-positive border-pb-positive/40 hover:bg-pb-positive/10'
+                            : 'text-pb-faint pb-hairline hover:text-pb-text'
+                        }`}
+                      >
+                        {g.counts_senior !== false ? 'Counts' : 'Not counted'}
+                      </button>
+                    )}
                   </td>
                   <td className="py-2.5 text-center">
                     <button
@@ -977,7 +1000,7 @@ export default function AdminGrades() {
 
   return (
     <BetterStatsLayout>
-      <div className="max-w-3xl">
+      <div className="max-w-5xl">
         <h1 className="font-display font-bold text-2xl text-pb-text mb-2">Grades &amp; Competitions</h1>
         <p className="text-pb-faint text-sm mb-6 leading-relaxed">
           Your competitions live here too: group grades into the competitions they were played in and
@@ -985,9 +1008,16 @@ export default function AdminGrades() {
           which to share publicly, merge grades that are the same competition under different names,
           or set display name overrides.
         </p>
+        <p className="text-pb-faint text-sm mb-6 leading-relaxed">
+          A grade or competition your club does not count in its senior games can be switched off under
+          Senior tally. Its games stay in the match list and on the player's profile, on a line of
+          their own. For a match type such as T20, use{' '}
+          <Link to="/admin/settings#senior-match-types" className="text-pb-accent hover:underline">Club Settings</Link>.
+        </p>
 
         <CompetitionManager
           showJuniorTag
+          showSeniorTally
           renderGrouping={reload => <GroupingPanel clubId={orgId} onDone={reload} />}
         />
 

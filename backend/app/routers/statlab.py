@@ -241,7 +241,7 @@ async def build_query(db: AsyncSession, org_id, *, target, sort_by, sort_dir, li
     ctx = dict(ctx or {})
     scope = await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hidden_grade_ids)
+        hidden_grade_ids=hidden_grade_ids, senior_tally=svc.wants_senior_tally(ctx))
     ctx[svc._SCOPE_KEY] = scope
     result = await svc.run_query(
         db,
@@ -325,7 +325,7 @@ async def build_derived(db: AsyncSession, org_id, *, name, limit, page, ctx, cat
     ctx = dict(ctx or {})
     scope = await grade_scope.resolve_scope(
         db, org_id, categories, formats=formats, competitions=competitions,
-        hidden_grade_ids=hidden_grade_ids)
+        hidden_grade_ids=hidden_grade_ids, senior_tally=svc.wants_senior_tally(ctx))
     ctx[svc._SCOPE_KEY] = scope
     result = await svc.run_derived(db, name=name, org_id=org_id, limit=limit, page=page, context=ctx)
     return {"rows": _serialise(result["rows"]), "has_more": result["has_more"], "page": result["page"],

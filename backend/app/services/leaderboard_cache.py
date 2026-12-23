@@ -359,7 +359,7 @@ async def _resolve_scope(session, spec: _Spec):
     hidden = [uuid.UUID(x) for x in (p.get("hidden_grade_ids") or [])]
     return await grade_scope.resolve_scope(
         session, spec.org, p.get("categories"), formats=p.get("formats"),
-        competitions=p.get("competitions"), hidden_grade_ids=hidden)
+        competitions=p.get("competitions"), hidden_grade_ids=hidden, senior_tally=True)
 
 
 def _remember(key: tuple, spec: _Spec) -> None:

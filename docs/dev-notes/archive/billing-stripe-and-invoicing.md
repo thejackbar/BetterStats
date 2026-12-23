@@ -708,13 +708,13 @@ Fix: the backfill moved to `ONE_OFF_BACKFILL`, run by migration 308 only. `app/s
 
 Proved by `backend/verification/verify_billing_source_boot.py` (17 checks). Control run against the previous commit fails on the relabelled row and on the add-on's `existing` list. `verify_invoice_billing.py` (103) and `verify_manual_core_checkout.py` (53) still pass. The repair script has not been run against live Stripe.
 
-## v9.177.3: Revenues page
+## v9.177.4: Revenues page
 
 Asked for: revenue in aggregate, by club and by module, by year, with an all time total, on a new Revenues page reached from the CRM hub and open only to the super users elton, eltonb and jack.
 
 - `GET /club-admin/super/revenues?basis=fy|season`, built on read by `services/revenues.py`. Tax year is July to June. A season is September to April, and May to August is a period of its own so the columns add up to all time.
 - Access: `require_revenue_viewer` (super admin and username in `auth/revenue_access.REVENUE_VIEWERS`). `/auth/me` carries `can_view_revenues`; `visibleSectionItems` hides the tile and the page redirects without asking for the figures. The list is in code, so changing it is a deploy. The Platform Overview's "Est. ARR", each club's billing history and Sales Commissions are still open to every super admin.
-- `billing_invoices.paid_at` (migration 429, stamped in `_upsert_invoice` from Stripe's `status_transitions.paid_at`). Before it, an invoice raised in June and paid in July had no record of the payment day. Older rows fall back to `created_at` (card) or `updated_at` (BetterCricket invoice).
+- `billing_invoices.paid_at` (migration 430, stamped in `_upsert_invoice` from Stripe's `status_transitions.paid_at`). Before it, an invoice raised in June and paid in July had no record of the payment day. Older rows fall back to `created_at` (card) or `updated_at` (BetterCricket invoice).
 - Module split: the before-GST amount shared in proportion to the invoice lines. A code limited to some modules is still shared across all of them, because Stripe's per-line discount is not stored.
 - Payments from before migration 278 have no `amount_ex_tax_cents`: they are worked out at 10% and counted on screen.
 
