@@ -1418,6 +1418,29 @@ async def _skip_step(s, seq, e, steps, reason: str, now, summary, window, crit: 
         e.next_due_at = v if k == "at" else None
 
 
+async def stop_archived_enrolments(s: AsyncSession, *, org_id=None, now: Optional[datetime] = None) -> int:
+    """End every active enrolment whose club is archived, in EVERY campaign whatever its state (a paused campaign
+    has no pass of its own, so ``run_sequence`` never reaches it). ``org_id`` narrows it to one club: what the
+    archive button passes, so the Recipients tab is right the moment the club is archived instead of after the
+    next pass. Does not commit. Returns how many runs it ended."""
+    now = now or datetime.now(timezone.utc)
+    E = CommsSequenceEnrolment
+    gone = select(MarketingClub.id).where(MarketingClub.id.in_(comms_segments.archived_club_ids()))
+    if org_id is not None:
+        gone = gone.where(MarketingClub.existing_org_id == org_id)
+    rows = (await s.execute(select(E).where(E.status == "active", E.marketing_club_id.in_(gone))
+                            .with_for_update())).scalars().all()
+    seqs: dict = {}
+    for e in rows:
+        if e.sequence_id not in seqs:
+            seqs[e.sequence_id] = await s.get(CommsSequence, e.sequence_id)
+        seq = seqs[e.sequence_id]
+        if seq is None:
+            continue
+        _end_archived(s, seq, e, seq.steps or [], now)
+    return len(rows)
+
+
 async def stop_enrolments(s: AsyncSession, seq, reason: str, now: datetime) -> int:
     """An admin ended the campaign: every club still in it stops, and what it had left is
     recorded as cancelled. History is kept."""
@@ -1437,6 +1460,13 @@ async def run_all_active() -> dict:
     """The scheduler's entry point: one pass over every active campaign, each isolated from the others."""
     async with async_session_maker() as s:
         ids = list((await s.execute(select(CommsSequence.id).where(CommsSequence.status == "active"))).scalars().all())
+    try:
+        # Before any campaign runs: clubs archived since the last pass leave every campaign, paused ones included.
+        async with async_session_maker() as s:
+            if await stop_archived_enrolments(s):
+                await s.commit()
+    except Exception as e:  # noqa: BLE001 - each campaign's own pass still stops them before it sends
+        logger.error("Stopping archived clubs' campaign runs failed: %s", e, exc_info=True)
     out = {}
     for sid in ids:
         try:

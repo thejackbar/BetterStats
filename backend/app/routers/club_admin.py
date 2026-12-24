@@ -4706,8 +4706,19 @@ async def archive_club(
         action="archive_club", target_type="organisation", target_id=club_id,
         details={"name": org.name},
     )
+    # The club leaves every BetterComms campaign it is in now, not at the next ten-minute pass, so the
+    # Recipients tab never shows an email still scheduled for a club that has just been archived. In a
+    # savepoint: a campaign problem must never stop a club being archived, and the pass stops it anyway.
+    stopped = 0
+    try:
+        from app.services import comms_sequences
+        await db.flush()
+        async with db.begin_nested():
+            stopped = await comms_sequences.stop_archived_enrolments(db, org_id=org.id)
+    except Exception:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("archive_club: could not stop campaign runs for %s", club_id)
     await db.commit()
-    return {"status": "archived", "id": club_id}
+    return {"status": "archived", "id": club_id, "campaign_runs_stopped": stopped}
 
 
 @router.post("/super/clubs/{club_id}/restore")

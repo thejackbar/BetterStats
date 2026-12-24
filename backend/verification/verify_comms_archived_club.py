@@ -292,6 +292,73 @@ async def main() -> int:
         check("the stopped run is not reopened and nothing is sent by the restore itself",
               eb.status == "stopped" and not p4.sent, (eb.status, [m.to_email for m in p4.sent]))
 
+        print("\n── Archiving takes effect at once, without waiting for a pass ──")
+        await club("Delta")
+        await club("Echo")
+        await db.commit()
+        later = await rt.create_sequence(rt.SequenceIn(
+            name="Later", goal_kind="none", entry_segment_id=str(trials.id), recipient_mode="all_contacts",
+            steps=[step("One"), step("Two", "previous_step", 5)]), ctx=ctx, db=db)
+        quiet = await rt.create_sequence(rt.SequenceIn(
+            name="Quiet", goal_kind="none", entry_segment_id=str(trials.id), recipient_mode="all_contacts",
+            steps=[step("One"), step("Two", "previous_step", 5)]), ctx=ctx, db=db)
+        t0 = day3 + dt.timedelta(hours=2)
+        p5 = FakeProvider()
+        for sq in (later, quiet):
+            await rt.activate_sequence(sq["id"], rt.ActivateIn(include_existing=True), ctx=ctx, db=db)
+            await db.commit()
+            await eng.run_sequence(uuid.UUID(sq["id"]), provider=p5, now=t0, force_scan=True)
+        lid, qid = uuid.UUID(later["id"]), uuid.UUID(quiet["id"])
+        later_row = await db.get(eng.CommsSequence, lid)
+
+        async def row(label):
+            await db.refresh(later_row)
+            rep = await reports.recipients(db, later_row, limit=200)
+            return next((r for r in rep["rows"] if r["club"] == f"{label} CC"), None) or {}
+
+        r = await row("Delta")
+        check("an enrolled club shows its next email on Recipients",
+              bool(r.get("next_email_at")) and (r.get("current_step") or "").startswith("Step 2 of 2"), r)
+
+        # Echo is archived straight in the database, as if the pass had not run yet.
+        orgs["Echo"].archived_at = t0
+        await db.commit()
+        r = await row("Echo")
+        check("a club archived since the last pass shows no email still to come",
+              r.get("next_email_at") is None and r.get("current_step") == "Leaving: club archived",
+              (r.get("next_email_at"), r.get("current_step")))
+        r = await row("Delta")
+        check("the club beside it still shows its next email", bool(r.get("next_email_at")), r)
+
+        # Delta is archived through the button's own route body.
+        from app.routers import club_admin as ca
+        res = await ca.archive_club(str(orgs["Delta"].id), current_user=staff, db=db)
+        ed, edq = await enrolment(lid, "Delta"), await enrolment(qid, "Delta")
+        check("the archive button ends the club's run in every campaign there and then",
+              ed.status == "stopped" and edq.status == "stopped" and ed.end_reason == "Club archived",
+              (ed.status, edq.status, ed.end_reason))
+        check("and says how many it ended", (res or {}).get("campaign_runs_stopped") == 2, res)
+        r = await row("Delta")
+        check("Recipients shows it stopped, with the reason and no next email",
+              r.get("current_step") == "Stopped" and r.get("end_reason") == "Club archived" and r.get("next_email_at") is None, r)
+        again = await ca.archive_club(str(orgs["Delta"].id), current_user=staff, db=db)
+        check("archiving it twice changes nothing", (again or {}).get("status") == "already_archived", again)
+
+        print("\n── A paused campaign has no pass of its own ──")
+        await db.execute(text("UPDATE comms_sequences SET status = 'paused' WHERE id = :i"), {"i": qid})
+        await db.commit()
+        eq = await enrolment(qid, "Echo")
+        check("Echo is still waiting in the paused campaign", eq.status == "active", eq.status)
+        if hasattr(eng, "stop_archived_enrolments") and CONTROL != "no_archive_check":
+            async with Session() as s2:
+                n = await eng.stop_archived_enrolments(s2, now=t0)
+                await s2.commit()
+        eq = await enrolment(qid, "Echo")
+        check("the sweep every tick starts with ends it there too",
+              eq.status == "stopped" and eq.end_reason == "Club archived", (eq.status, eq.end_reason))
+        ok_q = await enrolment(qid, "Alpha")
+        check("and leaves a live club in the paused campaign alone", ok_q.status == "active", ok_q.status)
+
     await engine.dispose()
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     return 1 if FAIL else 0
