@@ -60,6 +60,8 @@ class SequenceIn(BaseModel):
     goal_kind: str = "none"
     goal_label: Optional[str] = None
     goal_segment_id: Optional[str] = None
+    # The optional "Leave when" rule. Left out of the body it leaves a saved campaign's rule alone; null clears it.
+    leave_segment_id: Optional[str] = None
     entry_segment_id: Optional[str] = None
     recipient_mode: str = "primary_admin"
     recipient_roles: List[str] = Field(default_factory=list)
@@ -86,6 +88,7 @@ def _out(q: CommsSequence, *, detail: bool = True) -> dict:
         "id": str(q.id), "name": q.name, "description": q.description, "status": q.status,
         "goal_kind": q.goal_kind, "goal_label": q.goal_label,
         "goal_segment_id": str(q.goal_segment_id) if q.goal_segment_id else None,
+        "leave_segment_id": str(q.leave_segment_id) if q.leave_segment_id else None,
         "entry_segment_id": str(q.entry_segment_id) if q.entry_segment_id else None,
         "recipient_mode": q.recipient_mode, "recipient_roles": q.recipient_roles or [],
         "schedule_mode": q.schedule_mode, "recurrence": q.recurrence or {},
@@ -120,6 +123,8 @@ def _definition(body: SequenceIn) -> dict:
     }
     if "category" in body.model_fields_set and body.category is not None:
         d["category"] = (body.category or "").strip().lower()
+    if "leave_segment_id" in body.model_fields_set:
+        d["leave_segment_id"] = eng._uuid_or_none(body.leave_segment_id)
     return d
 
 
@@ -160,6 +165,10 @@ async def _check_references(db: AsyncSession, org: Organisation, q) -> list[str]
         seg = await db.get(CommsSegment, q.goal_segment_id) if q.goal_segment_id else None
         if seg is None or seg.organisation_id != org.id:
             errs.append("The goal segment no longer exists.")
+    if getattr(q, "leave_segment_id", None) is not None:
+        seg = await db.get(CommsSegment, q.leave_segment_id)
+        if seg is None or seg.organisation_id != org.id:
+            errs.append("The \"Leave when\" segment no longer exists. Choose another or clear the rule.")
     for i, st in enumerate(q.steps or []):
         label = st.get("name") or f"Step {i + 1}"
         for v in st.get("variants") or []:
@@ -302,6 +311,7 @@ async def duplicate_sequence(sequence_id: str, ctx=_require, db: AsyncSession = 
     copy = CommsSequence(
         organisation_id=org.id, created_by=user.id, status="draft", name=name, description=src.description,
         goal_kind=src.goal_kind, goal_label=src.goal_label, goal_segment_id=src.goal_segment_id,
+        leave_segment_id=src.leave_segment_id,
         entry_segment_id=src.entry_segment_id, recipient_mode=src.recipient_mode,
         recipient_roles=list(src.recipient_roles or []), schedule_mode=src.schedule_mode,
         recurrence=dict(src.recurrence or {}), send_time=src.send_time, timezone=src.timezone, steps=steps,
@@ -635,6 +645,28 @@ async def enrolment(sequence_id: str, enrolment_id: str, ctx=_require, db: Async
     if e is None or e.sequence_id != seq.id:
         raise HTTPException(status_code=404, detail="Not found")
     return await reports.enrolment_history(db, org, seq, e)
+
+
+@router.post("/{sequence_id}/enrolments/{enrolment_id}/remove")
+async def remove_enrolment(sequence_id: str, enrolment_id: str, ctx=_require, db: AsyncSession = Depends(get_db)):
+    """Take one club out of the campaign: its remaining emails are cancelled and it is not enrolled in this
+    campaign again. Nothing else about the club changes (its trial, its other campaigns, its contacts)."""
+    user, org = ctx
+    seq = await _get(db, org, sequence_id)
+    # The same lock a pass holds while it plans, so a removal never lands between planning a send and sending it.
+    await db.refresh(seq, with_for_update=True)
+    eid = eng._uuid_or_none(enrolment_id)
+    e = await db.get(CommsSequenceEnrolment, eid, with_for_update=True) if eid else None
+    if e is None or e.sequence_id != seq.id:
+        raise HTTPException(status_code=404, detail="Not found")
+    now = datetime.now(timezone.utc)
+    if not eng.remove_enrolment(db, seq, e, _actor(user), now):
+        raise HTTPException(status_code=409, detail="This club is no longer in the campaign.")
+    await audit_log.log_activity(
+        db, org_id=org.id, user_id=user.id, action="comms_campaign_club_removed", target_type="comms_sequence",
+        target_id=str(seq.id), details={"campaign": seq.name, "club": e.label, "enrolment_id": str(e.id)})
+    await db.commit()
+    return {"status": "removed", "enrolment_id": str(e.id), "club": e.label}
 
 
 @router.get("/{sequence_id}/steps")

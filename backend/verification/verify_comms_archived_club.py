@@ -216,7 +216,7 @@ async def main() -> int:
         # Their admin account is removed too. The contact row stays, as it does in production.
         await db.execute(text("DELETE FROM club_memberships WHERE club_id = :o"), {"o": orgs["Bravo"].id})
         await db.commit()
-        day2 = now0 + dt.timedelta(days=1, hours=2)
+        day2 = now0 + dt.timedelta(days=2)
         p2 = FakeProvider()
         summaries = {}
         for q in (sid, aid):
@@ -255,7 +255,7 @@ async def main() -> int:
         check("the Overview counts it as stopped", ov.get("stopped") == 1, ov.get("stopped"))
 
         print("\n── Later passes ──")
-        day3 = day2 + dt.timedelta(days=1, hours=1)
+        day3 = day2 + dt.timedelta(days=2)
         p3 = FakeProvider()
         for q in (sid, aid):
             await eng.run_sequence(q, provider=p3, now=day3, force_scan=True)

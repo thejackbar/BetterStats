@@ -5060,6 +5060,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _CAMPAIGN_TYPE_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 431: a campaign's optional "Leave when" rule
+        # (services/comms_campaign_leave_ddl.STATEMENTS, also run by alembic's 431).
+        from app.services.comms_campaign_leave_ddl import STATEMENTS as _CAMPAIGN_LEAVE_DDL
+        for _stmt in _CAMPAIGN_LEAVE_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 298: the crawl re-reads an existing club's associations.
         # The enrichment frontier was "associations IS NULL", so a club's
         # associations were fetched once and then frozen — a club that moved

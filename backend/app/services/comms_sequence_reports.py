@@ -103,6 +103,7 @@ async def overview(s: AsyncSession, seq: CommsSequence, now: Optional[datetime] 
         "completed": int(by_status.get("completed", 0)),
         "goal_reached": int(by_status.get("goal_reached", 0)),
         "stopped": int(by_status.get("stopped", 0)),
+        "removed": int(by_status.get("removed", 0)),
         "held": held,
         "unique_contacts_emailed": unique_contacts,
         "clubs_emailed": unique_clubs_emailed,
@@ -196,7 +197,8 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
         contact_ev = ls or last
         total_steps = len(steps)
         if e.status != "active":
-            step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped"}.get(e.status, e.status)
+            step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped",
+                        "removed": "Removed"}.get(e.status, e.status)
         elif e.unit_key in archived:
             step_txt = "Leaving: club archived"
         elif e.next_step < total_steps:
@@ -216,6 +218,8 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
             "hold_reason": e.hold_reason if e.status == "active" and e.unit_key not in archived else None,
             "sent": int(ns or 0), "failed": int(nf or 0), "skipped": int(nk or 0),
             "enrolled_at": _iso(e.enrolled_at), "cycle": e.cycle or None,
+            # Only a club still in the campaign can be taken out of it.
+            "can_remove": e.status == "active",
         })
     return {"total": total, "rows": out, "limit": limit, "offset": offset}
 

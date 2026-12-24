@@ -579,7 +579,9 @@ const run = async () => {
     // Changing the entry segment asks who to enrol, defaulting to the safe choice.
     sent.updates = []
     await clickIf(page, 'button:has-text("Setup")', 400)
-    const entrySel = page.locator('select').filter({ has: page.locator('option:has-text("Onboarding complete")') }).first()
+    // The "Leave when" select lists the same segments and comes first on the form, so it is ruled out by its "No rule" option.
+    const entrySel = page.locator('select').filter({ has: page.locator('option:has-text("Onboarding complete")') })
+      .filter({ hasNot: page.locator('option', { hasText: /^No rule$/ }) }).first()
     await entrySel.selectOption('seg-onboarded').catch(() => {})
     await clickIf(page, 'button:has-text("Save changes")', 500)
     t = await text(page)

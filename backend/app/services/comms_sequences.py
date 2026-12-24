@@ -507,6 +507,36 @@ async def archived_units(s: AsyncSession, units: list[tuple]) -> set:
     return {k for k, c in units if c in gone}
 
 
+#: Said when a campaign's leave rule points at a segment that has been deleted. Sends are held while it stands:
+#: carrying on without the check could email a club the rule was there to take out.
+LEAVE_SEGMENT_GONE = ("The \"Leave when\" segment no longer exists, so nothing is being sent. "
+                      "Choose another segment or clear the rule in Setup.")
+
+
+async def leave_units(s: AsyncSession, org, seq, units: list[tuple], cache: dict) -> tuple[set, Optional[str], Optional[str]]:
+    """Which of ``units`` (``(unit_key, marketing_club_id)``) match the campaign's optional "Leave when" segment
+    now. Returns ``(unit_keys, segment_name, problem)``; no rule is ``(set(), None, None)``.
+
+    Read WITHOUT the send gate (``everyone=True``): the rule decides who is taken out, never who is sent to, and a
+    club whose people have all unsubscribed must still be able to leave. A problem means the segment is gone, which
+    the caller treats as "hold every send"."""
+    sid = getattr(seq, "leave_segment_id", None)
+    if sid is None:
+        return set(), None, None
+    lu = await segment_units(s, org, sid, cache, everyone=True)
+    if lu is None:
+        return set(), None, LEAVE_SEGMENT_GONE
+    seg = await s.get(CommsSegment, sid)
+    return {k for k, _ in units if k in lu}, (seg.name if seg else None), None
+
+
+async def removed_keys(s: AsyncSession, seq) -> set:
+    """Clubs a person took out of this campaign by hand. They are never enrolled in it again, by a later scan, a
+    new registration or a recurring campaign's next run."""
+    return set((await s.execute(select(CommsSequenceEnrolment.unit_key).where(
+        CommsSequenceEnrolment.sequence_id == seq.id, CommsSequenceEnrolment.status == "removed"))).scalars().all())
+
+
 def goal_reason(seq) -> str:
     if seq.goal_kind == "paid_module":
         return "The club has bought a module (live Stripe subscription or an active paid module)."
@@ -750,6 +780,12 @@ async def _enrol(s: AsyncSession, org, seq, units: dict, keys: list, cycle: str,
                  now: datetime, cache: dict, windows: dict, note: str) -> tuple[int, int]:
     """Enrol ``keys`` (a subset of ``units``). Returns ``(enrolled, already_at_goal)``. A club that
     has already reached the goal is not enrolled: it has nothing left to be nudged towards."""
+    if not keys:
+        return 0, 0
+    # Never enrolled: a club somebody removed from this campaign, and a club the "Leave when" rule already matches.
+    gone = await removed_keys(s, seq)
+    leaving, _lname, _lproblem = await leave_units(s, org, seq, [(k, units[k].club_id) for k in keys], cache)
+    keys = [k for k in keys if k not in gone and k not in leaving]
     if not keys:
         return 0, 0
     at_goal, _problem = await goal_units(s, org, seq, [(k, units[k].club_id) for k in keys], cache)
@@ -1046,7 +1082,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
     now = now or datetime.now(timezone.utc)
     sid = _uuid_or_none(seq_id)
     summary = {"enrolled": 0, "sent": 0, "failed": 0, "skipped": 0, "goal_reached": 0,
-               "completed": 0, "held": 0, "archived": 0, "note": None}
+               "completed": 0, "held": 0, "archived": 0, "left": 0, "note": None}
     provider = provider or get_email_provider()
     live = getattr(provider, "name", "console") != "console"
     plans: list = []
@@ -1117,6 +1153,14 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
         if gproblem:
             notes.append(gproblem)
         archived = await archived_units(s, [(e.unit_key, e.marketing_club_id) for e in enrols])
+        leaving, leave_name, lproblem = await leave_units(
+            s, org, seq, [(e.unit_key, e.marketing_club_id) for e in enrols], cache)
+        if lproblem:
+            # The rule cannot be checked, so nothing goes out until it is fixed or cleared.
+            if can_send:
+                can_send, block, allowance = False, lproblem, 0
+            else:
+                notes.append(lproblem)
 
         # Decide every enrolment's next action. A skipped step can leave the next one due in the
         # same pass, so each club is walked until it has something to wait for or send.
@@ -1135,6 +1179,11 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
                 if e.unit_key in at_goal:
                     await _end_goal(s, seq, e, steps, now)
                     summary["goal_reached"] += 1
+                    break
+                if e.unit_key in leaving:
+                    # After the goal (a club that converted is a win, not a leaver), before anything is sent.
+                    _end_left(s, seq, e, steps, now, leave_name)
+                    summary["left"] += 1
                     break
                 if e.next_step >= len(steps):
                     _complete(s, seq, e, now, "Finished the sequence.")
@@ -1396,6 +1445,35 @@ def _end_archived(s, seq, e, steps, now) -> None:
     _event(s, seq, e, "stopped", reason=ARCHIVED_REASON, at=now, criteria={"left_because": "club_archived"})
     e.status, e.ended_at, e.end_reason, e.next_due_at = "stopped", now, "Club archived", None
     e.hold_reason = None
+
+
+def _end_left(s, seq, e, steps, now, segment_name: Optional[str]) -> None:
+    """The club matches the campaign's "Leave when" rule: it leaves and every step it had left is cancelled."""
+    named = f' ("{segment_name}")' if segment_name else ""
+    for i in range(e.next_step, len(steps)):
+        _event(s, seq, e, "cancelled", step=i, step_name=steps[i].get("name"),
+               reason="Cancelled: the club met the campaign's leave rule.", at=now)
+    _event(s, seq, e, "stopped", at=now,
+           reason=f"The club met the campaign's leave rule{named}, so it left and its remaining emails were cancelled.",
+           criteria={"left_because": "leave_rule", "leave_segment": segment_name})
+    e.status, e.ended_at, e.end_reason, e.next_due_at = "stopped", now, "Met the leave rule", None
+    e.hold_reason = None
+
+
+def remove_enrolment(s, seq, e, who: str, now) -> bool:
+    """A person took this club out of the campaign. Its remaining emails are cancelled and it is never enrolled
+    in this campaign again (``removed_keys``). Returns False, changing nothing, when the run had already ended."""
+    if e.status != "active":
+        return False
+    steps = seq.steps or []
+    for i in range(e.next_step, len(steps)):
+        _event(s, seq, e, "cancelled", step=i, step_name=steps[i].get("name"),
+               reason=f"Cancelled: removed from the campaign by {who}.", at=now)
+    _event(s, seq, e, "stopped", at=now, reason=f"Removed from the campaign by {who}.",
+           criteria={"left_because": "removed", "removed_by": who})
+    e.status, e.ended_at, e.end_reason, e.next_due_at = "removed", now, f"Removed by {who}", None
+    e.hold_reason = None
+    return True
 
 
 async def _skip_step(s, seq, e, steps, reason: str, now, summary, window, crit: Optional[dict] = None,
