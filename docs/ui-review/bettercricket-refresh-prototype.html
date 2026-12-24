@@ -625,6 +625,13 @@ tr:nth-child(2) .rk2{--lbg:var(--acc);color:var(--on)}
 .btn{min-height:36px;padding:0 16px;font-size:13px;line-height:1;border-radius:8px}
 .mod .now .btn{min-width:160px;flex:none}
 .mod .now{align-items:center}
+/* StatLab simple query */
+.sent select{cursor:pointer;transition:background var(--t1) var(--ease)}
+.sent select:hover{background:color-mix(in srgb,var(--acc) 12%,var(--sf2))}
+.adv{margin-top:14px;padding-top:14px;border-top:1px solid var(--hl)}
+.adv[hidden]{display:none}
+#advb .chev{display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 4px;transition:transform var(--t2) var(--ease)}
+#advb.open .chev{transform:rotate(-135deg);margin-bottom:-3px}
 </style>
 </head>
 <body>
@@ -825,6 +832,9 @@ H.tp=v=>{tp=v;restage()};H.psty=v=>{psty=v;restage()};
 const rec=t=>D.recs.find(r=>r[1]===t);
 const REP={'Top run aggregates':()=>rec('Most career runs'),'Top run scores':()=>rec('Highest individual scores'),'Top batting averages':()=>rec('Best batting average'),'Most runs in a season':()=>rec('Most runs in a season'),'Top partnerships':()=>rec('Highest partnerships'),'Top wicket takers':()=>rec('Most career wickets'),'Best bowling in an innings':()=>rec('Best bowling in an innings'),'Top bowling averages':()=>rec('Best bowling average'),'Most wickets in a season':()=>rec('Most wickets in a season'),'Top catches and stumpings':()=>[0,'Top catches',['Catches','M'],D.field.slice(0,10).map(x=>[x[0],x[1],x[2]])],'Most matches played':()=>rec('Most matches'),'Top all-rounders':()=>rec('Top all-rounders'),'Top batting strike rates':null};
 let rep='';
+const SQM=[['runs','most runs'],['wk','most wickets'],['avg','best batting average'],['bavg','best bowling average'],['ct','most catches'],['m','most matches']],SQS=[['career','a career'],['season','a season'],['innings','an innings']];
+const SQX={'runs|career':'Top run aggregates','runs|season':'Most runs in a season','runs|innings':'Top run scores','wk|career':'Top wicket takers','wk|season':'Most wickets in a season','wk|innings':'Best bowling in an innings','avg|career':'Top batting averages','bavg|career':'Top bowling averages','ct|career':'Top catches and stumpings','m|career':'Most matches played'};
+const sqRun=()=>{const a=$('#sq1'),b=$('#sq2');selRep(SQX[a.value+'|'+b.value]||(a.selectedOptions[0].text+' in '+b.selectedOptions[0].text).replace(/^./,c=>c.toUpperCase()))};
 const slres=()=>{if(!rep)return`<div class="empty"><p class="eb">Ready</p><p style="margin-top:8px">Pick a report from the <b>Reports</b> panel, or click <b>+ Build custom query</b> to build your own.</p></div>`;const r=REP[rep]&&REP[rep]();if(!r)return`<div class="empty"><p><b>${rep}</b> runs as it does today.</p><p>The mockup has no data for this one.</p></div>`;return`<div class="lab"><span style="color:var(--ink)">${rep}</span><span><span class="btn ghost">Share</span></span></div>${table(r[2],r[3],{rank:1,first:r[0]==='part'?'Pair':'Player'})}<p class="cap">Top ${r[3].length}, all seasons, all grades.</p>`};
 const slrep=()=>Object.keys(REP).map(k=>`<li><button data-rep="${k}" aria-pressed="${k===rep}">${k}</button></li>`).join('');
 const statlab=()=>`${nav('Stats')}${pres()}<div class="main">${head('Stat Lab · Custom query','Build your own table.','Applecross Cricket Club · Filter, sort, discover, share.')}
@@ -832,7 +842,7 @@ const statlab=()=>`${nav('Stats')}${pres()}<div class="main">${head('Stat Lab ·
 <p style="margin-top:10px"><b>Player career:</b> One row per player, totalled across their whole career. <span style="color:var(--faint)">Pick a player below to see only theirs.</span></p>
 <div class="filt"><span class="fl">Try</span>${['Top run aggregates','Top batting averages','Top batting strike rates','Top wicket takers','Top bowling averages','Most matches played'].map(q=>`<button class="pill" data-rep="${q}">${q}</button>`).join('')}</div>
 <div class="sl"><div class="tile"><p class="eb">Reports</p><div class="acc open"><button data-acc><span>Popular</span><small>13</small></button><ul id="slrep">${slrep()}</ul></div>${[['Season honours',5],['Families',8],['Batting',70],['Partnerships',8]].map(a=>`<div class="acc"><button data-acc><span>${a[0]}</span><small>${a[1]}</small></button><ul><li><button disabled>${a[1]} reports, as today</button></li></ul></div>`).join('')}</div>
-<div><div class="tile" style="flex-direction:row;justify-content:space-between;align-items:center;margin-bottom:12px"><b>+ Build custom query</b><span class="tag">No filters</span></div><div class="tile" id="slres">${slres()}</div></div></div>${sponsors}</div>`;
+<div><div class="tile" style="margin-bottom:12px"><div class="lab"><span>Simple query</span><span class="addm">Added</span></div><p class="sent" style="margin-top:6px">I want <select id="sq1" aria-label="What to rank">${SQM.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select> in <select id="sq2" aria-label="Over what">${SQS.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select> across <select id="sq3" aria-label="Grades"><option>all grades</option><option>1st Grade</option><option>2nd Grade</option><option>One Day grades</option></select>.</p><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><button class="btn lean" id="sqrun"><span>Show me</span></button><button class="btn ghost" id="advb" aria-expanded="false" aria-controls="adv">Advanced query builder <i class="chev"></i></button><span class="tag" style="margin-left:auto">No filters</span></div><div class="adv" id="adv" hidden><p class="eb" style="margin-bottom:8px">Advanced query builder · as today</p><div class="frow" style="margin:0"><label class="fl">Dataset<select class="sel"><option>Player career</option><option>Player season</option><option>Innings list</option></select></label><label class="fl">Sort by<select class="sel"><option>Runs, high to low</option><option>Average</option><option>Matches</option></select></label><label class="fl">Min innings<input class="inp" style="max-width:90px;flex:none" value="10" aria-label="Minimum innings"></label><span class="btn ghost">+ Add filter</span><span class="btn ghost">Columns</span><span class="btn ghost">Group by</span></div></div></div><div class="tile" id="slres">${slres()}</div></div></div>${sponsors}</div>`;
 
 /* ---------- BetterIQ ---------- */
 const form=D.form.map(x=>x[2]),sw=form.join('').split('W').length-1,sg=form.join('').length;
@@ -881,7 +891,7 @@ const PARTS=[
 ['admin','Admin home','The same six module tiles and quick links, each with one live line.',admin,'admin',[N('Kept','Sidebar, top bar, Welcome, all six module tiles with their descriptions, and quick links.'),N('Restyled','Each module gets a mark built from the leaning bar in its own colour, in the tile and the sidebar.'),N('Added','One live line in each tile with a button: who is short on Saturday, posts to review, fees owing.')]],
 ['select','BetterSelect','The availability matrix as it is, with cells you can tap.',select,'avail',[N('Kept','Sidebar, module switcher, self-service link, search, filters, the three date columns, counts, Pick XI and the tick boxes.'),N('Restyled','Cells and the count bars lean. Colours for available, maybe and unavailable are unchanged.'),N('Changed','Tap a cell to step it through the four states. Counts and bars update as you go.')]],
 ['socials','BetterPosts','The full editor, with a lean template style to choose.',socials,'post',[N('Kept','The top bar and its actions, all twelve templates, the tool rail, the data panel and the dark canvas.'),N('Restyled','Template tabs get the sliding marker. Buttons lean.'),N('Added','A template style switch. Lean puts the logo’s bars behind the post and follows the club colour.')]],
-['analysis','StatLab','Same datasets, reports and builder. Reports run in place.',statlab,'statlab',[N('Kept','The ten dataset tabs, the Try chips, the Reports panel with its groups, and Build custom query.'),N('Restyled','Tabs, chips and report bullets.'),N('Shown working','Pick a report or a Try chip and the table fills, ranked, with the New tag on this season’s entries.')]],
+['analysis','StatLab','Start with a one-sentence query. The full builder is one click away.',statlab,'statlab',[N('Kept','The ten dataset tabs, the Try chips, the Reports panel with its groups, and the full query builder.'),N('Restyled','Tabs, chips and report bullets.'),N('Added','A simple query in one sentence: I want most runs in a career. Change a word and the table fills. Advanced query builder opens today’s builder underneath.')]],
 ['iq','BetterIQ','The same overview, following the site’s light and dark theme.',iq,'iq',[N('Kept','Sidebar, the hero, next fixture and head to head, club pulse, last result and the match-week workflow.'),N('Restyled','Win and loss chips, the head to head bar and step numbers lean. Purple stays as the module colour.'),N('Changed','It follows light and dark like the rest of the site. Today it defaults to dark on its own.')]],
 ['kit','The parts','The pieces from the reference sites that the screens above use.',kit,null,['We would rebuild each of these against your tokens. Several of the libraries now assume React 19 or Tailwind 4, and the platform runs React 18 and Tailwind 3.']]];
 $('#jump').innerHTML=PARTS.map(p=>`<a href="#${p[0]}">${p[1]}</a>`).join('');
@@ -901,7 +911,7 @@ const St={mode:st('mode')||(matchMedia('(prefers-color-scheme: dark)').matches?'
 $('#clubs').onclick=e=>{const b=e.target.closest('button');if(b){St.club=b.dataset.club;st('club',St.club);apply()}};
 $('#mode').onclick=()=>{St.mode=St.mode==='dark'?'light':'dark';st('mode',St.mode);apply()};
 $('#font').onchange=e=>{St.font=e.target.value;st('font',St.font);apply();document.fonts&&document.fonts.ready.then(placeAll)};
-const selRep=k=>{rep=k;$('#slrep').innerHTML=slrep();swap('#slres',slres())};
+const selRep=k=>{rep=k;const hit=Object.keys(SQX).find(x=>SQX[x]===k);if(hit&&$('#sq1')){const p=hit.split('|');$('#sq1').value=p[0];$('#sq2').value=p[1]}$('#slrep').innerHTML=slrep();swap('#slres',slres())};
 document.addEventListener('click',e=>{const t=e.target;let b;
 if(b=t.closest('[data-tabs] button')){const g=b.parentElement,k=g.dataset.tabs;$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x===b));placeInd(g);
  if(k.startsWith('view:')){$('#f-'+k.slice(5)).classList.toggle('old',b.dataset.v==='old');$('#f-'+k.slice(5)+' .scr').scrollTop=0;enter($('#f-'+k.slice(5)+(b.dataset.v==='old'?' .today':' .app')));requestAnimationFrame(placeAll)}
@@ -916,6 +926,8 @@ if(t.id==='ssl'){const on=t.getAttribute('aria-pressed')!=='true';t.setAttribute
 if(b=t.closest('#pull')){pulled=true;tp='Team of the week';const g=$('[data-tabs=tp]');$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===tp));placeInd(g);restage();b.firstElementChild.textContent='Pulled';return}
 if(b=t.closest('[data-done]')){(b.firstElementChild||b).textContent='Done';b.classList.add('done');b.style.removeProperty('--lbg');b.style.color='';b.disabled=true;return}
 if(b=t.closest('[data-rep]')){selRep(b.dataset.rep);return}
+if(t.closest('#sqrun')){sqRun();return}
+if(b=t.closest('#advb')){const a=$('#adv'),o=a.hidden;a.hidden=!o;b.setAttribute('aria-expanded',o);b.classList.toggle('open',o);if(o)enter(a);return}
 if(b=t.closest('[data-acc]')){b.parentElement.classList.toggle('open');return}
 if(b=t.closest('[data-iq]')){iqs[+b.dataset.iq]^=1;$('#isteps').innerHTML=isteps();return}
 if(t.id==='kreplay'){const k=$('#ktick');k.dataset.now=0;tick(k);return}
@@ -926,6 +938,7 @@ if(t.id==='kshuf'){$$('#kbars button').forEach(x=>x.style.setProperty('--h',20+M
 if(b=t.closest('[data-kstep]')){const d=$('#kdate'),i=(KD.indexOf(d.textContent)+ +b.dataset.kstep+3)%3;d.textContent=KD[i];return}
 });
 document.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('[data-ro]');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();const i=+b.dataset.ro;rtoggle(i);const n=$(`[data-ro="${i}"]`);n&&n.focus()}});
+document.addEventListener('change',e=>{if(/^sq[123]$/.test(e.target.id))sqRun()});
 document.addEventListener('input',e=>{if(e.target.id==='sq'){sq=e.target.value.trim().toLowerCase();$('#mxb').innerHTML=mxrows()}});
 document.addEventListener('pointerover',e=>{const b=e.target.closest&&e.target.closest('#pbars button');if(b&&e.pointerType==='mouse'){ps=+b.dataset.s;$$('#pbars button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#pread').innerHTML=pread()}});
 document.addEventListener('pointermove',e=>{const s=e.target.closest&&e.target.closest('.spot');if(s){const r=s.getBoundingClientRect();s.style.setProperty('--mx',e.clientX-r.left+'px');s.style.setProperty('--my',e.clientY-r.top+'px')}});
