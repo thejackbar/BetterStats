@@ -1198,3 +1198,26 @@ Wording shown to the registrant (no dashes): line "Send me tips for getting the 
 Known limit: an entry snapshot (`comms_entry_snapshots`) is per segment and day, so a Marketing and a Service campaign that share one entry segment share its "already qualifying at the start of today" record.
 
 Proof (real Postgres, each with a control run that fails): `verify_comms_service_campaigns.py` 46 passed, `VERIFY_CONTROL=no_service_gate` fails 3, `VERIFY_CONTROL=no_fallback` fails 7; `verify_trial_marketing_optin.py` 17 passed, `VERIFY_CONTROL=no_choice` fails 7; `verify_comms_sequences.py` expectations updated for the fallback (an unsubscribed admin's club now goes to its President). Browser: `verify_comms_service_browser.mjs` 24 passed, `verify_trial_marketing_optin_browser.mjs` 11 passed, 390px clean. `verify_admin_contact_list.py` has one failure that predates this change ("the trial countdown resolves too", fails identically on the previous commit).
+
+## v9.177.5: an archived club kept getting Trial Nurturing
+
+Reported 24 Dec 2026: AYC Harlequins Cricket Club asked to be taken off BetterCricket. The club was archived on All Clubs and its Club Admin account deleted, and the admin still received step 4 of Trial Nurturing. Asked: should the campaign or its segment keep checking that the trial is still running, that the club is not archived, and anything else that means the club is no longer active.
+
+Cause: a club is tested against the entry segment once, when it is enrolled. After that `run_sequence` only re-checked the goal and each recipient's own flags (subscribed, bounced, complained, excluded, suppressed). Nothing read `organisations.archived_at`: not the engine, not `sendable_where`, not the segment resolver. Deleting the admin account stopped a `primary_admin` or `club_admins` step (they read live accounts) but not an `all_contacts`, `roles` or `segment_contacts` step, because the person's contact row in the BetterCricket list stays (rule 20: the admin list is upsert only).
+
+Built:
+- `comms_segments.archived_club_ids()` and `_club_not_archived()`, added to `sendable_where` and `service_where` and mirrored in `sendable_ids`. Same aliased sub-query shape as `_not_removed_person`.
+- `comms_sequences.archived_units` and `_end_archived`, run for every active enrolment before the goal check. The run summary gains `archived`.
+- Overview line under the tiles now reads "stopped: the campaign was ended, or the club was archived. Recipients shows which."
+
+Decisions worth keeping:
+1. Archive is the one signal used. It is the house rule for "stop treating this club as live" (rules 20 and 44) and it is a deliberate act by a person.
+2. No continuous re-test of the entry segment. Trial Nurturing enters on "Days left equals 14", true on one Perth day, so every club would leave the next morning.
+3. A finished trial does not end an enrolment. Trial-end steps already skip themselves when the trial ended before the send time, and `trial_end_after` steps are meant for clubs whose trial is over. A campaign that should stop at trial end can use a goal segment ("Trial status is not in trial").
+4. `is_active` is left out of it. It is a separate switch from archiving (see the comment on `Organisation.archived_at`) and whether an inactive club should still be emailed was not asked or checked.
+5. The stopped run is not reopened on restore. A club that registers again is un-archived by the registration and starts afresh through the existing re-registration cycle.
+
+Not built: marking a contact when its Club Admin account is removed from a live club. That person is often also a committee contact from PlayHQ, so it needs a decision first.
+
+Proof: `backend/verification/verify_comms_archived_club.py` 28 passed against real Postgres through the shipped engine, gate and Overview report. `VERIFY_CONTROL=no_archive_check` fails 20, and the same file run against the commit before the fix fails the same 20, including "NOTHING goes to anybody at the archived club" (both of the archived club's contacts were emailed). Still passing: `verify_comms_sequences.py` 102, `verify_comms_service_campaigns.py` 46, `verify_comms_recipients.py` 22, `verify_comms_step_recipients.py` 13, `verify_campaign_reregistration.py` 14, `verify_comms_segment_shows_optouts.py` 14, `verify_comms_optout.py` 20. The Overview wording change is one sentence and was not driven in a browser.
+

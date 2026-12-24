@@ -453,7 +453,8 @@ def matching_where(club_id):
 
 async def sendable_ids(session: AsyncSession, contacts) -> set:
     """Of these contacts, the ids that ``sendable_where`` would let through. Evaluated from the rows themselves plus
-    one batched look at the global suppression list, so it agrees with the SQL gate for the same people."""
+    one batched look at the global suppression list and at archived clubs, so it agrees with the SQL gate for the
+    same people."""
     ok = [c for c in contacts if c.subscribed and not c.bounced and not c.complained and not c.excluded]
     if not ok:
         return set()
@@ -462,7 +463,13 @@ async def sendable_ids(session: AsyncSession, contacts) -> set:
     for i in range(0, len(emails), 5000):
         suppressed.update((await session.execute(
             select(func.lower(EmailSuppression.email)).where(func.lower(EmailSuppression.email).in_(emails[i:i + 5000])))).scalars().all())
-    return {c.id for c in ok if (c.email or "").lower() not in suppressed}
+    club_ids = sorted({c.marketing_club_id for c in ok if c.marketing_club_id}, key=str)
+    archived: set = set()
+    if club_ids:
+        mc = aliased(MarketingClub)
+        archived = set((await session.execute(
+            select(mc.id).where(mc.id.in_(archived_club_ids()), mc.id.in_(club_ids)))).scalars().all())
+    return {c.id for c in ok if (c.email or "").lower() not in suppressed and c.marketing_club_id not in archived}
 
 
 def service_where(club_id):
@@ -479,6 +486,7 @@ def service_where(club_id):
         CommsContact.excluded.is_(False),
         ~exists().where(func.lower(EmailSuppression.email) == func.lower(CommsContact.email)),
         *_not_removed_person(),
+        *_club_not_archived(),
     ]
 
 
@@ -500,7 +508,26 @@ def sendable_where(club_id):
         CommsContact.excluded.is_(False),
         ~exists().where(func.lower(EmailSuppression.email) == func.lower(CommsContact.email)),
         *_not_removed_person(),
+        *_club_not_archived(),
     ]
+
+
+def archived_club_ids():
+    """The Clubs Directory rows whose BetterCricket club has been archived, as a sub-query of ids.
+
+    Archiving is how a club is taken off the platform, usually because it asked to be, so it is the one place
+    "this club is gone" is recorded. Read live, never stored: restoring the club (or the club registering again,
+    which un-archives it) makes its people sendable again with nothing to undo."""
+    mc, o = aliased(MarketingClub), aliased(Organisation)
+    return select(mc.id).join(o, o.id == mc.existing_org_id).where(o.archived_at.is_not(None))
+
+
+def _club_not_archived():
+    """Nobody at an archived club is sent anything: a campaign, a one-off email or a service email. A contact with
+    no club (a club's own members, a club-less outreach contact) is untouched. Aliased sub-query for the same
+    reason as ``_not_removed_person``."""
+    return [or_(CommsContact.marketing_club_id.is_(None),
+                CommsContact.marketing_club_id.not_in(archived_club_ids()))]
 
 
 def _not_removed_person():
