@@ -595,6 +595,12 @@ tr:nth-child(2) .rk2{--lbg:var(--acc);color:var(--on)}
 ::view-transition-group(*){animation-duration:var(--t2)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+/* stat boxes: one large leaning panel that runs off the right edge */
+.sb{isolation:isolate}
+.sb::after{right:-22%;top:-2px;bottom:-2px;width:58%;height:auto;z-index:-1;background:color-mix(in srgb,var(--tx) 4%,transparent);transition:background var(--t2) var(--ease),width var(--t2) var(--ease)}
+.sb.hl::after{background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.sb.gd::after{background:color-mix(in srgb,var(--gold) 16%,transparent)}
+.sb:hover::after{width:66%}
 </style>
 </head>
 <body>
