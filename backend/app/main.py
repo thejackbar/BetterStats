@@ -5066,6 +5066,12 @@ async def lifespan(app: FastAPI):
         for _stmt in _CAMPAIGN_LEAVE_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 432: the record that a module's trial was cut short
+        # (services/trial_early_end_ddl.STATEMENTS, also run by alembic's 432).
+        from app.services.trial_early_end_ddl import STATEMENTS as _TRIAL_EARLY_END_DDL
+        for _stmt in _TRIAL_EARLY_END_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 298: the crawl re-reads an existing club's associations.
         # The enrichment frontier was "associations IS NULL", so a club's
         # associations were fetched once and then frozen — a club that moved

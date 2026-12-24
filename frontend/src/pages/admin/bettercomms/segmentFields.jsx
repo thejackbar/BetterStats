@@ -24,7 +24,11 @@ const IS_OP = [['eq', 'is']]
 // the ones the field has no answer for. Keep the two lists in step: an op the
 // server does not know is read as "is".
 const IS_ISNT_OPS = [['eq', 'is'], ['neq', 'is not']]
-const TRIAL_STATES = [['in_trial', 'running now'], ['expired', 'expired'], ['none', 'no trial on record']]
+// "ended early" is not a fourth slice: it overlaps "expired" (the end date was moved back) and
+// "no trial on record" (the module was removed). It is the one that says the trial was cut short.
+const TRIAL_STATES = [
+  ['in_trial', 'running now'], ['expired', 'expired'], ['ended_early', 'ended early'], ['none', 'no trial on record'],
+]
 const YESNO = [['yes', 'yes'], ['no', 'no']]
 
 // The six modules a prospect can trial / request, by entitlement key.

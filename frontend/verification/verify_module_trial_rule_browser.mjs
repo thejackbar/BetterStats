@@ -4,6 +4,7 @@
 // What is asserted:
 //   * "Module trial" is offered, with a module pick and a trial-state pick;
 //   * picking only the module sends a half value ("core:") and does not reset when the state is picked;
+//   * "ended early" is offered and sends "core:ended_early";
 //   * BetterStats + expired sends {field:"module_trial", op:"eq", value:"core:expired"};
 //   * switching the operator to "is not" sends op:"neq" with the same value;
 //   * "Club trial" now offers "is" and "is not", and sends op:"neq";
@@ -111,7 +112,7 @@ const run = async () => {
       (await texts(sels.nth(2))).join('|') === 'module…|BetterStats|BetterSelect|BetterSocials|BetterAdmin|BetterIQ|BetterFantasyCricket',
       (await texts(sels.nth(2))).join('|'))
     check('the state pick reads after either operator',
-      (await texts(sels.nth(3))).join('|') === 'choose…|running now|expired|no trial on record', (await texts(sels.nth(3))).join('|'))
+      (await texts(sels.nth(3))).join('|') === 'choose…|running now|expired|ended early|no trial on record', (await texts(sels.nth(3))).join('|'))
 
     let at = calls.length
     await sels.nth(2).selectOption({ label: 'BetterStats' })
@@ -130,6 +131,14 @@ const run = async () => {
     await page.waitForTimeout(1500)
     r = lastRule(calls, at, 'module_trial')
     check('"is not" sends op "neq" with the same value', r && r.op === 'neq' && r.value === 'core:expired', JSON.stringify(r))
+    // "ended early": the state a Leave when rule wants, so a trial that ran its full length stays in.
+    at = calls.length
+    await sels.nth(1).selectOption({ label: 'is' })
+    await sels.nth(3).selectOption({ label: 'ended early' })
+    await page.waitForTimeout(1500)
+    r = lastRule(calls, at, 'module_trial')
+    check('BetterStats + ended early sends {module_trial, eq, "core:ended_early"}',
+      r && r.op === 'eq' && r.value === 'core:ended_early', JSON.stringify(r))
     await page.screenshot({ path: `${SHOTS}/module-trial-rule.png` })
 
     await page.setViewportSize({ width: 390, height: 800 })
@@ -147,6 +156,7 @@ const run = async () => {
     await sels.nth(2).selectOption({ label: 'running now' })
     await page.waitForTimeout(1500)
     r = lastRule(calls, at, 'trial_status')
+    check('Club trial offers "ended early" too', (await texts(sels.nth(2))).includes('ended early'), (await texts(sels.nth(2))).join('|'))
     check('Club trial is not running now sends {trial_status, neq, "in_trial"}',
       r && r.op === 'neq' && r.value === 'in_trial', JSON.stringify(r))
 

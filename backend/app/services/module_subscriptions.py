@@ -24,6 +24,8 @@ from app.models.db import OrgModuleSubscription, Organisation
 from app.services import comms_limits
 
 
+from app.services import trial_early_end  # noqa: E402
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -117,6 +119,9 @@ def set_status(org, module_key: str, status: str, *, renewal_date=..., now: date
             renewal_date=None if renewal_date is ... else renewal_date, now=now,
         )
     previous_status = sub.status
+    # Cancelling a trial that is still running cuts it short.
+    if status == STATUS_CANCELLED and trial_early_end.trial_is_running(sub, now):
+        trial_early_end.note(org, module_key, trial_early_end.HOW_CANCELLED, ended_at=now)
     sub.status = status
     if renewal_date is not ...:
         sub.renewal_date = renewal_date
@@ -162,6 +167,11 @@ def remove_module(org, module_key: str, *, now: datetime | None = None) -> bool:
     if sub is None:
         return False
     previous_status = sub.status
+    # Removing a module deletes its row, so this record is all that is left to say
+    # a running trial was taken away (services/trial_early_end.py).
+    stamp = now or _now()
+    if trial_early_end.trial_is_running(sub, stamp):
+        trial_early_end.note(org, module_key, trial_early_end.HOW_REMOVED, ended_at=stamp)
     org.module_subscriptions.remove(sub)
     recompute_overrides_cache(org, now or _now())
     # A module taken away is a lapse as far as the sending limit goes.
@@ -215,6 +225,17 @@ def set_trial_end_billing(org, billing_key: str, trial_ends_at, *, now=None) -> 
     for ek in expand_billing_module(billing_key):
         sub = _find(org, ek)
         if sub is not None:
+            # A running trial whose end is moved EARLIER is cut short. The record is dated
+            # at the new end (or now, if that is already past), so it starts counting when
+            # the trial actually stops and an end moved later again outdates it.
+            try:
+                old = sub.trial_ends_at
+                if (trial_ends_at is not None and trial_early_end.trial_is_running(sub, now)
+                        and (old is None or trial_ends_at < old)):
+                    trial_early_end.note(org, ek, trial_early_end.HOW_END_MOVED,
+                                         ended_at=max(trial_ends_at, now))
+            except TypeError:
+                pass  # a date with no time zone cannot be compared; the change itself still applies
             sub.trial_ends_at = trial_ends_at
             sub.updated_at = now
     recompute_overrides_cache(org, now)

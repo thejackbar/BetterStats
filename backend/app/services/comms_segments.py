@@ -138,7 +138,7 @@ DIR_TRIAL_FIELDS = {"trial_status", "trial_days_left", "trial_days_since_expiry"
 # module), so it cannot see a club whose BetterStats trial was ended while the others run on.
 # The rule value is "<billable module>:<state>", e.g. "core:in_trial".
 DIR_MODULE_TRIAL_FIELDS = {"module_trial"}
-MODULE_TRIAL_STATES = ("in_trial", "expired", "none")
+MODULE_TRIAL_STATES = ("in_trial", "expired", "none", "ended_early")
 # Pick-one club fields that take "is not" (op ``neq``) as well as "is". Every one is a fact
 # about the club, so the negation is "every other club": see ``_negate``. A yes/no field
 # already has its opposite as a value and a multi-select is "any of", so neither is here.
@@ -664,6 +664,12 @@ def _trial_condition(rule: dict, trials):
         if v == "none":
             # No trial row at all (never onboarded, or converted / removed).
             return ~has_trial
+        if v == "ended_early":
+            # No trial running at the club now, and at least one module's trial was cut short
+            # and not given back since. Overlaps "expired" and "none"; see _module_trial_condition.
+            from app.services import trial_early_end
+            return and_(~func.coalesce(and_(has_trial, or_(open_ended, days >= 0)), false()),
+                        trial_early_end.early_end_exists(MarketingClub.existing_org_id))
         return None
 
     n = _num(val)
@@ -711,6 +717,12 @@ def _module_trial_condition(rule: dict):
         return running
     if state == "expired":
         return and_(on_record, ~running)
+    if state == "ended_early":
+        # Not one of the three that split every club: it overlaps "expired" (the end date was
+        # moved back) and "none" (the module was removed). It is the only state that says the
+        # trial was CUT SHORT, read off the record services/trial_early_end keeps.
+        from app.services import trial_early_end
+        return and_(~running, trial_early_end.early_end_exists(MarketingClub.existing_org_id, keys))
     return ~on_record
 
 
