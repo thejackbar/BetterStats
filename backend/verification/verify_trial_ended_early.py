@@ -103,13 +103,27 @@ async def main() -> int:
             await db.commit()
             return await load(label)
 
-        LABELS = ["running", "end-moved", "removed", "cancelled", "ran-out", "removed-after-expiry",
+        LABELS = ["screen-update", "screen-restart", "screen-extend", "running", "end-moved", "removed", "cancelled", "ran-out", "removed-after-expiry",
                   "extended-after", "bought-after", "moved-later", "shortened-future", "all-ended",
                   "moved-back-then-forward", "never"]
         for label in LABELS:
             await club(label)
         await club("prospect", onboarded=False)
 
+        # THE SCREEN'S OWN PATH. The Super Admin club screen's trial "Update" re-posts the trial with
+        # its stored start (cut to the minute by the date input) and the edited end, through
+        # start_trial_billing. It never calls set_trial_end_billing.
+        START = NOW - D(days=3)
+        org = await trial("screen-update", start=START)
+        ms.start_trial_billing(org, "core", start=START.replace(second=0, microsecond=0),
+                               end=NOW - D(minutes=5), days=14)
+        # The same button used to start the trial afresh, shorter than what was left. A new trial.
+        org = await trial("screen-restart", modules=("core",), start=START, end=NOW + D(days=20))
+        ms.start_trial_billing(org, "core", start=NOW, end=NOW + D(days=7), days=14)
+        # And used to push the end out.
+        org = await trial("screen-extend", modules=("core",), start=START)
+        ms.start_trial_billing(org, "core", start=START.replace(second=0, microsecond=0),
+                               end=NOW + D(days=40), days=14)
         # A trial on every module, left alone.
         await trial("running")
         # THE CASE: BetterStats ended by moving its end date to the past; the others run on.
@@ -169,6 +183,12 @@ async def main() -> int:
 
         print("\n── What gets recorded ──")
         check("moving a running trial's end to the past records it", by("end-moved") == {("core", "end_moved")}, by("end-moved"))
+        check("the club screen's trial Update with an earlier end records it",
+              by("screen-update") == {("core", "end_moved")}, by("screen-update"))
+        check("the same button starting a fresh, shorter trial records nothing",
+              by("screen-restart") == set(), by("screen-restart"))
+        check("the same button pushing the end out records nothing",
+              by("screen-extend") == set(), by("screen-extend"))
         check("removing a module with a running trial records it", by("removed") == {("core", "removed")}, by("removed"))
         check("cancelling a running trial records it", by("cancelled") == {("core", "cancelled")}, by("cancelled"))
         check("a trial that ran out records nothing", by("ran-out") == set(), by("ran-out"))
@@ -180,7 +200,7 @@ async def main() -> int:
         print("\n── Module trial: BetterStats ended early ──")
         early = await names(db, outreach, [mt("core:ended_early")])
         check("ended early is exactly the clubs whose BetterStats trial was cut short",
-              early == {"end-moved", "removed", "cancelled", "all-ended"}, sorted(early))
+              early == {"screen-update", "end-moved", "removed", "cancelled", "all-ended"}, sorted(early))
         expired = await names(db, outreach, [mt("core:expired")])
         check("a full-length trial that ran out is expired and NOT ended early (the after-trial steps keep it)",
               "ran-out" in expired and "ran-out" not in early, (sorted(expired), sorted(early)))

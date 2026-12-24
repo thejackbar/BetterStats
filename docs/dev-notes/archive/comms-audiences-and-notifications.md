@@ -1303,3 +1303,15 @@ Not run: the alembic upgrade itself (the DDL statements were run twice through t
 - Still passing: `verify_module_trial_and_is_not` 27, `verify_comms_leave_rule` 39, `verify_primary_admin_segment` 109, `verify_comms_tier_follows_subscription` 48, `verify_invoice_billing` 103, `verify_lapsed_trial_is_new` 43, `verify_manual_core_checkout` 53, `verify_trial_extension_request` 37, `verify_trial_summary` 54, `verify_trial_days_calendar` 34, `verify_returning_admin_reregister` 27, `verify_segments_merge_browser.mjs` 53.
 - Not run: five suites that need a separate `DATABASE_URL` harness (`verify_association_socials`, `verify_club_teaser_archived`, `verify_directory_note`, `verify_player_kit`, `verify_render_returning_only`).
 
+## v9.178.2.1: "ended early" missed the club screen's own trial update
+
+**Reported:** after deploying v9.178.2, shortening a trial on a club did not make "Module trial: BetterStats ended early" find it. The segment stayed at 0.
+
+**Cause.** v9.178.2 hooked `set_trial_end_billing`, `remove_module` and `set_status`. The club screen (`SuperClubs.jsx`, `applyTrial`) edits trial dates by re-posting the whole trial to `POST /club-admin/super/clubs/{id}/modules/{key}/trial`, which is `start_trial_billing` then `upsert_subscription`. Nothing on that path wrote a record. The v9.178.2 verifier drove `set_trial_end_billing` only, so it passed while the screen's path was uncovered.
+
+**Fix.** `module_subscriptions._note_cut_short`, called from `upsert_subscription` when the row already exists. It records `end_moved` when a running trial is replaced by a trial with the same start (not later than the stored one, with a minute's slack because the screen's date input drops the seconds) and an earlier end, and `cancelled` when a running trial is replaced by a cancelled row. A later start is a fresh trial and records nothing.
+
+**Proof.** `verify_trial_ended_early` now drives the screen's path: 21 passed. With the v9.178.2 `module_subscriptions.py`, 2 fail ("the club screen's trial Update with an earlier end records it" and the segment membership check). Still passing: `verify_comms_tier_follows_subscription` 48, `verify_invoice_billing` 103, `verify_lapsed_trial_is_new` 43, `verify_manual_core_checkout` 53, `verify_trial_extension_request` 37, `verify_trial_summary` 54, `verify_returning_admin_reregister` 27, `verify_trial_days_calendar` 34, `verify_module_trial_and_is_not` 27.
+
+**Not done.** The route was not called over HTTP and the screen was not driven in a browser against a real backend; the proof is the service function the route calls, with the dates shaped as the screen sends them. A trial shortened on v9.178.2 before this fix left no record: it has to be restarted and ended again to match.
+
