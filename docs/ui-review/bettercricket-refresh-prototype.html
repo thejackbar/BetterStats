@@ -616,6 +616,15 @@ tr:nth-child(2) .rk2{--lbg:var(--acc);color:var(--on)}
 .rc .mini3 li{padding:7px 0}
 .rc .chev{display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 4px;transition:transform var(--t2) var(--ease)}
 .rc.open .chev{transform:rotate(-135deg);margin-bottom:-1px}
+/* softer corners on every leaning shape, and one button size */
+:root{--lr:4px}
+:is(.btn:not(.ghost),.chip,.stamp,.sgc button,.newtag,.rk2,.badge,.cell,.tog,.wl i,.stt,.steps .no,.pod .rkm,.tabs:not(.line))::before{border-radius:var(--lr)}
+.tabs:not(.line) .ind{border-radius:3px}
+.cell{--lr:7px;width:46px;height:30px}
+.cell::before{inset:0 2px}
+.btn{min-height:36px;padding:0 16px;font-size:13px;line-height:1;border-radius:8px}
+.mod .now .btn{min-width:160px;flex:none}
+.mod .now{align-items:center}
 </style>
 </head>
 <body>
