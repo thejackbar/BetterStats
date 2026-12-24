@@ -601,6 +601,21 @@ tr:nth-child(2) .rk2{--lbg:var(--acc);color:var(--on)}
 .sb.hl::after{background:color-mix(in srgb,var(--acc) 13%,transparent)}
 .sb.gd::after{background:color-mix(in srgb,var(--gold) 16%,transparent)}
 .sb:hover::after{width:66%}
+/* first place: the leaning highlight runs the full width of the row */
+.tbl tr:nth-child(2):has(.rk2) td{--hi:color-mix(in srgb,var(--acc) 11%,transparent);background:var(--hi);border-color:transparent}
+.tbl tr:nth-child(2):has(.rk2) td:first-child{background:linear-gradient(100deg,transparent 7px,var(--hi) 7.5px)}
+.tbl tr:nth-child(2):has(.rk2) td:last-child{background:linear-gradient(100deg,var(--hi) calc(100% - 9px),transparent calc(100% - 8.5px))}
+.tbl tr:nth-child(2):has(.rk2) .n{font-weight:700}
+/* record books: tiles that resize */
+#rgrid{grid-auto-flow:dense}
+.rc{cursor:pointer;text-align:left;transition:border-color var(--t1) var(--ease),box-shadow var(--t2) var(--ease)}
+.rc:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--hl2))}
+.rc.open{border-color:var(--acc);box-shadow:0 14px 34px -22px color-mix(in srgb,var(--acc) 60%,transparent)}
+.rc .rch{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
+.rc .rch .cap{margin:0}
+.rc .mini3 li{padding:7px 0}
+.rc .chev{display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 4px;transition:transform var(--t2) var(--ease)}
+.rc.open .chev{transform:rotate(-135deg);margin-bottom:-1px}
 </style>
 </head>
 <body>
@@ -734,13 +749,18 @@ H.ls=v=>{ls=+v;swap('#ltab',ltable())};
 
 /* ---------- records ---------- */
 let rc='bat',rx={};
+let ro=null;
+const rsize=(k,n)=>{if(ro!=null)return'c4';if(n===2)return'c6';if(k===0)return n===1?'c12':'c8';if(k===1)return'c4';const m=n-2,t=m%3,e=t===1?4:t;return k-2>=m-e?'c6':'c4'};
 const rcards=()=>{const l=D.recs.map((r,i)=>[r,i]).filter(x=>x[0][0]===rc);if(!l.length)return`<div class="tile empty c12"><p><b>This tab stays as it is today.</b></p><p>The mockup carries data for Club, Batting, Bowling, Partnerships and All-rounders.</p></div>`;
-return l.map(([r,i])=>tile('c6',`<div class="lab" style="color:var(--ink)"><span>${r[1]}</span></div>${table(r[2],rx[i]?r[3]:r[3].slice(0,5),{rank:1,first:r[1]==='Record for each wicket'?'Wicket':r[0]==='part'?'Pair':'Player'})}${r[3].length>5?`<button class="btn ghost" data-rx="${i}" style="align-self:flex-start;margin-top:10px">${rx[i]?'Show top 5':'Show top '+r[3].length}</button>`:''}`,`style="view-transition-name:rc${i}"`)).join('')};
+return l.map(([r,i],k)=>{const open=ro===i,sz=open?'c8 r2 open':rsize(k,l.length),wide=open||/c8|c12|c6/.test(sz),rows=r[3],t=rows[0],first=r[1]==='Record for each wicket'?'Wicket':r[0]==='part'?'Pair':'Player';
+return`<div class="tile rc spot ${sz}" data-ro="${i}" role="button" tabindex="0" aria-expanded="${open}"><div class="lab"><span style="color:var(--ink)">${r[1]}</span><span class="go">${open?'Close':'Top '+rows.length} <i class="chev"></i></span></div><div class="rch"><b class="num big">${t[1]}</b><p class="cap"><b>${t[0]}</b>${t[2]!==undefined?' · '+r[2][1]+' '+t[2]:''}</p></div>${open?table(r[2],rows,{rank:1,first}):wide?table(r[2],rows.slice(0,/c6/.test(sz)&&l.length>2?3:5),{rank:1,first}):`<ul class="top5 mini3">${rows.slice(1,4).map((x,j)=>`<li><span class="rk2"><span>${j+2}</span></span><span class="who"><b>${x[0]}</b></span><span class="n">${x[1]}</span></li>`).join('')}</ul>`}</div>`}).join('')};
+const flip=(sel,fn)=>{const a=new Map($$(sel).map(e=>[e.dataset.ro,e.getBoundingClientRect()]));fn();if(calm())return;$$(sel).forEach(e=>{const o=a.get(e.dataset.ro),n=e.getBoundingClientRect();if(!o||!n.width)return;e.animate([{transformOrigin:'0 0',transform:`translate(${o.left-n.left}px,${o.top-n.top}px) scale(${o.width/n.width},${o.height/n.height})`},{transformOrigin:'0 0',transform:'none'}],{duration:340,easing:'cubic-bezier(.3,.8,.3,1)'});[...e.children].forEach(c=>c.animate([{opacity:0},{opacity:1}],{duration:340,easing:'ease-out'}))})};
+const rtoggle=i=>{ro=ro===i?null:i;flip('#rgrid .rc',()=>{$('#rgrid').innerHTML=rcards()})};
 const records=()=>`${nav('Stats')}${pres()}<div class="main">${head('Hall of records · Applecross Cricket Club','The record books.','Every club benchmark, since day one.')}
 ${filters('rec',[F.season,F.gt,F.mt,F.gender,F.games,F.cap,F.grade])}
 <div style="margin:14px 0">${tabs('rc',[['club','Club'],['bat','Batting'],['bowl','Bowling'],['part','Partnerships'],['all','All-rounders'],['mile','Milestones'],['team','Team']],'bat','line')}</div>
 <div class="bento" id="rgrid">${rcards()}</div>${sponsors}</div>`;
-H.rc=v=>{rc=v;swap('#rgrid',rcards())};
+H.rc=v=>{rc=v;ro=null;swap('#rgrid',rcards())};
 
 /* ---------- admin shell ---------- */
 const MOD=[['Stats','#16a56e',[9,13,16],'Your matches, players, seasons and records. The data engine every club runs on.'],['Select','#3b82f6',[16,10,16],'Availability and smart team selection. Plan your weekends.'],['Socials','#d9468f',[8,16,16],'Your public website plus auto-posts for lineups, scorecards and milestones.'],['Admin','#c2760a',[16,16,10],'Run the whole back office from one place: people, money, stock, comms and the club.'],['IQ','#8b5cf6',[16,9,16],'AI and stats deep-dive: opposition scouting, selection analysis, trends.']];
@@ -848,7 +868,7 @@ const PARTS=[
 ['club','Club home','Everything on today’s page, restyled, plus a club history row.',club,'home',[N('Kept','Header totals, the four filters, the four stat boxes, results breakdown, top batters and bowlers, recent matches, fixtures, all four milestone columns, the yearbook link and sponsors.'),N('Restyled','Leaning title bar, filter chips, rank chips, Win and Loss chips, progress bars and the results bar.'),N('Added','A club history row: 39 premierships by decade, seasons on record, highest score, most games, honour boards. Recent matches gets All, Wins, Losses.')]],
 ['player','Player page','Same boxes, same tabs, same season table. Ranks and a chart added.',player,'player',[N('Kept','Badges, Compare and Share card, the four filters, Matches, the six batting and six bowling boxes, all six tabs and the full season by season table.'),N('Restyled','Badges, boxes and tabs lean. The headline figure in each row takes the club colour, as today.'),N('Added','A rank line under the boxes that have one, a season chart above the table, and the Analysis tab gets club ranks and last 10 innings.')]],
 ['leaders','Leaderboards','All eight filter groups, both rows of tabs, the same table.',leaders,'leader',[N('Kept','Every filter group, Batting, Bowling, Fielding and SIRS, the stat tabs under them, and the table columns.'),N('Restyled','Rank numbers sit in leaning chips, first place takes the club colour, and the tabs get a sliding marker.'),N('Added','A bar beside the ranked figure showing the gap to first.')]],
-['records','Record books','The same paired tables under the same seven tabs.',records,'records',[N('Kept','All seven filter groups, the seven tabs, and each record as a ranked table, two to a row.'),N('Restyled','Rank chips, the New tag on this season’s entries, card titles in the club colour.'),N('Added','Each table opens at the top five with a button for the rest, so more records fit on a screen.')]],
+['records','Record books','The same records under the same seven tabs, in tiles that resize.',records,'records',[N('Kept','All seven filter groups, the seven tabs, and every record as a ranked table.'),N('Restyled','Rank chips, the New tag on this season’s entries, card titles in the club colour.'),N('Changed','The records sit in tiles of different sizes. The lead record is largest. Click any tile and it grows to show its top 10 while the others move around it.')]],
 ['admin','Admin home','The same six module tiles and quick links, each with one live line.',admin,'admin',[N('Kept','Sidebar, top bar, Welcome, all six module tiles with their descriptions, and quick links.'),N('Restyled','Each module gets a mark built from the leaning bar in its own colour, in the tile and the sidebar.'),N('Added','One live line in each tile with a button: who is short on Saturday, posts to review, fees owing.')]],
 ['select','BetterSelect','The availability matrix as it is, with cells you can tap.',select,'avail',[N('Kept','Sidebar, module switcher, self-service link, search, filters, the three date columns, counts, Pick XI and the tick boxes.'),N('Restyled','Cells and the count bars lean. Colours for available, maybe and unavailable are unchanged.'),N('Changed','Tap a cell to step it through the four states. Counts and bars update as you go.')]],
 ['socials','BetterPosts','The full editor, with a lean template style to choose.',socials,'post',[N('Kept','The top bar and its actions, all twelve templates, the tool rail, the data panel and the dark canvas.'),N('Restyled','Template tabs get the sliding marker. Buttons lean.'),N('Added','A template style switch. Lean puts the logo’s bars behind the post and follows the club colour.')]],
@@ -881,7 +901,7 @@ if(b=t.closest('[data-tabs] button')){const g=b.parentElement,k=g.dataset.tabs;$
 if(b=t.closest('#decs button')){$$('#decs button').forEach(x=>x.setAttribute('aria-pressed',x===b));swap('#flags',flags(b.dataset.d));return}
 if(b=t.closest('#pbars button')){ps=+b.dataset.s;$$('#pbars button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#pread').innerHTML=pread();return}
 if(b=t.closest('[data-lall]')){lall=!lall;swap('#ltab',ltable());return}
-if(b=t.closest('[data-rx]')){rx[b.dataset.rx]=!rx[b.dataset.rx];swap('#rgrid',rcards());return}
+if(b=t.closest('[data-ro]')){rtoggle(+b.dataset.ro);return}
 if(b=t.closest('.cell')){const p=SQ[+b.dataset.p],d=+b.dataset.d;const v=p[1+d]=NXT[p[1+d]];b.className='cell '+v;b.firstElementChild.textContent=SYM[v];b.setAttribute('aria-label',`${p[0]}, ${DATES[d][0]}: ${LBL[v]}`);const th=$$('#mxh th')[d+1],c=['in','maybe','none','out'].map(k=>cnt(d,k));$$('.split i',th).forEach((e,j)=>e.style.flex=c[j]);$$('.key b',th).forEach((e,j)=>e.textContent=c[j]);$('.inn b',th).textContent=c[0];return}
 if(t.id==='ssl'){const on=t.getAttribute('aria-pressed')!=='true';t.setAttribute('aria-pressed',on);t.textContent=on?'ON':'OFF';return}
 if(b=t.closest('#pull')){pulled=true;tp='Team of the week';const g=$('[data-tabs=tp]');$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===tp));placeInd(g);restage();b.firstElementChild.textContent='Pulled';return}
@@ -896,6 +916,7 @@ if(t.id==='kfeedb'){feedPlay();return}
 if(t.id==='kshuf'){$$('#kbars button').forEach(x=>x.style.setProperty('--h',20+Math.round(Math.random()*80)+'%'));return}
 if(b=t.closest('[data-kstep]')){const d=$('#kdate'),i=(KD.indexOf(d.textContent)+ +b.dataset.kstep+3)%3;d.textContent=KD[i];return}
 });
+document.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('[data-ro]');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();const i=+b.dataset.ro;rtoggle(i);const n=$(`[data-ro="${i}"]`);n&&n.focus()}});
 document.addEventListener('input',e=>{if(e.target.id==='sq'){sq=e.target.value.trim().toLowerCase();$('#mxb').innerHTML=mxrows()}});
 document.addEventListener('pointerover',e=>{const b=e.target.closest&&e.target.closest('#pbars button');if(b&&e.pointerType==='mouse'){ps=+b.dataset.s;$$('#pbars button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#pread').innerHTML=pread()}});
 document.addEventListener('pointermove',e=>{const s=e.target.closest&&e.target.closest('.spot');if(s){const r=s.getBoundingClientRect();s.style.setProperty('--mx',e.clientX-r.left+'px');s.style.setProperty('--my',e.clientY-r.top+'px')}});
