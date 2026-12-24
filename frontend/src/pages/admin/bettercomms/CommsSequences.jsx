@@ -118,6 +118,7 @@ function formFrom(seq) {
     goal_kind: seq.goal_kind || 'none',
     goal_label: seq.goal_label || '',
     goal_segment_id: seq.goal_segment_id || '',
+    leave_segment_id: seq.leave_segment_id || '',
     entry_segment_id: seq.entry_segment_id || '',
     recipient_mode: seq.recipient_mode || 'primary_admin',
     recipient_roles: seq.recipient_roles || [],
@@ -164,6 +165,8 @@ function bodyFrom(f) {
   return {
     ...f,
     goal_segment_id: f.goal_kind === 'segment' ? (f.goal_segment_id || null) : null,
+    // Always sent: null clears the rule, an id sets it.
+    leave_segment_id: f.leave_segment_id || null,
     entry_segment_id: f.entry_segment_id || null,
     steps: f.steps.map(s => ({
       ...s,
@@ -401,6 +404,9 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
     if (removed) lines.push(`${removed} email${removed === 1 ? '' : 's'} removed. Its past results stay in the report.`)
     if (reordered) lines.push('The order of the emails changed. Each club follows the email it is waiting for, and never gets one it already had.')
     if (form.goal_kind !== was.goal_kind || form.goal_segment_id !== was.goal_segment_id) lines.push('The goal changed. Clubs that already meet it leave the campaign at the next pass.')
+    if ((form.leave_segment_id || '') !== (was.leave_segment_id || '')) lines.push(form.leave_segment_id
+      ? 'The "Leave when" rule changed. Clubs that already match it leave the campaign at the next pass, and their remaining emails are cancelled.'
+      : 'The "Leave when" rule was cleared. Clubs that already left because of it are not brought back.')
     if (form.schedule_mode !== was.schedule_mode) lines.push(form.schedule_mode === 'recurring'
       ? 'The campaign now picks its audience on a schedule. Clubs already in it finish their sequence. A run that was already due is skipped.'
       : 'The campaign now enrols clubs as they qualify. Clubs from earlier scheduled runs finish their sequence.')
@@ -510,6 +516,15 @@ function SetupForm({ seq, options, editable, live, onSaved, onPreview, onToast }
         <div className="text-[12px] text-pb-faint">
           Before every email the campaign checks whether the club has reached the goal. If it has, the remaining emails are cancelled
           and the club is marked Goal reached.
+        </div>
+        <Field label="Leave when (optional)" hint="A club in this segment is taken out of the campaign. Choose No rule to have none.">
+          <SegmentSelect value={form.leave_segment_id} onChange={v => set({ leave_segment_id: v })} segments={options.segments}
+            disabled={!editable} placeholder="No rule" />
+        </Field>
+        <div className="text-[12px] text-pb-faint">
+          Checked before every email, for every club in the campaign. A club that matches is not enrolled, and one already in the
+          campaign leaves with its remaining emails cancelled. It is not counted as reaching the goal. A club that is archived always
+          leaves, whatever is set here.
         </div>
       </section>
 
@@ -973,7 +988,8 @@ function Overview({ seq, ov }) {
       {ov.last_run_at && (
         <div className="text-[12.5px] text-pb-faint">Last run {fmtWhen(ov.last_run_at, seq.timezone)}{ov.last_run_note ? `. ${ov.last_run_note}` : ''}</div>
       )}
-      {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped: the campaign was ended, or the club was archived. Recipients shows which.</div>}
+      {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped: the campaign was ended, the club was archived, or it met the "Leave when" rule. Recipients shows which.</div>}
+      {ov.removed > 0 && <div className="text-[12.5px] text-pb-faint">{ov.removed} club{ov.removed === 1 ? ' was' : 's were'} removed by hand.</div>}
       <UnreachableLine seq={seq} />
     </div>
   )
@@ -1258,14 +1274,32 @@ function CampaignLog({ seq, onOpen }) {
   )
 }
 
-function HistoryDrawer({ seq, enrolmentId, onClose }) {
+function HistoryDrawer({ seq, enrolmentId, onClose, onChanged }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [reload, setReload] = useState(0)
   useEffect(() => {
     let live = true
     api.commsSeqEnrolment(seq.id, enrolmentId).then(r => { if (live) setData(r) }).catch(e => { if (live) setError(e.message) })
     return () => { live = false }
-  }, [seq.id, enrolmentId])
+  }, [seq.id, enrolmentId, reload])
+
+  const remove = async () => {
+    setRemoving(true)
+    setError('')
+    try {
+      await api.commsSeqRemoveClub(seq.id, enrolmentId)
+      setAsking(false)
+      setReload(n => n + 1)
+      if (onChanged) onChanged()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setRemoving(false)
+    }
+  }
 
   const tz = seq.timezone
   return (
@@ -1287,6 +1321,18 @@ function HistoryDrawer({ seq, enrolmentId, onClose }) {
         {error && <div className="text-pb-red text-sm">{error}</div>}
         {data && (
           <div className="space-y-6">
+            {data.enrolment.status === 'active' && !asking && (
+              <div><Button size="sm" variant="danger" onClick={() => setAsking(true)}>Remove from campaign</Button></div>
+            )}
+            {data.enrolment.status === 'active' && asking && (
+              <Note>
+                <div>Remove {data.enrolment.club} from this campaign? Its remaining emails are cancelled and it will not be enrolled in this campaign again. Its trial, its contacts and its other campaigns are not changed. This cannot be undone.</div>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <Button size="sm" onClick={() => setAsking(false)} disabled={removing}>Keep it in</Button>
+                  <Button size="sm" variant="danger" onClick={remove} disabled={removing}>{removing ? 'Removing…' : 'Remove club'}</Button>
+                </div>
+              </Note>
+            )}
             {data.enrolment.entry_criteria?.matched_segment && (
               <Note>Qualified through {data.enrolment.entry_criteria.matched_segment}.</Note>
             )}
@@ -1415,6 +1461,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
   const [error, setError] = useState('')
   const [previewing, setPreviewing] = useState(false)
   const [openEnrolment, setOpenEnrolment] = useState(null)
+  const [listKey, setListKey] = useState(0)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [busy, setBusy] = useState(false)
   const [title, setTitle] = useState('')   // the editable heading; saved when you press Enter or click away
@@ -1525,7 +1572,7 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
         <SegButtons tabs={tabs} value={tab} onChange={setTab} />
       </div>
       {tab === 'overview' && <Overview seq={seq} ov={ov} />}
-      {tab === 'recipients' && <Recipients seq={seq} onOpen={setOpenEnrolment} />}
+      {tab === 'recipients' && <Recipients key={`r${listKey}`} seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'log' && <CampaignLog seq={seq} onOpen={setOpenEnrolment} />}
       {tab === 'steps' && <StepResults seq={seq} />}
       {tab === 'setup' && (
@@ -1544,7 +1591,8 @@ function CampaignDetail({ id, options, onChanged, onDeleted, onDuplicated, setTo
             setToast({ title: 'Activated', body: 'The first emails go out at their scheduled time.' })
           }} />
       )}
-      {openEnrolment && <HistoryDrawer seq={seq} enrolmentId={openEnrolment} onClose={() => setOpenEnrolment(null)} />}
+      {openEnrolment && <HistoryDrawer seq={seq} enrolmentId={openEnrolment} onClose={() => setOpenEnrolment(null)}
+        onChanged={() => { setListKey(n => n + 1); loadOverview() }} />}
       {confirmEnd && (
         <Modal onClose={() => setConfirmEnd(false)} title="End this campaign?"
           subtitle="Every club still in the sequence is stopped and its remaining emails are cancelled. This cannot be undone, and an ended campaign cannot be started again."

@@ -5028,6 +5028,8 @@ class CommsSequence(Base):
     goal_label = Column(Text, nullable=True)
     # No FKs to segments or templates on purpose: deleting one must not cascade into the history.
     goal_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 431: the optional "Leave when" rule. A club in this segment is not enrolled and leaves if enrolled.
+    leave_segment_id = Column(UUID(as_uuid=True), nullable=True)
     entry_segment_id = Column(UUID(as_uuid=True), nullable=True)
     recipient_mode = Column(Text, nullable=False, server_default="primary_admin", default="primary_admin")
     recipient_roles = Column(JSONB, nullable=False, server_default="[]", default=list)

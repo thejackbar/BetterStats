@@ -4602,6 +4602,8 @@ export const api = {
   commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),
   commsSeqResume: (id) => request(`/club-admin/comms/sequences/${id}/resume`, { method: 'POST' }),
   commsSeqEnd: (id) => request(`/club-admin/comms/sequences/${id}/end`, { method: 'POST' }),
+  commsSeqRemoveClub: (id, enrolmentId) =>
+    request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}/remove`, { method: 'POST' }),
   commsSeqRunNow: (id) => request(`/club-admin/comms/sequences/${id}/run-now`, { method: 'POST' }),
   commsSeqOverview: (id) => request(`/club-admin/comms/sequences/${id}/overview`),
   commsSeqRecipients: (id, { q = '', state = '', limit = 50, offset = 0 } = {}) => {

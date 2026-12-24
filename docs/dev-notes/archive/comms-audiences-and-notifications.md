@@ -1233,3 +1233,27 @@ Could not be checked from the sandbox: which of the three applied in production.
 
 Proof: `verify_comms_archived_club.py` now 38 passed. Against v9.177.5 as merged, the 5 new checks fail (Recipients still shows "Step 2 of 2" with a date; the archive route leaves both runs active; the paused campaign keeps the club). Still passing: `verify_comms_sequences` 102, `verify_comms_service_campaigns` 46, `verify_comms_recipients` 22, `verify_comms_step_recipients` 13, `verify_campaign_reregistration` 14, `verify_comms_live_edit` 32, `verify_comms_campaign_log` 32.
 
+## v9.178.0: the Leave when rule and removing one club
+
+Asked, after the archived-club fix: rather than only a remove button, a campaign should be able to define criteria that are checked before every step email to decide whether the club and its contacts leave the campaign, for example "trial has expired". Optional per campaign. And a "remove club from campaign" button as well.
+
+Built:
+- `leave_segment_id` on the campaign (migration 431, additive, one shared DDL list, lifespan mirror, ORM column). Setup field "Leave when (optional)" with "No rule" as the empty choice.
+- Engine: `leave_units`, `_end_left`, the entry exclusion in `_enrol`, the hold when the segment is gone, the activation check.
+- Removal: `remove_enrolment` in the engine and the route, `removed_keys`, the drawer button with an inline question, `can_remove` and `removed` in the reports.
+
+Decisions worth keeping:
+1. A removal does not end the club's trial. "Stop these emails" and "end my trial" are different requests, and the club that prompted this had a trial that had already expired.
+2. Goal beats leave when both are true in one pass: a club that bought is a win.
+3. A deleted leave segment holds sends. Carrying on without the check could email a club the rule was there to take out. The run note says so and Setup can clear the rule.
+4. The rule is read without the send gate. Under the gate a club whose only matching person had unsubscribed would never be seen to match.
+5. A club that left under the rule stays out when it stops matching, like any other finished run. A club the rule kept OUT at entry is enrolled once it stops matching.
+6. Removal is permanent for that campaign, including across a new registration. There is no "put back" control; if one is wanted it is a separate job.
+7. The Remove button lives in the history drawer, not on the Recipients row, because the whole row is a click target that opens the drawer.
+
+Test note: `verify_comms_archived_club.py` and the new suite step their clocks by two days. A one-day step only reached the next email when the suite happened to run late enough in the Perth day.
+
+Proof, real Postgres through the shipped engine, routes and reports: `verify_comms_leave_rule.py` 39 passed; `VERIFY_CONTROL=no_leave` fails 22; the same file against the commit before the feature fails 31. Still passing: `verify_comms_archived_club` 38, `verify_comms_sequences` 102, `verify_comms_service_campaigns` 46, `verify_comms_recipients` 22, `verify_comms_step_recipients` 13, `verify_campaign_reregistration` 14, `verify_comms_live_edit` 32, `verify_comms_campaign_log` 32, `verify_comms_duplicate` 25, `verify_comms_first_email_timing` 37. `audit_route_access.py` passes with the new route. Browser, production build, API stubbed: `verify_comms_leave_and_remove_browser.mjs` 21 passed (exact bodies on the wire, the has-button and no-button pair, 390px); `verify_comms_campaigns_browser.mjs` 131 passed after its entry-segment selector was narrowed (the new select lists the same segments and comes first). The browser suite was not run against the previous commit because neither control exists there.
+
+Not run: the alembic upgrade itself (the DDL statements were run twice through the suite's harness instead).
+
