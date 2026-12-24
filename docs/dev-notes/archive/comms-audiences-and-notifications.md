@@ -1280,3 +1280,26 @@ Not run: the alembic upgrade itself (the DDL statements were run twice through t
 - Still passing: `verify_primary_admin_segment` 109, `verify_comms_segments_merge` 97, `verify_admin_person_segments` 27, `verify_comms_segment_summary` 12, `verify_teaser_pictures_segment` 45, `verify_comms_segment_shows_optouts` 14, `verify_comms_leave_rule` 39, `verify_comms_sequences` 102, `verify_comms_recipients` 22, and `verify_segments_merge_browser.mjs` 53.
 - `verify_club_trial_segments`: 72 passed, 1 failed ("the batched send and the one-at-a-time preview agree for every club"). The same check fails with this change stashed, so it predates it. Not investigated here.
 
+## v9.178.2: the "ended early" trial state
+
+**Asked:** with "Leave when: BetterStats trial expired", every club leaves the campaign the moment its trial ends, so a step timed for n days after the trial never sends. What is wanted is the club whose trial ended before its full period.
+
+**Why it could not be read from what was stored.** Ending a trial early moves `trial_ends_at` back (`set_trial_end_billing`), which is the same row a natural expiry leaves. Comparing the length to the club's default trial days is wrong for an extended trial (`extend_trial_for_org` with `reset_start` gives a shorter fresh run) and impossible for a removed module (`remove_module` deletes the row).
+
+**What was built.**
+- Table `module_trial_early_ends` (organisation, module key, `ended_at`, `how`: `end_moved`, `removed`, `cancelled`). Migration 432, shared DDL list, lifespan mirror, ORM model (so the football database gets it from `create_all`).
+- Writer `trial_early_end.note`, called from `set_trial_end_billing` (running trial, new end earlier than the old one; dated at the new end, or now if that is past), `remove_module` (running trial) and `set_status` (running trial set to cancelled). Added to the caller's session through `object_session(org)`, so it commits or rolls back with the change. It covers the Super Admin PATCH and DELETE on a club's module, the Core cascade, the overrides reconcile, the module action queue's cancel and the club's own cancel, because all of them go through those functions.
+- Reader `trial_early_end.early_end_exists`: a record counts when its date has passed and no row for that module is paid, and no trial row for it ends after the record or is open ended. Extending, restarting, moving the end later or buying therefore clear it with no write.
+- Segment states: `module_trial "<module>:ended_early"` (module not running now, and a counting record for its keys) and `trial_status "ended_early"` (no trial running at the club, and a counting record for any module). The screen lists "ended early" in `TRIAL_STATES`.
+
+**Limits.**
+- Nothing before this release is recorded. A trial ended earlier reads `expired` or `none` as before.
+- A trial that is started with a short length on purpose, then runs out, is not "ended early": nobody moved its end.
+- Pausing a trial is not recorded.
+
+**Proof.**
+- `backend/verification/verify_trial_ended_early.py`: 18 passed on a real Postgres, driving the shipped `module_subscriptions` functions. `VERIFY_CONTROL=no_record` (the writer switched off) fails 6. The DDL is run twice in the harness. The alembic upgrade itself was not run.
+- `frontend/verification/verify_module_trial_rule_browser.mjs`: 20 passed on the production build.
+- Still passing: `verify_module_trial_and_is_not` 27, `verify_comms_leave_rule` 39, `verify_primary_admin_segment` 109, `verify_comms_tier_follows_subscription` 48, `verify_invoice_billing` 103, `verify_lapsed_trial_is_new` 43, `verify_manual_core_checkout` 53, `verify_trial_extension_request` 37, `verify_trial_summary` 54, `verify_trial_days_calendar` 34, `verify_returning_admin_reregister` 27, `verify_segments_merge_browser.mjs` 53.
+- Not run: five suites that need a separate `DATABASE_URL` harness (`verify_association_socials`, `verify_club_teaser_archived`, `verify_directory_note`, `verify_player_kit`, `verify_render_returning_only`).
+

@@ -1051,6 +1051,22 @@ class OrgModuleSubscription(Base):
     organisation = relationship("Organisation", back_populates="module_subscriptions")
 
 
+class ModuleTrialEarlyEnd(Base):
+    """A module's trial was cut short (migration 432, services/trial_early_end_ddl.py).
+
+    Append-only. Written by services/trial_early_end.note when a running trial's end date is moved
+    earlier, the module is removed, or the trial is cancelled. Whether a row still counts is derived
+    on read (services/trial_early_end.early_end_exists); rows are never updated or cleared."""
+    __tablename__ = "module_trial_early_ends"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    module_key = Column(Text, nullable=False)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=False)
+    how = Column(Text, nullable=False)  # end_moved | removed | cancelled
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class ModuleActionRequest(Base):
     """A request to change a club's module entitlement, actioned by a super admin
     (migration 119). A request never changes entitlement on its own — it queues an
