@@ -19,6 +19,12 @@ import { api } from '../../../lib/api'
 
 const STAT_OPS = [['gte', 'at least'], ['lte', 'at most'], ['eq', 'equal to']]
 const IS_OP = [['eq', 'is']]
+// "is" and "is not", for the pick-one club fields the server can negate
+// (comms_segments.DIR_NEGATABLE_FIELDS). "is not" is every other club, including
+// the ones the field has no answer for. Keep the two lists in step: an op the
+// server does not know is read as "is".
+const IS_ISNT_OPS = [['eq', 'is'], ['neq', 'is not']]
+const TRIAL_STATES = [['in_trial', 'running now'], ['expired', 'expired'], ['none', 'no trial on record']]
 const YESNO = [['yes', 'yes'], ['no', 'no']]
 
 // The six modules a prospect can trial / request, by entitlement key.
@@ -179,7 +185,7 @@ export const DIRECTORY_FIELD_DEFS = {
     ops: [['in', 'is any of'], ['not_in', 'is none of']],
   },
   customer_status: {
-    label: 'Customer status', input: 'select', ops: IS_OP,
+    label: 'Customer status', input: 'select', ops: IS_ISNT_OPS,
     options: [['none', 'not a customer'], ['trial', 'on a trial'], ['active', 'active customer'], ['lapsed', 'lapsed / paused']],
   },
   // The DEFINITIVE paying-subscriber signal, distinct from Customer status
@@ -211,18 +217,24 @@ export const DIRECTORY_FIELD_DEFS = {
   // audience was picked on. A club with no tracked trial has no day count and
   // so can never be caught by a bound on its own.
   trial_status: {
-    label: 'Club trial', input: 'select', ops: IS_OP,
-    options: [['in_trial', 'is running now'], ['expired', 'has expired'], ['none', 'no trial on record']],
+    label: 'Club trial', input: 'select', ops: IS_ISNT_OPS, options: TRIAL_STATES,
+  },
+  // One module's trial, read live off that module's own trial rows. "Club trial"
+  // answers for the club as a whole, so it cannot see one module's trial ending
+  // while the others run on. The value is "<module>:<state>".
+  module_trial: {
+    label: 'Module trial', input: 'pair', ops: IS_ISNT_OPS,
+    first: MODULE_OPTS, firstPlaceholder: 'module…', options: TRIAL_STATES,
   },
   trial_days_left: { label: 'Days left in trial', input: 'number', ops: STAT_OPS },
   trial_days_since_expiry: { label: 'Days since trial expired', input: 'number', ops: STAT_OPS },
   directory_status: {
-    label: 'Directory status', input: 'select', ops: IS_OP,
+    label: 'Directory status', input: 'select', ops: IS_ISNT_OPS,
     options: [['new', 'new'], ['enriched', 'enriched'], ['contacted', 'contacted'], ['onboarded', 'onboarded'], ['suppressed', 'suppressed']],
   },
-  club_state: { label: 'Club state', input: 'select', ops: IS_OP, optionsKey: 'states' },
-  association: { label: 'Association', input: 'select', ops: IS_OP, optionsKey: 'associations' },
-  country: { label: 'Country', input: 'select', ops: IS_OP, optionsKey: 'countries' },
+  club_state: { label: 'Club state', input: 'select', ops: IS_ISNT_OPS, optionsKey: 'states' },
+  association: { label: 'Association', input: 'select', ops: IS_ISNT_OPS, optionsKey: 'associations' },
+  country: { label: 'Country', input: 'select', ops: IS_ISNT_OPS, optionsKey: 'countries' },
   page_views: { label: 'Page views', input: 'number', ops: STAT_OPS },
   distinct_visitors: { label: 'Users viewing', input: 'number', ops: STAT_OPS },
   engagement_score: { label: 'Engagement score', input: 'number', ops: STAT_OPS },
@@ -390,6 +402,29 @@ function Row({ o, checked, onToggle }) {
   )
 }
 
+// A value made of two picks, stored as "<first>:<second>" (Module trial: which
+// module, then where its trial stands). Half a pick is kept as "core:" or
+// ":expired" so the other select does not reset; the server reads either as no
+// condition yet, the same as an unpicked select.
+function PairValue({ def, value, onChange, inputCls }) {
+  const [a = '', b = ''] = String(value || '').split(':')
+  const set = (na, nb) => onChange(na || nb ? `${na}:${nb}` : '')
+  return (
+    <>
+      <select value={a} onChange={e => set(e.target.value, b)} aria-label="Module"
+        className={`${inputCls} max-w-[200px]`}>
+        <option value="">{def.firstPlaceholder || 'choose…'}</option>
+        {def.first.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      <select value={b} onChange={e => set(a, e.target.value)} aria-label="Trial state"
+        className={`${inputCls} max-w-[200px]`}>
+        <option value="">choose…</option>
+        {def.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </>
+  )
+}
+
 // One `field · operator · value · remove` row. `inputCls` lets a caller dress
 // the controls in its own screen's language.
 export function RuleRow({ rule, defs, opts, onChange, onRemove, inputCls = 'px-2 py-1.5 rounded bg-pb-surface2 text-pb-text border pb-hairline text-sm' }) {
@@ -417,6 +452,9 @@ export function RuleRow({ rule, defs, opts, onChange, onRemove, inputCls = 'px-2
         <MultiSelectValues options={optionsFor(def, opts)} inputCls={inputCls}
           selected={Array.isArray(rule.value) ? rule.value : (rule.value ? [rule.value] : [])}
           onChange={(vals) => onChange({ ...rule, value: vals })} />
+      ) : def.input === 'pair' ? (
+        <PairValue def={def} value={rule.value} inputCls={inputCls}
+          onChange={(v) => onChange({ ...rule, value: v })} />
       ) : def.input === 'select' ? (
         <select value={rule.value} onChange={e => onChange({ ...rule, value: e.target.value })}
           className={`${inputCls} max-w-[200px]`}>

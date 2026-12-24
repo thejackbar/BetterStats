@@ -133,19 +133,31 @@ DIR_CLUB_FIELDS = {"club_state", "association", "country", "directory_status", "
 # 7 days", "expired in the last month"). A club with no tracked trial has no
 # number, so it can never be swept into either by a bound alone.
 DIR_TRIAL_FIELDS = {"trial_status", "trial_days_left", "trial_days_since_expiry"}
+# Where ONE module's trial stands at the club, read live off that module's own subscription
+# rows. ``trial_status`` answers for the club as a whole (its latest end date across every
+# module), so it cannot see a club whose BetterStats trial was ended while the others run on.
+# The rule value is "<billable module>:<state>", e.g. "core:in_trial".
+DIR_MODULE_TRIAL_FIELDS = {"module_trial"}
+MODULE_TRIAL_STATES = ("in_trial", "expired", "none")
+# Pick-one club fields that take "is not" (op ``neq``) as well as "is". Every one is a fact
+# about the club, so the negation is "every other club": see ``_negate``. A yes/no field
+# already has its opposite as a value and a multi-select is "any of", so neither is here.
+DIR_NEGATABLE_FIELDS = {"trial_status", "module_trial", "customer_status",
+                        "directory_status", "club_state", "association", "country"}
 # Numeric club-level metrics: page views / distinct visitors (from the same
 # UTM-resolved usage_events attribution the Club Directory + engagement score
 # use) and the cached engagement score. gte/lte only (no strict < / >
 # — mirrors the Club Directory's own engagement-score filter).
 DIR_METRIC_FIELDS = {"page_views", "distinct_visitors", "engagement_score"}
 DIRECTORY_FIELDS = (DIR_YESNO_FIELDS | DIR_CLUB_FIELDS | DIR_METRIC_FIELDS
-                    | DIR_TRIAL_FIELDS | DIR_PICK_FIELDS | DIR_TEASER_FIELDS)
+                    | DIR_TRIAL_FIELDS | DIR_PICK_FIELDS | DIR_TEASER_FIELDS | DIR_MODULE_TRIAL_FIELDS)
 # Directory fields that need the linked MarketingClub joined in (visited_page
 # correlates a usage_events row on marketing_clubs.utm_code; the trial/demo
 # fields read marketing_clubs columns; the metric fields read/join off it too).
 _DIR_MC_FIELDS = {"club_state", "association", "country", "directory_status", "customer_status",
                   "is_subscriber", "trial_kind", "is_trialing", "requested_trial", "had_demo",
-                  "visited_page", "primary_admin"} | DIR_METRIC_FIELDS | DIR_TRIAL_FIELDS | DIR_DEAL_FIELDS
+                  "visited_page", "primary_admin"} | DIR_METRIC_FIELDS | DIR_TRIAL_FIELDS | DIR_DEAL_FIELDS \
+    | DIR_MODULE_TRIAL_FIELDS
 # Directory fields that read the CUSTOMER Organisation the prospect converted
 # into (joined via marketing_clubs.existing_org_id): customer_status reads its
 # subscription_status, is_subscriber its live Stripe subscription id, trial_kind
@@ -670,6 +682,48 @@ def _trial_condition(rule: dict, trials):
     return None
 
 
+def _module_trial_condition(rule: dict):
+    """A WHERE clause for "Module trial": where ONE billable module's trial stands at the club.
+
+    The value is ``"<module>:<state>"``. The module is a billable key (``core``, ``select``, ``socials``,
+    ``admin``, ``iq``, ``fantasy``); BetterAdmin is several entitlement keys that trial together, and it is
+    running if any of them is. The state is the same three ``trial_status`` has, by the same reading
+    (``club_trial_window.days_left_sql``; a trial row with no end date is running):
+
+      in_trial   a trial row for the module whose end has not passed
+      expired    a trial row for the module, and none of them still running
+      none       no trial row for the module at all (never trialled it, bought it, or it was removed)
+
+    Correlated EXISTS on the club's organisation, so it needs the MarketingClub join and nothing else. An
+    unknown module or state returns None, like every other vocabulary field."""
+    from app.auth.modules import BILLABLE_MODULES, STATUS_TRIAL, expand_billing_module
+    from app.models.db import OrgModuleSubscription
+    module, _, state = _vocab((rule or {}).get("value")).partition(":")
+    if module not in BILLABLE_MODULES or state not in MODULE_TRIAL_STATES:
+        return None
+    keys = list(expand_billing_module(module))
+    m = aliased(OrgModuleSubscription)
+    mine = [m.organisation_id == MarketingClub.existing_org_id, m.module_key.in_(keys), m.status == STATUS_TRIAL]
+    on_record = exists().where(*mine)
+    running = exists().where(*mine, or_(m.trial_ends_at.is_(None),
+                                         club_trial_window.days_left_sql(m.trial_ends_at) >= 0))
+    if state == "in_trial":
+        return running
+    if state == "expired":
+        return and_(on_record, ~running)
+    return ~on_record
+
+
+def _negate(rule: dict, cond):
+    """Apply "is not" (op ``neq``) to a pick-one club field's condition: every club the "is" form does
+    NOT match. NULL-safe, so a club the "is" form cannot answer for (no trial row, no customer org) counts
+    as not matching and is therefore IN the "is not" audience. A condition that resolved to nothing (an
+    unpicked or unknown value) stays nothing: it is never turned into "everyone"."""
+    if cond is None or (rule or {}).get("op") != "neq" or (rule or {}).get("field") not in DIR_NEGATABLE_FIELDS:
+        return cond
+    return ~func.coalesce(cond, false())
+
+
 def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_tokens=None):
     """A WHERE clause for one directory (outreach) field. ``cust`` is the aliased
     customer Organisation (joined via the marketing club's existing_org_id), only
@@ -684,6 +738,8 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_toke
     op = (rule or {}).get("op")
     if field in DIR_TRIAL_FIELDS:
         return _trial_condition(rule, trials)
+    if field in DIR_MODULE_TRIAL_FIELDS:
+        return _module_trial_condition(rule)
 
     if field == "exported":
         return CommsContact.marketing_club_id.isnot(None) if _yes(val) else CommsContact.marketing_club_id.is_(None)
@@ -1087,7 +1143,7 @@ async def build_query(session: AsyncSession, club, definition: dict, *, sendable
     pairs = []
     for rule in rules:
         if rule["field"] in DIRECTORY_FIELDS:
-            cond = _directory_condition(rule, cust, visits, trials, teaser_tokens)
+            cond = _negate(rule, _directory_condition(rule, cust, visits, trials, teaser_tokens))
             # A _DIR_MC_FIELDS condition is a fact about a PROSPECT CLUB. The
             # MarketingClub join is LEFT OUTER (so an OR branch on a contact-level
             # field — emailed, contact_is — still sees a contact with no linked

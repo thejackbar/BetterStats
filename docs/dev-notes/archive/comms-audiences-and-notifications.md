@@ -1257,3 +1257,26 @@ Proof, real Postgres through the shipped engine, routes and reports: `verify_com
 
 Not run: the alembic upgrade itself (the DDL statements were run twice through the suite's harness instead).
 
+## v9.178.1: Module trial, and "is not" on segments
+
+**Asked:** a segment condition for "the club started a trial on every module and only the BetterStats trial was ended", and why a condition could not be set to "is not".
+
+**Why nothing could answer it.** `trial_status` ("Club trial") joins `club_trial_window.trial_window_subquery`, which takes `max(trial_ends_at)` over every trial row the club holds, so a club with BetterStats ended and the rest running reads `in_trial`. `is_trialing` ("Is trialing module") is per module but reads `marketing_clubs.trial_modules`, a list written by the directory and CRM screens that no trial expiry or removal updates. No pick-one field had a negative operator; only the multi-selects with `not_in` did.
+
+**What was built.**
+- `module_trial`: `comms_segments._module_trial_condition`. Value `"<billable module>:<in_trial|expired|none>"`. Correlated EXISTS on `org_module_subscriptions` for the club's organisation, status `trial`, the keys from `expand_billing_module`. Running is "end date not passed, or no end date", by `club_trial_window.days_left_sql`, the same reading `trial_status` uses. Expired is "a trial row exists and none is running". None is "no trial row".
+- `neq`: `comms_segments._negate`, called once in `build_query` around `_directory_condition`, for `DIR_NEGATABLE_FIELDS` = `trial_status`, `module_trial`, `customer_status`, `directory_status`, `club_state`, `association`, `country`.
+- Screen: `segmentFields.jsx` gets `IS_ISNT_OPS`, the `module_trial` field with a new `pair` input (`PairValue`, two selects stored as one string), and shorter `trial_status` labels ("running now", "expired") so they read after either operator. Stored values did not change.
+- No migration. A saved segment is unchanged.
+
+**Things worth knowing.**
+- Removing a module deletes its row (`module_subscriptions.remove_module`), so "removed" is indistinguishable from "bought" and "never trialled" on this field: all three are `none`. "Ended early by moving the end date back" is `expired`. A segment for "trial ended early or removed" is `trial_status is in_trial` AND `module_trial <module> is not in_trial`, which also catches a club that bought the module; add a customer rule to drop those.
+- "Started a trial" (`trial_kind`) reads `organisations.onboarding_method`, so it stays true after expiry and removal.
+- A half-picked pair (`core:`) is no condition, like an unpicked select. Under AND that means the rule narrows to directory clubs and nothing more; it never becomes its opposite under "is not".
+
+**Proof.**
+- `backend/verification/verify_module_trial_and_is_not.py`: 27 passed on a real Postgres. With the previous `comms_segments.py` 23 fail and 4 pass.
+- `frontend/verification/verify_module_trial_rule_browser.mjs`: 18 passed on the production build with the API stubbed (exact rules on the resolve wire, 390px, the club builder offers neither trial field).
+- Still passing: `verify_primary_admin_segment` 109, `verify_comms_segments_merge` 97, `verify_admin_person_segments` 27, `verify_comms_segment_summary` 12, `verify_teaser_pictures_segment` 45, `verify_comms_segment_shows_optouts` 14, `verify_comms_leave_rule` 39, `verify_comms_sequences` 102, `verify_comms_recipients` 22, and `verify_segments_merge_browser.mjs` 53.
+- `verify_club_trial_segments`: 72 passed, 1 failed ("the batched send and the one-at-a-time preview agree for every club"). The same check fails with this change stashed, so it predates it. Not investigated here.
+
