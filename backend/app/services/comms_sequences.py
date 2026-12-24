@@ -491,6 +491,22 @@ async def goal_units(s: AsyncSession, org, seq, units: list[tuple], cache: dict)
     return set(), None
 
 
+#: Why an enrolment ended when its club was archived. Read by the Recipients tab and the Log.
+ARCHIVED_REASON = "The club has been archived, so it left the campaign and its remaining emails were cancelled."
+
+
+async def archived_units(s: AsyncSession, units: list[tuple]) -> set:
+    """Which of ``units`` (``(unit_key, marketing_club_id)``) belong to a club that is archived now. Read on every
+    pass, so a club archived halfway through a campaign stops at its next email. A club-less contact is never in it."""
+    club_ids = [c for _, c in units if c]
+    if not club_ids:
+        return set()
+    gone = set((await s.execute(
+        select(MarketingClub.id).where(MarketingClub.id.in_(comms_segments.archived_club_ids()),
+                                       MarketingClub.id.in_(club_ids)))).scalars().all())
+    return {k for k, c in units if c in gone}
+
+
 def goal_reason(seq) -> str:
     if seq.goal_kind == "paid_module":
         return "The club has bought a module (live Stripe subscription or an active paid module)."
@@ -1030,7 +1046,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
     now = now or datetime.now(timezone.utc)
     sid = _uuid_or_none(seq_id)
     summary = {"enrolled": 0, "sent": 0, "failed": 0, "skipped": 0, "goal_reached": 0,
-               "completed": 0, "held": 0, "note": None}
+               "completed": 0, "held": 0, "archived": 0, "note": None}
     provider = provider or get_email_provider()
     live = getattr(provider, "name", "console") != "console"
     plans: list = []
@@ -1100,6 +1116,7 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
             s, org, seq, [(e.unit_key, e.marketing_club_id) for e in enrols], cache)
         if gproblem:
             notes.append(gproblem)
+        archived = await archived_units(s, [(e.unit_key, e.marketing_club_id) for e in enrols])
 
         # Decide every enrolment's next action. A skipped step can leave the next one due in the
         # same pass, so each club is walked until it has something to wait for or send.
@@ -1108,6 +1125,12 @@ async def run_sequence(seq_id, *, now: Optional[datetime] = None, provider=None,
             w = windows.get(org_of.get(e.marketing_club_id))
             for _ in range(len(steps) + 2):
                 if e.status != "active":
+                    break
+                if e.unit_key in archived:
+                    # Checked before the goal and before anything is sent: a club that has been archived
+                    # gets nothing more, whatever step it was waiting for.
+                    _end_archived(s, seq, e, steps, now)
+                    summary["archived"] += 1
                     break
                 if e.unit_key in at_goal:
                     await _end_goal(s, seq, e, steps, now)
@@ -1361,6 +1384,17 @@ async def _end_goal(s, seq, e, steps, now) -> None:
     _event(s, seq, e, "goal_reached", reason=why, at=now,
            criteria={"goal_kind": seq.goal_kind, "goal_label": seq.goal_label})
     e.status, e.ended_at, e.end_reason, e.next_due_at = "goal_reached", now, "Goal reached", None
+    e.hold_reason = None
+
+
+def _end_archived(s, seq, e, steps, now) -> None:
+    """The club was archived: it leaves the campaign and every step it had left is recorded as cancelled.
+    It is not reopened if the club is restored; a club that registers again starts afresh (``scan_rolling``)."""
+    for i in range(e.next_step, len(steps)):
+        _event(s, seq, e, "cancelled", step=i, step_name=steps[i].get("name"),
+               reason="Cancelled: the club has been archived.", at=now)
+    _event(s, seq, e, "stopped", reason=ARCHIVED_REASON, at=now, criteria={"left_because": "club_archived"})
+    e.status, e.ended_at, e.end_reason, e.next_due_at = "stopped", now, "Club archived", None
     e.hold_reason = None
 
 

@@ -973,7 +973,7 @@ function Overview({ seq, ov }) {
       {ov.last_run_at && (
         <div className="text-[12.5px] text-pb-faint">Last run {fmtWhen(ov.last_run_at, seq.timezone)}{ov.last_run_note ? `. ${ov.last_run_note}` : ''}</div>
       )}
-      {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped when the campaign ended or paused for good.</div>}
+      {ov.stopped > 0 && <div className="text-[12.5px] text-pb-faint">{ov.stopped} club{ov.stopped === 1 ? ' was' : 's were'} stopped: the campaign was ended, or the club was archived. Recipients shows which.</div>}
       <UnreachableLine seq={seq} />
     </div>
   )
