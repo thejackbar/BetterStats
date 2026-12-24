@@ -1221,3 +1221,15 @@ Not built: marking a contact when its Club Admin account is removed from a live 
 
 Proof: `backend/verification/verify_comms_archived_club.py` 28 passed against real Postgres through the shipped engine, gate and Overview report. `VERIFY_CONTROL=no_archive_check` fails 20, and the same file run against the commit before the fix fails the same 20, including "NOTHING goes to anybody at the archived club" (both of the archived club's contacts were emailed). Still passing: `verify_comms_sequences.py` 102, `verify_comms_service_campaigns.py` 46, `verify_comms_recipients.py` 22, `verify_comms_step_recipients.py` 13, `verify_campaign_reregistration.py` 14, `verify_comms_segment_shows_optouts.py` 14, `verify_comms_optout.py` 20. The Overview wording change is one sentence and was not driven in a browser.
 
+## v9.177.5.1: an archived club still showed a scheduled email
+
+Reported the same day, after v9.177.5 was merged: AYC Harlequins, archived, still showed "Step 5 of 6" with a next email on 26 Dec on the campaign's Recipients tab.
+
+Why: v9.177.5 only ended an archived club's run inside `run_sequence`, so the stored enrolment row (`status`, `next_due_at`) stayed as it was until a pass ran on code that has the check. The Recipients tab prints that stored row. Three ways it stays stale: the new code is merged but not deployed, the ten-minute tick has not come round yet, or the campaign is paused and has no pass at all. In none of them would the email have gone on deployed code, because the check runs before every send, but the screen said it would.
+
+Built: `stop_archived_enrolments` (guide rule 69), called from the archive button and at the start of every tick, and the live read in `reports.recipients`.
+
+Could not be checked from the sandbox: which of the three applied in production. The first thing to confirm there is that the backend container was rebuilt after the merge.
+
+Proof: `verify_comms_archived_club.py` now 38 passed. Against v9.177.5 as merged, the 5 new checks fail (Recipients still shows "Step 2 of 2" with a date; the archive route leaves both runs active; the paused campaign keeps the club). Still passing: `verify_comms_sequences` 102, `verify_comms_service_campaigns` 46, `verify_comms_recipients` 22, `verify_comms_step_recipients` 13, `verify_campaign_reregistration` 14, `verify_comms_live_edit` 32, `verify_comms_campaign_log` 32.
+

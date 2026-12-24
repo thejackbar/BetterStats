@@ -176,6 +176,9 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
         for ev in (await s.execute(select(V).where(V.enrolment_id.in_(eids), V.event_type.in_(ATTEMPT_TYPES))
                                    .order_by(V.created_at))).scalars().all():
             events_by.setdefault(ev.enrolment_id, []).append(ev)
+    # Read live: a club archived since the last pass is shown as leaving, never as waiting for its next email.
+    archived = await eng.archived_units(s, [(r[0].unit_key, r[0].marketing_club_id) for r in rows
+                                            if r[0].status == "active"])
     steps = seq.steps or []
     last_sent = {k: next((x for x in reversed(v) if x.event_type == "sent"), None) for k, v in events_by.items()}
     deliv = await _delivery_by_recipient(s, [x.recipient_id for x in last_sent.values() if x])
@@ -194,6 +197,8 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
         total_steps = len(steps)
         if e.status != "active":
             step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped"}.get(e.status, e.status)
+        elif e.unit_key in archived:
+            step_txt = "Leaving: club archived"
         elif e.next_step < total_steps:
             step_txt = f"Step {e.next_step + 1} of {total_steps}: {steps[e.next_step].get('name')}"
         else:
@@ -207,8 +212,8 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
             "delivery": (deliv.get(ls.recipient_id) or "sent") if ls else None,
             "state": badge, "enrolment_status": e.status, "end_reason": e.end_reason,
             "current_step": step_txt,
-            "next_email_at": _iso(e.next_due_at) if e.status == "active" else None,
-            "hold_reason": e.hold_reason if e.status == "active" else None,
+            "next_email_at": _iso(e.next_due_at) if e.status == "active" and e.unit_key not in archived else None,
+            "hold_reason": e.hold_reason if e.status == "active" and e.unit_key not in archived else None,
             "sent": int(ns or 0), "failed": int(nf or 0), "skipped": int(nk or 0),
             "enrolled_at": _iso(e.enrolled_at), "cycle": e.cycle or None,
         })
