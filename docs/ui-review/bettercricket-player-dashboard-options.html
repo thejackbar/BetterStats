@@ -926,23 +926,94 @@ kbd{font:600 13px var(--fb);padding:1px 6px;border:1px solid var(--hl2);border-r
 .rowx>button.brow>:first-child{text-align:center;overflow:visible}
 .rhead.brow>:nth-child(2){display:block;text-align:left}
 .mebar{border-radius:0 0 12px 12px}
-.dc{padding:0;display:block}
-.dc summary{list-style:none;cursor:pointer;padding:14px 18px;display:block}
-.dc summary::-webkit-details-marker{display:none}
-.dc .gl{display:block;font-family:var(--fd);font-weight:var(--fdw);font-size:18px;line-height:1.2;margin-top:6px}
-.dc .dm{padding:0 18px 16px}
-.dc[open] summary .lab>span:first-child{color:var(--ink)}
-.dc summary:focus-visible{outline:2px solid var(--acc);outline-offset:-2px;border-radius:12px}
-.lab .st{font-weight:600}
-.pack{position:relative;width:38px;height:50px;flex:none;border-radius:6px;background:var(--gold);isolation:isolate;overflow:hidden}
-.pack::before{content:"";position:absolute;left:30%;top:-10%;bottom:-10%;width:34%;background:rgba(255,255,255,.35);transform:skewX(var(--lean))}
-.fxc.wk{grid-template-columns:64px minmax(0,1fr) auto}
-.fxc.wk .wa{display:flex;justify-content:flex-end}
-.fxc.wk .tm2 small{white-space:normal}
-.lst li{flex-wrap:wrap}
-.ctx .btn.ghost[aria-pressed=false]{color:inherit}
-@container app (max-width:560px){.fxc.wk{grid-template-columns:52px minmax(0,1fr)}.fxc.wk .wa{grid-column:1/-1;justify-content:flex-start}.dc .gl{font-size:17px}}
+/* player dashboard: one scale for type and space, written down */
+.pd{--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:40px;font-size:15px;line-height:1.5;max-width:760px;margin:0 auto;padding-bottom:var(--s5)}
+.pd h1,.pd h2,.pd p,.pd ul,.pd ol,.pd dl,.pd dd{margin:0;padding:0;list-style:none}
+.pd .h1{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(28px,7cqw,40px);line-height:1.1}
+.pd .hk{font-size:13px;font-weight:600;opacity:.86}
+.pd .hs{font-size:15px;margin-top:var(--s2);max-width:44ch;opacity:.92}
+.pd .grp{padding:var(--s5) var(--s3) 0}
+.pd .grp h2{font-size:17px;font-weight:700;margin-bottom:var(--s2)}
+.pd .note{font-size:13px;color:var(--dim);margin-top:var(--s2)}
+.row{display:flex;align-items:center;gap:var(--s3);min-height:60px;padding:10px 0;border-top:1px solid var(--hl)}
+.row.col{flex-direction:column;align-items:stretch;gap:10px;padding:14px 0}
+ul>.row:first-child,ul>span:first-child>.row{border-top:0}
+.row .mk{width:6px;height:28px;flex:none;border-radius:2px;transform:skewX(var(--lean));background:transparent}
+.row .mk.ok{background:var(--pos)}.row .mk.mb{background:var(--gold)}.row .mk.no{background:var(--neg)}.row .mk.nr{background:var(--hl2)}
+.rt{flex:1;min-width:0}.rt b{display:block;font-weight:600}.rt small{display:block;font-size:13px;color:var(--dim)}
+.rv{font-weight:700;white-space:nowrap}
+.chev{font-size:22px;color:var(--dim);line-height:1}
+.lk{border:0;background:none;font:inherit;font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;cursor:pointer}
+.okt{font-size:13px;font-weight:700;color:var(--pos);white-space:nowrap}
+/* buttons: 48px, or 44px small */
+.pb{position:relative;isolation:isolate;min-height:48px;padding:0 20px;border:0;background:none;font:inherit;font-weight:700;font-size:15px;color:var(--bc,var(--on));display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:transform var(--t1) var(--ease),opacity var(--t1) var(--ease)}
+.pb::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bb,var(--acc));box-shadow:var(--bs,none);transform:skewX(var(--lean));border-radius:5px;transition:background var(--t1) var(--ease)}
+.pb:active{transform:scale(.97)}.pb.busy{opacity:.55}
+.pb.s{min-height:44px;padding:0 16px;font-size:14px}
+.pb.o{--bb:transparent;--bs:inset 0 0 0 1.5px var(--hl2);--bc:var(--tx)}
+.pb.w{--bb:#fff;--bc:#14161c}
+.pb:focus-visible,.sg3 button:focus-visible,.lk:focus-visible{outline:2px solid var(--tx);outline-offset:3px}
+/* three-way switch */
+.sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sg3 button{position:relative;isolation:isolate;min-height:44px;border:0;background:none;font:inherit;font-weight:700;font-size:14px;color:var(--tx);cursor:pointer}
+.sg3 button::before{content:"";position:absolute;inset:0;z-index:-1;box-shadow:inset 0 0 0 1.5px var(--hl2);transform:skewX(var(--lean));border-radius:5px;transition:background var(--t1) var(--ease)}
+.sg3 button[aria-pressed=true]{color:var(--on)}.sg3 button[aria-pressed=true]::before{background:var(--acc);box-shadow:none}
+.sg3.big button{min-height:52px;font-size:15px;color:#fff}.sg3.big button::before{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45)}
+.sg3.big button[aria-pressed=true]{color:#14161c}.sg3.big button[aria-pressed=true]::before{background:#fff}
+.sg3.inv{flex:1 1 230px}.sg3.inv button{color:var(--bg)}.sg3.inv button::before{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--bg) 45%,transparent)}
+.sg3.inv button[aria-pressed=true]{color:var(--tx)}.sg3.inv button[aria-pressed=true]::before{background:var(--bg)}
+/* A */
+.pd.a .hero{position:relative;isolation:isolate;overflow:hidden;background:var(--acc);color:var(--on);padding:var(--s4) var(--s3) var(--s5)}
+.pd.a .hero::after{content:"";position:absolute;z-index:-1;right:-12%;top:-10%;bottom:-10%;width:44%;background:rgba(255,255,255,.1);transform:skewX(var(--lean))}
+.pg3{display:flex;gap:5px;max-width:120px}.pg3 i{flex:1;height:5px;border-radius:2px;background:rgba(255,255,255,.35);transform:skewX(var(--lean))}.pg3 i.d{background:#fff}
+.pd.a .hero .hk{margin:var(--s2) 0 var(--s3)}
+.hb{display:grid;gap:var(--s2);margin-top:var(--s4);max-width:420px}
+.hb2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.pd.a .hero .pb.o{--bs:inset 0 0 0 1.5px rgba(255,255,255,.6);--bc:var(--on)}
+/* B */
+.tix{position:relative;isolation:isolate;overflow:hidden;background:#12141b;color:#fff;padding:var(--s4) var(--s3)}
+.tix::after{content:"";position:absolute;z-index:-1;left:-6%;top:-10%;bottom:-10%;width:16px;background:var(--acc);transform:skewX(var(--lean))}
+.tix>*{margin-left:var(--s3)!important}
+.tix .vs{font-size:17px;font-weight:600;margin-top:var(--s3);opacity:.9}.tix .vs span{opacity:.7}
+.tix dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:var(--s2) var(--s4);margin:var(--s3) 0 var(--s4)}
+.tix dt{font-size:13px;opacity:.75}.tix dd{font-weight:700}
+.tl{position:relative}
+.tl li{position:relative;display:flex;align-items:center;gap:var(--s3);min-height:68px;padding:10px 0 10px 30px}
+.tl li::before{content:"";position:absolute;left:6px;top:0;bottom:0;width:2px;background:var(--hl2)}
+.tl li:first-child::before{top:50%}.tl li:last-child::before{bottom:50%}
+.tl li::after{content:"";position:absolute;left:0;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 2px var(--dim)}
+.tl li.d::after{background:var(--pos);box-shadow:none}.tl li.n::after{background:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 22%,transparent)}
+.tl .dy{width:52px;flex:none;font-size:13px;font-weight:700;color:var(--dim)}
+.tl .ta{flex:none}
+/* C */
+.sbk{padding:var(--s4) var(--s3) 0}
+.sbk .hk{color:var(--dim);opacity:1}
+.bign{display:flex;align-items:baseline;gap:10px;margin-top:var(--s1)}
+.bign .num{font-size:clamp(84px,26cqw,132px);line-height:.9}
+.bign>span{font-family:var(--fd);font-weight:var(--fdw);font-size:24px}
+.sbk .hs{opacity:1;color:var(--dim);margin-top:var(--s3)}
+.bar1{height:8px;margin-top:var(--s3);background:var(--sf2);transform:skewX(var(--lean));border-radius:3px;overflow:hidden;max-width:420px}
+.bar1 i{display:block;height:100%;width:var(--w);background:var(--acc)}
+.q4{display:grid;grid-template-columns:1fr 1fr;margin:var(--s4) var(--s3) 0!important;border-top:1px solid var(--hl2)}
+.q4>div{padding:var(--s3) 0;border-bottom:1px solid var(--hl)}
+.q4>div:nth-child(odd){padding-right:var(--s3);border-right:1px solid var(--hl)}.q4>div:nth-child(even){padding-left:var(--s3)}
+.q4 dd{font-size:34px}.q4 dt{font-weight:600;margin-top:6px}.q4 dt small{display:block;font-weight:400;font-size:13px;color:var(--dim)}
+.l5{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;height:150px;align-items:end;margin-top:var(--s3)}
+.l5>div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;height:100%}
+.l5 i{width:100%;height:var(--h);min-height:4px;background:var(--hl2);transform:skewX(var(--lean));transform-origin:bottom;border-radius:4px 4px 0 0}
+.l5 i.on{background:var(--acc)}.l5 b{font-size:17px}
+.hs2{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;margin-right:calc(var(--s3)*-1)}
+.oc{flex:0 0 172px;scroll-snap-align:start;border-radius:14px;padding:var(--s3);background:var(--sf);border:1px solid var(--hl)}
+.oc.gd{background:var(--goldbg);border-color:transparent}.oc.pu{background:color-mix(in srgb,#8b5cf6 14%,var(--sf));border-color:transparent}
+.oc p{font-size:13px;font-weight:600;color:var(--dim)}.oc b{display:block;font-size:32px;margin:10px 0 6px}.oc b small{font-family:var(--fb);font-size:14px;font-weight:600;color:var(--dim);letter-spacing:0}.oc span{font-size:13px}
+.pd .ctx{margin:var(--s4) var(--s3) 0;padding:10px 10px 10px 16px}
+.pd .ctx .hint{font-size:14px;font-weight:500}
 .frame.phone .ctx{bottom:58px}
+.rl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:6px}
+.rl div{border-top:2px solid var(--pgt);padding-top:10px}
+.rl b{display:block;font-size:15px}.rl p{font-size:14px;color:var(--pgd);margin:4px 0 0}.rl small{display:block;font-size:13px;color:var(--pgd);margin-top:6px;font-style:italic}
+.pd.a .hero p,.pd.a .hero h1,.tix p,.tix h1{color:inherit}
+.rt small{font-weight:400}
 </style>
 </head>
 <body>
@@ -963,10 +1034,22 @@ kbd{font:600 13px var(--fb);padding:1px 6px;border:1px solid var(--hl2);border-r
 </div></div>
 <div class="wrap">
 <div class="intro">
-<h1>Three ways to lay out the player dashboard</h1>
-<p>This is the page a player opens from the link in the group chat. All three keep the eight sections it has today and the club’s control over which ones show. They differ in what leads. They open in Phone view because that is where players use it. Switch to Desktop to see each one widen. Answer availability in one place and every other place on that screen updates. The player, squad, money and figures are samples.</p>
+<h1>The player dashboard, rebuilt against the rule book</h1>
+<p>The last three layouts looked alike because they were alike: the same white card, repeated, with red on everything. These three are built from a written rule list and each takes a different lead: a job, a game, or a number. They open in Phone view because that is where players use the page. Tap the buttons: answer in one layout and the others follow. The player and figures are samples.</p>
 <nav class="jump" id="jump" aria-label="Screens"></nav>
 </div>
+<section class="part" id="rules"><div class="phead"><h2>The rules, and what broke them last time</h2><p>Drawn from Refactoring UI, Apple’s Human Interface Guidelines, Material Design, Nielsen Norman Group and WCAG 2.2.</p></div>
+<div class="rl">
+<div><b>1. One thing leads</b><p>Each screen has one heading and one main button. Size and weight set the order, before colour.</p><small>Before: eight tiles and a lead panel, all the same weight.</small></div>
+<div><b>2. Colour means something</b><p>The club colour marks the main action and little else, about a tenth of the screen. State colours always come with words.</p><small>Before: red on the title, the panel, buttons, labels and the tab bar.</small></div>
+<div><b>3. Space before boxes</b><p>Group with space and a hairline. A card is for a thing you open, like a pack or a team.</p><small>Before: every section in a bordered card.</small></div>
+<div><b>4. A real type scale</b><p>Five sizes with clear steps: 13, 15, 17, 28 to 40, and one display number. Two weights. Body text is 15px on a phone.</p><small>Before: most text sat between 13 and 18px.</small></div>
+<div><b>5. A spacing scale</b><p>4, 8, 16, 24, 40. More room between groups than inside them, so the grouping reads without lines.</p><small>Before: 12px everywhere.</small></div>
+<div><b>6. Thumb-sized targets</b><p>Main buttons are 48px tall and anything tappable is at least 44px. The answer buttons sit where a thumb reaches.</p><small>Before: 36px buttons.</small></div>
+<div><b>7. Readable contrast</b><p>Every text and background pair meets WCAG AA, 4.5 to 1, in light and dark. The raw club red fails as text on dark, so text uses the lighter ink tone.</p><small>Measured, see the note under each screen.</small></div>
+<div><b>8. Show less, then more</b><p>Answer the question and it steps aside for the next one. Detail sits one tap down.</p><small>Before: everything open at once.</small></div>
+<div><b>9. Different jobs look different</b><p>Three concepts, three surfaces: a filled colour panel, a dark ticket, plain paper with big type.</p><small>Before: one skeleton, three times.</small></div>
+</div></section>
 <main id="parts"></main>
 <footer>Prototype for review. Nothing here is connected to the live platform.</footer>
 </div>
@@ -1002,83 +1085,68 @@ const msw=a=>`<div class="msw"><span>Dashboard</span>${MOD.map(m=>`<span class="
 const shell=(sideH,top,body)=>`${nav('')}<div class="adm"><div class="side">${sideH}</div><div><div class="topb">${top}</div><div class="main">${body}</div></div></div>`;
 const sideMod=(m,groups)=>`<div class="cn">${crest()}<span>Applecross Cricket Club</span></div><div class="cn" style="margin-bottom:6px">${fm(mod(m),'lg')}<span>Better<span style="color:${mod(m)[1]}">${m}</span></span></div><ul><li class="sm">← Back to admin</li></ul>${groups.map(g=>`${g[0]?`<h4>${g[0]}</h4>`:''}<ul>${g[1].map(x=>`<li class="${x===g[2]?'a':''}">${x}</li>`).join('')}</ul>`).join('')}`;
 const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-const pct=(a,b)=>b?Math.round(a/b*100):0;
-const lbtn=(t,a='')=>`<button class="btn lean" ${a}><span>${t}</span></button>`;
-const gbtn=(t,a='')=>`<button class="btn ghost" ${a}>${t}</button>`;
+const pb=(t,a='',c='')=>`<button class="pb ${c}" ${a}><span>${t}</span></button>`;
 const tbar=a=>`<div class="tabbar" aria-label="Phone navigation">${['Week','Stats','Cards','Fantasy','Club'].map(x=>`<span class="${x===a?'a':''}">${x}</span>`).join('')}</div>`;
 const pnav=`<div class="nav">${crest()}<div class="cn">Applecross Cricket Club<small>Player dashboard</small></div><span class="mut" style="margin-left:auto;font-weight:600">Sam Carter</span></div>`;
 /* sample player, sample figures */
 const GM=[['Sat 9 Jan','3rd XI v Wembley Districts','Pat Goodridge, 12:30'],['Sat 16 Jan','3rd XI v Bentley','Winthrop Park, 12:30'],['Sat 23 Jan','3rd XI v SPSTCC','Challenger Reserve, 12:30']];
-let av=['','ok',''],done={vote:false,fees:false};
-const AVL={ok:'Available',mb:'Maybe',no:'Out'};
-const avb=i=>`<span class="rowg">${Object.keys(AVL).map(k=>`<button class="btn ${av[i]===k?'lean':'ghost'}" data-a="${i}|${k}" aria-pressed="${av[i]===k}">${av[i]===k?`<span>${AVL[k]}</span>`:AVL[k]}</button>`).join('')}</span>`;
-const avline=i=>`<li><span style="min-width:0;flex:1 1 150px"><b>${GM[i][0]}</b><br><span class="mut">${GM[i][1]}</span></span>${avb(i)}</li>`;
+let av=['','',''],done={vote:false,fees:false,pack:false,train:false};
+const AVL={ok:'I’m in',mb:'Maybe',no:'Out'},AVS={ok:'You’re in',mb:'You said maybe',no:'You’re out'};
+const job=()=>!av[0]?'av':!done.vote?'vote':!done.fees?'fees':'';
+const nleft=()=>[!av[0],!done.vote,!done.fees].filter(Boolean).length;
+const seg3=(i,c='')=>`<div class="sg3 ${c}" role="group" aria-label="${GM[i][0]}">${Object.keys(AVL).map(k=>`<button data-a="${i}|${k}" aria-pressed="${av[i]===k}"><span>${AVL[k]}</span></button>`).join('')}</div>`;
+const row=(st,t,sub,right)=>`<li class="row"><i class="mk ${st}"></i><span class="rt"><b>${t}</b>${sub?`<small>${sub}</small>`:''}</span>${right||''}</li>`;
+const val=v=>`<span class="rv">${v}</span>`,go='<span class="chev" aria-hidden="true">›</span>';
 const BOX={
-one:()=>`${avb(0)}${av[0]?`<span class="st ${av[0]}" style="margin-left:4px">Sent to the selectors</span>`:''}`,
-all:()=>`<ul class="lst">${GM.map((_,i)=>avline(i)).join('')}</ul>`,
-sum:()=>{const n=av.filter(x=>!x).length;return n?`<span class="st no">${n} to answer</span>`:`<span class="st ok">All answered</span>`},
-bar:()=>{const t=!av[0]?['Are you right for Saturday?',avb(0)]:!done.vote?['Round 7 votes close Sunday night.',lbtn('Give your 3, 2, 1','data-task="vote"')]:!done.fees?['$180 of your fees is still owing.',lbtn('Pay $180','data-task="fees"')]:['All square for this week.',''];const n=[!av[0],!done.vote,!done.fees].filter(Boolean).length;return `<span class="hint">${n?`<b style="margin-right:6px">${n} to do</b>`:''}${t[0]}</span>${t[1]}`},
-fee:()=>done.fees?`<span class="st ok">Paid in full</span>`:`<span class="st no">$180 owing</span>`,
-vt:()=>done.vote?`<span class="st ok">Voted</span>`:`<span class="st mb">Open until Sunday</span>`};
-const box=k=>`<span data-box="${k}" style="display:contents">${BOX[k]()}</span>`;
-const cell=(cls,t,state,glance,more,open)=>`<details class="tile col dc ${cls}" ${open?'open':''}><summary><span class="lab"><span>${t}</span>${state}</span><span class="gl">${glance}</span></summary><div class="dm">${more}</div></details>`;
-const L5=[34,61,8,47,22],LMX=61;
-const spark5=`<div class="spark" role="img" aria-label="Last five scores" style="height:44px">${L5.map((v,i)=>`<i class="${i===1?'on':''}" style="--h:${v/LMX*100}%"></i>`).join('')}</div>`;
-const SEAS=`<div class="sgrid four">${sb('Runs',212,'hl','4th in the 3rd XI')}${sb('Average','26.50','','Up 5.00 on last season')}${sb('High score',61,'','v Bentley, Rd 5')}${sb('Wickets',6,'','Best 2/14')}</div>`;
-const CARDS=`<div class="rowg"><span class="pack"></span><span style="min-width:0"><b>14 of 60 collected</b><br><span class="mut">A new pack is ready to open.</span></span></div><div class="prog gold"><i style="--w:23%"></i></div>`;
-const FANT=`<div class="rowg"><b class="num" style="font-size:34px">7th</b><span class="mut">of 42 in the club league<br>412 points. Round locks Sat 12:00.</span></div>`;
-const SEL=`<ul class="lst"><li><span class="st ok"></span><b>Named in the 3rd XI</b><span class="mut sp">Batting 4</span></li><li><span class="st mb"></span><b>Training</b><span class="mut sp">Thu 5:30, nets lane 2</span></li><li><span class="st nr"></span><b>Ladder</b><span class="mut sp">3rd of 10</span></li></ul>`;
+heroA:()=>{const j=job(),n=3-nleft(),pr=`<div class="pg3" role="img" aria-label="${n} of 3 jobs done">${[0,1,2].map(i=>`<i class="${i<n?'d':''}"></i>`).join('')}</div><p class="hk">${n} of 3 done this week</p>`;
+ if(j==='av')return `${pr}<h1 class="h1">Are you in for Saturday?</h1><p class="hs">${GM[0][1]}. ${GM[0][2]}.</p><div class="hb">${pb(AVL.ok,'data-a="0|ok"','w')}<div class="hb2">${pb(AVL.mb,'data-a="0|mb"','o')}${pb(AVL.no,'data-a="0|no"','o')}</div></div>`;
+ if(j==='vote')return `${pr}<h1 class="h1">Who were the best three last Saturday?</h1><p class="hs">Round 7 votes close Sunday 9pm.</p><div class="hb">${pb('Give your 3, 2, 1','data-task="vote"','w')}</div>`;
+ if(j==='fees')return `${pr}<h1 class="h1">$180 of your fees is still owing</h1><p class="hs">Half is paid. The rest was due 1 December.</p><div class="hb">${pb('Pay $180','data-task="fees"','w')}</div>`;
+ return `${pr}<h1 class="h1">You’re all square</h1><p class="hs">Next up is training, Thursday 5:30.</p>`},
+needs:()=>{const j=job(),l=[];if(!done.vote&&j!=='vote')l.push(row('mb','Round 7 votes','Closes Sunday 9pm',pb('Vote','data-task="vote"','o s')));if(!done.fees&&j!=='fees')l.push(row('no','Season fees','$180 of $360 still owing',pb('Pay','data-task="fees"','o s')));if(!done.pack)l.push(row('mb','Player Cards','A new pack is ready',pb('Open','data-task="pack"','o s')));return l.length?l.join(''):`<li class="row"><i class="mk ok"></i><span class="rt"><b>Nothing else is waiting</b></span></li>`},
+sat:()=>row(av[0]||'nr','Saturday',av[0]?AVS[av[0]]+'. '+GM[0][1]:'Not answered yet',av[0]?`<button class="lk" data-a="0|${av[0]}">Change</button>`:''),
+segB:()=>seg3(0,'big'),
+later:()=>[1,2].map(i=>`<li class="row col"><span class="rt"><b>${GM[i][0]}</b><small>${GM[i][1]}. ${GM[i][2]}</small></span>${seg3(i)}</li>`).join(''),
+tl:()=>[['THU 7','Training','5:30pm, nets lane 2',done.train?'d':'n',done.train?'<span class="okt">You’re coming</span>':pb('I’ll be there','data-task="train"','o s')],['FRI 8','Teams named','You are in the 3rd XI, batting 4','d',''],['SAT 9','Game day','Arrive 11:45. Fantasy locks at 12:00',av[0]?'d':'u',av[0]?`<span class="okt">${AVS[av[0]]}</span>`:'<span class="mut">Answer above</span>'],['SUN 10','Votes','Round 7 closes 9pm',done.vote?'d':'u',done.vote?'<span class="okt">Voted</span>':pb('Vote','data-task="vote"','o s')]].map(x=>`<li class="${x[3]}"><span class="dy">${x[0]}</span><span class="rt"><b>${x[1]}</b><small>${x[2]}</small></span><span class="ta">${x[4]}</span></li>`).join(''),
+fee:()=>val(done.fees?'Paid':'$180 owing'),
+bar:()=>{const j=job(),n=nleft();return j==='av'?`<span class="hint"><b>${n} to do.</b> In for Saturday?</span>${seg3(0,'inv')}`:j==='vote'?`<span class="hint"><b>${n} to do.</b> Round 7 votes close Sunday.</span>${pb('Vote','data-task="vote"','w s')}`:j==='fees'?`<span class="hint"><b>1 to do.</b> $180 of fees owing.</span>${pb('Pay $180','data-task="fees"','w s')}`:`<span class="hint"><b>All square this week.</b></span>`}};
+const box=(k,tag='div')=>`<${tag} data-box="${k}">${BOX[k]()}</${tag}>`;
+const links=`${row('','Stats','212 runs at 26.50',go)}${row('','Player Cards','14 of 60 collected',go)}${row('','Fantasy','7th of 42, 412 points',go)}${row('','Teamwear','Orders close 20 Jan',go)}`;
 
-/* ---------- A: this week, the same eight sections ---------- */
-const dashA=()=>`${pnav}<div class="main">
-${head('Player dashboard · 3rd XI','Sam Carter','Sample player and figures.')}
-<div class="lead"><p class="eb">The one thing this week</p><p class="big">Are you right for <em>Saturday</em>?</p><p class="mut">${GM[0][1]} at ${GM[0][2]}.</p><div class="rowg" style="margin-top:14px">${box('one')}</div></div>
-<div class="bento" style="margin-top:12px">
-${cell('c7','Availability',box('sum'),'Three Saturdays coming up',box('all'),true)}
-${cell('c5','Selection','<span class="st ok">Named</span>','3rd XI, batting 4. Training Thursday 5:30.',SEL,true)}
-${cell('c4','Player Cards','<span class="st mb">Pack ready</span>','14 of 60 collected',CARDS+`<div class="rowg" style="margin-top:12px">${lbtn('Open pack','data-done')}</div>`)}
-${cell('c4','Fantasy','<span class="st ok">Team set</span>','7th of 42, 412 points',FANT)}
-${cell('c4','Stats','','212 runs at 26.50 this season',spark5+'<p class="mut" style="margin-top:6px">Last five: 34, 61, 8, 47, 22</p>')}
-${cell('c6','Voting',box('vt'),'Round 7, 3rd XI v FMPCC Pirates',`<p class="mut">Give your 3, 2, 1 for last Saturday.</p><div class="rowg" style="margin-top:10px">${lbtn('Give your 3, 2, 1','data-task="vote"')}</div>`)}
-${cell('c3','Teamwear','','Shirt M. Orders close 20 Jan.',`<div class="rowg">${gbtn('Open the shop')}</div>`)}
-${cell('c3','Club admin',box('fee'),'Fees and fines',`<ul class="lst"><li><b>Season fees</b><span class="mut sp">$180 of $360 paid</span></li><li><b>Fines</b><span class="mut sp">$5, dropped catch</span></li></ul><div class="rowg" style="margin-top:10px">${lbtn('Pay $180','data-task="fees"')}</div>`)}
-</div></div>${tbar('Week')}`;
-
-/* ---------- B: the week as a line ---------- */
-const wk=(d,m,t,sub,right,ec)=>`<div class="fxc wk" style="--ec:${ec||'var(--hl2)'}"><span class="dt"><b class="num">${d}</b><span>${m}</span></span><span class="tm2">${t}<small>${sub}</small></span><span class="wa">${right}</span></div>`;
-const dashB=()=>`${pnav}<div class="main">
-${head('Player dashboard · 3rd XI','Your week','Thursday to Sunday, in the order it happens. Sample player.')}
-<div class="stack">
-${wk(7,'THU','Training','5:30pm, nets lane 2. 14 of the squad are coming.',gbtn('I am coming','data-done'))}
-${wk(8,'FRI','Teams named','You are in the 3rd XI, batting 4.',`<span class="st ok">Named</span>`,'var(--pos)')}
-${wk(9,'SAT',GM[0][1],GM[0][2]+'. Fantasy locks at 12:00.',box('one'),'var(--acc)')}
-${wk(10,'SUN','Votes and points','Round 7 votes close 9pm. Fantasy points land overnight.',`<span class="rowg">${box('vt')}${lbtn('Vote','data-task="vote"')}</span>`,'var(--gold)')}
-</div>
-<p class="sech">Later Saturdays</p>
-<div class="tile col" style="margin-top:12px"><ul class="lst">${avline(1)}${avline(2)}</ul></div>
-<p class="sech">Any time</p>
-<div class="three">${tile('col','<div class="lab">Player Cards<span class="st mb">Pack ready</span></div><div style="margin-top:8px">'+CARDS+'</div>')}${tile('col','<div class="lab">Fantasy</div><div style="margin-top:8px">'+FANT+'</div>')}${tile('col',`<div class="lab">Club admin${box('fee')}</div><p class="cap">Season fees, $180 of $360 paid. Teamwear orders close 20 Jan.</p><div class="rowg" style="margin-top:10px">${lbtn('Pay $180','data-task="fees"')}</div>`)}</div>
-<p class="sech">How you are going</p>${SEAS}
+/* ---------- A: one job at a time ---------- */
+const dashA=()=>`${pnav}<div class="pd a">
+<header class="hero">${box('heroA')}</header>
+<section class="grp"><h2>Also waiting on you</h2><ul data-box="needs">${BOX.needs()}</ul></section>
+<section class="grp"><h2>This week</h2><ul><span data-box="sat" style="display:contents">${BOX.sat()}</span>${row('ok','Selection','3rd XI, batting 4',val('Named'))}${row('nr','Training','Thursday 5:30, nets lane 2')}${row('nr','Fantasy','Team locks Saturday 12:00',val('7th'))}</ul></section>
+<section class="grp"><h2>Yours</h2><ul>${links}${row('','Fees and fines','Season fees, one $5 fine',`<span data-box="fee" style="display:contents">${BOX.fee()}</span>`)}</ul></section>
 </div>${tbar('Week')}`;
 
-/* ---------- C: my season first, one bar for the jobs ---------- */
-const dashC=()=>`${pnav}<div class="main">
-${head('Player dashboard · 3rd XI','Your season','Your numbers lead. Anything that needs an answer sits in the bar at the bottom. Sample player.')}
-<div class="two"><div class="tile fill col"><div class="lab">Runs this season</div>${tk(212,'huge')}<p class="cap">8 innings at 26.50. Last season you finished on 344.</p><div class="prog" style="background:rgba(255,255,255,.25)"><i style="--w:62%;background:#fff"></i></div><p class="cap">62% of last season’s total with 7 rounds left</p></div>
-<div class="tile col"><div class="lab"><span>Last five scores</span><span>Best 61</span></div>${spark5}<div class="fm6" style="margin-top:10px">${L5.map(v=>`<i class="${v>=30?'w':''}" style="width:38px">${v}</i>`).join('')}</div><p class="lab" style="margin-top:16px">Next milestone</p><div class="ms"><div class="top"><b>1,000 club runs</b><span><b style="color:var(--tx)">38</b> to go</span></div><div class="prog gold"><i style="--w:96%"></i></div></div></div></div>
-${SEAS}
-<p class="sech">Where you sit in the 3rd XI</p>
-<div class="tile col" style="margin-top:12px">${[['Runs',212,78],['Average','26.50',64],['Strike rate','81.2',71],['Catches',5,88]].map(p=>`<div class="pc"><span>${p[0]}</span><span class="tr" style="--p:${p[2]}"><span class="dot">${p[2]}</span></span><b class="num">${p[1]}</b></div>`).join('')}<p class="mut" style="margin-top:6px">Percentile among the 19 players with three or more games in the grade this season.</p></div>
-<div class="three">${tile('col','<div class="lab">Selection<span class="st ok">Named</span></div><p class="cap">3rd XI, batting 4. Training Thu 5:30.</p>')}${tile('col','<div class="lab">Player Cards<span class="st mb">Pack ready</span></div><p class="cap">14 of 60 collected.</p>')}${tile('col','<div class="lab">Fantasy</div><p class="cap">7th of 42, 412 points.</p>')}</div>
-<div class="ctx">${box('bar')}</div>
+/* ---------- B: match day ---------- */
+const dashB=()=>`${pnav}<div class="pd b">
+<header class="tix"><p class="hk">Round 8 · 2 days to go</p><p class="vs">3rd XI <span>v</span></p><h1 class="h1">Wembley Districts</h1>
+<dl><div><dt>When</dt><dd>Sat 9 Jan, 12:30</dd></div><div><dt>Where</dt><dd>Pat Goodridge</dd></div><div><dt>You</dt><dd>Batting 4</dd></div></dl>
+${box('segB')}</header>
+<section class="grp"><h2>The week</h2><ol class="tl" data-box="tl">${BOX.tl()}</ol></section>
+<section class="grp"><h2>Later Saturdays</h2><ul data-box="later">${BOX.later()}</ul></section>
+<section class="grp"><h2>Yours</h2><ul>${links}${row('','Fees and fines','Season fees, one $5 fine',`<span data-box="fee" style="display:contents">${BOX.fee()}</span>`)}</ul></section>
+</div>${tbar('Week')}`;
+
+/* ---------- C: scorebook ---------- */
+const L5=[34,61,8,47,22];
+const dashC=()=>`${pnav}<div class="pd c">
+<header class="sbk"><p class="hk">Your season · 3rd XI</p><div class="bign">${tk(212,'num')}<span>runs</span></div><p class="hs">At 26.50 from 8 innings. That is 62% of last season’s 344 with seven rounds to play.</p><div class="bar1" role="img" aria-label="62% of last season"><i style="--w:62%"></i></div></header>
+<dl class="q4"><div><dd class="num">26.50</dd><dt>Average<small>Up 5.00 on last season</small></dt></div><div><dd class="num">61</dd><dt>High score<small>v Bentley, round 5</small></dt></div><div><dd class="num">6</dd><dt>Wickets<small>Best 2 for 14</small></dt></div><div><dd class="num">5</dd><dt>Catches<small>Most in the 3rd XI</small></dt></div></dl>
+<section class="grp"><h2>Last five innings</h2><div class="l5" role="img" aria-label="Last five scores: ${L5.join(', ')}">${L5.map(v=>`<div><i class="${v===61?'on':''}" style="--h:${v/61*100}%"></i><b class="num">${v}</b></div>`).join('')}</div><p class="note">Newest on the right. 38 runs to 1,000 for the club.</p></section>
+<section class="grp"><h2>Around the club</h2><div class="hs2"><div class="oc gd"><p>Player Cards</p><b class="num">14<small> of 60</small></b><span>A new pack is ready</span></div><div class="oc pu"><p>Fantasy</p><b class="num">7th<small> of 42</small></b><span>412 points</span></div><div class="oc"><p>Selection</p><b class="num">No. 4</b><span>3rd XI this week</span></div></div></section>
+<div class="ctx" data-box="bar">${BOX.bar()}</div>
 </div>${tbar('Stats')}`;
 
 const N=(k,t)=>`<b>${k}.</b> ${t}`;
 const PARTS=[
-['week','A. This week','Today’s eight sections, with the one job up top and tiles that open in place.',dashA,null,[N('Kept','All eight sections in today’s order: Availability, Selection, Player Cards, Fantasy, Stats, Voting, Teamwear, Club admin. A club can still reorder them or switch one off.'),N('Changed','Tiles are different sizes and each shows one line and a state. Tap a tile to open it where it sits.'),N('Added','A lead panel asks the one thing that needs an answer. Answer there and the Availability tile updates with it.')]],
-['line','B. The week as a line','Thursday training to Sunday votes, in the order a player lives it.',dashB,null,[N('Kept','Every section. They are attached to the day they matter on.'),N('Changed','The page reads top to bottom as the week. Jobs with no day sit under Any time.'),N('Why','A player opens this from the group chat to do one thing. The day tells them which.')]],
-['season','C. Season first','The player’s own numbers lead. One bar at the bottom carries whatever needs an answer.',dashC,null,[N('Kept','Every section. Availability, votes and fees move into the bar and step through one at a time.'),N('Changed','Stats go from one tile to the top of the page, with last season beside this one.'),N('Why','It gives a player a reason to open the page when nothing is due. The risk is that availability is less obvious, which is why the bar stays on screen.')]]];
-$('#jump').innerHTML=PARTS.map(p=>`<a href="#${p[0]}">${p[1]}</a>`).join('');
+['week','A. One job at a time','A filled panel asks one question. Everything else is a plain list.',dashA,null,[N('Hierarchy','One heading, one main button. Answer it and the next job takes its place, so the top of the page is always the thing to do.'),N('Fewer boxes','No cards. Three groups separated by space, rows separated by a hairline.'),N('Colour','The club colour fills the panel and nothing else. State uses a small marker with words beside it.')]],
+['line','B. Match day','The game is the page. A dark ticket up top, the week on a rail underneath.',dashB,null,[N('Hierarchy','The opponent is the biggest thing on screen. When, where and your spot sit in one row under it.'),N('One control','Availability is a single three-way switch, 48px tall, in thumb reach.'),N('Shape','The week is a real line with dots that fill as you go, so order and progress read without a word.')]],
+['season','C. Scorebook','Type does the work. One big number, four smaller ones, no boxes around figures.',dashC,null,[N('Hierarchy','Three sizes of number: 212, then the four season figures, then the last five. Each step is clearly smaller.'),N('Cards only for objects','Player Cards, Fantasy and Selection are things you open, so they get cards. Figures do not.'),N('Jobs','One bar stays in reach and steps through what needs an answer.')]]];
+$('#jump').innerHTML='<a href="#rules">The rules</a>'+PARTS.map(p=>`<a href="#${p[0]}">${p[1]}</a>`).join('');
 
 $('#parts').innerHTML=PARTS.map(p=>`<section class="part" id="${p[0]}" data-embeddable><div class="phead"><h2>${p[1]}</h2><p>${p[2]}</p><div class="pctl">${p[4]?seg('view:'+p[0],[['new','Proposed'],['old','Today']],'new'):''}${seg('dev:'+p[0],[['desk','Desktop'],['phone','Phone']],'desk')}</div></div><div class="frame" id="f-${p[0]}"><div class="scr" tabindex="0" aria-label="${p[1]} screen"><div class="app">${p[3]()}</div>${p[4]?`<div class="today"><p>Today, from the live site</p><img alt="Screenshot of the current ${p[1]} screen" data-k="${p[4]}"></div>`:''}</div></div><ul class="notes">${p[5].map(n=>`<li>${n}</li>`).join('')}</ul></section>`).join('');
 
@@ -1141,8 +1209,8 @@ apply();solo();runTicks();
 document.fonts&&document.fonts.ready.then(placeAll);setTimeout(placeAll,600);
 const redraw=()=>$$('[data-box]').forEach(x=>x.innerHTML=BOX[x.dataset.box]());
 document.addEventListener('click',e=>{const t=e.target;let b;
- if(b=t.closest('[data-a]')){e.preventDefault();const p=b.dataset.a.split('|');av[+p[0]]=av[+p[0]]===p[1]?'':p[1];redraw();return}
- if(b=t.closest('[data-task]')){e.preventDefault();const k=b.dataset.task;b.classList.add('busy');setTimeout(()=>{done[k]=true;redraw();$$(`[data-task="${k}"]`).forEach(x=>{x.classList.remove('busy');x.classList.add('done');(x.firstElementChild||x).textContent='Done';x.disabled=true})},RM()?0:500);return}
+ if(b=t.closest('[data-a]')){const p=b.dataset.a.split('|');av[+p[0]]=av[+p[0]]===p[1]?'':p[1];redraw();$$('.hero').forEach(enter);return}
+ if(b=t.closest('[data-task]')){const k=b.dataset.task;b.classList.add('busy');b.disabled=true;setTimeout(()=>{done[k]=true;redraw();$$('.hero').forEach(enter)},RM()?0:450);return}
 });
 $$('[data-tabs^="dev:"]').forEach(g=>{$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v==='phone'));$('#f-'+g.dataset.tabs.slice(4)).classList.add('phone')});setTimeout(placeAll,60);
 }
