@@ -1,0 +1,1592 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="light" data-club="red" data-font="club">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BetterCricket platform style</title>
+<meta name="claude:search" content="BetterCricket UI refresh prototype: clickable before and after screens for the club home, player page, leaderboards, records, admin home, BetterSelect, BetterSocials, StatLab and BetterIQ, on Applecross data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,300..800&family=Geist:wght@300;400;500;600;700&family=Montserrat:wght@300;400;500;600;700;800&display=swap">
+<style>
+*{box-sizing:border-box}
+html{color-scheme:light dark;-webkit-text-size-adjust:100%}
+:root{--pg:#eceef2;--pgt:#151821;--pgd:#525869;--pgl:#cfd3dc;--pgc:#fff;
+--bg:#f5f6f8;--sf:#fff;--sf2:#eef0f3;--hl:#e1e4ea;--hl2:#d0d4dd;--tx:#1b1e27;--dim:#4d5263;--faint:#636a7d;
+--pos:#0c7a4f;--neg:#c22a2a;--gold:#8a6410;--goldbg:#fbf1d6;
+--fd:'Montserrat',Arial,sans-serif;--fb:'Montserrat',Arial,sans-serif;--fdw:800;--fds:100%;--ls:-.02em}
+[data-mode=dark]{--pg:#07090e;--pgt:#eceef4;--pgd:#a3a9ba;--pgl:#2a3142;--pgc:#10141d;
+--bg:#0a0d14;--sf:#10141d;--sf2:#161b27;--hl:#1d2331;--hl2:#2b3345;--tx:#e6e8ef;--dim:#a2a8ba;--faint:#8a90a4;
+--pos:#3ad29a;--neg:#ff7d7d;--gold:#f2c867;--goldbg:#2a220f}
+[data-club=red]{--acc:#d4141f;--on:#fff;--ink:#d4141f}
+[data-club=navy]{--acc:#1f3f95;--on:#fff;--ink:#1f3f95}
+[data-club=green]{--acc:#0c6f47;--on:#fff;--ink:#0c6f47}
+[data-mode=dark][data-club=red]{--ink:#ff5a63}
+[data-mode=dark][data-club=navy]{--acc:#2f57c4;--ink:#8fb0ff}
+[data-mode=dark][data-club=green]{--acc:#0e8a58;--ink:#4fd69c}
+[data-font=geist]{--fd:'Geist',Arial,sans-serif;--fb:'Geist',Arial,sans-serif;--fdw:700;--ls:-.025em}
+[data-font=archivo]{--fd:'Archivo',Arial,sans-serif;--fb:'Geist',Arial,sans-serif;--fdw:800;--fds:118%;--ls:-.03em}
+body{margin:0;background:var(--pg);color:var(--pgt);font:15px/1.5 'Geist',system-ui,Arial,sans-serif;overflow-x:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,h4,p,ul,ol{margin:0;padding:0}
+ul,ol{list-style:none}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto;padding:0 20px}
+
+/* page chrome */
+.bar{position:sticky;top:0;z-index:30;background:var(--pgc);border-bottom:1px solid var(--pgl)}
+.bar .wrap{display:flex;align-items:center;gap:14px;min-height:56px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
+.bar b.t{font-weight:700;margin-right:auto;display:flex;align-items:center;gap:10px}
+.mark{display:inline-flex;gap:3px;align-items:flex-end;height:18px}
+.mark i{width:6px;background:var(--pgt);transform:skewX(var(--lean))}
+.mark i:last-child{background:#16c784}
+.sw{display:flex;gap:6px;align-items:center}
+.sw button{width:34px;height:34px;border-radius:8px;border:1px solid var(--pgl);background:var(--pgc);display:grid;place-items:center;padding:0}
+.sw button i{width:16px;height:16px;border-radius:50%}
+.sw button[aria-pressed=true]{border-color:var(--pgt);box-shadow:inset 0 0 0 1px var(--pgt)}
+.gbtn{height:34px;border-radius:8px;border:1px solid var(--pgl);background:var(--pgc);padding:0 12px;font-weight:600;font-size:14px}
+select.gbtn{padding-right:8px;max-width:100%}
+.intro{padding:44px 0 8px}
+.intro h1{font:800 clamp(30px,4.4vw,52px)/1.04 'Archivo',Arial,sans-serif;font-stretch:115%;letter-spacing:-.03em;max-width:18ch;text-wrap:balance}
+.intro p{max-width:66ch;margin-top:14px;color:var(--pgd);font-size:17px}
+.jump{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.jump a{text-decoration:none;border:1px solid var(--pgl);background:var(--pgc);border-radius:999px;padding:7px 14px;font-weight:600;font-size:14px}
+.jump a:hover{border-color:var(--pgt)}
+.part{padding:34px 0 10px;scroll-margin-top:60px}
+.phead{display:flex;align-items:flex-end;gap:10px 18px;flex-wrap:wrap;margin-bottom:12px}
+.phead h2{font:800 26px/1.1 'Archivo',Arial,sans-serif;font-stretch:115%;letter-spacing:-.02em}
+.phead p{color:var(--pgd);flex:1 1 320px;min-width:0;font-size:14px}
+.pctl{display:flex;gap:8px;flex-wrap:wrap}
+.seg{position:relative;display:inline-flex;background:var(--pgc);border:1px solid var(--pgl);border-radius:9px;padding:3px}
+.seg button{position:relative;z-index:1;border:0;background:none;padding:6px 12px;font-weight:600;font-size:14px;border-radius:6px;color:var(--pgd);min-height:32px}
+.seg button[aria-pressed=true]{color:var(--pgc)}
+.seg .ind{position:absolute;top:3px;bottom:3px;left:0;width:0;background:var(--pgt);border-radius:6px;transition:transform var(--t2) var(--ease),width var(--t2) var(--ease)}
+.frame{border:1px solid var(--pgl);border-radius:12px;background:var(--bg);overflow:hidden;margin:0 auto;transition:max-width var(--t2) var(--ease);max-width:100%;box-shadow:0 1px 0 rgba(0,0,0,.03),0 18px 40px -28px rgba(0,0,0,.35)}
+.frame.phone{max-width:390px}
+.scr{height:clamp(540px,calc(100vh - 190px),880px);overflow:auto;overscroll-behavior:contain;position:relative}
+.today{display:none;background:var(--bg)}
+.today img{display:block;width:100%;height:auto}
+.today p{padding:10px 14px;font-size:13px;color:var(--dim);background:var(--sf);border-bottom:1px solid var(--hl);position:sticky;top:0}
+.frame.old .today{display:block}
+.frame.old .app{display:none}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 26px;margin-top:14px;counter-reset:n}
+.notes li{counter-increment:n;padding-left:34px;position:relative;font-size:14px;color:var(--pgd)}
+.notes li::before{content:counter(n);position:absolute;left:0;top:1px;width:22px;height:22px;background:var(--pgt);color:var(--pgc);font-weight:700;font-size:13px;display:grid;place-items:center;transform:skewX(var(--lean))}
+.notes b{color:var(--pgt)}
+.notes a{text-decoration-color:var(--pgl);text-underline-offset:3px}
+body.solo .bar,body.solo .intro,body.solo .notes,body.solo .phead p,body.solo footer{display:none}
+body.solo .part{display:none;padding:10px 0 0}
+body.solo .part.on{display:block}
+body.solo .scr{height:calc(100vh - 78px);min-height:380px}
+body.solo .wrap{padding:0 10px;max-width:none}
+.all{display:none}
+body.solo .all{display:inline-flex;align-items:center;text-decoration:none}
+footer{padding:40px 0 60px;color:var(--pgd);font-size:14px}
+
+/* the app inside a frame */
+.app{container-type:inline-size;container-name:app;background:var(--bg);color:var(--tx);font-family:var(--fb);font-size:14px;line-height:1.45;min-height:100%}
+.app .d{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls)}
+.num{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-variant-numeric:tabular-nums;line-height:1}
+.nav{display:flex;align-items:center;gap:18px;padding:10px 18px;background:var(--sf);border-bottom:1px solid var(--hl);position:sticky;top:0;z-index:5}
+.crest{width:30px;height:34px;flex:none}
+.nav .cn{font-weight:700;line-height:1.15;font-size:14px;white-space:nowrap}
+.nav .cn small{display:block;font-weight:500;color:var(--faint);font-size:13px}
+.nav ul{display:flex;gap:16px;margin-left:8px;font-weight:600;font-size:14px;color:var(--dim)}
+.nav li.a{color:var(--tx);box-shadow:0 2px 0 var(--acc)}
+.nav .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+.nav .srch{border:1px solid var(--hl2);border-radius:8px;padding:6px 10px;color:var(--faint);font-size:13px;min-width:150px}
+.btn{border:0;--lbg:var(--acc);color:var(--on);font-weight:700;font-size:13px;padding:8px 14px;border-radius:8px;white-space:nowrap;min-height:34px}
+.btn.lean{border-radius:0;}
+.btn.lean span{display:inline-block;}
+.btn.ghost{background:none;color:var(--tx);box-shadow:inset 0 0 0 1px var(--hl2)}
+.btn.done{--lbg:var(--sf2);color:var(--pos)}
+.burger{display:none;width:34px;height:34px;border:1px solid var(--hl2);border-radius:8px;background:none}
+.main{padding:20px 18px 28px;max-width:1240px;margin:0 auto}
+.crumb{font-size:13px;color:var(--faint);margin-bottom:10px}
+.hero{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+.hero .crest{width:46px;height:52px}
+.hero h1{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(26px,3.6cqw,40px);line-height:1.05}
+.hero p{color:var(--dim);font-size:14px;margin-top:4px}
+.links{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.links span{border:1px solid var(--hl2);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px;background:var(--sf)}
+.band{display:flex;align-items:baseline;gap:12px;margin:26px 0 10px}
+.band h2{white-space:nowrap;font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:20px;display:flex;align-items:center;gap:10px}
+.band h2::before{content:"";width:9px;height:20px;background:var(--acc);transform:skewX(var(--lean))}
+.band p{color:var(--faint);font-size:13px}
+.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
+.tile{background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:16px 18px;min-width:0;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.tile.spot::after{content:"";position:absolute;inset:0;background:radial-gradient(260px circle at var(--mx,50%) var(--my,50%),color-mix(in srgb,var(--acc) 12%,transparent),transparent 70%);opacity:0;transition:opacity var(--t1);pointer-events:none}
+.tile.spot:hover::after{opacity:1}
+.tile.fill{background:var(--acc);color:var(--on);border-color:transparent}
+.tile.fill .lab,.tile.fill .cap{color:inherit;opacity:.86}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.r2{grid-row:span 2}
+.lab{font-size:13px;font-weight:600;color:var(--dim);display:flex;justify-content:space-between;gap:10px;align-items:center}
+.lab a,.lab span.go{color:var(--ink);font-weight:600;text-decoration:none;white-space:nowrap}
+.tile.fill .lab span.go{color:inherit}
+.big{font-size:clamp(34px,4.6cqw,54px);margin-top:10px}
+.huge{font-size:clamp(52px,8cqw,96px);margin-top:6px}
+.cap{color:var(--dim);font-size:13px;margin-top:6px}
+.cap b{color:var(--tx)}
+.tile.fill .cap b{color:inherit}
+.mt{margin-top:auto}
+/* lean things */
+.split{display:flex;height:14px;gap:3px;margin-top:14px}
+.split i{background:var(--hl2);transform:skewX(var(--lean));min-width:4px;transition:flex var(--t3) var(--ease)}
+.split i.w{background:var(--acc)}
+.split i.l{background:var(--tx)}
+.key{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin-top:8px}
+.key b{color:var(--tx)}
+.lb{display:flex;align-items:flex-end;gap:5px;height:150px;margin-top:14px;padding:0 10px}
+.lb button{flex:1;min-width:0;border:0;padding:0;background:none;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;position:relative}
+.lb button i{display:block;background:var(--hl2);transform:skewX(var(--lean));transform-origin:bottom;height:var(--h);min-height:3px;transition:height var(--t3) var(--ease),background var(--t1)}
+.lb button:hover i{background:var(--faint)}
+.lb button[aria-pressed=true] i{background:var(--acc)}
+.tile.fill .lb button i{background:rgba(255,255,255,.3)}
+.tile.fill .lb button[aria-pressed=true] i{background:#fff}
+.lb.lbl button span{font-size:13px;font-weight:600;color:var(--dim);text-align:center;padding-top:6px;white-space:nowrap}
+.tile.fill .lb.lbl button span{color:inherit;opacity:.9}
+.lb.lbl{height:170px}
+.flags{margin-top:12px;display:grid;gap:0}
+.flags li{display:flex;gap:10px;justify-content:space-between;padding:7px 0;border-top:1px solid rgba(255,255,255,.22);font-size:13px}
+.flags li b{white-space:nowrap}
+.rows li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--hl);font-size:14px;min-width:0}
+.rows li:first-child{border-top:0}
+.rows .g{color:var(--faint);font-size:13px;margin-left:auto;text-align:right;white-space:nowrap}
+.rows .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .nm b{font-weight:700}
+.chip{flex:none;width:44px;text-align:center;font-weight:700;font-size:13px;padding:3px 0;}
+.chip span{display:inline-block;}
+.chip.w{--lbg:var(--acc);color:var(--on)}
+.chip.l{--lsh:inset 0 0 0 1.5px var(--hl2);color:var(--dim)}
+.tabs{position:relative;display:inline-flex;gap:2px;--lbg:var(--sf2);padding:3px;border-radius:0;max-width:100%}
+.tabs button{position:relative;z-index:1;border:0;background:none;padding:6px 13px;font-weight:700;font-size:13px;color:var(--dim);min-height:32px;white-space:nowrap}
+.tabs button span{display:inline-block;}
+.tabs button[aria-pressed=true]{color:var(--on)}
+.tabs .ind{position:absolute;top:3px;bottom:3px;left:0;width:0;background:var(--acc);transition:transform var(--t2) var(--ease),width var(--t2) var(--ease)}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;margin-top:10px}
+.form li{display:grid;grid-template-columns:minmax(74px,1fr) auto 44px;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--hl);font-size:14px}
+.form li b{font-weight:700;white-space:nowrap}
+.form li small{display:block;color:var(--faint);font-size:13px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk2{display:flex;gap:2px;justify-content:flex-end}
+.tk2 i{width:7px;height:16px;transform:skewX(var(--lean));box-shadow:inset 0 0 0 1.5px var(--hl2)}
+.tk2 i.w{background:var(--acc);box-shadow:none}
+.form .wl{font-weight:700;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.prog{height:8px;background:var(--sf2);margin-top:6px;transform:skewX(var(--lean));overflow:hidden}
+.prog i{display:block;height:100%;width:var(--w);background:var(--acc);transition:width var(--t3) var(--ease)}
+.prog.gold i{background:var(--gold)}
+.ms li{padding:9px 0;border-top:1px solid var(--hl)}
+.ms li:first-child{border-top:0}
+.ms .top{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.ms .top span{color:var(--dim);white-space:nowrap;font-size:13px}
+.feed li{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--hl);animation:pop var(--t2) var(--ease) both;animation-delay:calc(var(--i)*90ms)}
+.feed li:first-child{border-top:0}
+.feed .dot{width:8px;height:18px;background:var(--gold);transform:skewX(var(--lean));flex:none}
+.feed .dot.a{background:var(--acc)}
+.feed small{color:var(--faint);margin-left:auto;white-space:nowrap;font-size:13px}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.98)}}
+.marq{overflow:hidden;border-top:1px solid var(--hl);margin-top:26px;padding:14px 0;mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.marq div{display:flex;gap:34px;width:max-content;animation:mq 26s linear infinite}
+.marq:hover div{animation-play-state:paused}
+.marq span{font-weight:700;color:var(--faint);white-space:nowrap;font-size:14px;display:flex;align-items:center;gap:10px}
+.marq span::before{content:"";width:22px;height:22px;border-radius:5px;background:var(--hl2)}
+@keyframes mq{to{transform:translateX(-50%)}}
+/* player */
+.ph{display:flex;gap:18px;justify-content:space-between;flex-wrap:wrap;align-items:flex-start}
+.ph h1{font-family:var(--fd);font-stretch:var(--fds);letter-spacing:var(--ls);font-weight:400;font-size:clamp(28px,4.2cqw,46px);line-height:1}
+.ph h1 b{font-weight:var(--fdw);display:block}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.tag{font-size:13px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--sf2);color:var(--dim)}
+.tag.gold{background:var(--goldbg);color:var(--gold)}
+.read{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin-top:12px;min-height:20px}
+.read b{color:var(--tx)}
+.pc li{padding:9px 0;border-top:1px solid var(--hl)}
+.pc li:first-child{border-top:0;padding-top:4px}
+.pc .top{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.pc .top b{font-weight:700}
+.pc .top span{color:var(--dim);font-size:13px;white-space:nowrap}
+.pcb{position:relative;height:10px;margin-top:7px;background:linear-gradient(90deg,var(--sf2),var(--hl2));transform:skewX(var(--lean))}
+.pcb i{position:absolute;top:-4px;bottom:-4px;width:10px;margin-left:-5px;left:var(--p);background:var(--acc);transition:left var(--t3) var(--ease)}
+.pcb.mid i{background:var(--tx)}
+.l10{display:flex;gap:4px;align-items:flex-end;height:74px;margin-top:12px;padding:0 6px}
+.l10 i{flex:1;background:var(--hl2);transform:skewX(var(--lean));transform-origin:bottom;height:var(--h);min-height:3px;position:relative}
+.l10 i.no{background:var(--acc)}
+.tbl{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+.tbl th{font-size:13px;font-weight:600;color:var(--faint);text-align:right;padding:6px 6px;border-bottom:1px solid var(--hl2);white-space:nowrap}
+.tbl th button{border:0;background:none;padding:0;font-weight:600;color:inherit}
+.tbl th[aria-sort] button{color:var(--ink)}
+.tbl td{padding:8px 6px;border-bottom:1px solid var(--hl);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:0}
+.tbl td.n{text-align:left;font-weight:600;white-space:normal;min-width:110px}
+.tbl td.v{font-weight:700}
+.tbl .rk{color:var(--faint);width:28px}
+.tbl tr.me td{background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.gap{display:inline-block;vertical-align:middle;width:clamp(50px,12cqw,150px);height:8px;background:var(--sf2);transform:skewX(var(--lean));margin-right:10px;overflow:hidden}
+.gap i{display:block;height:100%;width:var(--w);background:var(--tx);transition:width var(--t3) var(--ease)}
+tr:first-child .gap i,.gap.a i{background:var(--acc)}
+.dis{display:flex;height:18px;gap:3px;margin-top:12px}
+.dis i{flex:var(--f);background:var(--hl2);transform:skewX(var(--lean));min-width:3px}
+.dis i:first-child{background:var(--acc)}.dis i:nth-child(2){background:var(--tx)}.dis i:nth-child(3){background:var(--faint)}
+/* leaderboards + records */
+.pod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0 4px}
+.pod .tile{flex-direction:row;align-items:center;gap:14px;padding:12px 16px}
+.pod .rkm{width:34px;height:44px;flex:none;--lbg:var(--sf2);display:grid;place-items:center;font-weight:800}
+.pod .rkm span{}
+.pod .tile:first-child .rkm{--lbg:var(--acc);color:var(--on)}
+.pod .v{margin-left:auto;font-size:26px}
+.pod small{display:block;color:var(--faint);font-size:13px}
+.filt{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.pill{border:1px solid var(--hl2);background:var(--sf);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px;color:var(--dim);min-height:32px}
+.pill[aria-pressed=true]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.rec{cursor:pointer;text-align:left;font:inherit;color:inherit;transition:border-color var(--t1)}
+.rec:hover{border-color:var(--faint)}
+.rec .big{font-size:clamp(30px,4cqw,46px)}
+.stamp{font-size:13px;font-weight:700;color:var(--gold);--lbg:var(--goldbg);padding:2px 9px;white-space:nowrap}
+.stamp span{display:inline-block;}
+.rec ol{display:none;margin-top:12px}
+.rec.open ol{display:block}
+.rec.open{grid-column:span 8;grid-row:span 2}
+.rec ol li{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--hl);font-size:14px}
+.rec ol li b{font-variant-numeric:tabular-nums}
+.rec .more{font-size:13px;color:var(--ink);font-weight:600;margin-top:10px}
+/* admin */
+.adm{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100%}
+.side{background:var(--sf);border-right:1px solid var(--hl);padding:14px 12px}
+.side .cn{display:flex;gap:10px;align-items:center;font-weight:700;font-size:14px;margin-bottom:16px}
+.side h4{font-size:13px;color:var(--faint);font-weight:600;margin:16px 8px 6px}
+.side li{display:flex;gap:10px;align-items:center;padding:8px;border-radius:8px;font-weight:600;font-size:14px;color:var(--dim)}
+.side li.a{background:var(--sf2);color:var(--tx)}
+.fm{display:inline-flex;gap:2px;align-items:flex-end;height:16px;width:20px;flex:none}
+.fm i{flex:1;transform:skewX(var(--lean));background:currentColor;opacity:.55}
+.fm i.c{background:var(--mc);opacity:1}
+.topb{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--hl);background:var(--sf);flex-wrap:wrap}
+.topb h1{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:20px;margin-right:auto}
+.strip{display:flex;align-items:stretch;border:1px solid var(--hl);border-radius:12px;overflow:hidden;background:var(--sf);margin-bottom:12px;flex-wrap:wrap}
+.strip .m{background:var(--mc);color:#fff;padding:10px 16px;font-weight:700;min-width:150px}
+.strip .m small{display:block;font-weight:500;opacity:.9;font-size:13px}
+.strip p{flex:1 1 220px;padding:10px 16px;align-self:center}
+.strip .btn{align-self:center;margin:8px 12px}
+.act li{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--hl);flex-wrap:wrap}
+.act li:first-child{border-top:0}
+.act .tx{flex:1 1 200px;min-width:0}
+.act .tx b{display:block;font-size:15px}
+.act .tx span{color:var(--dim);font-size:13px}
+.act li.ok .tx b{text-decoration:line-through;color:var(--faint)}
+.squad{display:flex;gap:2px}
+.squad i{width:8px;height:18px;transform:skewX(var(--lean));background:var(--sf2);box-shadow:inset 0 0 0 1px var(--hl2)}
+.squad i.in{background:var(--tx);box-shadow:none}
+.squad i.mb{background:var(--gold);box-shadow:none}
+.teams li{display:grid;grid-template-columns:70px 1fr auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--hl);font-size:14px}
+.teams li:first-child{border-top:0}
+.teams b{font-weight:700}
+.teams .ct{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.teams .ct.short{color:var(--neg)}
+/* select */
+.step{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--hl2);border-radius:12px;padding:3px;background:var(--sf)}
+.step button{width:32px;height:32px;border:0;background:none;border-radius:7px;font-weight:700}
+.step button:hover{background:var(--sf2)}
+.step b{min-width:118px;text-align:center;font-weight:700}
+.av td{padding:6px}
+.av td.n{padding-left:0}
+.sgc{display:inline-flex;gap:3px}
+.sgc button{border:0;--lbg:var(--sf2);color:var(--dim);font-weight:700;font-size:13px;padding:6px 11px;min-height:32px;min-width:52px}
+.sgc button span{display:inline-block;}
+.sgc button[aria-pressed=true][data-a=in]{--lbg:var(--tx);color:var(--bg)}
+.sgc button[aria-pressed=true][data-a=maybe]{--lbg:var(--gold);color:#fff}
+[data-mode=dark] .sgc button[aria-pressed=true][data-a=maybe]{color:#1b1500}
+.sgc button[aria-pressed=true][data-a=out]{--lbg:var(--neg);color:#fff}
+[data-mode=dark] .sgc button[aria-pressed=true][data-a=out]{color:#2a0606}
+.av .tm{color:var(--faint);font-size:13px}
+/* socials */
+.soc{display:grid;grid-template-columns:240px minmax(0,1fr) 240px;gap:12px;align-items:start}
+.plist button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:1px solid var(--hl);background:var(--sf);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.plist button[aria-pressed=true]{border-color:var(--tx);box-shadow:inset 0 0 0 1px var(--tx)}
+.plist b{display:block;font-size:14px}
+.plist small{color:var(--faint);font-size:13px}
+.plist .st{margin-left:auto;font-size:13px;font-weight:700;color:var(--pos)}
+.stage{display:grid;place-items:center;background:var(--sf2);border-radius:12px;padding:18px;min-height:380px}
+.post{width:min(100%,380px);aspect-ratio:1;background:var(--acc);color:var(--on);position:relative;overflow:hidden;container-type:inline-size;transition:aspect-ratio var(--t2) var(--ease),width var(--t2);font-family:var(--fd)}
+.post.story{aspect-ratio:9/16;width:min(100%,250px)}
+.post.classic{background:var(--tx);color:var(--bg)}
+.post .bgb{position:absolute;right:-6%;bottom:0;display:flex;gap:4%;align-items:flex-end;width:62%;height:78%;opacity:.2}
+.post .bgb i{flex:1;background:currentColor;transform:skewX(var(--lean));transform-origin:bottom}
+.post.classic .bgb{display:none}
+.post .in{position:absolute;inset:0;padding:8cqw;display:flex;flex-direction:column}
+.post .k{font-size:5cqw;font-weight:500;font-stretch:var(--fds)}
+.post .k b{display:block;font-weight:var(--fdw)}
+.post .n{font-size:30cqw;font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:-.04em;line-height:.9;margin-top:auto}
+.post .n.s{font-size:15cqw;line-height:1}
+.post .w{font-size:5.2cqw;font-weight:700;margin-top:3cqw;line-height:1.2}
+.post .sm{font-size:max(13px,3.6cqw);opacity:.9;margin-top:1.5cqw;font-family:var(--fb)}
+.post ul{margin-top:auto;font-family:var(--fb)}
+.post li{display:flex;justify-content:space-between;gap:8px;font-size:max(13px,3.7cqw);padding:1.6cqw 0;border-top:1px solid color-mix(in srgb,currentColor 30%,transparent)}
+.post li b{font-weight:700}
+.opt h4{font-size:13px;color:var(--dim);font-weight:600;margin:14px 0 6px}
+.opt h4:first-child{margin-top:0}
+/* analysis */
+.sent{font-family:var(--fd);font-weight:600;font-stretch:var(--fds);font-size:clamp(18px,2.4cqw,24px);line-height:1.7;letter-spacing:var(--ls)}
+.sent select{font:inherit;font-weight:var(--fdw);color:var(--ink);background:var(--sf2);border:0;border-bottom:2px solid var(--acc);padding:2px 6px;border-radius:6px 6px 0 0;max-width:100%}
+.radar{width:100%;max-width:300px;display:block;margin:8px auto 0}
+.h2h{display:flex;align-items:baseline;gap:14px;margin-top:8px}
+.steps li{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--hl)}
+.steps li:first-child{border-top:0}
+.steps .no{width:28px;height:28px;display:grid;place-items:center;font-weight:800;--lbg:var(--sf2);flex:none}
+.steps li.ok .no{--lbg:var(--acc);color:var(--on)}
+.steps .tx{flex:1;min-width:0}
+.steps .tx span{display:block;color:var(--dim);font-size:13px}
+/* kit */
+.kit{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;padding:18px}
+.kc{background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:16px;display:flex;flex-direction:column;min-width:0}
+.kc h3{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:17px}
+.kc .from{font-size:13px;color:var(--dim);margin-top:2px}
+.kc .from a{color:var(--ink)}
+.kc .use{font-size:13px;color:var(--dim);margin-top:10px}
+.kc .use b{color:var(--tx)}
+.demo{background:var(--bg);border:1px solid var(--hl);border-radius:12px;padding:14px;margin-top:12px;min-height:150px;display:flex;flex-direction:column;justify-content:center;gap:10px;position:relative;overflow:hidden}
+.demo .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mini{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;container-type:inline-size;transition:width var(--t2);margin:0 auto;width:var(--w,100%)}
+.mini i{background:var(--sf);border:1px solid var(--hl2);border-radius:6px;height:34px;grid-column:span 2}
+.mini i.a{grid-column:span 4;grid-row:span 2;height:auto;background:var(--acc);border-color:transparent}
+.mini i.b{grid-column:span 3}
+.mini.nar i{grid-column:span 3}.mini.nar i.a{grid-column:span 6;height:44px;grid-row:auto}
+.mini.tiny i,.mini.tiny i.a{grid-column:span 6;height:26px}
+.sn{display:inline-flex;overflow:hidden;height:1em;line-height:1;font-size:44px}
+.sn span{display:block;transition:transform var(--t2) var(--ease)}
+.sn i{display:block;height:1em;font-style:normal}
+.mcard{background:var(--sf);border:1px solid var(--hl2);border-radius:12px;padding:10px 12px;text-align:left;font:inherit;color:inherit;width:60%}
+.mcard.open{width:100%}
+.mcard p{display:none;font-size:13px;color:var(--dim);margin-top:6px}
+.mcard.open p{display:block}
+::view-transition-group(*){animation-duration:.38s;animation-timing-function:cubic-bezier(.3,.8,.3,1)}
+/* reactive layouts */
+@container app (max-width:920px){
+.c3{grid-column:span 6}.c4{grid-column:span 6}.c5,.c7,.c8{grid-column:span 12}.c6{grid-column:span 12}
+.rec.open{grid-column:span 12}
+.nav ul,.nav .srch{display:none}.burger{display:block}
+.adm{grid-template-columns:minmax(0,1fr)}.side{display:none}
+.soc{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.soc .stage{grid-column:1/-1;order:-1}
+.hide-m{display:none}
+}
+@container app (max-width:560px){
+.c3,.c4{grid-column:span 12}.c3.half{grid-column:span 6}
+.form{grid-template-columns:minmax(0,1fr)}
+.pod{grid-template-columns:minmax(0,1fr)}
+.soc{grid-template-columns:minmax(0,1fr)}
+.main{padding:14px 12px 22px}
+.hide-s{display:none}
+.links{margin-left:0}
+.nav .btn{display:none}.nav .burger{display:block!important;width:22px;height:14px;border-top:2px solid var(--tx);border-bottom:2px solid var(--tx)}.band{flex-wrap:wrap;gap:2px 12px}.tabs{flex-wrap:wrap}
+.tbl td.n{min-width:90px}
+.gap{display:none}
+.sgc button{min-width:44px;padding:6px 7px}
+}
+@media(max-width:700px){.bar{position:static}.phead h2{font-size:22px}.wrap{padding:0 12px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* round 4: today's screens, restyled */
+.eb{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.ttl{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(30px,5cqw,56px);line-height:1.02;display:flex;align-items:stretch;gap:14px;margin-top:6px}
+.ttl::before{content:"";flex:none;width:12px;background:var(--acc);transform:skewX(var(--lean));margin-left:4px}
+.tsub{color:var(--dim);font-weight:600;margin-top:8px}
+.tsub b{color:var(--tx)}
+.phd{display:flex;gap:18px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
+.spbox{border:1px solid var(--hl);background:var(--sf);border-radius:12px;padding:10px 14px;min-width:220px;text-align:center}
+.spbox div{display:flex;gap:10px;justify-content:center;margin-top:8px}
+.spbox i{width:54px;height:30px;border-radius:6px;background:var(--sf2);display:block}
+.frow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:10px 0}
+.fgrp{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fl{font-size:13px;font-weight:600;color:var(--faint);display:inline-flex;align-items:center;gap:8px}
+.sel{border:1px solid var(--hl2);background:var(--sf);border-radius:8px;padding:6px 8px;font-weight:600;font-size:14px;min-height:34px;max-width:100%}
+.frow .tabs button{padding:5px 11px;min-height:30px}
+.frow .push{margin-left:auto}
+.sgrid{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));gap:10px;margin-top:10px}
+.sb{background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:12px 14px;position:relative;overflow:hidden;min-width:0}
+.sb::after{content:"";position:absolute;right:12px;top:0;width:7px;height:18px;background:var(--hl2);transform:skewX(var(--lean))}
+.sb.hl::after{background:var(--acc)}
+.sb .l{font-size:13px;font-weight:600;color:var(--dim)}
+.sb .v{font-size:clamp(24px,3.4cqw,34px);margin-top:6px;display:block}
+.sb.hl .v{color:var(--ink)}
+.sb.gd .v{color:var(--gold)}
+.sb .rk{font-size:13px;color:var(--faint);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sech{font-size:13px;font-weight:600;color:var(--faint);margin:16px 0 0;display:flex;align-items:center;gap:8px}
+.sech::before{content:"";width:6px;height:14px;background:var(--acc);transform:skewX(var(--lean))}
+.newtag{font-size:13px;font-weight:700;--lbg:var(--acc);color:var(--on);padding:1px 8px;display:inline-block;margin-left:8px;white-space:nowrap}
+.newtag span{display:inline-block;}
+.tabs.line{display:flex;--lbg:none;transform:none;padding:0;border-bottom:1px solid var(--hl2);overflow-x:auto;gap:4px;flex-wrap:nowrap;scrollbar-width:thin}
+.tabs.line button{padding:10px 12px}
+.tabs.line button span{transform:none}
+.tabs.line button[aria-pressed=true]{color:var(--tx)}
+.tabs.line .ind{top:auto;bottom:0;height:4px}
+.tabs.line.sub button{font-weight:600;padding:8px 10px}
+.rk2{display:inline-grid;place-items:center;min-width:28px;height:22px;--lbg:var(--sf2);font-weight:700;font-size:13px;color:var(--dim)}
+.rk2 span{}
+tr:nth-child(2) .rk2{--lbg:var(--acc);color:var(--on)}
+.top5 li{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--hl)}
+.top5 li:first-child{border-top:0}
+.top5 .who{min-width:0;flex:1}
+.top5 .who b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top5 .who small{color:var(--faint);font-size:13px}
+.top5 .n{font-weight:700;color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+.fxs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.fx{background:var(--sf2);border-radius:12px;padding:12px 14px;border-left:0;position:relative;min-width:0}
+.fx small{color:var(--faint);font-size:13px;display:block}
+.fx b{display:block;font-weight:600;font-size:15px;margin:4px 0}
+.fx .go{color:var(--ink);font-weight:700;font-size:13px;margin-top:6px;display:inline-block}
+.ms4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 22px;margin-top:6px}
+.ms4 h4{font-size:13px;color:var(--faint);font-weight:600;margin-top:8px}
+.ms .who{min-width:0}
+.ms .who b{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ms .who small{color:var(--faint);font-size:13px}
+.linkc{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.avt{width:30px;height:30px;border-radius:50%;background:var(--sf2);display:inline-grid;place-items:center;font-size:13px;font-weight:700;color:var(--dim);flex:none}
+.avt.big2{width:84px;height:84px;font-size:24px;border:1px solid var(--hl2)}
+.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.badge{font-size:13px;font-weight:700;padding:3px 10px;--lbg:var(--goldbg);color:var(--gold);display:inline-block}
+.badge span{display:inline-block;}
+.badge.g{--lbg:color-mix(in srgb,var(--pos) 16%,transparent);color:var(--pos)}
+.note{font-size:13px;color:var(--dim);margin-top:8px}
+.crow{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;margin-top:10px}
+.crow div span{font-size:13px;color:var(--dim);font-weight:600;display:block}
+.crow div b{font-size:22px;display:block;margin-top:4px}
+.crow div.hl b{color:var(--ink)}
+.xs{overflow-x:auto}
+.empty{padding:40px 16px;text-align:center;color:var(--dim)}
+.empty b{color:var(--tx)}
+/* admin */
+.msw{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.msw span{display:inline-flex;gap:6px;align-items:center;padding:5px 10px;border-radius:999px;font-weight:600;font-size:13px;color:var(--dim)}
+.msw span.a{background:color-mix(in srgb,var(--mc) 14%,transparent);color:var(--tx);box-shadow:inset 0 0 0 1px var(--mc)}
+.mods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.mod{border:1px solid color-mix(in srgb,var(--mc) 30%,var(--hl));background:color-mix(in srgb,var(--mc) 7%,var(--sf));border-radius:12px;padding:16px 18px;position:relative;min-width:0}
+.mod h3{display:flex;gap:10px;align-items:center;font-size:19px;font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls)}
+.mod h3 em{font-style:normal;color:var(--mc)}
+.mod h3 .arr{margin-left:auto;color:var(--mc)}
+.mod p{color:var(--dim);margin-top:8px}
+.mod .now{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--mc) 22%,var(--hl))}
+.mod .now b{flex:1 1 160px;font-weight:600}
+.mod.off{border-style:dashed;background:var(--sf);opacity:.85}
+.fm.lg{height:26px;width:30px;gap:3px}
+.side li small{margin-left:auto;font-size:13px;color:var(--faint)}
+.side li.sm{font-size:13px;font-weight:600;padding:6px 8px}
+/* availability matrix */
+.mx{width:100%;border-collapse:collapse;min-width:640px}
+.mx th{background:var(--sf2);padding:10px 12px;vertical-align:top;text-align:left;font-weight:600;border-left:1px solid var(--hl)}
+.mx th:first-child{border-left:0;vertical-align:middle;min-width:170px}
+.mx th.cur{background:color-mix(in srgb,#3b82f6 10%,var(--sf2));box-shadow:inset 0 3px 0 #3b82f6}
+.mx th .dt{font-weight:700;font-size:15px;text-align:center}
+.mx th .op{font-size:13px;color:var(--faint);text-align:center}
+.mx th .key{font-size:13px;gap:4px 10px}
+.mx th .inn{text-align:center;font-size:13px;color:var(--dim);margin-top:6px}
+.mx td{padding:7px 12px;border-top:1px solid var(--hl);border-left:1px solid var(--hl);text-align:center}
+.mx td:first-child{border-left:0;text-align:left}
+.mx td.cur{background:color-mix(in srgb,#3b82f6 5%,transparent)}
+.mx .pl{display:flex;gap:10px;align-items:center;font-weight:600}
+.cell{width:44px;height:30px;border:0;font-weight:800;font-size:14px;--lbg:var(--sf);--lsh:inset 0 0 0 1.5px var(--hl2);color:var(--faint)}
+.cell span{display:inline-block;}
+.cell.in{--lbg:color-mix(in srgb,var(--pos) 18%,var(--sf));color:var(--pos);--lsh:none}
+.cell.out{--lbg:color-mix(in srgb,var(--neg) 18%,var(--sf));color:var(--neg);--lsh:none}
+.cell.maybe{--lbg:var(--goldbg);color:var(--gold);--lsh:none}
+.split i.m{background:var(--gold)}.split i.o{background:var(--neg)}.split i.p{background:var(--pos)}
+.mx .split{height:8px;margin-top:8px}
+.tog{border:0;--lbg:var(--sf2);color:var(--dim);font-weight:700;font-size:13px;padding:3px 10px;}
+.tog[aria-pressed=true]{--lbg:var(--pos);color:#fff}
+.inp{border:1px solid var(--hl2);background:var(--sf);border-radius:8px;padding:7px 10px;min-height:34px;min-width:0;flex:1 1 180px;max-width:320px}
+/* posts editor */
+.ed{display:grid;grid-template-columns:84px 270px minmax(0,1fr);min-height:560px}
+.edtop{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--sf);border-bottom:1px solid var(--hl)}
+.edtop .nm{font-weight:700;margin-right:auto;display:flex;gap:8px;align-items:center}
+.rail{background:var(--sf);border-right:1px solid var(--hl);padding:8px 6px;display:flex;flex-direction:column;gap:2px}
+.rail span{font-size:13px;font-weight:600;color:var(--faint);text-align:center;padding:9px 2px;border-radius:8px}
+.rail span.a{background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--ink)}
+.panel{background:var(--sf);border-right:1px solid var(--hl);padding:14px}
+.panel h4{font-size:13px;color:var(--faint);font-weight:600;margin:14px 0 6px}
+.panel p{font-size:13px;color:var(--dim)}
+.canvas{background:#0b0d12;display:grid;place-items:center;padding:20px;position:relative}
+.canvas .hint{position:absolute;left:14px;right:14px;bottom:12px;border:1px solid #2a3040;border-radius:8px;color:#a9afc0;font-size:13px;text-align:center;padding:8px;background:#10141d}
+.canvas .post{margin-bottom:44px}
+/* statlab */
+.sl{display:grid;grid-template-columns:280px minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.acc{border-top:1px solid var(--hl)}
+.acc:first-of-type{border-top:0}
+.acc>button{display:flex;width:100%;justify-content:space-between;border:0;background:none;padding:12px 0;font-weight:700;font-size:14px}
+.acc>button small{color:var(--faint);font-weight:600;font-size:13px}
+.acc ul{display:none;padding-bottom:8px}
+.acc.open ul{display:block}
+.acc li button{border:0;background:none;padding:6px 0 6px 14px;font-weight:600;color:var(--dim);text-align:left;position:relative;width:100%}
+.acc li button::before{content:"";position:absolute;left:0;top:11px;width:5px;height:11px;background:var(--hl2);transform:skewX(var(--lean))}
+.acc li button[aria-pressed=true]{color:var(--tx)}
+.acc li button[aria-pressed=true]::before{background:var(--acc)}
+/* iq */
+.ring{width:92px;height:92px;border-radius:50%;background:conic-gradient(var(--mc,#8b5cf6) calc(var(--p)*1%),var(--sf2) 0);display:grid;place-items:center;flex:none}
+.ring b{width:72px;height:72px;border-radius:50%;background:var(--sf);display:grid;place-items:center;font-size:22px}
+.wl{display:inline-flex;gap:3px;flex-wrap:wrap}
+.wl i{width:22px;height:22px;font-style:normal;font-size:13px;font-weight:700;display:grid;place-items:center;--lbg:color-mix(in srgb,var(--neg) 18%,var(--sf));color:var(--neg)}
+.wl i.w{--lbg:color-mix(in srgb,var(--pos) 18%,var(--sf));color:var(--pos)}
+.iqh{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(26px,3.8cqw,44px);line-height:1.02;margin:10px 0}
+.stt{font-size:13px;font-weight:700;padding:2px 8px;--lbg:var(--sf2);color:var(--dim);white-space:nowrap}
+.stt.need{--lbg:var(--goldbg);color:var(--gold)}
+@container app (max-width:920px){
+.sgrid{grid-template-columns:repeat(3,minmax(0,1fr))}.sgrid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ms4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.crow{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ed{grid-template-columns:84px minmax(0,1fr)}.ed .canvas{grid-column:1/-1;order:-1}
+.sl{grid-template-columns:minmax(0,1fr)}
+.fxs{grid-template-columns:minmax(0,1fr)}
+}
+@container app (max-width:560px){
+.sgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ms4,.mods{grid-template-columns:minmax(0,1fr)}
+.frow .push{margin-left:0}
+.spbox{min-width:0;width:100%}
+.ed{grid-template-columns:minmax(0,1fr)}.rail{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--hl)}.rail span{padding:8px 10px;white-space:nowrap}
+.panel{border-right:0}
+.topb .msw{order:3;width:100%}
+}
+.panel .tabs{flex-wrap:wrap}
+
+/* ---- one system for the lean, and one for motion ---- */
+:root{--lean:-10deg;--ease:cubic-bezier(.3,.8,.3,1);--t1:.16s;--t2:.3s;--t3:.6s}
+/* The shape leans. The text never does: the slant is drawn behind it. */
+:where(.btn:not(.ghost),.chip,.stamp,.sgc button,.newtag,.rk2,.badge,.cell,.tog,.wl i,.stt,.steps .no,.pod .rkm,.tabs:not(.line)){position:relative;isolation:isolate;background:none;border-radius:0;--lbg:transparent;--lsh:none}
+:is(.btn:not(.ghost),.chip,.stamp,.sgc button,.newtag,.rk2,.badge,.cell,.tog,.wl i,.stt,.steps .no,.pod .rkm,.tabs:not(.line))::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--lbg);box-shadow:var(--lsh);transform:skewX(var(--lean));transition:background var(--t1) var(--ease),box-shadow var(--t1) var(--ease);pointer-events:none}
+.btn:not(.ghost){--lbg:var(--acc)}
+.btn.done{--lbg:var(--sf2)}
+.chip,.newtag,.badge,.stt,.tog,.stamp{display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;line-height:20px;padding:2px 9px;white-space:nowrap;border:0;font-style:normal}
+.chip{min-width:46px;width:auto}
+.newtag{margin-left:8px}
+.notes li::before{content:"";transform:skewX(var(--lean))}
+.notes li::after{content:counter(n);position:absolute;left:0;top:1px;width:22px;height:22px;display:grid;place-items:center;color:var(--pgc);font-weight:700;font-size:13px}
+.addm{display:inline-block;margin-left:8px;font-size:13px;font-weight:600;line-height:18px;padding:0 8px;border:1px dashed var(--hl2);border-radius:999px;color:var(--faint);white-space:nowrap;vertical-align:middle}
+.tile.fill .addm{color:inherit;border-color:currentColor;opacity:.8}
+/* sliding marker */
+.ind{transform:translateX(var(--x,0));transition:transform var(--t2) var(--ease),width var(--t2) var(--ease)}
+.tabs:not(.line) .ind{transform:translateX(var(--x,0)) skewX(var(--lean))}
+/* rhythm */
+:where(.main)>*+*{margin-top:12px}
+:where(.main)>.sech{margin-top:22px}
+/* hover and press, the same everywhere */
+:where(button,.btn,.pill,.go,.linkc,.fx,.mod,.tbl td,.top5 li,.side li,.rail span,.nav li){transition:color var(--t1) var(--ease),background-color var(--t1) var(--ease),border-color var(--t1) var(--ease),opacity var(--t1) var(--ease),transform var(--t1) var(--ease),filter var(--t1) var(--ease)}
+.btn:not(.ghost):hover{filter:brightness(1.08)}
+.btn.ghost:hover,.pill:hover{background:var(--sf2)}
+:is(.btn,.cell,.tog,.pill,.stt,.sgc button):where(button):active{transform:scale(.95)}
+.tabs button:not([aria-pressed=true]):hover,.acc li button:hover,.nav li:hover,.side li:hover{color:var(--tx)}
+.cell:hover{filter:brightness(1.06)}
+.tbl tr:hover td{background:color-mix(in srgb,var(--tx) 3%,transparent)}
+.mod:hover,.fx:hover{border-color:color-mix(in srgb,var(--mc,var(--acc)) 55%,var(--hl2))}
+.mod .arr{transition:transform var(--t1) var(--ease)}
+.mod:hover .arr{transform:translateX(4px)}
+:where(button,select,input,a,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mcard{transition:width var(--t2) var(--ease)}
+.acc ul{animation:enter var(--t2) var(--ease) both}
+/* content coming in: one move, used for every tab, filter and switch */
+@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+@keyframes growx{from{width:0}}
+@keyframes growy{from{height:0}}
+.enter{animation:enter var(--t2) var(--ease) both}
+.frame.live .main>*{animation:enter var(--t2) var(--ease) both}
+.frame.live .main>:nth-child(2){animation-delay:40ms}
+.frame.live .main>:nth-child(3){animation-delay:80ms}
+.frame.live .main>:nth-child(4){animation-delay:120ms}
+.frame.live .main>:nth-child(5){animation-delay:160ms}
+.frame.live .main>:nth-child(n+6){animation-delay:200ms}
+.frame.live :is(.prog i,.gap i){animation:growx var(--t3) var(--ease) both;animation-delay:120ms}
+.frame.live :is(.lb button i,.l10 i){animation:growy var(--t3) var(--ease) both;animation-delay:120ms}
+::view-transition-group(*){animation-duration:var(--t2)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+/* stat boxes: one large leaning panel that runs off the right edge */
+.sb{isolation:isolate}
+.sb::after{right:-22%;top:-2px;bottom:-2px;width:58%;height:auto;z-index:-1;background:color-mix(in srgb,var(--tx) 4%,transparent);transition:background var(--t2) var(--ease),width var(--t2) var(--ease)}
+.sb.hl::after{background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.sb.gd::after{background:color-mix(in srgb,var(--gold) 16%,transparent)}
+.sb:hover::after{width:66%}
+/* first place: the leaning highlight runs the full width of the row */
+.tbl tr:nth-child(2):has(.rk2) td{--hi:color-mix(in srgb,var(--acc) 11%,transparent);background:var(--hi);border-color:transparent}
+.tbl tr:nth-child(2):has(.rk2) td:first-child{background:linear-gradient(100deg,transparent 7px,var(--hi) 7.5px)}
+.tbl tr:nth-child(2):has(.rk2) td:last-child{background:linear-gradient(100deg,var(--hi) calc(100% - 9px),transparent calc(100% - 8.5px))}
+.tbl tr:nth-child(2):has(.rk2) .n{font-weight:700}
+/* record books: tiles that resize */
+#rgrid{grid-auto-flow:dense}
+.rc{cursor:pointer;text-align:left;transition:border-color var(--t1) var(--ease),box-shadow var(--t2) var(--ease)}
+.rc:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--hl2))}
+.rc.open{border-color:var(--acc);box-shadow:0 14px 34px -22px color-mix(in srgb,var(--acc) 60%,transparent)}
+.rc .rch{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
+.rc .rch .cap{margin:0}
+.rc .mini3 li{padding:7px 0}
+.rc .chev{display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 4px;transition:transform var(--t2) var(--ease)}
+.rc.open .chev{transform:rotate(-135deg);margin-bottom:-1px}
+/* softer corners on every leaning shape, and one button size */
+:root{--lr:4px}
+:is(.btn:not(.ghost),.chip,.stamp,.sgc button,.newtag,.rk2,.badge,.cell,.tog,.wl i,.stt,.steps .no,.pod .rkm,.tabs:not(.line))::before{border-radius:var(--lr)}
+.tabs:not(.line) .ind{border-radius:3px}
+.cell{--lr:7px;width:46px;height:30px}
+.cell::before{inset:0 2px}
+.btn{min-height:36px;padding:0 16px;font-size:13px;line-height:1;border-radius:8px}
+.mod .now .btn{min-width:160px;flex:none}
+.mod .now{align-items:center}
+/* StatLab simple query */
+.sent select{cursor:pointer;transition:background var(--t1) var(--ease)}
+.sent select:hover{background:color-mix(in srgb,var(--acc) 12%,var(--sf2))}
+.adv{margin-top:14px;padding-top:14px;border-top:1px solid var(--hl)}
+.adv[hidden]{display:none}
+#advb .chev{display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 4px;transition:transform var(--t2) var(--ease)}
+#advb.open .chev{transform:rotate(-135deg);margin-bottom:-3px}
+/* BetterIQ: tiles with their own weight */
+.iqhero{background:#6d3fe0;color:#fff;border-color:transparent;min-height:250px;justify-content:flex-end}
+.iqhero>*{position:relative}
+.iqhero .eb,.iqhero p{color:rgba(255,255,255,.84)}
+.iqhero .bg{position:absolute;right:-4%;top:14%;bottom:0;width:44%;display:flex;gap:3%;align-items:flex-end;color:rgba(255,255,255,.13)}
+.iqhero .bg i{flex:1;background:currentColor;transform:skewX(var(--lean));transform-origin:bottom;border-radius:6px 6px 0 0}
+.iqhero .btn.ghost{color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
+.iqhero .btn.ghost:hover{background:rgba(255,255,255,.12)}
+.iqfx,.iqres{isolation:isolate}
+.iqfx::after,.iqres::after{content:"";position:absolute;z-index:-1;top:-2px;bottom:-2px;right:-24%;width:60%;transform:skewX(var(--lean));background:color-mix(in srgb,var(--mc) 11%,transparent)}
+.iqres::after{background:color-mix(in srgb,var(--neg) 10%,transparent)}
+.iqres{border-color:color-mix(in srgb,var(--neg) 35%,var(--hl))}
+.steps.wide{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}
+.steps.wide li{border:1px solid var(--hl);border-radius:10px;padding:12px;background:var(--sf2);flex-wrap:wrap}
+.steps.wide li:first-child{border-top:1px solid var(--hl)}
+.steps.wide li.ok{background:color-mix(in srgb,var(--mc) 10%,var(--sf));border-color:color-mix(in srgb,var(--mc) 40%,var(--hl))}
+.steps.wide li.ok .no{--lbg:var(--mc);color:#fff}
+@container app (max-width:920px){.steps.wide{grid-template-columns:minmax(0,1fr)}}
+/* parts from the reference sites, second batch */
+@property --p{syntax:'<number>';inherits:true;initial-value:0}
+.ring{transition:--p calc(var(--t3)*1.6) var(--ease)}
+.frame:not(.live) .ring{--p:0!important}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes sheen{to{background-position:-200% 0}}
+.btn.busy{pointer-events:none;opacity:.85}
+.btn.busy::after{content:"";width:13px;height:13px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin calc(var(--t3)*1.2) linear infinite}
+.btn.done::after{content:"✓";margin-left:6px;font-weight:700}
+.sk{display:block;height:14px;border-radius:6px;background:linear-gradient(100deg,var(--sf2) 40%,color-mix(in srgb,var(--tx) 10%,var(--sf2)) 50%,var(--sf2) 60%);background-size:200% 100%;animation:sheen calc(var(--t3)*2) linear infinite}
+.skr{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--hl)}
+.sk+.skr{margin-top:14px}
+.skd{display:grid}.skd>*{grid-area:1/1;transition:opacity var(--t2) var(--ease),filter var(--t2) var(--ease)}
+.skd .sko{opacity:0}.skd.ld .sko{opacity:1}.skd.ld .skn{opacity:0;filter:blur(4px)}
+.skd .skr:first-child{border-top:0}
+.kbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:36px;margin:10px 0 2px;padding:0 10px;border:1px solid var(--hl2);border-radius:8px;background:var(--sf2);color:var(--dim);font:inherit;font-size:13px;cursor:pointer;transition:border-color var(--t1) var(--ease),color var(--t1) var(--ease)}
+.kbtn:hover{border-color:var(--tx);color:var(--tx)}
+kbd{font:600 13px var(--fb);padding:1px 6px;border:1px solid var(--hl2);border-radius:5px;background:var(--sf);color:var(--dim)}
+.app{position:relative}
+.pal{position:absolute;inset:0;z-index:30;background:color-mix(in srgb,#000 38%,transparent);animation:fade var(--t1) var(--ease) both}
+@keyframes fade{from{opacity:0}}
+.palb{position:absolute;left:50%;top:70px;width:min(460px,calc(100% - 24px));translate:-50% 0;background:var(--sf);color:var(--tx);border:1px solid var(--hl2);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.28);overflow:hidden;animation:pop var(--t2) var(--ease) both}
+.kc .palb{translate:none;animation:none}
+.palb input{width:100%;border:0;border-bottom:1px solid var(--hl);background:none;color:inherit;font:inherit;font-size:15px;padding:13px 14px;outline:0}
+.palb ul{list-style:none;margin:0;padding:6px;max-height:300px;overflow:auto}
+.palb li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border-radius:7px;cursor:pointer;font-size:14px}
+.palb li small{font-size:13px;color:var(--faint);opacity:0}
+.palb li.pg{font-size:13px;color:var(--faint);cursor:default;padding:8px 10px 4px}
+.palb li[aria-selected=true],.palb li[role=option]:hover{background:color-mix(in srgb,var(--acc) 11%,transparent)}
+.palb li[aria-selected=true] small{opacity:1}
+.feed.tl{position:relative}
+.feed.tl::before{content:"";position:absolute;left:3px;top:16px;bottom:16px;width:2px;background:var(--hl2)}
+.feed.tl li{border-top:0;padding:8px 0}
+.feed.tl .dot{position:relative;height:14px;border-radius:2px;box-shadow:0 0 0 4px var(--sf)}
+.bl{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:6px}
+.bl li{position:relative;display:flex;justify-content:space-between;gap:10px;padding:7px 10px;isolation:isolate;font-size:14px}
+.bl li::before{content:"";position:absolute;z-index:-1;left:0;top:0;bottom:0;width:var(--w);background:color-mix(in srgb,var(--acc) 13%,transparent);transform:skewX(var(--lean));transform-origin:bottom left;border-radius:var(--lr);transition:width var(--t3) var(--ease)}
+.bl li:first-child::before{background:color-mix(in srgb,var(--acc) 26%,transparent)}
+.avs{display:flex;padding-left:8px}
+.avs span{position:relative;width:38px;height:38px;margin-left:-8px;border-radius:50%;display:grid;place-items:center;background:var(--sf2);border:2px solid var(--sf);font-weight:700;font-size:13px;transition:translate var(--t2) var(--ease);cursor:default}
+.avs span:nth-child(odd){background:color-mix(in srgb,var(--acc) 16%,var(--sf2))}
+.avs span:hover,.avs span:focus-visible{translate:0 -6px;z-index:2}
+.avs span[data-n]::after{content:attr(data-n);position:absolute;bottom:calc(100% + 6px);left:50%;translate:-50% 4px;white-space:nowrap;background:var(--tx);color:var(--bg);font-weight:600;font-size:13px;padding:3px 8px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity var(--t1) var(--ease),translate var(--t1) var(--ease)}
+.avs span:hover::after,.avs span:focus-visible::after{opacity:1;translate:-50% 0}
+.avs .more{color:var(--dim)}
+.msl{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.msl li{display:flex;align-items:center;gap:10px;color:var(--faint);transition:color var(--t2) var(--ease);font-size:14px}
+.msl li::before{content:"";width:16px;height:16px;border-radius:50%;border:2px solid var(--hl2);flex:none;display:grid;place-items:center;font-size:11px;line-height:1}
+.msl li.on{color:var(--tx);font-weight:600}
+.msl li.on::before{border-color:var(--acc);border-right-color:transparent;animation:spin calc(var(--t3)*1.2) linear infinite}
+.msl li.ok{color:var(--tx)}
+.msl li.ok::before{content:"✓";background:var(--pos);border-color:var(--pos);color:#fff;font-weight:700}
+
+/* ---- round 6: new parts, all on the same lean and motion tokens ---- */
+@property --dp{syntax:'<number>';inherits:true;initial-value:0}
+.src{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.src span{font-size:13px;font-weight:600;padding:2px 10px;border:1px solid var(--pgl);border-radius:999px;color:var(--pgd)}
+.src b{color:var(--pgt)}
+.stack{display:grid;gap:12px;margin-top:12px}
+.two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.col{display:flex;flex-direction:column;align-items:stretch}
+.tile.col>*{min-width:0}
+.h3t{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:20px;line-height:1.15;margin:0}
+.mut{color:var(--dim);font-size:13px}
+.rowg{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sp{margin-left:auto}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;white-space:nowrap}
+.st::before{content:"";width:7px;height:14px;background:var(--sc,var(--faint));transform:skewX(var(--lean));border-radius:2px}
+.st.ok{--sc:var(--pos)}.st.mb{--sc:var(--gold)}.st.no{--sc:var(--neg)}.st.nr{--sc:var(--faint)}
+/* lead statement */
+.lead{position:relative;isolation:isolate;overflow:hidden;background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:20px 22px;margin-top:12px}
+.lead::after{content:"";position:absolute;z-index:-1;top:-2px;bottom:-2px;right:-14%;width:52%;background:color-mix(in srgb,var(--acc) 12%,transparent);transform:skewX(var(--lean));transition:width var(--t3) var(--ease)}
+.lead:hover::after{width:58%}
+.lead .big{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(24px,3.6cqw,40px);line-height:1.08;margin:6px 0 10px;max-width:22ch}
+.lead .big em{font-style:normal;color:var(--ink)}
+.pin{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.pin div{background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:10px 14px;min-width:0}
+.pin b{display:block;font-size:clamp(22px,3cqw,30px)}
+.pin span{font-size:13px;color:var(--dim);font-weight:600}
+/* docked score */
+.dock{position:sticky;top:0;z-index:6;background:var(--sf);border-bottom:1px solid var(--hl);padding:10px 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center}
+.dock .tm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .scv{position:relative;isolation:isolate;font-size:24px;padding:2px 14px;text-align:right;white-space:nowrap}
+.dock .scv small{font-family:var(--fb);font-size:13px;font-weight:600;color:var(--dim);margin-left:6px;letter-spacing:0}
+.dock .win .scv{color:var(--on)}.dock .win .scv small{color:inherit;opacity:.86}
+.dock .win .scv::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--acc);transform:skewX(var(--lean));border-radius:var(--lr)}
+.dock .r{display:contents}
+.dock .res{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--dim)}
+/* fall of wickets tracks */
+.fow{display:grid;gap:14px;margin-top:10px}
+.fow .lbl{display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:var(--dim)}
+.trk{position:relative;height:34px;margin:4px 8px 0}
+.trk .bg,.trk .fl{position:absolute;left:0;top:8px;height:18px;transform:skewX(var(--lean));border-radius:var(--lr)}
+.trk .bg{width:100%;background:var(--sf2)}
+.trk .fl{width:0;background:var(--tc,var(--tx));opacity:.9;transition:width calc(var(--t3)*1.6) var(--ease)}
+.frame.live .trk .fl{width:var(--w)}
+.trk button{position:absolute;top:0;left:var(--x);width:22px;height:34px;margin-left:-11px;border:0;background:none;padding:0;color:var(--tx);font-weight:700;font-size:13px;display:grid;place-items:center;isolation:isolate}
+.trk button::before{content:"";position:absolute;inset:3px 0;z-index:-1;background:var(--sf);box-shadow:inset 0 0 0 1.5px var(--tx);transform:skewX(var(--lean));border-radius:3px;transition:background var(--t1) var(--ease)}
+.trk button[aria-pressed=true]{color:var(--on)}.trk button[aria-pressed=true]::before{background:var(--acc);box-shadow:none}
+.read{min-height:22px;font-size:14px;margin-top:8px}
+/* rows that open in place */
+.rows{margin-top:8px}
+.rowx{border-top:1px solid var(--hl);transition:opacity var(--t2) var(--ease)}
+.rowx>button{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1.2fr) repeat(3,52px);gap:8px;width:100%;border:0;background:none;color:inherit;text-align:right;padding:9px 0;font-size:14px;align-items:center;font-variant-numeric:tabular-nums}
+.rowx>button>:first-child{text-align:left;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowx .how{text-align:left;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowx .v{font-weight:700}
+.rowx .more{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--t2) var(--ease)}
+.rowx .more>div{overflow:hidden;min-height:0}
+.rowx.open .more{grid-template-rows:1fr}
+.rowx.open>button>:first-child{color:var(--ink)}
+.rows.has-open .rowx:not(.open){opacity:.45}
+.rowx .in{padding:4px 0 14px;display:flex;gap:10px 22px;flex-wrap:wrap;font-size:13px;color:var(--dim)}
+.rowx .in b{color:var(--tx);font-size:15px;display:block}
+.rhead{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1.2fr) repeat(3,52px);gap:8px;font-size:13px;font-weight:600;color:var(--faint);text-align:right;padding:6px 0}
+.rhead>:first-child,.rhead>:nth-child(2){text-align:left}
+.shape li{display:grid;grid-template-columns:minmax(0,130px) minmax(0,1fr) 40px;gap:10px;align-items:center;padding:7px 0;font-size:14px}
+.shape li>span:first-child{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shape .br{position:relative;height:16px}
+.shape .br i{position:absolute;left:0;top:0;bottom:0;transform:skewX(var(--lean));border-radius:3px}
+.shape .br .bl2{width:var(--b);box-shadow:inset 0 0 0 1.5px var(--hl2)}
+.shape .br .rn{width:var(--r);background:var(--acc)}
+.shape b{text-align:right}
+/* fixture cards */
+.fxc{position:relative;isolation:isolate;display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:14px;align-items:center;background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:12px 16px 12px 22px;overflow:hidden;width:100%;text-align:left;color:inherit;font:inherit}
+.fxc::before{content:"";position:absolute;left:-8px;top:-4px;bottom:-4px;width:18px;background:var(--ec,var(--acc));transform:skewX(var(--lean));transition:width var(--t2) var(--ease)}
+.fxc:hover::before,.fxc[aria-pressed=true]::before{width:26px}
+.fxc[aria-pressed=true]{border-color:var(--acc)}
+.fxc .dt{text-align:center;line-height:1}
+.fxc .dt b{display:block;font-size:38px}
+.fxc .dt span{font-size:13px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.fxc .tm2{font-weight:700;font-size:15px}
+.fxc .tm2 small{display:block;font-weight:500;color:var(--dim);font-size:13px;margin-top:2px}
+.fxc .at{font-size:13px;font-weight:700;color:var(--dim);white-space:nowrap}
+.h3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;margin-top:10px}
+.h3 b{display:block;font-size:34px}
+.h3 span{font-size:13px;color:var(--dim);font-weight:600}
+.fm6{display:flex;gap:5px;margin-top:8px}
+.fm6 i{position:relative;isolation:isolate;width:26px;height:22px;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700;color:var(--dim)}
+.fm6 i::before{content:"";position:absolute;inset:0;z-index:-1;transform:skewX(var(--lean));border-radius:3px;box-shadow:inset 0 0 0 1.5px var(--hl2)}
+.fm6 i.w{color:var(--on)}.fm6 i.w::before{background:var(--acc);box-shadow:none}
+/* percentile sliders */
+.pc{display:grid;grid-template-columns:minmax(0,120px) minmax(0,1fr) 64px;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--hl);font-size:14px}
+.pc:first-of-type{border-top:0}
+.pc .tr{position:relative;height:26px}
+.pc .tr::before{content:"";position:absolute;left:0;right:0;top:10px;height:6px;background:linear-gradient(90deg,var(--sf2),color-mix(in srgb,var(--acc) 55%,var(--sf2)));transform:skewX(var(--lean));border-radius:3px}
+.pc .dot{position:absolute;top:1px;left:0;width:34px;height:24px;margin-left:-17px;display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--on);isolation:isolate;transition:left calc(var(--t3)*1.6) var(--ease)}
+.pc .dot::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--acc);transform:skewX(var(--lean));border-radius:var(--lr)}
+.frame.live .pc .dot{left:clamp(17px,calc(var(--p)*1%),calc(100% - 17px))}
+.pc>b{text-align:right}
+.base{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.base .up{color:var(--pos);font-weight:700;font-size:13px}.base .dn{color:var(--neg);font-weight:700;font-size:13px}
+.spark{display:flex;align-items:flex-end;gap:3px;height:54px;margin-top:10px}
+.spark i{flex:1;min-width:3px;height:var(--h);background:var(--hl2);transform:skewX(var(--lean));transform-origin:bottom;border-radius:2px 2px 0 0}
+.spark i.on{background:var(--acc)}
+/* leaderboard rows */
+.brow{display:grid;grid-template-columns:34px 10px minmax(0,1fr) 70px 56px 56px;gap:10px;align-items:center}
+.brow .tc{width:8px;height:22px;background:var(--gc,var(--faint));transform:skewX(var(--lean));border-radius:2px}
+.nm-m,.nm-s{display:none}
+.mebar{position:sticky;bottom:0;z-index:5;background:var(--sf);border-top:2px solid var(--acc);padding:2px 0;margin-top:6px}
+.mebar .rowx{border-top:0}
+.calc{margin-top:10px;font-size:13px;color:var(--dim)}
+/* era bars */
+.era{display:flex;align-items:flex-end;gap:3px;height:170px;margin-top:14px;padding:0 6px}
+.era button{flex:1;min-width:0;height:100%;border:0;background:none;padding:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;position:relative}
+.era button i{display:block;transform:skewX(var(--lean));transform-origin:bottom;transition:height var(--t3) var(--ease),background var(--t1) var(--ease)}
+.era .ls{height:0;background:var(--hl2);border-radius:2px 2px 0 0}
+.era .wn{height:0;background:color-mix(in srgb,var(--acc) 55%,var(--sf2))}
+.frame.live .era .ls{height:var(--l)}.frame.live .era .wn{height:var(--wv)}
+.era button[aria-pressed=true] .wn,.era button:hover .wn{background:var(--acc)}
+.era button[aria-pressed=true] .ls{background:var(--dim)}
+.era .fl2{position:absolute;left:50%;bottom:calc(var(--l) + var(--wv) + 5px);width:6px;height:6px;margin-left:-3px;background:var(--gold);border-radius:50%}
+.erax{display:flex;justify-content:space-between;font-size:13px;color:var(--faint);font-weight:600;padding:6px 6px 0}
+/* votes */
+.vopt{position:relative;isolation:isolate;display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;border:1px solid var(--hl);background:var(--sf);border-radius:12px;padding:12px 14px;color:inherit;font:inherit;text-align:left;overflow:hidden;transition:border-color var(--t1) var(--ease)}
+.vopt::before{content:"";position:absolute;z-index:-1;left:-12px;top:-2px;bottom:-2px;width:0;background:color-mix(in srgb,var(--acc) 14%,transparent);transform:skewX(var(--lean));transition:width calc(var(--t3)*1.4) var(--ease)}
+.voted .vopt::before{width:calc(var(--pc)*1% + 12px)}
+.vopt .pt{position:relative;isolation:isolate;width:30px;height:26px;display:grid;place-items:center;font-weight:700;color:var(--faint)}
+.vopt .pt::before{content:"";position:absolute;inset:0;z-index:-1;box-shadow:inset 0 0 0 1.5px var(--hl2);transform:skewX(var(--lean));border-radius:var(--lr)}
+.vopt.on{border-color:var(--acc)}.vopt.on .pt{color:var(--on)}.vopt.on .pt::before{background:var(--acc);box-shadow:none}
+.vopt .pcv{font-size:24px;opacity:0;transition:opacity var(--t3) var(--ease) .2s}
+.voted .vopt .pcv{opacity:1}
+.vopt small{display:block;color:var(--dim);font-size:13px}
+.cd{display:flex;gap:8px}
+.cd div{background:var(--sf2);border-radius:8px;padding:6px 10px;text-align:center;min-width:54px}
+.cd b{display:block;font-size:26px}.cd span{font-size:13px;color:var(--dim);font-weight:600}
+.pw{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.pw div{background:var(--sf2);border-radius:10px;padding:10px 12px;min-width:0}
+.pw b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pw span{font-size:13px;color:var(--dim)}
+/* dials */
+.dials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.dial{background:var(--sf);border:1px solid var(--hl);border-radius:12px;padding:16px;display:flex;gap:14px;align-items:center;color:inherit;font:inherit;text-align:left;min-width:0;transition:border-color var(--t1) var(--ease),transform var(--t1) var(--ease)}
+.dial:hover{transform:translateY(-2px)}
+.dial[aria-pressed=true]{border-color:var(--mc)}
+.dial .rg{--dp:0;width:84px;height:84px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--mc) calc(var(--dp)*1%),var(--sf2) 0);transition:--dp calc(var(--t3)*2) var(--ease)}
+.frame.live .dial .rg{--dp:var(--to)}
+.dial .rg b{width:64px;height:64px;border-radius:50%;background:var(--sf);display:grid;place-items:center;font-size:20px}
+.dial .tx{min-width:0}
+.dial .tx b{display:block;font-size:15px}.dial .tx span{font-size:13px;color:var(--dim)}
+.lst li{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--hl);font-size:14px}
+.lst li:first-child{border-top:0}
+.lst li b{font-weight:600}
+/* selection */
+.pk{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;border:0;border-top:1px solid var(--hl);background:none;color:inherit;font:inherit;text-align:left;padding:9px 6px;position:relative;isolation:isolate}
+.pk::before{content:"";position:absolute;inset:2px -4px;z-index:-1;background:transparent;transform:skewX(var(--lean));border-radius:var(--lr);transition:background var(--t1) var(--ease)}
+.pk[aria-pressed=true]::before{background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.pk .no{color:var(--faint);font-weight:700}
+.pk b{font-weight:600}.pk small{color:var(--dim);font-size:13px;margin-left:6px}
+.oval{position:relative;aspect-ratio:1/1.12;max-width:420px;margin:10px auto 0;border-radius:50%;background:color-mix(in srgb,var(--pos) 13%,var(--sf));border:1px solid var(--hl2)}
+.oval::before{content:"";position:absolute;left:50%;top:38%;width:22px;height:24%;margin-left:-11px;background:color-mix(in srgb,var(--gold) 34%,var(--sf));border-radius:3px}
+.oval button{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);border:0;background:var(--sf);color:var(--tx);font:inherit;font-size:13px;font-weight:700;padding:3px 8px;border-radius:999px;box-shadow:0 0 0 1.5px var(--hl2);white-space:nowrap;transition:box-shadow var(--t1) var(--ease),background var(--t1) var(--ease)}
+.oval button[aria-pressed=true]{background:var(--acc);color:var(--on);box-shadow:none}
+.ctx{position:sticky;bottom:10px;z-index:6;margin:14px auto 0;max-width:560px;background:var(--tx);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 14px 30px -14px rgba(0,0,0,.5)}
+.ctx .hint{flex:1 1 160px;font-size:13px;font-weight:600;min-width:0}
+.ctx .btn{margin:0}
+.ctx .btn.ghost{color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bg) 40%,transparent)}
+/* story */
+.story{position:relative;isolation:isolate;width:100%;max-width:340px;aspect-ratio:9/15;margin:12px auto 0;border-radius:18px;overflow:hidden;background:var(--acc);color:var(--on);padding:18px 20px;display:flex;flex-direction:column}
+.story::before,.story::after{content:"";position:absolute;z-index:-1;bottom:-6%;width:26%;background:rgba(255,255,255,.14);transform:skewX(var(--lean));transform-origin:bottom;border-radius:10px 10px 0 0}
+.story::before{right:30%;height:46%}.story::after{right:-2%;height:72%}
+.story .segs{display:flex;gap:4px}
+.story .segs i{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden;position:relative}
+.story .segs i.d{background:#fff}
+.story .segs i.c::after{content:"";position:absolute;inset:0;background:#fff;transform-origin:left;animation:sfill 4.5s linear both}
+@keyframes sfill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.story .k{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.86;margin-top:22px}
+.story .n{font-size:clamp(64px,24cqw,92px);margin-top:10px}
+.story .t{font-family:var(--fd);font-weight:var(--fdw);font-size:24px;line-height:1.12;margin-top:10px;max-width:14ch}
+.story .s{font-size:14px;opacity:.9;margin-top:8px;max-width:26ch}
+.story .ft{margin-top:auto;display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700}
+.story .hit{position:absolute;top:40px;bottom:60px;width:50%;border:0;background:none;padding:0}
+.story .hit.p{left:0}.story .hit.nx{right:0}
+/* phone tab bar */
+.tabbar{display:none;position:sticky;bottom:0;z-index:7;background:var(--sf);border-top:1px solid var(--hl);padding:6px 8px;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+.frame.phone .tabbar{display:grid}
+.tabbar span{position:relative;isolation:isolate;text-align:center;font-size:13px;font-weight:600;color:var(--dim);padding:8px 0}
+.tabbar span.a{color:var(--on)}
+.tabbar span.a::before{content:"";position:absolute;inset:3px 4px;z-index:-1;background:var(--acc);transform:skewX(var(--lean));border-radius:var(--lr)}
+.stbl{width:100%;border-collapse:collapse;font-size:14px}
+.stbl th{text-align:left;font-size:13px;color:var(--pgd);font-weight:600;padding:8px 10px 8px 0;border-bottom:1px solid var(--pgl)}
+.stbl td{padding:9px 10px 9px 0;border-bottom:1px solid var(--pgl);vertical-align:top}
+.stbl td:first-child{font-weight:700;white-space:nowrap}
+.srcw{overflow-x:auto}
+@container app (max-width:920px){.two{grid-template-columns:minmax(0,1fr)}.dials{grid-template-columns:minmax(0,1fr)}}
+@container app (max-width:560px){
+.three{grid-template-columns:minmax(0,1fr)}
+.rowx>button,.rhead{grid-template-columns:minmax(0,1fr) repeat(3,44px)}
+.rowx .how,.rhead>:nth-child(2){display:none}
+.fxc{grid-template-columns:58px minmax(0,1fr)}.fxc .at{display:none}.fxc .dt b{font-size:30px}
+.pc{grid-template-columns:minmax(0,84px) minmax(0,1fr) 52px;gap:8px}
+.brow{grid-template-columns:28px 8px minmax(0,1fr) 58px}.brow .x2{display:none}
+.nm-l{display:none}.nm-s{display:inline}
+.pw{grid-template-columns:minmax(0,1fr)}
+.cd div{min-width:46px;padding:6px 6px}
+.shape li{grid-template-columns:minmax(0,92px) minmax(0,1fr) 34px}
+.dock{padding:8px 12px}.dock .scv{font-size:20px}
+.lead{padding:16px}
+}
+@media (prefers-reduced-motion:reduce){.trk .fl{width:var(--w)}.pc .dot{left:clamp(17px,calc(var(--p)*1%),calc(100% - 17px))}.era .ls{height:var(--l)}.era .wn{height:var(--wv)}.dial .rg{--dp:var(--to)}.story .segs i.c::after{animation:none}}
+.rowx.first>button{position:relative;isolation:isolate}
+.rowx.first>button::before{content:"";position:absolute;inset:2px -6px;z-index:-1;background:color-mix(in srgb,var(--acc) 11%,transparent);transform:skewX(var(--lean));border-radius:var(--lr)}
+.rowx.first>button>:nth-child(2){font-weight:700}
+.brow.rhead>:nth-child(2){text-align:left}
+.rowx>button.brow,.rhead.brow{grid-template-columns:34px minmax(0,1fr) 70px 56px 56px}
+.story .segs i.c::after{animation:none;opacity:.0}
+.dial,.fxc,.vopt,.pk,.era button,.trk button,.rowx>button,.oval button,.story .hit{cursor:pointer}
+.adm .side li{gap:8px}
+@container app (max-width:560px){.rowx>button.brow,.rhead.brow{grid-template-columns:30px minmax(0,1fr) 62px}}
+.trk{height:50px}.trk button.lo{top:16px}
+.read b{display:inline}
+.tile.ov{overflow:visible}
+.rowx>button.brow>:nth-child(2){text-align:left;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowx>button.brow>:first-child{text-align:center;overflow:visible}
+.rhead.brow>:nth-child(2){display:block;text-align:left}
+.mebar{border-radius:0 0 12px 12px}
+/* player account */
+.pd{--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:40px;font-size:15px;line-height:1.45;max-width:1080px;margin:0 auto;padding-bottom:var(--s5);font-weight:400}
+.pd :is(h1,h2,h3,p,ul,ol,dl,dd,dt){margin:0;padding:0;list-style:none}
+.pd :is(p,li,small,dt,dd,span){font-weight:inherit}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.pd .note{font-size:13px;color:var(--dim)}
+.ah{padding:var(--s4) var(--s3) var(--s3)}
+.pd .h1{font-family:var(--fd);font-weight:600;letter-spacing:-.02em;font-size:clamp(25px,4.2cqw,36px);line-height:1.15;margin-top:4px;max-width:24ch;text-wrap:balance}
+.atabs{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 var(--s3) var(--s3)}
+.pd .tabs button{min-height:44px;font-weight:500;padding-left:14px;padding-right:14px}
+.lk{border:0;background:none;font:inherit;font-weight:500;color:var(--tx);text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:4px;min-height:44px;padding:0 4px;cursor:pointer}
+.pd .arn{padding:0 var(--s3) 10px}
+.bn,.rw{display:grid;gap:12px}.bn{padding:0 var(--s3)}
+.ce{display:flex;flex-direction:column;gap:12px;min-width:0}
+/* tile */
+.bt{position:relative;isolation:isolate;flex:1 1 auto;min-width:0;display:flex;flex-direction:column;--pb:var(--sf);--pe:var(--hl)}
+.bgp{position:absolute;inset:0;z-index:-1;border-radius:16px;overflow:hidden;background:var(--pb);box-shadow:inset 0 0 0 1px var(--pe)}
+.bh{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:46px;padding:6px 16px 0;border:0;background:none;color:var(--dim);font:inherit;font-size:13px;text-align:left}
+button.bh{cursor:pointer}.pd .bh h2{font:inherit;font-weight:400}
+.br2{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.gx{width:9px;height:9px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);margin-top:-4px;transition:transform var(--t2) var(--ease)}
+.bt.open .gx{transform:rotate(-135deg);margin-top:4px}
+.bb{padding:2px 16px 16px;flex:1;display:flex;flex-direction:column}
+.bm{margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--hl)}
+.tln{font-family:var(--fd);font-weight:500;letter-spacing:-.01em;font-size:20px;line-height:1.2;text-wrap:balance}
+.tln+.note,.fg+.note,.ls+.note{margin-top:6px}
+.fg{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.fg b{font-family:var(--fd);font-weight:300;font-size:42px;line-height:1;letter-spacing:-.04em;font-variant-numeric:proportional-nums lining-nums}
+.fg.xl b{font-size:clamp(56px,8cqw,76px)}.fg span{font-size:14px;color:var(--dim)}
+.ls{display:flex;gap:3px;margin:12px 0 4px}.ls i{flex:1;height:10px;border-radius:2px;background:var(--hl2);transform:skewX(var(--lean));opacity:.55}.ls i.f{background:var(--tx);opacity:1}
+.row{display:flex;align-items:center;gap:var(--s3);min-height:60px;padding:10px 0;border-top:1px solid var(--hl)}
+.row.col{flex-direction:column;align-items:stretch;gap:12px;padding:12px 0 16px}ul>.row:first-child{border-top:0}
+.rt{flex:1;min-width:0}.rt b{display:block;font-weight:500}.rt small{display:block;font-size:13px;color:var(--dim)}.rv{white-space:nowrap}
+.dns{margin-top:auto;padding-top:4px}.dn{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--hl);font-size:14px;color:var(--dim)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.acts:empty{display:none}
+.kv{display:flex;gap:10px var(--s4);flex-wrap:wrap;margin-top:14px!important}.kv dt{font-size:13px;color:var(--dim)}
+.et{display:flex;gap:8px;padding:0 16px 14px;font-size:13px;color:var(--dim)}.bt.arng .bb{opacity:.45;pointer-events:none}
+/* buttons */
+.pb{position:relative;isolation:isolate;min-height:48px;padding:0 20px;border:0;background:none;font:inherit;font-weight:600;color:var(--bc,var(--on));display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:transform var(--t1) var(--ease)}
+.pb::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bb,var(--acc));box-shadow:var(--bs,none);transform:skewX(var(--lean));border-radius:5px}
+.pb:active{transform:scale(.97)}.pb.busy{opacity:.55}.pb.s{min-height:44px;padding:0 16px;font-size:14px;font-weight:500}
+.pb.o{--bb:transparent;--bs:inset 0 0 0 1.25px var(--dim);--bc:var(--tx)}.pb.w{--bb:#fff;--bc:#14161c}.pb.wh{--bs:inset 0 0 0 1.25px rgba(255,255,255,.6);--bc:#fff}
+.pd :is(button):focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:5px}
+.sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:520px}
+.sg3 button{position:relative;isolation:isolate;min-height:48px;border:0;background:none;font:inherit;font-weight:500;color:var(--tx);cursor:pointer}
+.sg3 button::before{content:"";position:absolute;inset:0;z-index:-1;box-shadow:inset 0 0 0 1.25px var(--dim);transform:skewX(var(--lean));border-radius:5px}
+.sg3 button:hover::before{background:var(--sf2)}
+/* member card */
+:is(.t-me,.cl){--pb:var(--acc);--pe:transparent;color:var(--on);justify-content:space-between;min-height:148px}
+:is(.t-me,.cl) .bgp::before{content:"";position:absolute;right:-14%;top:-10%;bottom:-10%;width:52%;background:rgba(0,0,0,.1);transform:skewX(var(--lean))}
+:is(.t-me,.cl) .bgp::after{content:"";position:absolute;right:-22%;top:-10%;bottom:-10%;width:36%;background:rgba(0,0,0,.1);transform:skewX(var(--lean))}
+.mc{display:flex;align-items:flex-start;gap:12px;padding:16px 16px 0}.mc>div{flex:1;min-width:0}
+.pd .mc h2{font-family:var(--fd);font-weight:500;font-size:20px;letter-spacing:-.01em;line-height:1.2}.mc p{font-size:14px}
+.avx{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1.25px rgba(255,255,255,.75);display:grid;place-items:center;font-size:15px;flex:none;letter-spacing:.02em}
+.crest.cw{width:24px;height:28px;flex:none}.crest.cw path:first-child{fill:#fff}.crest.cw path:last-child{fill:var(--acc)}
+.mf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 16px 6px;font-size:13px}:is(.t-me,.cl) .lk{color:inherit;text-decoration-color:rgba(255,255,255,.7);font-size:14px}
+/* the match */
+:is(.t-game,.dk){--pb:#12141b;--pe:rgba(255,255,255,.1);color:#fff}
+:is(.t-game,.dk) :is(.bh,.note,dt,.rt small,.fg span){color:rgba(255,255,255,.78)}:is(.t-game,.dk) :is(.row,.bm){border-color:rgba(255,255,255,.16)}
+.gnd{position:absolute;right:-46px;top:-26px;height:calc(100% + 52px);max-height:380px;min-height:210px;opacity:.22;transform:rotate(-10deg)}
+.when{font-family:var(--fd);font-weight:300;font-size:clamp(28px,4.4cqw,44px);letter-spacing:-.035em;line-height:1.1}.vs{font-size:17px;margin-top:4px!important}
+:is(.t-game,.dk) .bb>.stp{margin-top:auto}
+.stp{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-top:20px!important}
+.stp i{display:block;height:6px;border-radius:2px;background:rgba(255,255,255,.24);transform:skewX(var(--lean));margin-bottom:6px}.stp .sdn i{background:rgba(255,255,255,.85)}.stp .snw i{background:var(--acc)}
+.stp span{font-size:13px;color:rgba(255,255,255,.72)}.stp .snw span{color:#fff}
+.wnt{display:flex;align-items:flex-end;gap:12px 32px;flex-wrap:wrap}.sh{flex:1 1 200px;max-width:340px;font-size:14px}.ls.w i{background:rgba(255,255,255,.3);opacity:1}.ls.w i.f{background:#fff}
+/* news, unboxed */
+:is(.t-feed,.ub){--pb:transparent;--pe:transparent}:is(.t-feed,.ub) .bh,:is(.t-feed,.ub) .bb{padding-left:4px;padding-right:4px}
+.fi{display:flex;gap:14px;padding:12px 0;border-top:1px solid var(--hl2)}:is(.t-feed,.ub) .bm{border:0;margin:0;padding:0}
+.fk{width:6px;height:38px;flex:none;margin:3px 18px 0 14px;border-radius:2px;transform:skewX(var(--lean));background:var(--hl2)}.k-s .fk{background:var(--acc)}.k-r .fk{background:var(--tx)}.k-m .fk{background:var(--gold)}
+.cal{width:38px;flex:none;text-align:center;font-size:13px;color:var(--dim);line-height:1.1}.cal b{display:block;font-family:var(--fd);font-weight:300;font-size:26px;color:var(--tx);letter-spacing:-.03em}
+.ft2{min-width:0}.ft2 small{display:block;font-size:13px;color:var(--dim)}.ft2 b{display:block;font-weight:500}.ft2>span{display:block;font-size:14px;color:var(--dim)}
+/* season */
+.sg{display:flex;align-items:flex-end;gap:16px 40px;flex-wrap:wrap;flex:1;margin-bottom:12px}
+.l5{flex:1 1 220px;display:grid;grid-template-columns:repeat(5,1fr);gap:8px;height:100%;min-height:118px}
+.l5 div{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;text-align:center}.l5 b{font-weight:400;font-size:14px;font-variant-numeric:tabular-nums}
+.l5 i{display:block;height:calc(var(--h)*.76);min-height:4px;background:var(--hl2);border-radius:4px 4px 0 0;transform-origin:bottom}.l5 i.on{background:var(--acc)}
+.l5 div{height:100%}
+/* cards */
+:is(.t-cards,.gd){--pb:var(--goldbg);--pe:transparent}:is(.t-cards,.gd) :is(.bh,.fg span,.note){color:var(--tx)}
+.cdw{display:flex;align-items:center;gap:14px;flex:1}.cdw .pb{margin-top:10px}
+.fan{width:132px;height:116px;flex:none;margin-left:-12px}
+.t-kit,.t-fant,.qt{--pb:var(--sf2);--pe:transparent}
+/* other tabs */
+.pg{padding:0 var(--s3);max-width:640px}.pd .pg h3{font-size:14px;font-weight:400;color:var(--dim);margin-top:var(--s4)}.pg .note{margin-top:var(--s3)}
+.pyh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:8px 0}
+.frame.phone :is(.t-me,.cl){min-height:132px}
+@container app (max-width:760px){.bn{gap:10px}.rw,.ce{gap:10px}.fg b{font-size:36px}:is(.t-game,.dk) .gnd{right:-90px}.l5{height:118px;flex-basis:100%}}
+/* page tables */
+.srcw{overflow-x:auto}.tb{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}.tb th{text-align:left;font-weight:500;color:var(--pgd);font-size:13px}.tb :is(td,th){padding:11px 18px 11px 0;border-bottom:1px solid var(--pgl);vertical-align:top}.tb td:first-child{font-weight:500;width:21%}
+.tb a{color:inherit;text-underline-offset:3px}.dc{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.dc h3{font-size:16px;font-weight:600;margin:0 0 4px}.dc p{margin:0 0 6px;font-size:14px;color:var(--pgd)}
+.phead p{max-width:70ch}
+@media(max-width:700px){.tb{min-width:0}.tb thead{display:none}.tb tr{display:block;padding:12px 0;border-bottom:1px solid var(--pgl)}.tb td{display:block;width:auto!important;border:0;padding:3px 0}.tb td[data-l]::before{content:attr(data-l);display:block;font-size:13px;color:var(--pgd)}}
+.ahd{display:flex;justify-content:space-between;align-items:center;min-height:44px}.ah{padding-top:10px}
+.atabs .tabs{--lbg:var(--sf2)}.atabs .ind{background:var(--tx)!important}.pd .atabs button[aria-pressed=true]{color:var(--bg)}
+.t-todo .bb>ul:first-child{flex:1;display:flex;flex-direction:column}.t-todo .row{flex:1 1 auto}
+.gnd{-webkit-mask:linear-gradient(90deg,transparent 28%,#000 78%);mask:linear-gradient(90deg,transparent 28%,#000 78%)}
+@container app (max-width:760px){.gnd{opacity:.17}}
+.row.col{justify-content:center}.row.col .rt{flex:none}
+:is(.t-game,.dk) .et{color:rgba(255,255,255,.78)}
+.atabs .ind{transition:none!important}
+[data-mode=dark][data-club=green]{--acc:#0c8152}
+.et{flex-wrap:wrap}
+/* platform */
+[data-club=red]{--ad:#e8232f}[data-club=navy]{--ad:#6b91f2}[data-club=green]{--ad:#34b981}
+.stp .snw i{background:var(--ad)!important}
+.pick{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}.pick>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pick span:first-child:not(button span){width:88px;font-size:14px;color:var(--pgd)}
+.pick button{min-height:44px;padding:0 14px;border:1px solid var(--pgl);border-radius:9px;background:var(--pgc);color:var(--pgt);font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.pick button[aria-current]{background:var(--pgt);color:var(--pgc);border-color:var(--pgt)}
+.pick button:focus-visible,.qnav button:focus-visible,.qbot button:focus-visible{outline:2px solid var(--pgt);outline-offset:2px}
+#platform:not(.isme) .pctl :is([data-tabs=day],[data-tabs=who]){display:none}
+.qnav nav{display:flex;gap:2px;margin-left:10px}.qnav .cn{font-weight:500!important}
+.qnav button,.qbot button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:0;background:none;color:var(--dim);font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.qnav button{padding:0 12px}.qnav button[aria-current]{color:var(--tx)}
+.qnav button[aria-current]::after{content:"";position:absolute;left:12px;right:12px;bottom:2px;height:3px;border-radius:2px;background:var(--ink);transform:skewX(var(--lean))}
+.qbot{display:none;position:sticky;bottom:0;z-index:7;background:var(--sf);border-top:1px solid var(--hl)}.frame.phone .qbot{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.qbot button{font-size:13px;min-height:54px;isolation:isolate}.qbot button .fm{display:none}
+.qbot button[aria-current]{color:var(--on)}.qbot button[aria-current]::before{content:"";position:absolute;inset:9px 6px;z-index:-1;background:var(--acc);border-radius:5px;transform:skewX(var(--lean))}
+@container app (max-width:920px){.qnav nav{margin-left:auto;overflow-x:auto}.qnav button{padding:0 9px}}
+@container app (max-width:760px){.qnav nav{display:none}}
+.pd :is(h1):focus{outline:none}
+.pd .h1{max-width:30ch}
+.pb:disabled{opacity:1;cursor:not-allowed;color:var(--dim)}.pb:disabled::before{background:transparent;box-shadow:inset 0 0 0 1.25px var(--hl2)}.dk .pb:disabled{color:rgba(255,255,255,.7)}.dk .pb:disabled::before{box-shadow:inset 0 0 0 1.25px rgba(255,255,255,.3)}
+.pb.off{display:none}
+/* the club card, short form */
+.cl.t-club{min-height:128px}
+/* season chart */
+.qcw{height:118px;margin-top:18px}.qcw.tall{height:190px}
+.qe{display:flex;gap:2px;height:100%;align-items:stretch}
+.qe button{position:relative;flex:1;min-width:0;padding:0;border:0;background:none;cursor:pointer;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:4px}
+.qe .qb{display:block;height:calc(var(--h)*.86);background:rgba(255,255,255,.34);border-radius:2px 2px 0 0;transition:background var(--t1)}
+.qe button:hover .qb{background:rgba(255,255,255,.6)}.qe button[aria-pressed=true] .qb{background:#fff}
+.qe .qf1{display:block;height:7px;border-radius:2px;background:#e3b341;transform:skewX(var(--lean));flex:none}
+.qe button:focus-visible{outline:2px solid #fff;outline-offset:1px;border-radius:3px}
+.qkey{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:rgba(255,255,255,.78);margin-top:8px}.qkey span:last-child{display:flex;align-items:center;gap:8px}.qkey i{width:12px;height:7px;border-radius:2px;background:#e3b341;transform:skewX(var(--lean))}
+.qp{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:rgba(255,255,255,.78)}.qp>:last-child{justify-self:end}.qp>:first-child{justify-self:start}
+.pd .qrd{font-size:15px;margin-top:12px}.pd .qnt{font-size:14px;color:rgba(255,255,255,.78);margin-top:4px}
+/* short bar charts carry a label */
+.l5 small{font-size:13px;color:var(--dim)}.l5:has(small){min-height:138px}.qlast .l5{gap:5px}.qlast .l5 b{font-size:13px}
+/* list rows */
+.ql{display:flex;flex-direction:column}.qr{border-top:1px solid var(--hl2)}.ql>.qr:first-child{border-top:0}
+.qr>button,.qri{position:relative;isolation:isolate;display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:8px 4px;border:0;background:none;color:inherit;font:inherit;text-align:left}
+.qr>button{cursor:pointer}.qr>button:disabled{cursor:default}
+.qk1{width:26px;flex:none;font-family:var(--fd);font-weight:300;font-size:22px;letter-spacing:-.03em;text-align:center;color:var(--dim)}
+.qbar{width:132px;flex:none}.qbar .ls{margin:0}.qbar .ls i{height:9px}
+.qv{flex:none;min-width:74px;text-align:right}.qv b{display:block;font-weight:400;font-size:17px;font-variant-numeric:tabular-nums}.qv small{display:block;font-size:13px;color:var(--dim)}
+.qr.top>:first-child{color:var(--on);padding-left:14px;padding-right:14px;margin:0 -4px;width:calc(100% + 8px)}.qr.top>:first-child::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--acc);border-radius:8px;transform:skewX(var(--lean));transform-origin:50% 50%}
+.qr.top :is(small,.qk1){color:var(--on)}.qr.top .ls i{background:rgba(255,255,255,.35);opacity:1}.qr.top .ls i.f{background:#fff}.qr.top+.qr{border-top-color:transparent}
+.qr.top>:first-child{margin:0 6px;width:calc(100% - 12px)}
+.qo{padding:0 4px 14px 44px}.qo .kv,.qo .acts{margin-top:4px!important}
+.emp b{color:var(--dim)}.emp .qk1{opacity:.7}
+.ub .bb>.acts{padding-left:4px}
+.qseg{margin:4px 0 10px}.pd .qpt{padding:6px 0 14px}.pd .qwl+.note{margin-top:12px}.pd .qas select{margin:4px 0}
+/* match */
+.qi2{display:grid;grid-template-columns:1fr 1fr;gap:18px 40px}.qtr{position:relative;height:14px;margin:12px 0 8px}.qtr i{position:absolute;inset:0 auto 0 0;background:rgba(255,255,255,.4);border-radius:3px;transform:skewX(var(--lean))}.qtr.us i{background:#fff}.qtr s{position:absolute;top:-5px;bottom:-5px;width:3px;margin-left:-2px;background:var(--ad);transform:skewX(var(--lean));border-radius:1px}
+.dk .fg.xl{flex-wrap:nowrap}.dk .fg.xl span{line-height:1.35}
+.t-lead .vs{margin-top:10px!important}
+/* selects */
+.qsel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}.qsel label{font-size:13px;color:var(--dim);display:grid;gap:4px}
+.pd select{min-height:44px;border:1.25px solid var(--dim);border-radius:7px;background:var(--sf);color:var(--tx);font:inherit;font-size:15px;padding:0 10px;max-width:100%}
+.pd .qas{font-family:var(--fd);font-weight:400;font-size:clamp(20px,3cqw,27px);letter-spacing:-.02em;line-height:1.9}.qas select{font:inherit;font-size:inherit;line-height:1.2;min-height:48px;border:0;border-bottom:2px solid var(--ink);border-radius:0;background:var(--sf2);padding:0 8px}
+/* teams on the admin home */
+.qtm{margin-top:4px!important}.qtm button{display:grid;grid-template-columns:64px 1fr 84px;align-items:center;gap:14px;width:100%;min-height:44px;border:0;background:none;color:#fff;font:inherit;font-size:15px;text-align:left;cursor:pointer;padding:0}.qtm .ls{margin:0}.qts{text-align:right;font-size:14px;color:rgba(255,255,255,.82)}
+.qmd button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;border:0;border-top:1px solid var(--hl2);background:none;color:inherit;font:inherit;font-size:15px;text-align:left;cursor:pointer;padding:0}.qmd li:first-child button{border-top:0}.qmd span:nth-child(2){flex:1}.gx.rt9{transform:rotate(-45deg);margin:0 4px 0 0;color:var(--dim)}
+/* ground */
+.qgr{position:relative;aspect-ratio:1/1.02;max-height:320px;margin:4px auto 0;width:min(100%,310px);border:1.25px solid rgba(255,255,255,.35);border-radius:50%}.qgr::before{content:"";position:absolute;inset:22%;border:1.25px dashed rgba(255,255,255,.28);border-radius:50%}.qgr::after{content:"";position:absolute;left:47%;top:42%;width:6%;height:17%;border:1.25px solid rgba(255,255,255,.35)}
+.qgr span{position:absolute;z-index:1;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;display:grid;place-items:center;font-size:13px;background:#fff;color:#14161c}.qgr .no{background:#12141b;color:#fff;box-shadow:inset 0 0 0 1.5px var(--ad)}
+/* post */
+.qart{position:relative;overflow:hidden;border-radius:12px;background:var(--acc);color:var(--on);margin:0 auto;width:min(100%,400px);aspect-ratio:1;container-type:inline-size;transition:aspect-ratio var(--t2) var(--ease),width var(--t2) var(--ease)}.qart.stry{aspect-ratio:9/16;width:min(76%,290px)}
+.qart>i{position:absolute;right:-16%;top:-6%;bottom:-6%;width:46%;background:rgba(0,0,0,.14);transform:skewX(var(--lean))}.qart>div{position:relative;height:100%;padding:8cqw;display:flex;flex-direction:column}
+.qart .crest{position:absolute;right:8cqw;top:8cqw;width:34px;height:40px}.qart small{font-size:max(13px,4.4cqw)}.qart .big{font-family:var(--fd);font-weight:300;font-size:31cqw;line-height:1;letter-spacing:-.05em;margin-top:auto}.qart p{font-family:var(--fd);font-size:6.4cqw;line-height:1.2;margin-top:3cqw!important;max-width:17ch;font-weight:500!important;letter-spacing:-.01em}.qart em{font-style:normal;font-size:max(13px,4.4cqw);margin-top:3cqw}
+.qart p.lst9{font-size:max(13px,4.7cqw);font-weight:400!important;line-height:1.42;max-width:none;margin-top:auto!important}
+/* BetterIQ: the slope splits the record */
+.qdg{position:absolute;top:0;bottom:0;left:-12%;width:calc(var(--w) + 12%);background:var(--acc);transform:skewX(var(--lean));transition:width var(--t2) var(--ease)}
+.pd .t-lead .qvs{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:22px 0 14px}.qvs>div:last-child .fg{justify-content:flex-end}.qvs .fg span{color:#fff!important}
+.t-lead:has(.qvs) :is(.bh,.qnt){color:#fff}
+.qwl{display:flex;gap:6px;margin-top:12px}.qwl span{position:relative;isolation:isolate;width:32px;height:32px;display:grid;place-items:center;font-size:14px;color:var(--dim)}.qwl span::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:5px;transform:skewX(var(--lean));box-shadow:inset 0 0 0 1.25px var(--hl2)}.qwl .w{color:var(--on)}.qwl .w::before{background:var(--acc);box-shadow:none}
+/* votes */
+.qpt1{position:relative;isolation:isolate;width:38px;height:38px;flex:none;display:grid;place-items:center;font-family:var(--fd);font-size:19px;color:var(--on)}.qpt1::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:6px;transform:skewX(var(--lean));box-shadow:inset 0 0 0 1.25px var(--dim)}.pkd .qpt1::before{background:var(--acc);box-shadow:none}
+.qvo .qr>button{min-height:66px}
+@container app (max-width:760px){.qbar{display:none}.qi2{grid-template-columns:1fr}.qcw.tall{height:150px}.qcw{height:104px}.qe{gap:1px}.qo{padding-left:4px}.qtm button{grid-template-columns:56px 1fr 78px;gap:10px}.pd .t-lead .qvs{padding:14px 0 10px}.dk .qvs .fg.xl b{font-size:52px}.qv{min-width:64px}}
+.qsel label{min-width:0}.qsel select{width:100%;min-width:0}
+.qart .spn{font-size:max(13px,3.6cqw);margin-top:4cqw;padding-top:3cqw;border-top:1px solid rgba(255,255,255,.4)}
+.qart .tmn{font-family:var(--fd);font-weight:400;font-size:9cqw;letter-spacing:-.03em;line-height:1.1;margin-top:1cqw}.qart.stry .tmn{font-size:17cqw;font-weight:300;margin-top:3cqw}.qart.stry p.lst9{font-size:max(13px,6.6cqw)}.qart.sq p.lst9{line-height:1.5;font-size:max(13px,4.4cqw);column-count:2;column-gap:4cqw;margin-top:auto}
+</style>
+</head>
+<body>
+<div class="bar"><div class="wrap">
+<b class="t"><span class="mark" aria-hidden="true"><i style="height:9px"></i><i style="height:13px"></i><i style="height:18px"></i></span>The platform</b>
+<a class="gbtn all" href="#">All screens</a>
+<div class="sw" id="clubs" role="group" aria-label="Club colour">
+<button data-club="red" aria-label="Red club" aria-pressed="true"><i style="background:#d4141f"></i></button>
+<button data-club="navy" aria-label="Navy club" aria-pressed="false"><i style="background:#1f3f95"></i></button>
+<button data-club="green" aria-label="Green club" aria-pressed="false"><i style="background:#0c6f47"></i></button>
+</div>
+<button class="gbtn" id="mode">Dark</button>
+<select class="gbtn" id="font" aria-label="Typeface">
+<option value="club">Club font: Montserrat</option>
+<option value="geist">Default today: Geist</option>
+<option value="archivo">Proposed default: Archivo</option>
+</select>
+</div></div>
+<div class="wrap">
+<div class="intro">
+<h1>The whole platform, in one style</h1>
+<p>The player account set the look. This carries it to eleven more screens, in one prototype you can click through. Club, player and match records are Applecross’s own. Selection, votes, fees and scouting are samples with invented names.</p>
+<nav class="jump" id="jump" aria-label="On this page"></nav>
+</div>
+<main id="parts"></main>
+<section class="part" id="system"><div class="phead"><h2>The parts</h2><p>Ten parts make every screen. A new page is put together from these, so it matches without being designed from scratch.</p></div><div class="srcw"><table class="tb"><thead><tr><th>Part</th><th>What it’s for</th><th>Where it’s used</th></tr></thead><tbody><tr><td>Opening sentence</td><td data-l="What it’s for">Says what matters most right now, worked out from the data.</td><td data-l="Where it’s used">Every screen</td></tr><tr><td>Dark lead tile</td><td data-l="What it’s for">The one thing the page is about. Never more than one.</td><td data-l="Where it’s used">Every screen</td></tr><tr><td>Club colour card</td><td data-l="What it’s for">Who the page belongs to: a player or the club.</td><td data-l="Where it’s used">My account, player page, club home, history</td></tr><tr><td>To do list</td><td data-l="What it’s for">Jobs with their button beside them. Finished ones go quiet.</td><td data-l="Where it’s used">My account, admin home</td></tr><tr><td>Step strip</td><td data-l="What it’s for">Where something is up to, in three or four steps.</td><td data-l="Where it’s used">The match, votes, selection, posts</td></tr><tr><td>Open list</td><td data-l="What it’s for">News, results and rankings with no box around them. First place takes the club colour across the row.</td><td data-l="Where it’s used">Results, scorecards, leaderboards, selection, StatLab, scouting</td></tr><tr><td>Light figure</td><td data-l="What it’s for">A big thin number, what it counts, and one line on what it means.</td><td data-l="Where it’s used">Every screen</td></tr><tr><td>Tick bar</td><td data-l="What it’s for">A share or a countdown, in leaning ticks.</td><td data-l="Where it’s used">Milestones, fees, availability, rankings</td></tr><tr><td>Season chart</td><td data-l="What it’s for">Every season as a bar you can tap or step through.</td><td data-l="Where it’s used">Club home, history, player page</td></tr><tr><td>Gold</td><td data-l="What it’s for">Premierships, milestones and Player Cards. Nothing else.</td><td data-l="Where it’s used">Club home, history, news, My account</td></tr></tbody></table></div></section>
+<section class="part" id="screens"><div class="phead"><h2>Screen by screen</h2><p>What leads each one, and what it keeps.</p></div><div class="srcw"><table class="tb"><thead><tr><th>Screen</th><th>What leads</th><th>What it keeps</th></tr></thead><tbody><tr><td>Club home</td><td data-l="What leads">Club history, then this week, the season so far and milestones, in the order you picked.</td><td data-l="What it keeps">Results, fixtures, milestones and records.</td></tr><tr><td>Match</td><td data-l="What leads">Both innings on one scale, with each wicket marked.</td><td data-l="What it keeps">Batting, bowling and partnerships for both sides. Tap a batter for fours, sixes and strike rate.</td></tr><tr><td>Leaderboards</td><td data-l="What leads">Who leads and by how much, then the full list. Your own spot sits beside it.</td><td data-l="What it keeps">Filters move behind one line that says what is counted.</td></tr><tr><td>Player page</td><td data-l="What leads">The career figure over every season. Tap a season to read it.</td><td data-l="What it keeps">Batting and bowling, ranks and last ten innings.</td></tr><tr><td>History</td><td data-l="What leads">Fifty-three seasons in one chart. The page follows the season you tap.</td><td data-l="What it keeps">Premierships, results and records.</td></tr><tr><td>Votes</td><td data-l="What leads">Five names, three taps, one button.</td><td data-l="What it keeps">3, 2, 1 voting. Shares show only after you vote.</td></tr><tr><td>Admin home</td><td data-l="What leads">Whichever team is short, then your jobs.</td><td data-l="What it keeps">Modules keep their rising marks and their own colours.</td></tr><tr><td>BetterSelect</td><td data-l="What leads">The batting order, with the available players beside it.</td><td data-l="What it keeps">Captain, order, take out, add and publish.</td></tr><tr><td>BetterSocials</td><td data-l="What leads">The post itself, at full size.</td><td data-l="What it keeps">Result, milestone and team posts, square and story, scheduling.</td></tr><tr><td>StatLab</td><td data-l="What leads">A question in plain words, and its answer as the page heading.</td><td data-l="What it keeps">The Advanced Query Builder is one tap away with its extra filters.</td></tr><tr><td>BetterIQ</td><td data-l="What leads">The record split on a slope between the two clubs.</td><td data-l="What it keeps">Head to head, recent meetings and the scouting plan.</td></tr></tbody></table></div></section>
+<section class="part" id="tables"><div class="phead"><h2>Where it stops</h2><p>Tiles suit pages you read. These are pages you work through, so they stay as tables and take the lighter type, open rows and leaning buttons.</p></div><div class="srcw"><table class="tb"><thead><tr><th>Stays a table</th><th>Why</th></tr></thead><tbody><tr><td>Fees and Accounts</td><td data-l="Why">People compare down columns, and need every column.</td></tr><tr><td>Availability for a big squad</td><td data-l="Why">Names down the side and dates across the top is still the quickest way to read it.</td></tr><tr><td>Imports, duplicates and data tidy</td><td data-l="Why">Slow, careful work where a moving page gets in the way.</td></tr><tr><td>BetterComms lists and Super Admin</td><td data-l="Why">Long lists that people sort, filter and tick.</td></tr></tbody></table></div></section>
+<section class="part" id="decide"><div class="phead"><h2>To decide</h2></div><div class="dc">
+<div><h3>What gets built first?</h3><p>The style has to go in behind the v2 beta switch, so clubs can turn it on and off.</p><p>Suggested: the ten parts, then My account, then club home and the player page. Those are what most members open. Admin screens follow.</p></div>
+<div><h3>Can the news name other players?</h3><p>A player’s own page shows nobody else’s name today, though the public pages do.</p><p>Suggested: name players for selection and milestones, and leave out anyone whose public profile is off.</p></div>
+</div></section>
+<footer>Prototype for review. Nothing here is connected to the live platform.</footer>
+</div>
+<script type="application/json" id="img">{}</script>
+<script>
+{
+const D={"prem":[["2025/26","2nd XI","3rd Grade Two Day Premiership",2025],["2025/26","Womens A","PSWL South A Premiership",2025],["2024/25","1st XI","2nd Grade One Day Premiership",2024],["Summer 2024/25","Belt Up WA ICL A Grade","",2024],["2021/22","Womens A","PSWL South Premiership",2021],["2019/20","Womens A","PSWL Spring South Premiership",2019],["2019/20","Womens A","PSWL Summer South Premiership",2019],["2018/19","4th XI","7th Grade Two Day Premiership",2018],["2018/19","Colts","Colts Premiership",2018],["Winter 2018","PSWL South A","",2018],["2017/18","T20 Div 2","T20 Division 2 Premiership",2017],["2017/18","Womens A","PSWL Pilot Premiership",2017],["2016/17","1st XI","2nd Grade One Day Premiership",2016],["2016/17","1st XI","2nd Grade Two Day Premiership",2016],["Summer 2016/17","2nd Grade","",2016],["2016/17","2nd XI","7th Grade Two Day Premiership",2016],["2016/17","3rd XI","8th Grade One Day Premiership",2016],["2016/17","3rd XI","8th Grade Two Day Premiership",2016],["2016/17","Colts","Colts Premiership",2016],["2015/16","1st XI","2nd Grade One Day Premiership",2015],["2015/16","1st XI","2nd Grade Two Day Premiership",2015],["2015/16","3rd XI","7th Grade Two Day Premiership",2015],["2013/14","2nd XI","3rd Grade Premiership",2013],["2013/14","OD2","One Day Division 2 Premiership",2013],["2008/09","3rd XI","5th Grade Premiership",2008],["2008/09","Colts","Colts Premiership",2008],["2007/08","2nd XI","4th Grade Premiership",2007],["2005/06","OD1","One Day Division 1 Premiership",2005],["2004/05","1st XI","1st Grade Premiership",2004],["2004/05","5th XI","9th Grade Premiership",2004],["2003/04","1st XI","1st Grade Premiership",2003],["2001/02","1st XI","1st Grade Premiership",2001],["1999/00","3rd XI","5th Grade Premiership",1999],["1999/00","4th XI","6th Grade Premiership",1999],["1993/94","6th XI","9th Grade Premiership",1993],["1991/92","2nd XI","5th Grade Premiership",1991],["1987/88","1st XI","2nd Grade Premiership",1987],["1986/87","1st XI","3rd Grade Premiership",1986],["1981/82","1st XI","4th Grade Premiership",1981]],"sum":{"total_games":4073,"wins":2146,"losses":1863,"draws":64,"win_rate":52.7,"total_runs":631948,"total_wickets":33741,"highest_score":189,"total_players":1634,"seasons":53},"last":[["2026-12-13","Applecross A","Kardinya Lakes","WIN","PSWL South A"],["2026-12-13","Cockburn Gold","Applecross B","LOSS","PSWL South B"],["2026-12-12","Prestige Liquor WSCC 3rd XI","Applecross 3rd XI","LOSS","5th Grade"],["2026-12-12","SMCC 5th XI","Applecross 10th XI","LOSS","One Day Grade 6 Black"],["2026-12-12","Bentley 3rd XI","Applecross 4th XI","LOSS","6th Grade"],["2026-12-12","Applecross 7th XI","SMCC 8th XI - One Day Fours","WIN","One Day Grade 4"],["2026-12-12","Swan Ath Senior Men OD6","Applecross 9th XI","WIN","One Day Grade 6 Gold"],["2026-12-12","Applecross 2nd XI","CVPCC First XI","LOSS","4th Grade"],["2026-12-12","Applecross 5th XI","Canaccord Genuity WSCC 4th XI","LOSS","7th Grade"],["2026-12-12","Applecross 8th XI","NBCCC OD5","WIN","One Day Grade 5"],["2026-12-12","Bedford Morley 1st XI","Applecross 1st XI","LOSS","2nd Grade"],["2026-12-12","Kalamunda 4th XI - OD3","Applecross 6th XI","LOSS","One Day Grade 3"]],"bat":[["Rob Wilton",9262,335,333,30.67,159,11,49],["Angus Castley",9094,445,452,22.57,114,4,41],["Doug Stirling",8115,443,441,21.08,130,4,28],["Robert Pulley",7671,408,411,22.5,101,3,37],["Matt Campbell",7450,405,415,19.2,140,2,30],["Peter Jordan",6951,264,280,27.05,142,9,34],["Len Blakey",5322,260,286,19.64,98,0,24],["Darren Monument",5193,250,213,30.91,125,4,28],["Tristram Fletcher",5054,315,315,18.51,93,0,17],["Gregory Oldfield",5026,175,207,27.02,124,7,24],["Stephen Perer",4771,146,174,30.2,189,5,24],["Mark Hullett",4642,215,210,24.56,149,4,21],["Damian O'Hara",4475,387,327,18.72,83,0,8],["Michael Kapiteyn",4381,178,210,22.58,126,3,21],["Tom Morgan",4284,175,205,22.43,114,3,17]],"bowl":[["Ramon Fletcher",716,363,17.45,2.8,"7-63"],["Robert Pulley",601,408,15.49,2.58,"7-20"],["Burt Baetsen",557,311,16.67,3.24,"6-18"],["Glen Wright",523,338,18.79,2.94,"7-11"],["Val Steenholdt",500,252,16.33,2.77,"8-23"],["Rob Wilton",490,335,15.9,2.99,"7-36"],["Brett McGregor",442,324,17.61,3.15,"7-43"],["Chris Cooper",428,230,17.89,2.97,"9-28"],["Nicholas Ashbrook",412,207,15.85,2.54,"6-19"],["Simon Shub",371,241,18.34,3.77,"6-54"],["David Scheffer",357,227,16.77,2.73,"7-36"],["Alex Weir",353,181,17.49,2.66,"6-31"],["Anthony Brennan",343,187,15.55,2.66,"8-29"],["Brad Weir",343,217,16.79,2.61,"6-11"],["Brad Favas",313,155,17.56,2.63,"6-18"]],"seasons":[["1993/94",14,1210,100.83,24,159,"5-16"],["1994/95",2,7,3.5,3,7,"3-5"],["1995/96",3,123,41.0,4,65,"2-11"],["1996/97",1,28,28.0,1,28,"1-14"],["1998/99",11,414,27.6,19,86,"4-16"],["1999/00",11,587,39.13,24,83,"3-12"],["2000/01",13,302,21.57,45,91,"5-21"],["2001/02",13,502,38.62,49,85,"6-46"],["2002/03",12,358,29.83,40,81,"7-36"],["2003/04",12,526,40.46,20,105,"4-29"],["2004/05",10,222,22.2,23,68,"6-36"],["2005/06",11,292,29.2,14,88,"2-24"],["2006/07",12,260,23.64,20,55,"5-17"],["2007/08",9,186,20.67,7,87,"5-12"],["2008/09",11,359,35.9,16,72,"6-36"],["2009/10",16,458,30.53,14,101,"3-32"],["2010/11",15,352,27.08,19,98,"4-11"],["2011/12",10,270,33.75,9,129,"2-26"],["2012/13",12,370,41.11,16,58,"4-22"],["2013/14",14,388,32.33,9,59,"3-32"],["2014/15",13,155,19.38,19,37,"4-20"],["2015/16",11,122,15.25,9,55,"4-19"],["2016/17",14,344,34.4,10,111,"3-24"],["2017/18",11,229,22.9,12,69,"4-15"],["2018/19",12,141,14.1,11,41,"3-20"],["2019/20",13,96,10.67,11,31,"4-14"],["2020/21",8,150,25.0,4,38,"2-25"],["2021/22",9,176,35.2,3,105,"1-9"],["2022/23",10,130,14.44,23,46,"5-43"],["2023/24",12,218,18.17,12,73,"3-16"],["2024/25",8,272,45.33,0,83,"0-0"],["2026/27",2,15,7.5,0,14,null]],"last10":[["2026-12-05",1,false,"North Perth 4th XI"],["2026-11-07",14,false,"Balcatta Stirling Cats 5th XI"],["2025-02-22",83,true,"Kalamunda 4th XI - OD3"],["2025-02-15",44,false,"Balcatta Cats 4th XI"],["2025-02-08",15,false,"SMCC One Day 3s"],["2025-01-11",52,false,"Western Suburbs One Day 3"],["2024-11-30",9,false,"Balcatta Cats 4th XI"],["2024-11-23",44,true,"North Perth 4th XI"],["2024-11-02",21,false,"Whitfords 5th XI - OD3"],["2024-10-19",4,false,"MUMCC 4th XI"]],"career_batting":{"innings":333,"total_runs":9262,"high_score":159,"average":30.67,"strike_rate":71.98,"fifties":49,"hundreds":11,"total_fours":966,"total_sixes":212,"ducks":28,"not_outs":31,"games":335},"career_bowling":{"games":335,"total_wickets":490,"average":15.9,"economy":2.99,"best_figures_wickets":7,"best_bowling_figures":"7-36","total_maidens":497,"total_overs":2600.3,"total_runs":7789,"five_fors":16,"bowling_innings":0,"total_wides":83,"total_no_balls":45,"total_balls":15619,"bowling_strike_rate":31.94},"near":[["Chris Cooper","runs",1993,2000,7],["Justin Wiggill","runs",992,1000,8],["Budeesha Athulathmudali","runs",985,1000,15],["Dixie Joy","runs",1934,2000,66],["Angus Castley","matches",445,450,5],["Hannah King","runs",969,1000,31],["Damian O'Hara","catches",395,400,5],["Rob Wilton","wickets",490,500,10],["William Paterson","runs",488,500,12],["Gibson Castley","runs",937,1000,63],["Sam Aplin","runs",484,500,16],["Darren Monument","wickets",294,300,6]],"done":[["Paul Barber","3,000 career runs","2026-12-12"],["Darren Monument","250 career matches","2026-12-12"],["David Stopforth","500 career runs","2026-12-06"],["Lahiru Silva","500 career runs","2026-12-05"],["Tom Fox-Dean","500 career runs","2026-12-05"],["Kulwinder Singh","500 career runs","2026-12-05"],["Isuri Wijesinghe","100 career matches","2026-12-05"],["William Paterson","50 career matches","2026-12-05"]],"byopp":[["Western Suburbs One Day 3",28,646,24.85,24],["Wembley Districts",26,579,25.17,59],["Subiaco Marist",25,844,36.7,26],["Murdoch University Melville",22,557,27.85,18],["Whitfords",21,566,28.3,31],["Fremantle Mosman Park",20,594,42.43,31],["Swanbourne",18,352,22.0,23],["Bentley",16,479,39.92,20]],"sc":{"home":"Applecross A","away":"Kardinya Lakes","date":"2026-12-13","grade":"PSWL South A","tot":[["Kardinya Lakes",81,5,20,15],["Applecross A",120,5,20,14]],"bat":[["Nistha Jayant",11,20,1,0,55.0,"c b A Capoor",2],["Shaylyn Wijesinghe",0,3,0,0,0.0,"b T Schuster",2],["Isuri Wijesinghe",11,12,2,0,91.66,"b T Schuster",2],["Grace Camarda",28,30,2,0,93.33,"not out",2],["Jessica Hewett",7,18,0,0,38.88,"b C Watson",2],["Sam Kershaw",6,9,0,0,66.66,"b C Watson",2],["Abigail Cox",41,22,6,2,186.36,"not out",2],["Arabella Welsh",2,6,0,0,33.33,"not out",2]],"obat":[["T Schuster",5,13,0,0,38.46,"b A Cox",1],["A Musulin",26,30,4,0,86.66,"not out",1],["C Watson",13,30,1,0,43.33,"not out",1],["A Capoor",7,13,0,0,53.84,"b S Kershaw",1],["B Faulds",2,3,0,0,66.66,"c S Johnson b A Welsh",1],["O Hinchliffe",1,3,0,0,33.33,"c G Camarda b A Welsh",1],["A Boom",1,5,0,0,20.0,"run out (I Wijesinghe)",1],["T Fleming",4,14,0,0,28.57,"not out",1],["S Lowerson",7,8,1,0,87.5,"not out",1]],"bowl":[["Abigail Cox",3,1,8,1,2.66,1],["Dimuthu Samaraweera",2,0,15,0,7.5,1],["Grace Camarda",3,1,8,0,2.66,1],["Nistha Jayant",2,0,7,0,3.5,1],["Sam Kershaw",3,0,4,1,1.33,1],["Isuri Wijesinghe",2,0,12,0,6.0,1],["Shaylyn Wijesinghe",1,0,5,0,5.0,1],["Arabella Welsh",3,0,7,2,2.33,1],["Jessica Hewett",1,0,8,0,8.0,1]],"obowl":[["T Schuster",4,0,19,2,4.75,2],["A Capoor",4,0,28,1,7.0,2],["B Faulds",4,0,29,0,7.25,2],["C Watson",3,0,15,2,5.0,2],["O Hinchliffe",3,0,11,0,3.66,2],["T Fleming",2,0,14,0,7.0,2]],"fow":[[1,1,15,"T Schuster"],[1,2,61,"B Faulds"],[1,3,63,"O Hinchliffe"],[1,4,64,"A Boom"],[1,5,69,"A Capoor"],[2,1,1,"Shaylyn Wijesinghe"],[2,2,25,"Isuri Wijesinghe"],[2,3,30,"Nistha Jayant"],[2,4,48,"Jessica Hewett"],[2,5,66,"Sam Kershaw"]],"part":[[1,1,"Nistha Jayant",11,"Shaylyn Wijesinghe",0,false],[2,24,"Nistha Jayant",11,"Isuri Wijesinghe",11,false],[3,5,"Nistha Jayant",11,"Grace Camarda",28,false],[4,18,"Grace Camarda",28,"Jessica Hewett",7,false],[5,18,"Grace Camarda",28,"Sam Kershaw",6,false]]},"fx":[["2027-01-09","12:30","SPSTCC 4th XI","Applecross 6th XI","One Day Grade 3","Round 10","Challenger Reserve","SPSTCC",6,2,0,"WWWWWL"],["2027-01-09","12:30","Granex Trade Whitfords 3rd XI","Applecross 4th XI","6th Grade","Round 8","Macdonald Park","Granex Trade Whitfords",1,2,0,"LWL"],["2027-01-09","12:30","Applecross 2nd XI","Bentley 2nd XI","4th Grade","Round 8","Bert Jeffrey Park","Bentley",90,69,4,"LLWLLW"],["2027-01-09","12:30","Wembley Districts 3rd XI","Applecross 3rd XI","5th Grade","Round 8","Pat Goodridge","Wembley Districts",53,86,1,"LLWLWL"],["2027-01-09","12:30","Applecross 5th XI","FMPCC Pirates 5th XI","7th Grade","Round 8","Winthrop Park","FMPCC Pirates",3,9,0,"WLLLWL"],["2027-01-09","12:30","Applecross 7th XI","Balcatta Stirling Cats 5th XI","One Day Grade 4","Round 10","Shirley Strickland Reserve","Balcatta Stirling Cats",1,2,0,"LWL"],["2027-01-09","12:30","Bentley 1st XI","Applecross 1st XI","2nd Grade","Round 8","Wyong Park","Bentley",90,69,4,"LLWLLW"],["2027-01-10","14:00","Thornlie Lioness's Senior Women","Applecross B","PSWL South B","Round 11","Walter Padbury Park","Thornlie Lioness's Senior Women",1,0,0,"W"]],"h2h":{"fx":["2027-01-09","12:30","Applecross 2nd XI","Bentley 2nd XI","4th Grade","Round 8","Bert Jeffrey Park"],"opp":"Bentley","w":90,"l":69,"d":4,"n":165,"last":[["2026-12-12","LOSS","6th Grade"],["2026-11-21","LOSS","One Day Grade 6 Black"],["2026-11-21","WIN","One Day Grade 4"],["2026-10-24","LOSS","One Day Grade 6 Black"],["2026-03-07","LOSS","One Day Grade 5"],["2026-01-24","WIN","One Day Grade 5 Gold"]]},"era":[["1975/76",1975,4,7,0],["1976/77",1976,4,7,0],["1977/78",1977,7,5,0],["1978/79",1978,11,12,0],["1979/80",1979,15,22,0],["1980/81",1980,22,11,2],["1981/82",1981,24,13,0],["1982/83",1982,20,26,0],["1983/84",1983,26,19,0],["1984/85",1984,10,22,0],["1985/86",1985,11,20,2],["1986/87",1986,23,11,2],["1987/88",1987,29,16,3],["1988/89",1988,27,18,0],["1989/90",1989,21,21,1],["1990/91",1990,11,32,0],["1991/92",1991,20,18,4],["1992/93",1992,32,22,3],["1993/94",1993,54,29,2],["1994/95",1994,49,21,1],["1995/96",1995,35,27,1],["1996/97",1996,27,30,3],["1997/98",1997,28,29,1],["1998/99",1998,42,18,2],["1999/00",1999,46,15,3],["2000/01",2000,45,36,0],["2001/02",2001,50,31,1],["2002/03",2002,42,37,1],["2003/04",2003,56,22,2],["2004/05",2004,54,42,2],["2005/06",2005,51,45,1],["2006/07",2006,34,56,1],["2007/08",2007,52,50,6],["2008/09",2008,67,38,9],["2009/10",2009,57,57,0],["2010/11",2010,56,50,5],["2011/12",2011,62,40,1],["2012/13",2012,86,34,4],["2013/14",2013,62,55,5],["2014/15",2014,43,56,6],["2015/16",2015,39,61,5],["2016/17",2016,79,23,6],["2017/18",2017,51,53,4],["2018/19",2018,62,50,8],["W 2018",2018,5,2,0],["2019/20",2019,71,57,1],["2020/21",2020,50,55,10],["2021/22",2021,47,59,0],["2022/23",2022,51,71,3],["2023/24",2023,58,84,0],["2024/25",2024,77,75,2],["2025/26",2025,90,92,3],["2026/27",2026,51,61,1]],"hs":[["Stephen Perer","189","1995/96"],["Derek Kenway","177","2002/03"],["Luc Durandt","174","2012/13"],["Yahya Ali","169","2017/18"],["Aamir Abbas","167*","2026/27"],["Campbell Ince","164*","2012/13"],["Greg Pennefather","162*","1993/94"],["Anthony Barranca","159*","2003/04"],["Rob Wilton","159","1993/94"],["Ross Tozer","153","1978/79"]],"bb":[["Steven Scott","9/21","2003/04"],["Jason Ramsay","9/28","1983/84"],["Chris Cooper","9/28","2016/17"],["Ross Tozer","9/31","1975/76"],["Andrew Walton","9/60","2004/05"],["Alastair Field","8/12","1996/97"],["Bob Mulcahy","8/18","1975/76"],["Rob Parker","8/22","1980/81"],["Val Steenholdt","8/23","1978/79"],["Lee McIntosh","8/27","1994/95"]],"pct":{"total_runs":[9262,100],"average":[30.67,86],"high_score":[159,96],"hundreds":[11,100],"fifties":[49,100],"strike_rate":[71.98,81],"games":[335,95]},"pctn":167},IMG=JSON.parse(document.getElementById('img').textContent);
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const R=document.documentElement,f=n=>Number(n).toLocaleString('en-AU');
+const st=(k,v)=>{try{if(v===undefined)return localStorage.getItem('bc9.'+k);localStorage.setItem('bc9.'+k,v)}catch(e){return null}};
+const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const morph=fn=>fn();
+const enter=el=>{if(!el)return;el.classList.remove('enter');void el.offsetWidth;el.classList.add('enter')};
+const swap=(q,html)=>{const el=$(q);el.innerHTML=html;enter(el)};
+const H={};
+const crest=c=>`<svg class="crest ${c||''}" viewBox="0 0 30 34" aria-hidden="true"><path d="M2 2h26v18c0 7-6 11-13 13C8 31 2 27 2 20Z" fill="var(--acc)"/><path d="M9 23 13.2 9h3.6L21 23h-3.3l-.7-2.7h-4L12.3 23Zm4.7-5.4h2.6L15 12.7Z" fill="var(--on)"/></svg>`;
+const nav=a=>`<div class="nav">${crest()}<div class="cn">Applecross Cricket Club<small>Applecross</small></div><ul>${['Home','Players','Stats','Games','Compare','Yearbook','Website'].map(x=>`<li class="${x===a?'a':''}">${x}${x==='Stats'||x==='Games'?' ▾':''}</li>`).join('')}</ul><div class="sp"><span class="srch">Search players...</span><span class="btn">Player dashboard</span><span class="btn ghost">Admin login</span><span class="burger" style="display:none"></span></div></div>`;
+const grp=(cls,key,opts,cur)=>`<div class="${cls}" data-tabs="${key}" role="group"><i class="ind"></i>${opts.map(o=>`<button data-v="${o[0]}" aria-pressed="${o[0]===cur}"><span>${o[1]}</span></button>`).join('')}</div>`;
+const tabs=(k,o,c,x='')=>grp('tabs '+x,k,o,c),seg=(k,o,c)=>grp('seg',k,o,c);
+const tk=(n,cls,o={})=>`<b class="num tk ${cls||''}" data-to="${n}"${o.dec?` data-dec="${o.dec}"`:''}${o.pre?` data-pre="${o.pre}"`:''}${o.suf?` data-suf="${o.suf}"`:''}${o.id?` id="${o.id}"`:''}>${(o.pre||'')+(o.dec?Number(n).toFixed(o.dec):f(n))+(o.suf||'')}</b>`;
+const tile=(cls,inner,attr='')=>`<div class="tile ${cls}" ${attr}>${inner}</div>`;
+const day=d=>{const x=new Date(d+'T00:00:00');return x.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][x.getMonth()]};
+const filters=(p,gs,extra='')=>`<div class="frow">${gs.map(g=>g.sel?`<label class="fl">${g.l}<select class="sel">${g.sel.map(o=>`<option>${o}</option>`).join('')}</select></label>`:`<span class="fgrp"><span class="fl">${g.l}</span>${tabs('f:'+p+':'+g.l,g.o.map(o=>[o,o]),g.o[0])}</span>`).join('')}${extra}</div>`;
+const F={season:{l:'Season',sel:['All seasons','2026/27','2025/26','2024/25']},gt:{l:'Grade type',o:['All','Men’s','Women’s']},mt:{l:'Match type',o:['All','Two Day','One Day','T20']},games:{l:'Games',o:['All','Finals']},gender:{l:'Gender',o:['All','Men','Women']},os:{l:'Overseas',o:['All','Local','Overseas']},cap:{l:'Captain',o:['All','Captain']},grade:{l:'Grade',sel:['All grades','1st Grade','2nd Grade','One Day Grade 1']}};
+const head=(eb,t,sub,right='')=>`<div class="phd"><div><p class="eb">${eb}</p><h1 class="ttl">${t}</h1>${sub?`<p class="tsub">${sub}</p>`:''}</div>${right}</div>`;
+const sb=(l,v,cls='',rk='')=>`<div class="sb ${cls}"><span class="l">${l}</span><b class="num v">${v}</b>${rk?`<p class="rk">${rk}</p>`:''}</div>`;
+const table=(cols,rows,o={})=>`<div class="xs"><table class="tbl"><tr>${o.rank?'<th class="rk"></th>':''}<th style="text-align:left">${o.first||'Player'}</th>${cols.map((c,i)=>`<th class="${i>2?'hide-s':''}">${c}</th>`).join('')}</tr>${rows.map((r,j)=>`<tr>${o.rank?`<td class="rk"><span class="rk2"><span>${j+1}</span></span></td>`:''}<td class="n">${r[0]}</td>${r.slice(1).map((v,i)=>`<td class="${i===0?'v':''} ${i>2?'hide-s':''}">${i===0&&o.bar?`<span class="gap"><i style="--w:${o.bar(r,rows)}%"></i></span>`:''}${v}${/2026\/27/.test(String(v))?'<span class="newtag"><span>New</span></span>':''}</td>`).join('')}</tr>`).join('')}</table></div>`;
+const sponsors=`<div class="marq" aria-label="Sponsors, sample"><div>${Array(2).fill(['Major partner','Major partner','Gold partner','Gold partner','Silver partner','Silver partner','Club supporter']).flat().map(s=>`<span>${s}</span>`).join('')}</div></div>`;
+const MOD=[['Stats','#16a56e',[9,13,16],'Your matches, players, seasons and records. The data engine every club runs on.'],['Select','#3b82f6',[9,13,16],'Availability and smart team selection. Plan your weekends.'],['Socials','#d9468f',[9,13,16],'Your public website plus auto-posts for lineups, scorecards and milestones.'],['Admin','#c2760a',[9,13,16],'Run the whole back office from one place: people, money, stock, comms and the club.'],['IQ','#8b5cf6',[9,13,16],'AI and stats deep-dive: opposition scouting, selection analysis, trends.']];
+const mod=n=>MOD.find(m=>m[0]===n);
+const fm=(m,c='')=>`<span class="fm ${c}" style="--mc:${m[1]}" aria-hidden="true">${m[2].map((h,i)=>`<i class="${i===2?'c':''}" style="height:${c?h*1.6:h}px"></i>`).join('')}</span>`;
+const msw=a=>`<div class="msw"><span>Dashboard</span>${MOD.map(m=>`<span class="${m[0]===a?'a':''}" style="--mc:${m[1]}">${fm(m)}${m[0]}</span>`).join('')}</div>`;
+const shell=(sideH,top,body)=>`${nav('')}<div class="adm"><div class="side">${sideH}</div><div><div class="topb">${top}</div><div class="main">${body}</div></div></div>`;
+const sideMod=(m,groups)=>`<div class="cn">${crest()}<span>Applecross Cricket Club</span></div><div class="cn" style="margin-bottom:6px">${fm(mod(m),'lg')}<span>Better<span style="color:${mod(m)[1]}">${m}</span></span></div><ul><li class="sm">← Back to admin</li></ul>${groups.map(g=>`${g[0]?`<h4>${g[0]}</h4>`:''}<ul>${g[1].map(x=>`<li class="${x===g[2]?'a':''}">${x}</li>`).join('')}</ul>`).join('')}`;
+const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pb=(t,a='',c='')=>`<button class="pb ${c}" ${a}><span>${t}</span></button>`;
+const AVL={ok:'I’m in',mb:'Maybe',no:'Out'},AVS={ok:'You’re in',mb:'You’re a maybe',no:'You’re out'};
+/* ---------- state ---------- */
+let wd='mon',who='reg',av='',tab='over',ex='',edit=false,pin=[],hide=[],done={};
+const reset=()=>{av='';tab='over';ex='';edit=false;pin=[];hide=[];done={}};
+const P={reg:{n:'Sam Carter',i:'SC',t:'3rd XI',no:23,s:'Member since 2019'},neu:{n:'Alex Reid',i:'AR',t:'4th XI',no:0,s:'Joined this season'}};
+const me=()=>P[who],nw=()=>who==='neu',out=()=>av==='no',after=()=>wd==='sun';
+const DAY={mon:'Monday 4 January',thu:'Thursday 7 January',sat:'Saturday 9 January',sun:'Sunday 10 January'};
+const TEAM=()=>me().t,OPP='Wembley Districts',GR='Pat Goodridge Reserve';
+/* figures move once Saturday is played */
+const SE=()=>after()&&!out()?{r:253,a:'28.11',p:74,rk:'8th',l:[61,9,34,22,41],k:5,c:6}:{r:212,a:'26.50',p:62,rk:'11th',l:[18,61,9,34,22],k:46,c:5};
+/* ---------- tasks ---------- */
+const TASKS=()=>{const l=[];
+ if(!after())l.push({k:'av',t:'Are you in for Saturday?',s:`${TEAM()} v ${OPP}, 12:30`,d:!!av,q:1,dt:av?AVS[av]+' for Saturday':''});
+ if(nw())l.push({k:'det',t:'Add an emergency contact',s:'The club needs one before you play',b:'Add',dt:'Emergency contact added'});
+ if(!nw()&&(wd==='mon'||after()))l.push({k:wd==='mon'?'vote':'vote8',t:wd==='mon'?'Round 7 votes':'Round 8 votes',s:wd==='mon'?'Close tonight at 9':'Close Monday at 9pm',b:'Vote',dt:'Votes in'});
+ if(!nw()||wd!=='sat')l.push({k:'fees',t:'Season fees',s:nw()?'$360, due 31 January':'$180 of $360, due 31 January',b:'Pay',dt:'Fees paid'});
+ return l.map(x=>({...x,d:x.k==='av'?x.d:!!done[x.k]}))};
+const left=()=>TASKS().filter(x=>!x.d).length,W=['Nothing','One thing','Two things','Three things','Four things'];
+/* ---------- heading ---------- */
+const lead=()=>{const n=left();
+ if(wd==='mon')return nw()?(n?`Welcome to the club, Alex. ${W[n]} to set up.`:'Welcome to the club, Alex. You’re all set.'):n?`${W[n]} to do this week.`:'You’re set for the week.';
+ if(wd==='thu')return out()?'Teams are out. You’re not playing.':`Teams are out. You’re in the ${TEAM()}.`;
+ if(wd==='sat')return out()?'Game day. You’re having this one off.':nw()?'Your first game. Play starts at 12:30.':'Game day. Play starts at 12:30.';
+ return out()?'The 3rds won without you.':nw()?'You made 12 on debut.':'You made 41 and the 3rds won.'};
+/* ---------- tile shell ---------- */
+const NAMES={me:'Your card',todo:'To do',game:'The match',feed:'From the club',train:'Training',season:'My season',mile:'Next milestone',money:'My account',cards:'Player Cards',fant:'Fantasy',kit:'Teamwear'};
+const LOCK=['me','todo','game'];
+const T=(id,right,body,more)=>{const o=ex===id&&more,h=more&&!edit;
+ return `<article class="bt t-${id} ${o?'open':''} ${edit?'arng':''}"><i class="bgp" aria-hidden="true">${id==='game'?oval:''}</i>${h?`<button class="bh" data-grow="${id}" aria-expanded="${!!o}"><h2>${NAMES[id]}</h2><span class="br2">${right||''}<i class="gx" aria-hidden="true"></i></span></button>`:`<div class="bh"><h2>${NAMES[id]}</h2><span class="br2">${edit?'':right||''}</span></div>`}<div class="bb"${edit?' inert':''}>${body}${o?`<div class="bm">${more}</div>`:''}</div>${edit?`<div class="et">${LOCK.includes(id)?'<span>Always shown</span>':`${pb(pin.includes(id)?'Unpin':'Pin to top',`data-pin="${id}"`,'o s')}${pb('Hide',`data-hide="${id}"`,'o s')}`}</div>`:''}</article>`};
+const li=(t,s,r='')=>`<li class="row"><span class="rt"><b>${t}</b>${s?`<small>${s}</small>`:''}</span>${r}</li>`;
+const val=v=>`<span class="rv">${v}</span>`;
+const fig=(n,l,c='')=>`<p class="fg ${c}"><b>${n}</b><span>${l}</span></p>`;
+const kv=a=>`<dl class="kv">${a.map(x=>`<div><dt>${x[0]}</dt><dd>${x[1]}</dd></div>`).join('')}</dl>`;
+const seg3=()=>`<div class="sg3" role="group" aria-label="Saturday 9 January">${Object.keys(AVL).map(k=>`<button data-a="${k}" aria-pressed="${av===k}"><span>${AVL[k]}</span></button>`).join('')}</div>`;
+const bar=(n,of,c='')=>`<span class="ls ${c}" aria-hidden="true">${Array.from({length:of},(_,i)=>`<i class="${i<n?'f':''}" style="--i:${i}"></i>`).join('')}</span>`;
+/* a cricket ground, drawn in one line weight */
+const oval='<svg class="gnd" viewBox="0 0 320 260" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="160" cy="130" rx="152" ry="122"/><ellipse cx="160" cy="130" rx="142" ry="112" stroke-dasharray="3 7"/><rect x="88" y="66" width="144" height="128" rx="64" stroke-dasharray="8 6"/><rect x="150" y="96" width="20" height="68"/><path d="M146 106h28M146 154h28"/></g></svg>';
+/* ---------- tiles ---------- */
+const TL={
+me:()=>{const p=me();return `<article class="bt t-me"><i class="bgp" aria-hidden="true"></i><div class="mc"><span class="avx" aria-hidden="true">${p.i}</span><div><h2>${p.n}</h2><p>${p.t}${p.no?`, number ${p.no}`:''}</p></div>${crest('cw')}</div><div class="mf"><span>${p.s}</span><button class="lk" data-tab="det">My details</button></div></article>`},
+todo:()=>{const l=TASKS(),o=l.filter(x=>!x.d),d=l.filter(x=>x.d);
+ const rows=o.map(x=>x.q?`<li class="row col"><span class="rt"><b>${x.t}</b><small>${x.s}</small></span>${seg3()}</li>`:li(x.t,x.s,pb(x.b,`data-task="${x.k}"`,'o s'))).join('');
+ const dn=d.map(x=>`<li class="dn"><span>${x.dt}</span>${x.k==='av'?'<button class="lk" data-a="">Change</button>':'<span>Done</span>'}</li>`).join('');
+ return T('todo',o.length?`${d.length} of ${l.length} done`:'',`${o.length?`<ul>${rows}</ul>`:`<p class="tln">You’re all square.</p>`}${dn?`<ul class="dns">${dn}</ul>`:''}`)},
+game:()=>{const steps=[['Answer',!!av||wd!=='mon'],['Teams out',wd!=='mon'],['Match day',wd==='sat'||after()],['Votes',after()&&!!done.vote8]],now=wd==='mon'?(av?1:0):wd==='thu'?2:wd==='sat'?2:3;
+ const st=`<ol class="stp">${steps.map((s,i)=>`<li class="${s[1]&&i!==now?'sdn':''} ${i===now?'snw':''}"><i aria-hidden="true"></i><span>${s[0]}</span></li>`).join('')}</ol>`;
+ const last=nw()?'':'<li class="row"><span class="rt"><b>Last time</b><small>Lost by 3 wickets in round 2. You made 34.</small></span></li>';
+ const more=`<ul>${last}${li('Ladder','3rd v 6th after seven rounds')}${li('Scorer and umpires','Named on Friday')}</ul>`;
+ if(after()){if(out())return T('game','Result',`<p class="when">Won by 4 wickets</p><p class="vs">${TEAM()} v ${OPP}</p>${kv([['Them','168'],['Us','169 for 6']])}${st}`,`<ul>${li('Ladder','Up to 2nd')}</ul>`);
+  const n=nw()?12:41;return T('game','Won by 4 wickets',`<div class="wnt">${fig(n,nw()?'runs from 20 balls':'runs from 63 balls','xl')}<div class="sh"><p>${n} of the team’s 169</p>${bar(Math.round(n/169*24),24,'w')}</div></div>${kv([['Them','168'],['Us','169 for 6'],['You in the field',nw()?'Run out':'1 catch']])}<div class="acts">${pb('See the scorecard','','w s')}</div>${st}`,`<ul>${li('Ladder','Up one spot to 2nd')}${li('Your best v '+OPP,nw()?'This was your first go at them':'58 in 2024/25')}</ul>`)}
+ const w={mon:'Saturday 12:30',thu:'Saturday 12:30',sat:'Today 12:30'}[wd];
+ const stt=wd==='mon'?(av?AVS[av]:'Not answered'):out()?'Not playing':'Selected';
+ return T('game',stt,`<p class="when">${w}</p><p class="vs">v ${OPP}</p>${kv([['Ground',GR],...(wd==='mon'?[]:[['Your team',out()?'Not selected':TEAM()]]),...(wd==='sat'?[['Ladder','3rd v 6th']]:[])])}${wd==='sat'&&!out()?`<div class="acts">${pb('Directions','','w')}${pb('Add to calendar','','o wh')}</div>`:wd==='thu'&&!out()?`<div class="acts">${pb('Add to calendar','','w s')}${pb('Can’t make it now','data-a="no"','o wh s')}</div>`:''}${st}`,more)},
+feed:()=>{const F={
+ mon:[['r','Result','3rd XI lost to FMPCC Pirates by 22 runs',nw()?'Your new side is 3rd on the ladder.':'You made 22 and took a catch.','Sat'],['n','Notice','Training moves to 5:30 from this week','The top nets are being resurfaced.','Sun'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['n','Notice','Teamwear orders close 20 January','','Fri']],
+ thu:[['s','Selection','All four teams are named for round 8',out()?'You’re marked out this week.':`You’re in the ${TEAM()}.`,'Today'],['n','Notice','Nets are on from 5:30','Bring a jumper, wind from the west.','Today'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['m','Milestone','A 3rd XI bowler reached 100 wickets','In round 7 against FMPCC Pirates.','Tue']],
+ sat:[['n','Notice','Bar opens at 5, sausage sizzle from 6','Everyone is welcome after stumps.','Today'],['s','Selection','One late change in the 2nd XI','','Fri'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan']],
+ sun:[['r','Result','Three wins from four on Saturday','The 1sts, 3rds and 4ths won. The 2nds lost by 8 runs.','Today'],['m','Milestone','Highest opening stand of the season','112 by the 1st XI pair.','Today'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['n','Notice','Presentation night tickets go on sale Friday','','Today']]}[wd];
+ const it=x=>`<li class="fi k-${x[0]}">${x[5]?`<span class="cal"><b>${x[5]}</b>${x[6]}</span>`:'<i class="fk" aria-hidden="true"></i>'}<span class="ft2"><small>${x[1]}${x[4]?' · '+x[4]:''}</small><b>${x[2]}</b>${x[3]?`<span>${x[3]}</span>`:''}</span></li>`;
+ return T('feed','2 new',`<ul class="fd">${F.slice(0,ex==='feed'?9:3).map(it).join('')}</ul>`,`<ul class="fd">${[['n','Notice','Club rooms key safe has a new code','Ask your captain.','28 Dec'],['r','Result','3rd XI beat Melville by 41 runs',nw()?'':'You made 9.','19 Dec'],['e','Event','Presentation night','Tickets on sale 15 January.','','20','Mar']].map(it).join('')}</ul>`)},
+train:()=>{const ck=done.train;return T('train',wd==='thu'?'Tonight':'',wd==='thu'?`<p class="tln">${ck?'You’re checked in.':'Nets, 5:30'}</p><p class="note">${ck?'You bat third, in net 2, about 6:10.':'Check in here and you get a batting spot.'}</p><div class="acts">${ck?'':pb('Check in','data-task="train"','s')}</div>`:wd==='mon'?`<p class="tln">Thursday 5:30</p><p class="note">Nets for all teams. Check-in opens on the day.</p>`:`<p class="tln">Next Thursday 5:30</p><p class="note">${nw()?'Come along, everyone is welcome.':'You’ve been to 6 of the last 8.'}</p>`,`<ul>${li('Thursday 14 January','Nets, 5:30')}${li('Thursday 21 January','Nets and fielding, 5:30')}</ul>`)},
+season:()=>{if(nw()&&!after()||nw()&&out())return T('season','','<p class="tln">Your record starts Saturday.</p><p class="note">Runs, wickets and catches land here the day after each game, and stay with you for good. Played somewhere else before? Ask the club to link it.</p>');
+ if(nw())return T('season','4th XI',`${fig(12,'runs in one innings')}<p class="note">Your first score is on the books.</p>`,`<ul>${li('Batting','12 runs from 20 balls')}${li('Fielding','1 run out')}</ul>`);
+ const s=SE(),m=61;return T('season','2026/27',`<div class="sg">${fig(s.r,`runs at ${s.a}`,'xl')}<div class="l5" role="img" aria-label="Last five innings: ${s.l.join(', ')}">${s.l.map((v,i)=>`<div><b>${v}</b><i class="${i===4?'on':''}" style="--h:${v/m*100}%"></i></div>`).join('')}</div></div><p class="note">${s.rk} in the club for runs, and ${s.p}% of last season’s 344 with ${after()?'six':'seven'} rounds to play.</p>`,`${kv([['High score','61'],['Fifties','1'],['Wickets','6'],['Best bowling','3 for 24'],['Catches',s.c]])}`)},
+mile:()=>{if(nw())return T('mile','',`<p class="tln">${after()&&!out()?'First game played.':'First game'}</p>${bar(after()&&!out()?1:0,10)}<p class="note">${after()&&!out()?'Nine more to your tenth.':'Play Saturday and you’re on the club’s books.'}</p>`);const s=SE();return T('mile','',`${fig(s.k,'runs to 1,000')}${bar(19,20)}<p class="note">${1000-s.k} career runs for the club.</p>`,`<ul>${li('50 games','You’ve played '+(after()&&!out()?45:44))}${li('25 catches','You’ve taken '+(after()&&!out()?19:18))}</ul>`)},
+money:()=>{const f=done.fees,fi=nw()?0:5,o=(f?0:nw()?360:180)+fi;return T('money','',`${fig('$'+o,o?'to pay':'owing')}${bar(f?12:nw()?0:6,12)}<p class="note">${f?'Season fees are paid.':nw()?'Season fees, due 31 January.':'Half your season fees are paid. The rest is due 31 January.'}</p>`,`<ul>${li('Season fees','Due 31 January',val(f?'Paid':nw()?'$360':'$180'))}${fi?li('Fine','Dropped catch, round 6',val('$5')):''}</ul>`)},
+cards:()=>T('cards',done.pack?'':'Pack ready',`<div class="cdw"><svg class="fan" viewBox="0 0 132 116" aria-hidden="true">${[-15,0,15].map(r=>`<g transform="rotate(${r} 66 150)"><rect x="34" y="12" width="64" height="88" rx="7" fill="var(--sf)" stroke="var(--gold)"/><path d="M39 21a4 4 0 0 1 4-4h46a4 4 0 0 1 4 4v38l-54 12Z" fill="var(--acc)"/><circle cx="66" cy="36" r="8" fill="none" stroke="var(--on)" stroke-width="1.5"/><path d="M52 62c1-9 7-13 14-13s13 4 14 10" fill="none" stroke="var(--on)" stroke-width="1.5"/><path d="M44 80h30M44 88h18" stroke="var(--dim)" stroke-width="2"/></g>`).join('')}</svg><div>${fig(done.pack?17:nw()?0:14,'of 60')}${done.pack?'<p class="note">3 new cards.</p>':pb('Open pack','data-task="pack"','o s')}</div></div>`),
+fant:()=>T('fant','',nw()?`<p class="tln">Pick a team</p><p class="note">$100 to spend on club players. 42 people are in.</p>`:`${fig(after()?'5th':'7th','of 42')}<p class="note">${after()?'Up two spots after round 8.':wd==='sat'?'Locked at 12 today.':'Your team locks Saturday at 12.'}</p>`),
+kit:()=>T('kit','',`<p class="tln">${nw()?'Playing shirt':'Shirt size M'}</p><p class="note">Orders close 20 January.</p>`)
+};
+/* ---------- layout: rows of cells, each cell a stack of tiles ---------- */
+const ROWS={
+ mon:n=>n?[[[2,['me','game']],[4,['todo']]],[[4,['feed']],[2,['train','money']]],[[2,['mile']],[4,['season']]],[[2,['cards']],[2,['fant']],[2,['kit']]]]
+      :[[[2,['me','todo']],[4,['game']]],[[4,['feed']],[2,['train','money']]],[[2,['mile']],[4,['season']]],[[2,['cards']],[2,['fant']],[2,['kit']]]],
+ thu:()=>[[[2,['me','train']],[4,['game']]],[[4,['feed']],[2,['todo','fant']]],...(nw()?[[[2,['mile']],[2,['money']],[2,['season']]]]:[[[2,['mile','money']],[4,['season']]]]),[[3,['cards']],[3,['kit']]]],
+ sat:()=>[[[6,['game']]],[[2,['me','fant']],[4,['feed']]],[[2,['todo']],[4,['season']]],[[2,['mile']],[2,['money']],[2,['cards']]],[[3,['train']],[3,['kit']]]],
+ sun:()=>[[[2,['me','mile']],[4,['game']]],[[2,['todo']],[4,['season']]],[[4,['feed']],[2,['fant','money']]],[[2,['cards']],[2,['train']],[2,['kit']]]]};
+const PROWS={
+ mon:n=>n?[['me'],['todo'],['game'],['feed'],['mile','money'],['season'],['train'],['cards'],['fant','kit']]:[['me'],['game'],['todo'],['feed'],['mile','money'],['season'],['train'],['cards'],['fant','kit']],
+ thu:()=>[['me'],['game'],['train'],['todo'],['feed'],['mile','money'],['season'],['cards'],['fant','kit']],
+ sat:()=>[['me'],['game'],['feed'],['todo'],['mile','money'],['season'],['cards'],['fant','kit'],['train']],
+ sun:()=>[['me'],['game'],['todo'],['mile','money'],['season'],['feed'],['cards'],['train'],['fant','kit']]};
+let nar=true;
+const layout=()=>{const n=left();let r=nar?PROWS[wd](n).map(x=>x.map(i=>[3,[i]])):ROWS[wd](n);
+ const drop=[...hide,...pin],orph=[];if(!nar&&drop.length)r=r.map(x=>x.map(c=>{const k=c[1].filter(i=>!drop.includes(i));if(c[1].length>1&&k.length===1&&!LOCK.includes(k[0])){orph.push(k[0]);return [c[0],[]]}return c}));r=r.map(x=>x.map(c=>[c[0],c[1].filter(i=>!drop.includes(i))]).filter(c=>c[1].length)).filter(x=>x.length);
+ if(orph.length){const z=r[r.length-1];while(orph.length&&z.length<3&&z.every(c=>c[1].length===1&&!LOCK.includes(c[1][0])&&c[1][0]!=='feed'&&c[1][0]!=='season'))z.push([2,[orph.shift()]]);z.length===3&&z.forEach(c=>c[0]=2);if(orph.length)r.push(orph.map(i=>[3,[i]]))}
+ if(pin.length){const p=pin.filter(i=>!hide.includes(i)),k=nar?1:Math.min(3,p.length),rows=[];for(let i=0;i<p.length;i+=k)rows.push(p.slice(i,i+k).map(x=>[1,[x]]));let at=nar?r.findIndex(x=>x.some(c=>c[1].includes('game')))+1:1;r.splice(at,0,...rows)}
+ if(ex){const q=r.findIndex(x=>x.some(c=>c[1].includes(ex)));if(q>=0&&(r[q].length>1||r[q][0][1].length>1)){const rest=r[q].map(c=>[c[0],c[1].filter(i=>i!==ex)]).filter(c=>c[1].length);r.splice(q,1,[[6,[ex]]],rest.length===1&&rest[0][1].length>1&&!nar?rest[0][1].map(i=>[3,[i]]):rest)}}
+ return r};
+const bento=()=>layout().map(x=>`<div class="rw" style="grid-template-columns:${x.map(c=>`minmax(0,${c[0]}fr)`).join(' ')}">${x.map(c=>`<div class="ce">${c[1].map(i=>TL[i]()).join('')}</div>`).join('')}</div>`).join('');
+/* ---------- the other two tabs ---------- */
+const details=()=>`<section class="pg"><ul>${[['Name',me().n],['Mobile','0412 ••• •••'],['Email','s•••@example.com'],['Address','Applecross WA'],['Emergency contact',nw()&&!done.det?'Not added yet':'Jo, 0433 ••• •••'],['Shirt',me().no?`Size M, number ${me().no}`:'Size not chosen']].map(x=>li(x[0],x[1],'<button class="lk">Edit</button>')).join('')}</ul><p class="note">Only you and your club can see these. Saving a change asks for your PIN again.</p></section>`;
+const pays=()=>{const f=done.fees;return `<section class="pg"><div class="pyh">${fig('$'+((f?0:nw()?360:180)+(nw()?0:5)),'to pay')}${f?'':pb(nw()?'Pay $360':'Pay $180','data-task="fees"')}</div><h3>Owing</h3><ul>${f?'':li('Season fees','Due 31 January',val(nw()?'$360':'$180'))}${nw()?'':li('Fine','Dropped catch, round 6',val('$5'))}</ul><h3>Paid</h3><ul>${f?li('Season fees','Today, by card',val(nw()?'$360':'$180')):''}${nw()?(f?'':'<li class="dn"><span>Nothing yet this season</span></li>'):li('Season fees','3 October, bank transfer',val('$180'))+li('Playing shirt','14 October, by card',val('$65'))}</ul></section>`};
+const mePage=()=>`<header class="ah"><div class="ahd"><p class="note">${DAY[wd]}</p>${tab==='over'?`<button class="lk arr" data-edit>${edit?'Done':'Arrange'}</button>`:''}</div><h1 class="h1">${tab==='det'?'My details':tab==='pay'?'Payments':lead()}</h1></header>
+<div class="atabs">${tabs('at',[['over','Overview'],['det','My details'],['pay','Payments']],tab)}</div>
+${tab==='over'?`${edit?`<p class="note arn">Pin what you check most and hide what you don’t. ${hide.length?'Hidden:':''} ${hide.map(i=>`<button class="lk" data-show="${i}">Show ${NAMES[i]}</button>`).join(' ')}</p>`:''}<div class="bn">${bento()}</div>`:tab==='det'?details():pays()}`;
+const acct=()=>`<div class="nav">${crest()}<div class="cn">Applecross Cricket Club<small>Player account</small></div></div><div class="pd" id="acct"></div><p class="sr" role="status" id="say"></p><div class="tabbar" aria-hidden="true">${['Home','Stats','Cards','Fantasy','Club'].map(x=>`<span class="${x==='Home'?'a':''}">${x}</span>`).join('')}</div>`;
+H.at=v=>{tab=v;ex='';edit=false;redraw()};
+H.day=v=>{wd=v;ex='';edit=false;tab='over';if(wd!=='mon'&&!av)av='ok';redraw();$('#platform .scr').scrollTop=0};
+H.who=v=>{const d=wd;who=v;reset();if(d!=='mon')av='ok';redraw();$('#platform .scr').scrollTop=0};
+const N=(k,t)=>`<b>${k}.</b> ${t}`;
+/* ---------- the platform, in the account's language ---------- */
+const ERA=D.era,NOW=ERA[ERA.length-1],SC=D.sc,CB=D.career_batting,CW=D.career_bowling;
+const SS=[...D.seasons].sort((a,b)=>a[0]<b[0]?-1:1);
+const pc=(a,b)=>b?Math.round(a/b*100):0,ORD=['','1st','2nd','3rd','4th','5th','6th','7th','8th','9th','10th'],WD=['No','One','Two','Three','Four','Five'];
+const all=x=>x[2]+x[3]+x[4],PY=y=>D.prem.filter(p=>p[3]===y),BW=ERA.reduce((a,b)=>b[2]>a[2]?b:a),BR=ERA.filter(x=>all(x)>=20).reduce((a,b)=>b[2]/all(b)>a[2]/all(a)?b:a);
+let vw='home',mt='bat',ms='us',bt='runs',op=-1,more25=false,flt=false,lens=['All seasons','all grades','all match types'],pt='bat',ps=SS.length-1,ey=ERA.length-1;
+/* selection, shared by admin home, BetterSelect and BetterSocials */
+const FN='Tom Dev Jack Priya Ben Will Luca Hamish Arjun Noah Ella'.split(' '),LN='Aldous Arora Morley Nair Castell Okafor Ferraro Reidy Mehta Pike Whitby'.split(' '),RO=['Bat','Bat','Bat','Bat','Keeper','All-rounder','All-rounder','Bowl','Bowl','Bowl','Bowl'];
+const mk=k=>FN.map((x,i)=>[x+' '+LN[(i+k)%11],RO[i]]);
+const XI={'1st XI':mk(0),'2nd XI':mk(3),'3rd XI':mk(5),'4th XI':mk(8)};
+XI['3rd XI'][2]=['Sam Carter','Bat'];XI['4th XI'][3]=['Alex Reid','Bat'];XI['4th XI'][5]=null;XI['4th XI'][9]=null;
+let BEN=[['Kiran Bose','All-rounder','Played for the 5ths last week'],['Dan Whitlock','Bowl','Back from injury'],['Mia Farrell','Bat','Made 38 on Saturday'],['Joe Lindqvist','Bowl','Asked for a game']];
+let xt='4th XI',xs=-1,cap={},pub={'1st XI':1,'2nd XI':1,'3rd XI':1},nudge=false,remind=false,appr=false;
+const short=t=>XI[t].filter(x=>!x).length,anyShort=()=>Object.keys(XI).find(t=>short(t));
+let pk=0,psz='sq',posted={};
+let lm='runs',lg=0,ladv=false,iqo=2,vp=[],voted=false;
+
+/* ---------- shared pieces ---------- */
+const Q=(id,ti,right,body,m,c='')=>{const o=ex===id&&m;return `<article class="bt t-${id} ${c} ${o?'open':''}"><i class="bgp" aria-hidden="true">${id==='lead'&&vw==='iq'?iqbg():''}</i>${m?`<button class="bh" data-grow="${id}" aria-expanded="${!!o}"><h2>${ti}</h2><span class="br2">${right||''}<i class="gx" aria-hidden="true"></i></span></button>`:`<div class="bh"><h2>${ti}</h2><span class="br2">${right||''}</span></div>`}<div class="bb">${body}${o?`<div class="bm">${m}</div>`:''}</div></article>`};
+const go=(v,t,c='o s')=>pb(t,`data-go="${v}"`,c),act=(q,t,c='o s')=>pb(t,`data-q="${q}"`,c),lk=(q,t)=>`<button class="lk" data-q="${q}">${t}</button>`;
+const acts=(...x)=>`<div class="acts">${x.join('')}</div>`;
+const card=(ini,n,s,l,r)=>`<article class="bt t-club cl"><i class="bgp" aria-hidden="true"></i><div class="mc">${ini?`<span class="avx" aria-hidden="true">${ini}</span>`:''}<div><h2>${n}</h2><p>${s}</p></div>${crest('cw')}</div><div class="mf"><span>${l}</span>${r}</div></article>`;
+const tln=(t,n)=>`<p class="tln">${t}</p>${n?`<p class="note">${n}</p>`:''}`;
+const steps=(a,now)=>`<ol class="stp">${a.map((s,i)=>`<li class="${i<now?'sdn':i===now?'snw':''}"><i aria-hidden="true"></i><span>${s}</span></li>`).join('')}</ol>`;
+const news=a=>`<ul class="fd">${a.map(x=>`<li class="fi k-${x[0]}">${x[4]?`<span class="cal"><b>${x[4]}</b>${x[5]}</span>`:'<i class="fk" aria-hidden="true"></i>'}<span class="ft2">${x[1]?`<small>${x[1]}</small>`:''}<b>${x[2]}</b>${x[3]?`<span>${x[3]}</span>`:''}</span></li>`).join('')}</ul>`;
+/* one chart for club seasons and player seasons. The buttons under it do the same job as tapping a bar. */
+const chart=(v,cur,q,lab,flag)=>{const mx=Math.max(...v);return `<div class="qe" role="group" aria-label="Seasons">${v.map((x,i)=>`<button data-q="${q}|${i}" aria-pressed="${i===cur}" aria-label="${lab(i)}" tabindex="${i===cur?0:-1}">${flag&&flag(i)?'<i class="qf1"></i>':''}<i class="qb" style="--h:${Math.max(2,x/mx*100)}%"></i></button>`).join('')}</div>`};
+const pager=(q,cur,n,l,r)=>`<div class="qp">${cur>0?act(q+'|'+(cur-1),'Earlier','o wh s'):'<span></span>'}<span>${l} to ${r}</span>${cur<n-1?act(q+'|'+(cur+1),'Later','o wh s'):'<span></span>'}</div>`;
+const b5=(a,on)=>{const m=Math.max(...a.map(x=>x[1]),1);return `<div class="l5" style="grid-template-columns:repeat(${a.length},1fr)">${a.map((x,i)=>`<div><b>${x[2]||x[1]}</b><i class="${i===on?'on':''}" style="--h:${x[1]/m*100}%"></i>${x[0]?`<small>${x[0]}</small>`:''}</div>`).join('')}</div>`};
+const usT=s=>/^Applecross [AB]$/.test(s)?s:s.replace('Applecross ','');
+const res=x=>{const h=/^Applecross/.test(x[1]),us=usT(h?x[1]:x[2]),op=h?x[2]:x[1],w=x[3]==='WIN';return [w?'s':'n',`${x[4]} · ${day(x[0])}`,`${us} ${w?'beat':x[3]==='LOSS'?'lost to':'drew with'} ${op}`]};
+const qr=(o)=>`<li class="qr ${o.top?'top':''} ${o.open?'opn':''}">${o.q?`<button data-q="${o.q}" aria-expanded="${!!o.open}">`:'<div class="qri">'}${o.rk?`<span class="qk1">${o.rk}</span>`:''}<span class="rt"><b>${o.t}</b>${o.s?`<small>${o.s}</small>`:''}</span>${o.bar?`<span class="qbar">${o.bar}</span>`:''}<span class="qv"><b>${o.v}</b>${o.vs?`<small>${o.vs}</small>`:''}</span>${o.q?'</button>':'</div>'}${o.open?`<div class="qo">${o.open}</div>`:''}</li>`;
+
+/* ---------- views ---------- */
+const V={
+home:{note:()=>'Applecross Cricket Club',h:()=>`${D.prem.length} premierships in ${ERA.length} seasons.`,half:['m0','m1'],
+ rows:()=>[[[4,['lead']],[2,['club','flag']]],[[4,['res']],[2,['next']]],[[4,['ssn']],[2,['hs','just']]],[[2,['m0']],[2,['m1']],[2,['m2']]]],
+ ph:()=>['lead','club','flag','res','next','ssn','hs','just','m0','m1','m2'],
+ t:{lead:()=>Q('lead','Club history',`${ERA[0][0]} to today`,`${fig(f(D.sum.wins),`wins from ${f(D.sum.total_games)} games`,'xl')}<div class="qcw">${chart(ERA.map(x=>x[2]),-1,'eg',i=>`${ERA[i][0]}: ${ERA[i][2]} wins`,i=>PY(ERA[i][1]).length)}</div><div class="qkey"><span>Wins each season</span><span><i></i>Premiership</span></div>${acts(go('era','Walk through the seasons','w s'))}`,null,'dk'),
+  club:()=>card('','Applecross','Records from 1975/76',`${f(D.sum.total_players)} players`,'<button class="lk" data-go="board">Leaderboards</button>'),
+  flag:()=>Q('flag','Latest premierships',D.prem[0][0],`<ul>${D.prem.slice(0,2).map(p=>li(p[1],p[2])).join('')}</ul>`,null,'gd'),
+  res:()=>Q('res','This week','Results',news(D.last.slice(0,ex==='res'?0:4).map(res)),news(D.last.slice(0,9).map(res)),'ub'),
+  next:()=>Q('next','Next round','9 January',`<ul>${D.fx.slice(0,4).map(x=>{const h=/^Applecross/.test(x[2]);return li(usT(h?x[2]:x[3]),`${h?'Home':'Away'} v ${x[7]}, ${x[1]}`)}).join('')}</ul>`,`<ul>${D.fx.slice(4).map(x=>{const h=/^Applecross/.test(x[2]);return li(usT(h?x[2]:x[3]),`${h?'Home':'Away'} v ${x[7]}, ${x[1]}`)}).join('')}</ul>`),
+  ssn:()=>{const l=ERA.slice(-5);return Q('ssn','Season so far',NOW[0],`<div class="sg">${fig(NOW[2],`wins from ${all(NOW)} games`,'xl')}${b5(l.map(x=>[x[0].slice(2),x[2]]),4)}</div><p class="note">${pc(NOW[2],all(NOW))}% won so far. The most in a full season is ${BW[2]}, in ${BW[0]}.</p>`,kv([['Won',NOW[2]],['Lost',NOW[3]],['Drawn',NOW[4]],['Last season',`${l[3][2]} wins from ${all(l[3])}`]]))},
+  hs:()=>{const i=D.hs.findIndex(x=>x[2]===NOW[0]),x=D.hs[i];return Q('hs','Highest score this season','',`${fig(x[1],x[0])}<p class="note">${ORD[i+1]} on the club’s all-time list.</p>`)},
+  just:()=>Q('just','Just reached','',tln(D.done[0][0],`${D.done[0][1]}, on ${day(D.done[0][2])}.`),`<ul>${D.done.slice(1,5).map(x=>li(x[0],`${x[1]}, ${day(x[2])}`)).join('')}</ul>`),
+  ...Object.fromEntries([0,1,2].map(i=>['m'+i,()=>{const m=D.near[i];return Q('m'+i,m[0],'',`${fig(m[4],`${m[1]} to ${f(m[3])}`)}${bar(Math.min(17,Math.round(m[2]/m[3]*18)),18)}<p class="note">${i?'':'Next milestone due. '}${f(m[2])} career ${m[1]} so far.</p>`)}]))}},
+
+match:{note:()=>`${SC.grade}, ${day(SC.date)}`,h:()=>`Applecross A won, ${SC.tot[1][1]} to ${SC.tot[0][1]}.`,half:['top','best'],
+ tabs:()=>tabs('mt',[['bat','Batting'],['bowl','Bowling'],['part','Partnerships']],mt),
+ rows:()=>[[[6,['lead']]],[[4,['card']],[2,['top','best','share']]]],
+ t:{lead:()=>{const mx=SC.tot[1][1],t=(n,us)=>{const x=SC.tot[n-1],w=SC.fow.filter(y=>y[0]===n);return `<div class="qin"><div class="qit"><p class="fg xl"><b>${x[1]}</b><span>${x[0]}<br>${x[2]} wickets, ${x[3]} overs</span></p></div><div class="qtr ${us?'us':''}" aria-hidden="true"><i style="width:${x[1]/mx*100}%"></i>${w.map(y=>`<s style="left:${y[2]/mx*100}%"></s>`).join('')}</div><p class="note">Wickets fell at ${w.map(y=>y[2]).join(', ').replace(/, (\d+)$/,' and $1')}.</p></div>`};return Q('lead','How it was built','Both on one scale',`<div class="qi2">${t(2,true)}${t(1,false)}</div>${acts(pb('Save as an image','data-done','w s'),pb('Share','data-done','o wh s'))}`,null,'dk')},
+  card:()=>{const us=ms==='us',B=us?SC.bat:SC.obat,W=us?SC.obowl:SC.bowl,tot=SC.tot[us?1:0][1];let l;
+   if(mt==='bat')l=B.map((x,i)=>qr({t:x[0],s:x[6],v:x[1],vs:`${x[2]} balls`,bar:bar(Math.min(12,Math.round(x[1]/tot*24)),12),q:'op|'+i,open:op===i?kv([['Fours',x[3]],['Sixes',x[4]],['Strike rate',Math.round(x[5])],['Of the total',pc(x[1],tot)+'%']]):''}));
+   else if(mt==='bowl')l=W.map(x=>qr({t:x[0],s:`${x[1]} overs, ${x[2]} maiden${x[2]===1?'':'s'}`,v:`${x[4]} for ${x[3]}`,vs:`${Number(x[5]).toFixed(2)} an over`}));
+   else l=us?SC.part.map(x=>qr({t:`${ORD[x[0]]} wicket`,s:`${x[2]} and ${x[4]}`,v:x[1],vs:'runs',bar:bar(Math.round(x[1]/24*12),12)})):['<li class="dn"><span>No partnerships were recorded for this innings.</span></li>'];
+   return Q('card',mt==='bat'?'Batting':mt==='bowl'?'Bowling':'Partnerships','',`<div class="qseg">${tabs('ms',[['us',mt==='bowl'?'To Applecross':'Applecross'],['them',mt==='bowl'?'To Kardinya':'Kardinya']],ms)}</div><ul class="ql">${l.join('')}</ul>`,null,'ub')},
+  top:()=>{const x=[...SC.bat].sort((a,b)=>b[1]-a[1])[0];return Q('top','Top score','',`${fig(x[1],`from ${x[2]} balls`)}${bar(Math.round(x[1]/SC.tot[1][1]*18),18)}<p class="note">${x[0]}, ${x[6]}. ${x[3]} fours and ${x[4]} sixes.</p>`)},
+  best:()=>{const x=[...SC.bowl].sort((a,b)=>b[4]-a[4]||a[3]-b[3])[0];return Q('best','Best bowling','',`${fig(`${x[4]} for ${x[3]}`,`from ${x[1]} overs`)}<p class="note">${x[0]}</p>`)},
+  share:()=>Q('share','Votes','',tln('Who was best on ground?','Votes close Monday at 9pm.')+acts(go('vote','Vote')),null,'qt')}},
+
+board:{note:()=>'Leaderboards',half:[],
+ M:{runs:{l:'Runs',d:()=>D.bat,v:x=>f(x[1]),s:x=>`${x[2]} games`,n:x=>x[1],u:'runs',k:x=>[['Average',Number(x[4]).toFixed(2)],['High score',x[5]],['Hundreds',x[6]],['Fifties',x[7]],['Behind first',f(D.bat[0][1]-x[1])]]},
+  wkts:{l:'Wickets',d:()=>D.bowl,v:x=>f(x[1]),s:x=>`${x[2]} games`,n:x=>x[1],u:'wickets',k:x=>[['Average',Number(x[3]).toFixed(2)],['Economy',Number(x[4]).toFixed(2)],['Best',x[5].replace('-',' for ')],['Behind first',D.bowl[0][1]-x[1]]]},
+  hs:{l:'Scores',d:()=>D.hs,v:x=>x[1],s:x=>x[2],n:x=>parseInt(x[1]),u:'in one innings'},
+  bb:{l:'Figures',d:()=>D.bb,v:x=>x[1].replace('/',' for '),s:x=>x[2],n:x=>parseInt(x[1]),u:'in one innings'}},
+ h(){const m=this.M[bt],x=m.d()[0];return {runs:`${x[0]} leads with ${f(x[1])} runs.`,wkts:`${x[0]} leads with ${x[1]} wickets.`,hs:`${x[0]} made ${x[1]}, the club’s highest score.`,bb:`${x[0]} took ${m.v(x)}, the club’s best.`}[bt]},
+ tabs(){return tabs('bt',Object.entries(this.M).map(([k,v])=>[k,v.l]),bt)},
+ rows:()=>[[[2,['lead','you','lens']],[4,['list']]]],ph:()=>['lens','lead','list','you'],
+ t:{lead:()=>{const m=V.board.M[bt],l=m.d(),g=m.n(l[0])-m.n(l[1]);return Q('lead','Out in front','',`${fig(m.v(l[0]),m.u,'xl')}<p class="vs">${l[0][0]}</p><p class="qnt">${bt==='bb'?`In ${l[0][2]}.`:`${f(g)} ahead of ${l[1][0]}.`}</p>${acts(go(bt==='runs'?'player':'era',bt==='runs'?'Player page':'Club history','w s'))}`,null,'dk')},
+  you:()=>Q('you','Where you sit','Sample',bt==='runs'||bt==='hs'?`${fig('148th','with 1,204 runs')}<p class="note">46 more moves you up a spot.</p>`:`${fig('212th','with 31 wickets')}<p class="note">3 more moves you up a spot.</p>`),
+  lens:()=>Q('lens','What’s counted','',`<p class="tln">${lens.join(', ')}</p>${flt?`<div class="qsel">${[['Season',['All seasons','2026/27','2025/26','2024/25']],['Grade',['all grades','men’s grades','women’s grades']],['Match type',['all match types','two-day','one-day','T20']]].map((x,i)=>`<label>${x[0]}<select data-lens="${i}">${x[1].map(o=>`<option ${o===lens[i]?'selected':''}>${o}</option>`).join('')}</select></label>`).join('')}</div><p class="note">The sample list doesn’t re-run here.</p>`:''}${acts(act('flt',flt?'Done':'Change'))}`),
+  list:()=>{const m=V.board.M[bt],l=m.d(),n=more25?l.length:10,mx=m.n(l[0]);return Q('list',`Most ${bt==='runs'?'runs':bt==='wkts'?'wickets':bt==='hs'?'in an innings':'wickets in an innings'}`,`Top ${Math.min(n,l.length)}`,`<ol class="ql">${l.slice(0,n).map((x,i)=>qr({top:!i,rk:i+1,t:x[0],s:m.s(x),v:m.v(x),bar:m.k?bar(Math.round(m.n(x)/mx*14),14):'',q:m.k?'op|'+i:'',open:m.k&&op===i?kv(m.k(x)):''})).join('')}</ol>${l.length>10?acts(act('m25',more25?'Show ten':'Show all 15')):''}`,null,'ub')}}},
+
+player:{note:()=>'Player page',h:()=>pt==='bat'?'Rob Wilton has more runs than anyone at Applecross.':`${CW.total_wickets} wickets, ${ORD[D.bowl.findIndex(x=>x[0]==='Rob Wilton')+1]} on the club’s list.`,half:['a','b'],
+ tabs:()=>tabs('pt',[['bat','Batting'],['bowl','Bowling']],pt),
+ rows:()=>[[[2,['club','mile2']],[4,['lead']]],[[2,['a']],[2,['b']],[2,['c']]],[[3,['pct']],[3,['last']]]],ph:()=>['club','lead','mile2','a','b','c','pct','last'],
+ t:{club:()=>card('RW','Rob Wilton',`${CB.games} games`,`First season ${SS[0][0]}`,'<button class="lk" data-go="board">Ranks</button>'),
+  mile2:()=>{const m=D.near.find(x=>x[0]==='Rob Wilton');return Q('mile2','Next milestone','',`${fig(m[4],`${m[1]} to ${f(m[3])}`)}${bar(17,18)}<p class="note">${m[2]} career wickets for the club.</p>`)},
+  lead:()=>{const b=pt==='bat',x=SS[ps];return Q('lead',b?'Career runs':'Career wickets',`${SS.length} seasons`,`${b?fig(f(CB.total_runs),`runs at ${CB.average.toFixed(2)}`,'xl'):fig(CW.total_wickets,`wickets at ${CW.average.toFixed(2)}`,'xl')}<div class="qcw">${chart(SS.map(y=>+(b?y[2]:y[4])||0),ps,'ps',i=>`${SS[i][0]}: ${b?SS[i][2]+' runs':SS[i][4]+' wickets'}`)}</div><p class="qrd" aria-live="polite">${x[0]}. ${b?`${f(x[2])} runs from ${x[1]} game${x[1]===1?'':'s'}, best of ${x[5]}.`:`${x[4]} wickets from ${x[1]} game${x[1]===1?'':'s'}${x[6]?`, best of ${String(x[6]).replace('-',' for ')}`:''}.`}</p>${pager('ps',ps,SS.length,SS[0][0],SS[SS.length-1][0])}`,null,'dk')},
+  a:()=>pt==='bat'?Q('a','High score','',`${fig(CB.high_score,'in 1993/94')}<p class="note">Among the ten highest in the club.</p>`):Q('a','Best bowling','',`${fig(CW.best_bowling_figures.replace('-',' for '),'')}<p class="note">${CW.five_fors} hauls of five or more.</p>`),
+  b:()=>pt==='bat'?Q('b','Hundreds','',`${fig(CB.hundreds,'the most in the club')}<p class="note">And ${CB.fifties} fifties.</p>`):Q('b','Economy','',`${fig(CW.economy.toFixed(2),'runs an over')}<p class="note">From ${f(Math.floor(CW.total_overs))} overs.</p>`),
+  c:()=>pt==='bat'?Q('c','Strike rate','',`${fig(CB.strike_rate.toFixed(1),'runs per 100 balls')}<p class="note">${CB.total_fours} fours and ${CB.total_sixes} sixes.</p>`):Q('c','Maidens','',`${fig(CW.total_maidens,'maiden overs')}<p class="note">A wicket every ${Math.round(CW.bowling_strike_rate)} balls.</p>`),
+  pct:()=>Q('pct','Against the club’s best batters',`${D.pctn} players`,`<ul class="ql">${[['average','Average'],['high_score','High score'],['strike_rate','Strike rate'],['games','Games']].map(k=>qr({t:k[1],s:D.pct[k[0]][1]>=100?'Best in the group':`Better than ${D.pct[k[0]][1]}%`,v:k[0]==='average'?D.pct[k[0]][0].toFixed(2):f(D.pct[k[0]][0]),bar:bar(Math.round(D.pct[k[0]][1]/100*14),14)})).join('')}</ul><p class="note">Everyone with 1,000 runs or more.</p>`),
+  last:()=>{const l=[...D.last10].reverse();return Q('last','Last ten innings','',`<div class="sg qlast">${b5(l.map(x=>['',x[1],x[1]+(x[2]?'*':'')]),l.length-1)}</div><p class="note">Latest was ${D.last10[0][1]} against ${D.last10[0][3]} on ${day(D.last10[0][0])}. A star is not out.</p>`,`<ul>${D.last10.slice(0,5).map(x=>li('v '+x[3],day(x[0])+' '+x[0].slice(0,4),val(x[1]+(x[2]?'*':'')))).join('')}</ul>`)}}},
+
+era:{note:()=>'Club history',half:['w1','w2'],h:()=>{const x=ERA[ey],p=PY(x[1]).length;return `${x[0]}: ${x[2]} wins${p?` and ${p===1?'a premiership':WD[p]?WD[p].toLowerCase()+' premierships':p+' premierships'}`:''}.`},
+ rows:()=>[[[6,['lead']]],[[2,['yr','club']],[4,['prem']]],[[2,['w1']],[2,['w2']],[2,['w3']]]],
+ t:{lead:()=>Q('lead','Every season',`${ERA.length} seasons`,`<div class="qcw tall">${chart(ERA.map(x=>x[2]),ey,'ey',i=>`${ERA[i][0]}: ${ERA[i][2]} wins, ${ERA[i][3]} losses`,i=>PY(ERA[i][1]).length)}</div><div class="qkey"><span>Wins each season. Tap one.</span><span><i></i>Premiership</span></div>${pager('ey',ey,ERA.length,ERA[0][0],NOW[0])}`,null,'dk'),
+  yr:()=>{const x=ERA[ey];return Q('yr','That season',x[0],`${fig(pc(x[2],all(x))+'%',`won from ${all(x)} games`)}${bar(Math.round(x[2]/all(x)*18),18)}${kv([['Won',x[2]],['Lost',x[3]],['Drawn',x[4]]])}`)},
+  club:()=>card('','Applecross',`${D.prem.length} premierships`,`${f(D.sum.total_games)} games`,'<button class="lk" data-go="home">Club home</button>'),
+  prem:()=>{const p=PY(ERA[ey][1]),o=D.prem.filter(x=>x[3]!==ERA[ey][1]).slice(0,ex==='prem'?0:Math.max(0,4-p.length));return Q('prem','Premierships',p.length?`${p.length} in ${ERA[ey][0]}`:'',`${p.length?news(p.map(x=>['m',x[0],x[1],x[2]])):`<p class="tln qpt">None in ${ERA[ey][0]}.</p>`}${o.length?news(o.map(x=>['n',x[0],x[1],x[2]])):''}`,news(D.prem.filter(x=>x[3]!==ERA[ey][1]).map(x=>['n',x[0],x[1],x[2]])),'ub')},
+  w1:()=>Q('w1','Most wins','',`${fig(BW[2],'in '+BW[0])}<p class="note">From ${all(BW)} games.</p>`),
+  w2:()=>Q('w2','Best win rate','',`${fig(pc(BR[2],all(BR))+'%','in '+BR[0])}<p class="note">Seasons of 20 games or more.</p>`),
+  w3:()=>Q('w3','Highest score','',`${fig(D.hs[0][1],'in '+D.hs[0][2])}<p class="note">${D.hs[0][0]}</p>`)}},
+
+vote:{C:[['Tom Aldous','78, and 2 for 19',31],['Priya Nair','5 for 22',27],['Liam Morley','64 not out',18],['Ben Castell','3 catches and 41',14],['Will Okafor','2 for 11 from 8 overs',10]],
+ note:()=>'Round 8 votes, sample',half:[],h:()=>voted?'Your votes are in.':vp.length?`${vp.length===3?'That’s your three. Lock them in.':`${vp.length===1?'Two':'One'} more to pick.`}`:'Who gets your 3, 2 and 1?',
+ rows:()=>[[[4,['opts']],[2,['lead','rnds']]]],ph:()=>['opts','lead','rnds'],
+ t:{opts:()=>Q('opts',voted?'How everyone voted':'2nd XI v Bentley',voted?'':'First tap is 3 votes',`<ul class="ql qvo">${V.vote.C.map((c,i)=>{const k=vp.indexOf(i);return `<li class="qr ${k>-1?'pkd':''}"><button data-q="vp|${i}" aria-pressed="${k>-1}" ${voted?'disabled':''}><span class="qpt1">${k>-1?3-k:''}</span><span class="rt"><b>${c[0]}</b><small>${c[1]}</small></span>${voted?`<span class="qbar">${bar(Math.round(c[2]/31*14),14)}</span><span class="qv"><b>${c[2]}%</b></span>`:''}</button></li>`}).join('')}</ul>${acts(voted?act('vr','Start again'):pb('Lock in votes',`data-q="vl" ${vp.length<3?'disabled':''}`,''),vp.length&&!voted?act('vr','Clear'):'')}`),
+  lead:()=>Q('lead','Voting','Open',`<p class="when">Monday 9pm</p><p class="vs">Voting closes</p>${kv([['Voted',`${voted?20:19} of 31`],['Match','2nd XI v Bentley']])}${steps(['Played','Voting','Counted','Medal'],1)}`,null,'dk'),
+  rnds:()=>Q('rnds','Earlier rounds','',`<ul>${[['Round 7','Priya Nair'],['Round 6','Tom Aldous'],['Round 5','Ella Whitby']].map(x=>li(x[1],x[0])).join('')}</ul>`)}},
+
+admin:{note:()=>'Admin home, sample figures',half:[],h:()=>{const s=anyShort();return s?`The ${s} is ${WD[short(s)].toLowerCase()} short for Saturday.`:!pub['4th XI']?'Every team is picked. The 4th XI isn’t out yet.':Object.keys(posted).length<3?`Teams are out. ${WD[3-Object.keys(posted).length]} post${Object.keys(posted).length===2?'':'s'} to check.`:'Nothing needs you right now.'},
+ rows:()=>[[[4,['lead']],[2,['jobs']]],[[2,['mon2']],[2,['avl']],[2,['appr']]],[[4,['log']],[2,['mods']]]],ph:()=>['jobs','lead','mon2','avl','appr','log','mods'],
+ t:{lead:()=>{const s=anyShort(),n=s?1:!pub['4th XI']?2:3;return Q('lead','Saturday 9 January','Round 8',`<ul class="qtm">${Object.keys(XI).map(t=>{const k=11-short(t);return `<li><button data-q="team|${t}"><span>${t}</span>${bar(k,11,'w')}<span class="qts">${k<11?`${WD[11-k]} short`:pub[t]?'Out':'Picked'}</span></button></li>`}).join('')}</ul>${acts(s?act('team|'+s,`Fill the ${s}`,'w s'):!pub['4th XI']?act('team|4th XI','Publish the 4th XI','w s'):go('socials','Post the teams','w s'))}${steps(['Answers in','Picked','Teams out','Results'],n)}`,null,'dk')},
+  jobs:()=>{const s=anyShort(),p=3-Object.keys(posted).length,l=[[!!s||!pub['4th XI'],s?`Fill the ${s}`:'Publish the 4th XI','Selection closes Thursday 6pm','team|4th XI','Open'],[p>0,`${WD[p]||''} post${p===1?'':'s'} to check`,'From the weekend’s scorecards','go|socials','Open'],[!remind,'11 members owe $1,840','More than 30 days overdue','rem','Remind'],[!appr,'2 new members to approve','Signed up on the website','appr','Approve']],o=l.filter(x=>x[0]);
+   return Q('jobs','To do',o.length?`${4-o.length} of 4 done`:'',o.length?`<ul>${o.map(x=>li(x[1],x[2],act(x[3],x[4]))).join('')}</ul>`:tln('All done.','New jobs land here as they come up.'))},
+  mon2:()=>Q('mon2','Season fees','',`${fig('84%','of fees are in')}${bar(15,18)}<p class="note">${remind?'Reminder sent to 11 members just now.':'$18,460 of $21,980.'}</p>`),
+  avl:()=>Q('avl','Availability','',`${fig(86,'of 110 answered')}${bar(14,18)}<p class="note">${nudge?'24 players nudged just now.':'24 players haven’t answered.'}</p>${nudge?'':acts(act('nud','Nudge them'))}`),
+  appr:()=>Q('appr','Players this season','',`${fig(appr?112:110,'registered')}<p class="note">${appr?'2 approved just now.':'2 waiting for you to approve.'} 104 last season.</p>${appr?'':acts(act('appr','Approve them'))}`),
+  log:()=>Q('log','What’s happened','Since Friday',news([...(pub['4th XI']?[['s','Selection · just now','The 4th XI is out','11 players told.']]:[]),['r','Scorecards · Sunday','Nine scorecards came in','All matched to your teams.'],['m','Milestone · Saturday','A 3,000th career run','A post is ready to check.'],['n','Fees · Saturday','Four members paid online','$720 in total.']].slice(0,3)),null,'ub'),
+  mods:()=>Q('mods','Modules','',`<ul class="qmd">${[['Select','select','BetterSelect'],['Socials','socials','BetterSocials'],['Stats','lab','BetterStats'],['IQ','iq','BetterIQ']].map(m=>`<li><button data-go="${m[1]}">${fm(mod(m[0]))}<span>${m[2]}</span><i class="gx rt9" aria-hidden="true"></i></button></li>`).join('')}</ul>`,null,'qt')}},
+
+select:{note:()=>'BetterSelect, Saturday 9 January. Names are invented',half:[],h:()=>{const n=short(xt);return pub[xt]?`The ${xt} is out.`:n?`The ${xt} is ${WD[n]?WD[n].toLowerCase():n} short.`:`The ${xt} has eleven. Ready to go.`},
+ tabs:()=>tabs('xt',Object.keys(XI).map(x=>[x,x]),xt),
+ rows:()=>[[[4,['xi']],[2,['lead','bench']]]],ph:()=>['bench','xi','lead'],
+ t:{xi:()=>Q('xi','Batting order',`${11-short(xt)} of 11`,`<ol class="ql">${XI[xt].map((p,i)=>p?qr({rk:i+1,t:p[0]+(cap[xt]===i?', captain':''),s:p[1],v:'In',q:'xs|'+i,open:xs===i?acts(i?act('up|'+i,'Move up'):'',act('cap|'+i,'Make captain'),act('off|'+i,'Take out')):''}):`<li class="qr emp"><div class="qri"><span class="qk1">${i+1}</span><span class="rt"><b>Empty spot</b><small>Add someone from the available list</small></span></div></li>`).join('')}</ol>`,null,'ub'),
+  lead:()=>{const n=short(xt),P9=[[50,34],[50,64],[27,26],[72,28],[50,16],[18,50],[82,54],[31,78],[69,80],[50,90],[14,72]];return Q('lead',xt,pub[xt]?'Out':n?`${WD[n]||n} short`:'Ready',`<div class="qgr" aria-hidden="true">${XI[xt].map((p,i)=>`<span class="${p?'':'no'}" style="left:${P9[i][0]}%;top:${P9[i][1]}%">${i+1}</span>`).join('')}</div>${acts(pub[xt]?go('socials','Post the team','w s'):pb('Publish the team',`data-q="pub" ${n?'disabled':''}`,'w s'))}${steps(['Answers in','Picked','Out'],pub[xt]?3:n?1:2)}`,null,'dk')},
+  bench:()=>Q('bench','Available',`${BEN.length} players`,BEN.length?`<ul>${BEN.map((p,i)=>li(p[0],`${p[1]}. ${p[2]}`,act('add|'+i,'Add',`o s ${short(xt)?'':'off'}`))).join('')}</ul>`:tln('Everyone’s in a team.'))}},
+
+socials:{S:[['Result','The Womens A result'],['Milestone','A 3,000th career run'],['Team','The 4th XI for Saturday']],note:()=>'BetterSocials',half:[],h:()=>{const n=3-Object.keys(posted).length;return n?`${WD[n]} post${n===1?' is':'s are'} ready to check.`:'All three are set to go.'},
+ tabs:()=>tabs('pk',V.socials.S.map((x,i)=>[String(i),x[0]]),String(pk)),
+ rows:()=>[[[3,['art']],[3,['lead','q3']]],[[2,['sz1']],[2,['sz2']],[2,['sz3']]]],ph:()=>['art','lead','q3','sz1','sz2','sz3'],
+ t:{art:()=>{const t=pk===0?`<small>${SC.grade}</small><b class="big">${SC.tot[1][1]}</b><p>Applecross A beat ${SC.tot[0][0]}, who made ${SC.tot[0][1]}</p><em>Abigail Cox 41 from 22 balls</em>`:pk===1?`<small>Milestone</small><b class="big">3,000</b><p>career runs for ${D.done[0][0]}</p><em>${day(D.done[0][2])}</em>`:`<small>Saturday 12:30</small><b class="tmn">4th XI</b><p class="lst9">${XI['4th XI'].map(p=>p?p[0]:'To be named').join('<br>')}</p>`;
+   return Q('art','Preview',psz==='sq'?'Square':'Story',`<div class="qseg">${tabs('psz',[['sq','Square'],['stry','Story']],psz)}</div><div class="qart ${psz}"><i aria-hidden="true"></i><div>${crest('cw')}${t}<span class="spn">Presented by Major partner</span></div></div>`,null,'qt')},
+  lead:()=>{const team=pk===2&&!pub['4th XI'];return Q('lead',V.socials.S[pk][1],posted[pk]?'Scheduled':team?'Waiting':'Ready',`<p class="when">${posted[pk]?['Sunday 6pm','Monday 7am','Thursday 7pm'][pk]:team?'Not picked yet':'Ready to check'}</p><p class="vs">${posted[pk]?'Facebook and Instagram':team?'Publish the 4th XI and this fills itself in':'Built from your scorecards'}</p>${acts(posted[pk]?act('unp','Take it back','o wh s'):team?act('team|4th XI','Open the 4th XI','w s'):act('post','Approve and schedule','w s'))}${steps(['Drafted','Checked','Scheduled','Posted'],posted[pk]?2:team?0:1)}`,null,'dk')},
+  q3:()=>Q('q3','This week’s posts',`${Object.keys(posted).length} of 3 approved`,`<ul>${V.socials.S.map((x,i)=>li(x[1],x[0],posted[i]?val('Scheduled'):act('pk|'+i,i===pk?'Showing':'Look'))).join('')}</ul>`),
+  sz1:()=>Q('sz1','Look','',tln('Club colours','Your own font, crest and sponsor.')),
+  sz2:()=>Q('sz2','Sponsor','',tln('Major partner','Runs along the bottom of every post.')),
+  sz3:()=>Q('sz3','Last week','',`${fig(5,'posts went out')}<p class="note">Three results and two milestones. Sample.</p>`)}},
+
+lab:{M:{runs:['most runs',()=>D.bat,1,0,x=>f(x)],avg:['highest batting average',()=>D.bat,4,0,x=>Number(x).toFixed(2)],hund:['most hundreds',()=>D.bat,6,0,x=>x],wk:['most wickets',()=>D.bowl,1,0,x=>f(x)],bav:['lowest bowling average',()=>D.bowl,3,1,x=>Number(x).toFixed(2)],eco:['lowest economy rate',()=>D.bowl,4,1,x=>Number(x).toFixed(2)]},
+ R(){const m=this.M[lm];return m[1]().filter(x=>x[2]>=lg).sort((a,b)=>m[3]?a[m[2]]-b[m[2]]:b[m[2]]-a[m[2]])},
+ note:()=>'StatLab',half:[],h(){const r=this.R(),m=this.M[lm];return `${r[0][0]} has the ${m[0]}, ${m[4](r[0][m[2]])}.`},
+ rows:()=>[[[6,['ask']]],[[2,['lead','gp','sav']],[4,['ans']]]],ph:()=>['ask','lead','ans','gp','sav'],
+ t:{ask:()=>Q('ask','Ask a question','',`<p class="qas">Who has the <select data-lab="lm" aria-label="What to rank">${Object.entries(V.lab.M).map(([k,v])=>`<option value="${k}" ${k===lm?'selected':''}>${v[0]}</option>`).join('')}</select> with <select data-lab="lg" aria-label="Games played">${[[0,'any number of games'],[200,'200 games or more'],[300,'300 games or more'],[400,'400 games or more']].map(o=>`<option value="${o[0]}" ${o[0]===lg?'selected':''}>${o[1]}</option>`).join('')}</select>?</p>${ladv?`<div class="qsel">${[['Season',['All seasons','Last five','2026/27']],['Match type',['All','Two-day','One-day','T20']],['Grade type',['All','Men’s','Women’s']],['Games',['All','Finals']],['Opposition',['Anyone','Bentley','Wembley Districts']],['Captain',['Anyone','As captain']]].map(x=>`<label>${x[0]}<select>${x[1].map(o=>`<option>${o}</option>`).join('')}</select></label>`).join('')}</div><p class="note">These six are drawn only. The two in the question above do run on the sample.</p>`:''}${acts(act('adv',ladv?'Back to the simple question':'Advanced Query Builder'))}`),
+  lead:()=>{const r=V.lab.R(),m=V.lab.M[lm];return Q('lead','The answer','',`${fig(m[4](r[0][m[2]]),'','xl')}<p class="vs">${r[0][0]}</p><p class="qnt">From ${r[0][2]} games.</p>${acts(pb('Save this report','data-done','w s'),pb('Make a post','data-go="socials"','o wh s'))}`,null,'dk')},
+  gp:()=>{const r=V.lab.R(),m=V.lab.M[lm],a=r[0],b=r[1];if(!b)return Q('gp','Second place','',tln('Nobody else qualifies','Try fewer games.'));const d=Math.abs(a[m[2]]-b[m[2]]);return Q('gp','Second place','',`${fig(m[4](b[m[2]]),b[0])}<p class="note">${d<.005?'Level at the top.':(Number.isInteger(d)?f(d):d.toFixed(2))+' behind.'}</p>`)},
+  sav:()=>Q('sav','Saved reports','Sample',`<ul>${li('Most sixes in finals','Saved in October')}${li('Best away averages','Saved last season')}</ul>`,null,'qt'),
+  ans:()=>{const r=V.lab.R().slice(0,10),m=V.lab.M[lm],v=r.map(x=>x[m[2]]),mx=Math.max(...v),mn=Math.min(...v);return Q('ans','The list',`${r.length} players`,`<ol class="ql">${r.map((x,i)=>qr({top:!i,rk:i+1,t:x[0],s:`${x[2]} games`,v:m[4](x[m[2]]),bar:bar(Math.max(1,Math.round((m[3]?mn/x[m[2]]:x[m[2]]/mx)*14)),14)})).join('')}</ol><p class="note">Ranked within the club’s 15 leading ${m[1]()===D.bat?'run scorers':'wicket takers'}.</p>`,null,'ub')}}},
+
+iq:{O:[2,3,4,0],note:()=>'BetterIQ. The record is real, the scouting is a sample',half:[],h:()=>{const x=D.fx[iqo],n=x[8]+x[9]+x[10],p=pc(x[8],n);return p>=50?`We’ve had the better of ${x[7]}.`:`${x[7]} have had the better of us.`},
+ tabs:()=>tabs('iqo',V.iq.O.map(i=>[String(i),{Bentley:'Bentley','Wembley Districts':'Wembley','FMPCC Pirates':'Pirates',SPSTCC:'SPSTCC'}[D.fx[i][7]]]),String(iqo)),
+ rows:()=>[[[6,['lead']]],[[4,['plan']],[2,['frm','grd']]]],ph:()=>['lead','plan','frm','grd'],
+ t:{lead:()=>{const x=D.fx[iqo];return Q('lead','Head to head',`${x[8]+x[9]+x[10]} games`,`<div class="qvs"><div><p class="fg xl"><b>${x[8]}</b><span>to us</span></p></div><div><p class="fg xl"><b>${x[9]}</b><span>to them</span></p></div></div><p class="qnt">${x[10]?`${x[10]} drawn. `:''}Every grade, every meeting on record.${x[8]+x[9]+x[10]<20?' Not many games, so read it lightly.':''}</p>`,null,'dk')},
+  plan:()=>Q('plan','What to do on Saturday','Sample',news([['s','Bowl first','They lose more chasing time than runs','Six of their last eight wins came batting first.'],['s','New ball','Go full at the openers','Bowled or lbw in seven of the last ten.'],['n','Middle overs','Keep spin on from both ends','Under three an over against it this season.'],['n','Field','Two saving one on the leg side','A third of their runs go through midwicket.']]),null,'ub'),
+  frm:()=>{const s=D.fx[iqo][11],w=[...s].filter(c=>c==='W').length;return Q('frm',`Last ${WD[s.length]?WD[s.length].toLowerCase():s.length===6?'six':s.length} meetings`,'',`${fig(w,`won, ${s.length-w} lost`)}<div class="qwl" role="img" aria-label="Newest first: ${[...s].map(c=>c==='W'?'won':'lost').join(', ')}">${[...s].map(c=>`<span class="${c==='W'?'w':''}">${c}</span>`).join('')}</div><p class="note">Newest first.</p>`)},
+  grd:()=>{const x=D.fx[iqo];return Q('grd','Saturday','',tln(x[6],`${x[4]}, ${x[1]} start.`)+acts(act('team|2nd XI','Open selection')),null,'qt')}}}};
+const iqbg=()=>{const x=D.fx[iqo],n=x[8]+x[9]+x[10];return `<b class="qdg" style="--w:${Math.max(22,Math.min(78,x[8]/n*100))}%"></b>`};
+
+/* ---------- layout and shell ---------- */
+const grid=v=>{let r=v.rows();
+ if(nar){const ids=v.ph?v.ph():r.flatMap(x=>x.flatMap(c=>c[1]));r=[];for(let i=0;i<ids.length;i++){const a=ids[i],b=ids[i+1];if(v.half.includes(a)&&v.half.includes(b)&&ex!==a&&ex!==b){r.push([[3,[a]],[3,[b]]]);i++}else r.push([[6,[a]]])}}
+ else if(ex){const q=r.findIndex(x=>x.some(c=>c[1].includes(ex)));if(q>=0&&(r[q].length>1||r[q][0][1].length>1)){const rest=r[q].map(c=>[c[0],c[1].filter(i=>i!==ex)]).filter(c=>c[1].length);r.splice(q,1,[[6,[ex]]],rest.length===1&&rest[0][1].length>1?rest[0][1].map(i=>[3,[i]]):rest)}}
+ return r.map(x=>`<div class="rw" style="grid-template-columns:${x.map(c=>`minmax(0,${c[0]}fr)`).join(' ')}">${x.map(c=>`<div class="ce">${c[1].map(i=>v.t[i]()).join('')}</div>`).join('')}</div>`).join('')};
+const headline=()=>vw==='me'?lead():V[vw].h();
+const page=()=>{if(vw==='me')return mePage();const v=V[vw];return `<header class="ah"><div class="ahd"><p class="note">${v.note()}</p></div><h1 class="h1">${v.h()}</h1></header>${v.tabs?`<div class="atabs">${v.tabs()}</div>`:''}<div class="bn">${grid(v)}</div>`};
+const MEM=[['home','Home','Club home'],['match','Match','Match'],['board','Stats','Leaderboards'],['player','Player','Player page'],['era','History','History'],['vote','Votes','Votes'],['me','Me','My account']];
+const ADM=[['admin','Home','Admin home'],['select','Select','BetterSelect','Select'],['socials','Socials','BetterSocials','Socials'],['lab','StatLab','StatLab','Stats'],['iq','IQ','BetterIQ','IQ']];
+const isA=()=>ADM.some(x=>x[0]===vw);
+const nb=(x,t)=>`<button data-go="${x[0]}" ${x[0]===vw?'aria-current="page"':''}>${x[3]?fm(mod(x[3])):''}<span>${t}</span></button>`;
+const topn=()=>`${crest()}<div class="cn">Applecross<small>${isA()?'Club admin':'Members'}</small></div><nav aria-label="Main">${(isA()?ADM:MEM).map(x=>nb(x,x[1])).join('')}</nav>`;
+const botn=()=>(isA()?ADM:MEM.filter(x=>!['era','vote'].includes(x[0]))).map(x=>nb(x,x[1])).join('');
+const picks=()=>`<div role="group" aria-label="Members’ screens"><span>Members</span>${MEM.map(x=>nb([x[0]],x[2])).join('')}</div><div role="group" aria-label="Admin screens"><span>Club admin</span>${ADM.map(x=>nb([x[0]],x[2])).join('')}</div>`;
+const shellP=()=>`<div class="nav qnav" id="topn"></div><div class="pd" id="acct"></div><p class="sr" role="status" id="say"></p><nav class="qbot" id="botn" aria-label="Phone navigation"></nav>`;
+H.mt=v=>{mt=v;op=-1;redraw()};H.ms=v=>{ms=v;op=-1;redraw()};H.bt=v=>{bt=v;op=-1;more25=false;redraw()};H.pt=v=>{pt=v;redraw()};H.xt=v=>{xt=v;xs=-1;redraw()};H.pk=v=>{pk=+v;redraw()};H.psz=v=>{psz=v;redraw()};H.iqo=v=>{iqo=+v;redraw()};
+const PARTS=[['platform','The platform','Pick a screen here, or click around inside it. What you do on one screen shows up on the others.',shellP,null,[
+N('One sentence','Every screen opens with what matters most, worked out from the data. It is the heaviest text on the page.'),
+N('One dark tile','Each screen has one lead. It moves and resizes as you go from screen to screen, so you can follow it.'),
+N('Lists lose their box','News, results, scorecards and rankings sit straight on the page. First place takes the club colour across the whole row.'),
+N('Numbers get a line','Every figure says what it is and what it means. None of them stand alone.'),
+N('Jobs finish where they are','Fill the 4th XI in BetterSelect, then look at the admin home and the team post.'),
+N('The lean is the shape','Buttons, tabs, bars and markers lean. Text never does. In BetterIQ the slope splits the record between the two clubs.')]]];
+$('#jump').innerHTML='<a href="#platform">The prototype</a><a href="#system">The parts</a><a href="#screens">Screen by screen</a><a href="#tables">Where it stops</a><a href="#decide">To decide</a>';
+
+$('#parts').innerHTML=PARTS.map(p=>`<section class="part" id="${p[0]}" data-embeddable><div class="phead"><h2>${p[1]}</h2><p>${p[2]}</p><div class="pctl">${p[4]?seg('view:'+p[0],[['new','Proposed'],['old','Today']],'new'):''}${seg('dev:'+p[0],[['desk','Desktop'],['phone','Phone']],'desk')}</div></div><div class="frame" id="f-${p[0]}"><div class="scr" tabindex="0" aria-label="${p[1]} screen"><div class="app">${p[3]()}</div>${p[4]?`<div class="today"><p>Today, from the live site</p><img alt="Screenshot of the current ${p[1]} screen" data-k="${p[4]}"></div>`:''}</div></div><ul class="notes">${p[5].map(n=>`<li>${n}</li>`).join('')}</ul></section>`).join('');
+
+/* ---------- behaviour ---------- */
+function placeInd(g){const b=$('[aria-pressed=true]',g),i=$('.ind',g);if(!b||!i||!b.offsetWidth)return;i.style.width=b.offsetWidth+'px';i.style.setProperty('--x',b.offsetLeft+'px')}
+const placeAll=()=>$$('[data-tabs]').forEach(placeInd);
+function tick(el){const to=+el.dataset.to,dec=+el.dataset.dec||0,pre=el.dataset.pre||'',suf=el.dataset.suf||'',fmt=v=>pre+(dec?v.toFixed(dec):f(Math.round(v)))+suf;if(calm()){el.textContent=fmt(to);return}const from=+el.dataset.now||0,t0=performance.now(),dur=900;el.dataset.now=to;(function step(t){const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,4);el.textContent=fmt(from+(to-from)*e);if(k<1)requestAnimationFrame(step)})(t0)}
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){io.unobserve(e.target);tick(e.target)}}),{threshold:.4});
+function runTicks(root){$$('.tk',root||document).forEach(el=>{if(!el.dataset.seen){el.dataset.seen=1;io.observe(el)}})}
+const setImgs=()=>$$('.today img').forEach(im=>{const k=im.dataset.k,m=R.dataset.mode==='dark'?'d':'l';im.src=IMG[k+'-'+m]||IMG[k+'-l']||IMG[k+'-d']});
+const setSn=(id,n)=>{const el=$('#'+id),s=String(n);if(el.children.length!==s.length){el.outerHTML=snum(n,id);return}[...el.children].forEach((c,i)=>c.style.transform=`translateY(-${s[i]}em)`);el.setAttribute('aria-label',n)};
+const feedPlay=()=>{$('#kfeed').innerHTML=D.done.slice(0,3).map((m,i)=>`<li style="--i:${i*3}"><span class="dot"></span><span><b>${m[0]}</b>, ${m[1].replace(' career','')}</span></li>`).join('')};
+function apply(){R.dataset.mode=St.mode;R.dataset.club=St.club;R.dataset.font=St.font;$('#mode').textContent=St.mode==='dark'?'Light':'Dark';$('#font').value=St.font;$$('#clubs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.club===St.club));setImgs();requestAnimationFrame(placeAll)}
+const St={mode:st('mode')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),club:st('club')||'red',font:st('font')||'club'};
+$('#clubs').onclick=e=>{const b=e.target.closest('button');if(b){St.club=b.dataset.club;st('club',St.club);apply()}};
+$('#mode').onclick=()=>{St.mode=St.mode==='dark'?'light':'dark';st('mode',St.mode);apply()};
+$('#font').onchange=e=>{St.font=e.target.value;st('font',St.font);apply();document.fonts&&document.fonts.ready.then(placeAll)};
+const selRep=k=>{rep=k;const hit=Object.keys(SQX).find(x=>SQX[x]===k);if(hit&&$('#sq1')){const p=hit.split('|');$('#sq1').value=p[0];$('#sq2').value=p[1]}$('#slrep').innerHTML=slrep();clearTimeout(slT);if(RM())swap('#slres',slres());else{swap('#slres',skel());slT=setTimeout(()=>swap('#slres',slres()),380)}};
+document.addEventListener('click',e=>{const t=e.target;let b;
+if(b=t.closest('[data-tabs] button')){const g=b.parentElement,k=g.dataset.tabs;$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x===b));placeInd(g);
+ if(k.startsWith('view:')){$('#f-'+k.slice(5)).classList.toggle('old',b.dataset.v==='old');$('#f-'+k.slice(5)+' .scr').scrollTop=0;enter($('#f-'+k.slice(5)+(b.dataset.v==='old'?' .today':' .app')));requestAnimationFrame(placeAll)}
+ else if(k.startsWith('dev:')){$('#f-'+k.slice(4)).classList.toggle('phone',b.dataset.v==='phone');setTimeout(placeAll,380)}
+ else(H[k]||(()=>{}))(b.dataset.v);return}
+if(b=t.closest('#decs button')){$$('#decs button').forEach(x=>x.setAttribute('aria-pressed',x===b));swap('#flags',flags(b.dataset.d));return}
+if(b=t.closest('#pbars button')){ps=+b.dataset.s;$$('#pbars button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#pread').innerHTML=pread();return}
+if(b=t.closest('[data-lall]')){lall=!lall;swap('#ltab',ltable());return}
+if(b=t.closest('[data-ro]')){rtoggle(+b.dataset.ro);return}
+if(b=t.closest('.cell')){const p=SQ[+b.dataset.p],d=+b.dataset.d;const v=p[1+d]=NXT[p[1+d]];b.className='cell '+v;b.firstElementChild.textContent=SYM[v];b.setAttribute('aria-label',`${p[0]}, ${DATES[d][0]}: ${LBL[v]}`);const th=$$('#mxh th')[d+1],c=['in','maybe','none','out'].map(k=>cnt(d,k));$$('.split i',th).forEach((e,j)=>e.style.flex=c[j]);$$('.key b',th).forEach((e,j)=>e.textContent=c[j]);$('.inn b',th).textContent=c[0];return}
+if(t.id==='ssl'){const on=t.getAttribute('aria-pressed')!=='true';t.setAttribute('aria-pressed',on);t.textContent=on?'ON':'OFF';return}
+if(b=t.closest('#pull')){pulled=true;tp='Team of the week';const g=$('[data-tabs=tp]');$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===tp));placeInd(g);restage();b.firstElementChild.textContent='Pulled';return}
+if(b=t.closest('[data-done]')){if(b.classList.contains('busy'))return;const fin=()=>{b.classList.remove('busy');b.removeAttribute('aria-busy');(b.firstElementChild||b).textContent='Done';b.classList.add('done');b.style.removeProperty('--lbg');b.style.color='';b.disabled=true};if(RM())fin();else{b.classList.add('busy');b.setAttribute('aria-busy','true');setTimeout(fin,650)}return}
+if(b=t.closest('[data-rep]')){selRep(b.dataset.rep);return}
+if(b=t.closest('[data-pal]')){palOpen(b.closest('.app'));return}
+if(b=t.closest('[data-pgo]')){palGo(b.dataset.pgo);return}
+if($('.pal')&&!t.closest('.palb')){palClose();return}
+if(b=t.closest('[data-msl]')){const li=[...b.parentNode.querySelectorAll('.msl li')];li.forEach(x=>x.className='');b.disabled=true;li.forEach((x,i)=>{setTimeout(()=>{li.forEach((y,j)=>y.className=j<i?'ok':j===i?'on':'')},RM()?0:i*700)});setTimeout(()=>{li.forEach(y=>y.className='ok');b.disabled=false},RM()?0:li.length*700);return}
+if(b=t.closest('[data-skd]')){const d=b.parentNode.querySelector('.skd');d.classList.add('ld');setTimeout(()=>d.classList.remove('ld'),RM()?0:1200);return}
+if(t.closest('#sqrun')){sqRun();return}
+if(b=t.closest('#advb')){const a=$('#adv'),o=a.hidden;a.hidden=!o;b.setAttribute('aria-expanded',o);b.classList.toggle('open',o);if(o)enter(a);return}
+if(b=t.closest('[data-acc]')){b.parentElement.classList.toggle('open');return}
+if(b=t.closest('[data-iq]')){iqs[+b.dataset.iq]^=1;$('#isteps').innerHTML=isteps();return}
+if(t.id==='kreplay'){const k=$('#ktick');k.dataset.now=0;tick(k);return}
+if(b=t.closest('[data-run]')){if(b.dataset.run==='w'){wk=Math.min(10,wk+1);$('#kwk').innerHTML=snum(wk,'snw')}else{score+=+b.dataset.run;setSn('sns',score)}return}
+if(b=t.closest('#kmorph')){morph(()=>{b.classList.toggle('open');b.setAttribute('aria-expanded',b.classList.contains('open'))});return}
+if(t.id==='kfeedb'){feedPlay();return}
+if(t.id==='kshuf'){$$('#kbars button').forEach(x=>x.style.setProperty('--h',20+Math.round(Math.random()*80)+'%'));return}
+if(b=t.closest('[data-kstep]')){const d=$('#kdate'),i=(KD.indexOf(d.textContent)+ +b.dataset.kstep+3)%3;d.textContent=KD[i];return}
+});
+document.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('[data-ro]');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();const i=+b.dataset.ro;rtoggle(i);const n=$(`[data-ro="${i}"]`);n&&n.focus()}});
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){const ap=$('#admin .app');if(ap&&ap.offsetParent){e.preventDefault();ap.scrollIntoView({block:'start'});palOpen(ap)}return}if(!$('.pal'))return;const o=[...document.querySelectorAll('#pall [role=option]')];if(e.key==='Escape'){palClose();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pi=(pi+(e.key==='ArrowDown'?1:-1)+o.length)%Math.max(1,o.length);$('#pall').innerHTML=palList($('#palq').value);return}if(e.key==='Enter'&&o[pi]){palGo(o[pi].dataset.pgo)}});
+document.addEventListener('change',e=>{if(/^sq[123]$/.test(e.target.id))sqRun()});
+document.addEventListener('input',e=>{if(e.target.id==='palq'){pi=0;$('#pall').innerHTML=palList(e.target.value);return}if(e.target.id==='sq'){sq=e.target.value.trim().toLowerCase();$('#mxb').innerHTML=mxrows()}});
+document.addEventListener('pointerover',e=>{const b=e.target.closest&&e.target.closest('#pbars button');if(b&&e.pointerType==='mouse'){ps=+b.dataset.s;$$('#pbars button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#pread').innerHTML=pread()}});
+document.addEventListener('pointermove',e=>{const s=e.target.closest&&e.target.closest('.spot');if(s){const r=s.getBoundingClientRect();s.style.setProperty('--mx',e.clientX-r.left+'px');s.style.setProperty('--my',e.clientY-r.top+'px')}});
+function solo(){const id=location.hash.slice(1),p=id&&document.getElementById(id);document.body.classList.toggle('solo',!!(p&&p.classList.contains('part')&&(/[?&]solo/.test(location.search))));$$('.part').forEach(x=>x.classList.toggle('on',x===p));requestAnimationFrame(placeAll)}
+addEventListener('hashchange',solo);addEventListener('resize',placeAll);
+if(innerWidth<620)$$('[data-tabs^="dev:"]').forEach(g=>{$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v==='phone'));$('#f-'+g.dataset.tabs.slice(4)).classList.add('phone')});
+const fio=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){fio.unobserve(e.target);e.target.classList.add('live')}}),{threshold:.05});$$('.frame').forEach(x=>fio.observe(x));
+apply();solo();runTicks();
+document.fonts&&document.fonts.ready.then(placeAll);setTimeout(placeAll,600);
+const keyOf=e=>{for(const a of ['data-grow','data-a','data-task','data-pin','data-hide','data-show','data-tab','data-edit','data-q','data-go','data-lab','data-lens'])if(e&&e.hasAttribute&&e.hasAttribute(a))return `[${a}="${e.getAttribute(a)}"]`;const g=e&&e.closest&&e.closest('#acct [data-tabs]');if(g&&e.dataset.v)return `[data-tabs="${g.dataset.tabs}"] [data-v="${e.dataset.v}"]`;return ''};
+const draw=()=>{const h=$('#acct'),k=h.contains(document.activeElement)?keyOf(document.activeElement):'';h.innerHTML=page();if(k){const n=$(k,h);n&&n.focus({preventScroll:true})}placeAll()};
+let said='';
+/* tiles glide to their new place, the background resizes with them, and only content that changed fades in */
+const EZ='cubic-bezier(.3,.8,.3,1)';
+const inner=e=>[...e.children].filter(c=>!c.matches('.bgp'));
+const kOf=e=>({'t-game':'t-lead','t-me':'t-club'})[e.classList[1]]||e.classList[1]||'tabs';
+const snap=()=>{const h=$('#acct'),o=h.getBoundingClientRect(),m=new Map();
+ $$('.bt,.atabs',h).forEach(e=>{const q=($('.bgp',e)||e).getBoundingClientRect();m.set(kOf(e),{x:q.left-o.left,y:q.top-o.top,w:q.width,h:q.height,t:inner(e).map(c=>c.innerHTML).join('')})});
+ m.set('h1',$('.h1',h)?.textContent);return m};
+const move=(a,z)=>{const h=$('#acct');
+ $$('.bt,.atabs',h).forEach(e=>{const k=kOf(e),o=a.get(k),n=z.get(k),opt={duration:440,easing:EZ,fill:'backwards'};
+  if(!o){e.animate([{opacity:0,transform:'scale(.97)'},{opacity:1,transform:'none'}],opt);return}
+  const dx=o.x-n.x,dy=o.y-n.y,dw=n.w-o.w,dh=n.h-o.h,p=$('.bgp',e);
+  if(Math.abs(dx)+Math.abs(dy)>1)e.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],opt);
+  if(p&&Math.abs(dw)+Math.abs(dh)>1)p.animate([{inset:`0px ${dw}px ${dh}px 0px`},{inset:'0px'}],opt);
+  const sz=p&&Math.abs(dw)>1;
+  if(p&&(sz||o.t!==n.t))inner(e).forEach(c=>c.animate([{opacity:0},{opacity:0,offset:sz?.35:.05},{opacity:1}],{duration:440,easing:'ease-out'}))});
+ if(a.get('h1')!==z.get('h1'))$('.h1',h)?.animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:320,easing:EZ})};
+const redraw=()=>{if(RM()||document.hidden)draw();else{const a=snap();draw();move(a,snap())}
+ const s=headline();if(s!==said){said=s;$('#say').textContent=s}};
+document.addEventListener('click',e=>{const t=e.target;let b;
+ if(b=t.closest('#acct [data-grow]')){ex=ex===b.dataset.grow?'':b.dataset.grow;redraw();return}
+ if(b=t.closest('#acct [data-a]')){av=b.dataset.a;redraw();return}
+ if(b=t.closest('#acct [data-tab]')){H.at(b.dataset.tab);return}
+ if(b=t.closest('#acct [data-edit]')){edit=!edit;ex='';redraw();return}
+ if(b=t.closest('#acct [data-pin]')){const i=b.dataset.pin;pin=pin.includes(i)?pin.filter(x=>x!==i):[...pin,i];redraw();return}
+ if(b=t.closest('#acct [data-hide]')){hide=[...hide,b.dataset.hide];pin=pin.filter(x=>x!==b.dataset.hide);redraw();return}
+ if(b=t.closest('#acct [data-show]')){hide=hide.filter(x=>x!==b.dataset.show);redraw();return}
+ if(b=t.closest('#acct [data-task]')){const k=b.dataset.task;b.classList.add('busy');b.disabled=true;setTimeout(()=>{done[k]=true;redraw()},RM()?0:420);return}
+});
+$('#platform .phead').insertAdjacentHTML('afterend','<div class="pick" id="pick"></div>');
+const ACT=(k,v)=>{const n=+v,o=XI[xt];
+ if(k==='go'){goto(v);return 1}
+ if(k==='eg'){ey=n;goto('era');return 1}
+ if(k==='ey')ey=n;
+ if(k==='ps')ps=n;
+ if(k==='op')op=op===n?-1:n;
+ if(k==='m25')more25=!more25;
+ if(k==='flt')flt=!flt;
+ if(k==='adv')ladv=!ladv;
+ if(k==='nud')nudge=true;
+ if(k==='rem')remind=true;
+ if(k==='appr')appr=true;
+ if(k==='team'){xt=v;xs=-1;goto('select');return 1}
+ if(k==='xs')xs=xs===n?-1:n;
+ if(k==='up'){[o[n-1],o[n]]=[o[n],o[n-1]];if(cap[xt]===n)cap[xt]=n-1;else if(cap[xt]===n-1)cap[xt]=n;xs=n-1}
+ if(k==='cap'){cap[xt]=n;xs=-1}
+ if(k==='off'){BEN.unshift([o[n][0],o[n][1],'Just taken out of the '+xt]);o[n]=null;if(cap[xt]===n)delete cap[xt];delete pub[xt];xs=-1}
+ if(k==='add'){const i=o.indexOf(null);if(i<0)return;const [p]=BEN.splice(n,1);o[i]=[p[0],p[1]]}
+ if(k==='pub')pub[xt]=1;
+ if(k==='pk')pk=n;
+ if(k==='post')posted[pk]=1;
+ if(k==='unp')delete posted[pk];
+ if(k==='vp'){vp=vp.includes(n)?vp.filter(x=>x!==n):vp.length<3?[...vp,n]:vp}
+ if(k==='vl')voted=true;
+ if(k==='vr'){vp=[];voted=false}
+ redraw()};
+const navs=()=>{$('#topn').innerHTML=topn();$('#botn').innerHTML=botn();$('#pick').innerHTML=picks();$('#platform').classList.toggle('isme',vw==='me')};
+const goto=v=>{const own=document.activeElement,box=own&&own.closest&&own.closest('#topn,#botn,#pick'),id=box&&box.id;vw=v;ex='';edit=false;op=-1;xs=-1;$('#platform .scr').scrollTop=0;redraw();navs();if(id){const n=$(`#${id} [data-go="${v}"]`);n&&n.focus({preventScroll:true})}else if(own&&own!==document.body){const h=$('#acct .h1');h.tabIndex=-1;h.focus({preventScroll:true})}};
+document.addEventListener('click',e=>{let b;
+ if(b=e.target.closest('[data-go]')){goto(b.dataset.go);return}
+ if((b=e.target.closest('#acct [data-q]'))&&!b.disabled){const i=b.dataset.q.indexOf('|');ACT(i<0?b.dataset.q:b.dataset.q.slice(0,i),i<0?'':b.dataset.q.slice(i+1))}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.dataset.lens){lens[+t.dataset.lens]=t.value;redraw()}
+ if(t.dataset.lab){if(t.dataset.lab==='lm')lm=t.value;else lg=+t.value;redraw()}});
+/* arrow keys walk a season chart */
+document.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.qe button');if(!b||!['ArrowLeft','ArrowRight'].includes(e.key))return;const n=e.key==='ArrowLeft'?b.previousElementSibling:b.nextElementSibling;if(!n)return;e.preventDefault();const [k,v]=n.dataset.q.split('|');if(k==='eg'){n.focus();return}ACT(k,v);const m=$(`#acct [data-q="${k}|${v}"]`);m&&m.focus({preventScroll:true})});
+$('#platform .pctl').insertAdjacentHTML('afterbegin',seg('day',[['mon','Mon'],['thu','Thu'],['sat','Sat'],['sun','Sun']],'mon')+seg('who',[['reg','Regular'],['neu','New member']],'reg'));
+$$('#platform .pctl [data-tabs]').forEach((g,i)=>g.setAttribute('aria-label',['Day of the week','Player','Screen size'][i]));
+new ResizeObserver(()=>{const n=$('#platform .app').clientWidth<760;if(n!==nar){nar=n;draw()}}).observe($('#platform .app'));
+nar=$('#platform .app').clientWidth<760;navs();draw();setTimeout(placeAll,60);
+}
+</script>
+</body>
+</html>
