@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BetterCricket player dashboard</title>
+<title>BetterCricket player account</title>
 <meta name="claude:search" content="BetterCricket UI refresh prototype: clickable before and after screens for the club home, player page, leaderboards, records, admin home, BetterSelect, BetterSocials, StatLab and BetterIQ, on Applecross data.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=Geist:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,300..800&family=Geist:wght@300;400;500;600;700&family=Montserrat:wght@300;400;500;600;700;800&display=swap">
 <style>
 *{box-sizing:border-box}
 html{color-scheme:light dark;-webkit-text-size-adjust:100%}
@@ -926,139 +926,114 @@ kbd{font:600 13px var(--fb);padding:1px 6px;border:1px solid var(--hl2);border-r
 .rowx>button.brow>:first-child{text-align:center;overflow:visible}
 .rhead.brow>:nth-child(2){display:block;text-align:left}
 .mebar{border-radius:0 0 12px 12px}
-/* player dashboard: one scale for type and space, written down */
-.pd{--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:40px;font-size:15px;line-height:1.5;max-width:760px;margin:0 auto;padding-bottom:var(--s5)}
-.pd h1,.pd h2,.pd p,.pd ul,.pd ol,.pd dl,.pd dd{margin:0;padding:0;list-style:none}
-.pd .h1{font-family:var(--fd);font-weight:var(--fdw);font-stretch:var(--fds);letter-spacing:var(--ls);font-size:clamp(28px,7cqw,40px);line-height:1.1}
-.pd .hk{font-size:13px;font-weight:600;opacity:.86}
-.pd .hs{font-size:15px;margin-top:var(--s2);max-width:44ch;opacity:.92}
-.pd .grp{padding:var(--s5) var(--s3) 0}
-.pd .grp h2{font-size:17px;font-weight:700;margin-bottom:var(--s2)}
-.pd .note{font-size:13px;color:var(--dim);margin-top:var(--s2)}
-.row{display:flex;align-items:center;gap:var(--s3);min-height:60px;padding:10px 0;border-top:1px solid var(--hl)}
-.row.col{flex-direction:column;align-items:stretch;gap:10px;padding:14px 0}
-ul>.row:first-child,ul>span:first-child>.row{border-top:0}
-.row .mk{width:6px;height:28px;flex:none;border-radius:2px;transform:skewX(var(--lean));background:transparent}
-.row .mk.ok{background:var(--pos)}.row .mk.mb{background:var(--gold)}.row .mk.no{background:var(--neg)}.row .mk.nr{background:var(--hl2)}
-.rt{flex:1;min-width:0}.rt b{display:block;font-weight:600}.rt small{display:block;font-size:13px;color:var(--dim)}
-.rv{font-weight:700;white-space:nowrap}
-.chev{font-size:22px;color:var(--dim);line-height:1}
-.lk{border:0;background:none;font:inherit;font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;cursor:pointer}
-.okt{font-size:13px;font-weight:700;color:var(--pos);white-space:nowrap}
-/* buttons: 48px, or 44px small */
-.pb{position:relative;isolation:isolate;min-height:48px;padding:0 20px;border:0;background:none;font:inherit;font-weight:700;font-size:15px;color:var(--bc,var(--on));display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:transform var(--t1) var(--ease),opacity var(--t1) var(--ease)}
-.pb::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bb,var(--acc));box-shadow:var(--bs,none);transform:skewX(var(--lean));border-radius:5px;transition:background var(--t1) var(--ease)}
-.pb:active{transform:scale(.97)}.pb.busy{opacity:.55}
-.pb.s{min-height:44px;padding:0 16px;font-size:14px}
-.pb.o{--bb:transparent;--bs:inset 0 0 0 1.5px var(--hl2);--bc:var(--tx)}
-.pb.w{--bb:#fff;--bc:#14161c}
-.pb:focus-visible,.sg3 button:focus-visible,.lk:focus-visible{outline:2px solid var(--tx);outline-offset:3px}
-/* three-way switch */
-.sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.sg3 button{position:relative;isolation:isolate;min-height:44px;border:0;background:none;font:inherit;font-weight:700;font-size:14px;color:var(--tx);cursor:pointer}
-.sg3 button::before{content:"";position:absolute;inset:0;z-index:-1;box-shadow:inset 0 0 0 1.5px var(--hl2);transform:skewX(var(--lean));border-radius:5px;transition:background var(--t1) var(--ease)}
-.sg3 button[aria-pressed=true]{color:var(--on)}.sg3 button[aria-pressed=true]::before{background:var(--acc);box-shadow:none}
-.sg3.big button{min-height:52px;font-size:15px;color:#fff}.sg3.big button::before{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45)}
-.sg3.big button[aria-pressed=true]{color:#14161c}.sg3.big button[aria-pressed=true]::before{background:#fff}
-.sg3.inv{flex:1 1 230px}.sg3.inv button{color:var(--bg)}.sg3.inv button::before{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--bg) 45%,transparent)}
-.sg3.inv button[aria-pressed=true]{color:var(--tx)}.sg3.inv button[aria-pressed=true]::before{background:var(--bg)}
-/* A */
-.pd.a .hero{position:relative;isolation:isolate;overflow:hidden;background:var(--acc);color:var(--on);padding:var(--s4) var(--s3) var(--s5)}
-.pd.a .hero::after{content:"";position:absolute;z-index:-1;right:-12%;top:-10%;bottom:-10%;width:44%;background:rgba(255,255,255,.1);transform:skewX(var(--lean))}
-.pg3{display:flex;gap:5px;max-width:120px}.pg3 i{flex:1;height:5px;border-radius:2px;background:rgba(255,255,255,.35);transform:skewX(var(--lean))}.pg3 i.d{background:#fff}
-.pd.a .hero .hk{margin:var(--s2) 0 var(--s3)}
-.hb{display:grid;gap:var(--s2);margin-top:var(--s4);max-width:420px}
-.hb2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
-.pd.a .hero .pb.o{--bs:inset 0 0 0 1.5px rgba(255,255,255,.6);--bc:var(--on)}
-/* B */
-.tix{position:relative;isolation:isolate;overflow:hidden;background:#12141b;color:#fff;padding:var(--s4) var(--s3)}
-.tix::after{content:"";position:absolute;z-index:-1;left:-6%;top:-10%;bottom:-10%;width:16px;background:var(--acc);transform:skewX(var(--lean))}
-.tix>*{margin-left:var(--s3)!important}
-.tix .vs{font-size:17px;font-weight:600;margin-top:var(--s3);opacity:.9}.tix .vs span{opacity:.7}
-.tix dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:var(--s2) var(--s4);margin:var(--s3) 0 var(--s4)}
-.tix dt{font-size:13px;opacity:.75}.tix dd{font-weight:700}
-.tl{position:relative}
-.tl li{position:relative;display:flex;align-items:center;gap:var(--s3);min-height:68px;padding:10px 0 10px 30px}
-.tl li::before{content:"";position:absolute;left:6px;top:0;bottom:0;width:2px;background:var(--hl2)}
-.tl li:first-child::before{top:50%}.tl li:last-child::before{bottom:50%}
-.tl li::after{content:"";position:absolute;left:0;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 2px var(--dim)}
-.tl li.d::after{background:var(--pos);box-shadow:none}.tl li.n::after{background:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 22%,transparent)}
-.tl .dy{width:52px;flex:none;font-size:13px;font-weight:700;color:var(--dim)}
-.tl .ta{flex:none}
-/* C */
-.sbk{padding:var(--s4) var(--s3) 0}
-.sbk .hk{color:var(--dim);opacity:1}
-.bign{display:flex;align-items:baseline;gap:10px;margin-top:var(--s1)}
-.bign .num{font-size:clamp(84px,26cqw,132px);line-height:.9}
-.bign>span{font-family:var(--fd);font-weight:var(--fdw);font-size:24px}
-.sbk .hs{opacity:1;color:var(--dim);margin-top:var(--s3)}
-.bar1{height:8px;margin-top:var(--s3);background:var(--sf2);transform:skewX(var(--lean));border-radius:3px;overflow:hidden;max-width:420px}
-.bar1 i{display:block;height:100%;width:var(--w);background:var(--acc)}
-.q4{display:grid;grid-template-columns:1fr 1fr;margin:var(--s4) var(--s3) 0!important;border-top:1px solid var(--hl2)}
-.q4>div{padding:var(--s3) 0;border-bottom:1px solid var(--hl)}
-.q4>div:nth-child(odd){padding-right:var(--s3);border-right:1px solid var(--hl)}.q4>div:nth-child(even){padding-left:var(--s3)}
-.q4 dd{font-size:34px}.q4 dt{font-weight:600;margin-top:6px}.q4 dt small{display:block;font-weight:400;font-size:13px;color:var(--dim)}
-.l5{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;height:150px;align-items:end;margin-top:var(--s3)}
-.l5>div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;height:100%}
-.l5 i{width:100%;height:var(--h);min-height:4px;background:var(--hl2);transform:skewX(var(--lean));transform-origin:bottom;border-radius:4px 4px 0 0}
-.l5 i.on{background:var(--acc)}.l5 b{font-size:17px}
-.hs2{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;margin-right:calc(var(--s3)*-1)}
-.oc{flex:0 0 172px;scroll-snap-align:start;border-radius:14px;padding:var(--s3);background:var(--sf);border:1px solid var(--hl)}
-.oc.gd{background:var(--goldbg);border-color:transparent}.oc.pu{background:color-mix(in srgb,#8b5cf6 14%,var(--sf));border-color:transparent}
-.oc p{font-size:13px;font-weight:600;color:var(--dim)}.oc b{display:block;font-size:32px;margin:10px 0 6px}.oc b small{font-family:var(--fb);font-size:14px;font-weight:600;color:var(--dim);letter-spacing:0}.oc span{font-size:13px}
-.pd .ctx{margin:var(--s4) var(--s3) 0;padding:10px 10px 10px 16px}
-.pd .ctx .hint{font-size:14px;font-weight:500}
-.frame.phone .ctx{bottom:58px}
-.rl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:6px}
-.rl div{border-top:2px solid var(--pgt);padding-top:10px}
-.rl b{display:block;font-size:15px}.rl p{font-size:14px;color:var(--pgd);margin:4px 0 0}.rl small{display:block;font-size:13px;color:var(--pgd);margin-top:6px;font-style:italic}
-.pd.a .hero p,.pd.a .hero h1,.tix p,.tix h1{color:inherit}
-.rt small{font-weight:400}
-
-/* account layout, and a lighter hand with weight everywhere */
-.rt b{font-weight:500}.pd .grp h2{font-weight:600}.rv{font-weight:600}.tix dd{font-weight:600}.q4 dt{font-weight:500}.sg3 button,.pb{font-weight:600}.pb.s{font-weight:500}.okt{font-weight:600}.tl .dy{font-weight:500}.oc p{font-weight:500}.lk{font-weight:500}
-.pd.d{max-width:1080px}
-.ah{display:flex;align-items:center;gap:var(--s3);padding:var(--s4) var(--s3) var(--s3);flex-wrap:wrap}
-.avx{width:56px;height:56px;border-radius:50%;background:var(--acc);color:var(--on);display:grid;place-items:center;font-family:var(--fd);font-weight:var(--fdw);font-size:20px;flex:none}
-.ah .ai{flex:1 1 200px;min-width:0}.ah .h1{font-size:clamp(24px,6cqw,32px)}
-.as{font-size:14px;color:var(--dim);display:flex;align-items:center;gap:8px}
-.cnt{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:13px;background:var(--acc);color:var(--on);font-weight:600;font-size:14px}
-.atabs{padding:0 var(--s3) var(--s3);overflow-x:auto}
-.bn{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-flow:dense;gap:12px;padding:0 var(--s3)}
-.bt{grid-column:span var(--c);background:var(--sf);border:1px solid var(--hl);border-radius:16px;min-width:0;display:flex;flex-direction:column}
-.bt.t-game{background:#12141b;color:#fff;border-color:transparent}
-.bt.t-game .note,.bt.t-game dt,.bt.t-game .rt small{color:rgba(255,255,255,.78)}.bt.t-game .row{border-color:rgba(255,255,255,.16)}
-.bt.t-cards{background:var(--goldbg);border-color:transparent}
-.bh{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 16px 0;border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:400;cursor:pointer;text-align:left;opacity:.82}
-.bh:focus-visible{outline:2px solid currentColor;outline-offset:-3px;border-radius:14px}
-.br2{display:flex;align-items:center;gap:10px}
-.gx{width:10px;height:10px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin-top:-4px;transition:transform var(--t2) var(--ease)}
+/* player account */
+.pd{--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:40px;font-size:15px;line-height:1.45;max-width:1080px;margin:0 auto;padding-bottom:var(--s5);font-weight:400}
+.pd :is(h1,h2,h3,p,ul,ol,dl,dd,dt){margin:0;padding:0;list-style:none}
+.pd :is(p,li,small,dt,dd,span){font-weight:inherit}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.pd .note{font-size:13px;color:var(--dim)}
+.ah{padding:var(--s4) var(--s3) var(--s3)}
+.pd .h1{font-family:var(--fd);font-weight:600;letter-spacing:-.02em;font-size:clamp(25px,4.2cqw,36px);line-height:1.15;margin-top:4px;max-width:24ch;text-wrap:balance}
+.atabs{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 var(--s3) var(--s3)}
+.pd .tabs button{min-height:44px;font-weight:500;padding-left:14px;padding-right:14px}
+.lk{border:0;background:none;font:inherit;font-weight:500;color:var(--tx);text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:4px;min-height:44px;padding:0 4px;cursor:pointer}
+.pd .arn{padding:0 var(--s3) 10px}
+.bn,.rw{display:grid;gap:12px}.bn{padding:0 var(--s3)}
+.ce{display:flex;flex-direction:column;gap:12px;min-width:0}
+/* tile */
+.bt{position:relative;isolation:isolate;flex:1 1 auto;min-width:0;display:flex;flex-direction:column;--pb:var(--sf);--pe:var(--hl)}
+.bgp{position:absolute;inset:0;z-index:-1;border-radius:16px;overflow:hidden;background:var(--pb);box-shadow:inset 0 0 0 1px var(--pe)}
+.bh{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:46px;padding:6px 16px 0;border:0;background:none;color:var(--dim);font:inherit;font-size:13px;text-align:left}
+button.bh{cursor:pointer}.pd .bh h2{font:inherit;font-weight:400}
+.br2{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.gx{width:9px;height:9px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);margin-top:-4px;transition:transform var(--t2) var(--ease)}
 .bt.open .gx{transform:rotate(-135deg);margin-top:4px}
-.bb{padding:2px 16px 16px;flex:1}
-.bl{font-family:var(--fd);font-weight:var(--fdw);font-size:22px;line-height:1.15}
-.sn{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.sn b{font-size:40px}.sn span{font-size:14px;opacity:.8}
-.kv{display:flex;gap:var(--s2) var(--s4);flex-wrap:wrap;margin-top:var(--s3)!important}.kv dt{font-size:13px;color:var(--dim)}.kv dd{font-weight:500}
-.fd li{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--hl);font-size:15px}
-.fd li:first-child{border-top:0}.fd .fw{font-size:13px;color:var(--dim);padding-top:2px}
-.ft2{position:relative;padding-left:14px}.ft2::before{content:"";position:absolute;left:0;top:4px;width:5px;height:16px;border-radius:2px;transform:skewX(var(--lean));background:var(--hl2)}
-.ft2.fs::before{background:var(--acc)}.ft2.fm::before{background:var(--gold)}.ft2.fr::before{background:var(--dim)}
-.bm{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--hl)}
-.bt.t-game .bm{border-color:rgba(255,255,255,.16)}
-::view-transition-group(*){animation-duration:.38s;animation-timing-function:cubic-bezier(.3,.8,.3,1)}
-::view-transition-old(*),::view-transition-new(*){height:100%}
-@container app (max-width:700px){.bn{grid-template-columns:repeat(2,minmax(0,1fr))}.bt{grid-column:span var(--p)}.sn b{font-size:34px}}
-.pd .tabs button{min-height:44px;font-weight:500}.pd .tabs button[aria-pressed=true]{font-weight:600}
-.pd :is(p,li,small,dt,dd){font-weight:400}
-.pd :is(p,li,dt,dd)>span{font-weight:400}
-.pd .rt b,.pd .kv dd{font-weight:500}.pd .tix dd,.pd .rv{font-weight:600}.pd .hint b{font-weight:600}
-.pd .h1,.pd .bl,.pd .bign>span{font-weight:var(--fdw)}
-.pd .hk{font-weight:500}
-.pd .sn span,.pd .as{font-weight:400}
+.bb{padding:2px 16px 16px;flex:1;display:flex;flex-direction:column}
+.bm{margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--hl)}
+.tln{font-family:var(--fd);font-weight:500;letter-spacing:-.01em;font-size:20px;line-height:1.2;text-wrap:balance}
+.tln+.note,.fg+.note,.ls+.note{margin-top:6px}
+.fg{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.fg b{font-family:var(--fd);font-weight:300;font-size:42px;line-height:1;letter-spacing:-.04em;font-variant-numeric:proportional-nums lining-nums}
+.fg.xl b{font-size:clamp(56px,8cqw,76px)}.fg span{font-size:14px;color:var(--dim)}
+.ls{display:flex;gap:3px;margin:12px 0 4px}.ls i{flex:1;height:10px;border-radius:2px;background:var(--hl2);transform:skewX(var(--lean));opacity:.55}.ls i.f{background:var(--tx);opacity:1}
+.row{display:flex;align-items:center;gap:var(--s3);min-height:60px;padding:10px 0;border-top:1px solid var(--hl)}
+.row.col{flex-direction:column;align-items:stretch;gap:12px;padding:12px 0 16px}ul>.row:first-child{border-top:0}
+.rt{flex:1;min-width:0}.rt b{display:block;font-weight:500}.rt small{display:block;font-size:13px;color:var(--dim)}.rv{white-space:nowrap}
+.dns{margin-top:auto;padding-top:4px}.dn{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--hl);font-size:14px;color:var(--dim)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.acts:empty{display:none}
+.kv{display:flex;gap:10px var(--s4);flex-wrap:wrap;margin-top:14px!important}.kv dt{font-size:13px;color:var(--dim)}
+.et{display:flex;gap:8px;padding:0 16px 14px;font-size:13px;color:var(--dim)}.bt.arng .bb{opacity:.45;pointer-events:none}
+/* buttons */
+.pb{position:relative;isolation:isolate;min-height:48px;padding:0 20px;border:0;background:none;font:inherit;font-weight:600;color:var(--bc,var(--on));display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:transform var(--t1) var(--ease)}
+.pb::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bb,var(--acc));box-shadow:var(--bs,none);transform:skewX(var(--lean));border-radius:5px}
+.pb:active{transform:scale(.97)}.pb.busy{opacity:.55}.pb.s{min-height:44px;padding:0 16px;font-size:14px;font-weight:500}
+.pb.o{--bb:transparent;--bs:inset 0 0 0 1.25px var(--dim);--bc:var(--tx)}.pb.w{--bb:#fff;--bc:#14161c}.pb.wh{--bs:inset 0 0 0 1.25px rgba(255,255,255,.6);--bc:#fff}
+.pd :is(button):focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:5px}
+.sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:520px}
+.sg3 button{position:relative;isolation:isolate;min-height:48px;border:0;background:none;font:inherit;font-weight:500;color:var(--tx);cursor:pointer}
+.sg3 button::before{content:"";position:absolute;inset:0;z-index:-1;box-shadow:inset 0 0 0 1.25px var(--dim);transform:skewX(var(--lean));border-radius:5px}
+.sg3 button:hover::before{background:var(--sf2)}
+/* member card */
+.t-me{--pb:var(--acc);--pe:transparent;color:var(--on);justify-content:space-between;min-height:148px}
+.t-me .bgp::before{content:"";position:absolute;right:-14%;top:-10%;bottom:-10%;width:52%;background:rgba(0,0,0,.1);transform:skewX(var(--lean))}
+.t-me .bgp::after{content:"";position:absolute;right:-22%;top:-10%;bottom:-10%;width:36%;background:rgba(0,0,0,.1);transform:skewX(var(--lean))}
+.mc{display:flex;align-items:flex-start;gap:12px;padding:16px 16px 0}.mc>div{flex:1;min-width:0}
+.pd .mc h2{font-family:var(--fd);font-weight:500;font-size:20px;letter-spacing:-.01em;line-height:1.2}.mc p{font-size:14px}
+.avx{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1.25px rgba(255,255,255,.75);display:grid;place-items:center;font-size:15px;flex:none;letter-spacing:.02em}
+.crest.cw{width:24px;height:28px;flex:none}.crest.cw path:first-child{fill:#fff}.crest.cw path:last-child{fill:var(--acc)}
+.mf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 16px 6px;font-size:13px}.t-me .lk{color:inherit;text-decoration-color:rgba(255,255,255,.7);font-size:14px}
+/* the match */
+.t-game{--pb:#12141b;--pe:rgba(255,255,255,.1);color:#fff}
+.t-game :is(.bh,.note,dt,.rt small,.fg span){color:rgba(255,255,255,.78)}.t-game :is(.row,.bm){border-color:rgba(255,255,255,.16)}
+.gnd{position:absolute;right:-46px;top:-26px;height:calc(100% + 52px);max-height:380px;min-height:210px;opacity:.22;transform:rotate(-10deg)}
+.when{font-family:var(--fd);font-weight:300;font-size:clamp(28px,4.4cqw,44px);letter-spacing:-.035em;line-height:1.1}.vs{font-size:17px;margin-top:4px!important}
+.t-game .bb>.stp{margin-top:auto}
+.stp{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-top:20px!important}
+.stp i{display:block;height:6px;border-radius:2px;background:rgba(255,255,255,.24);transform:skewX(var(--lean));margin-bottom:6px}.stp .sdn i{background:rgba(255,255,255,.85)}.stp .snw i{background:var(--acc)}
+.stp span{font-size:13px;color:rgba(255,255,255,.72)}.stp .snw span{color:#fff}
+.wnt{display:flex;align-items:flex-end;gap:12px 32px;flex-wrap:wrap}.sh{flex:1 1 200px;max-width:340px;font-size:14px}.ls.w i{background:rgba(255,255,255,.3);opacity:1}.ls.w i.f{background:#fff}
+/* news, unboxed */
+.t-feed{--pb:transparent;--pe:transparent}.t-feed .bh,.t-feed .bb{padding-left:4px;padding-right:4px}
+.fi{display:flex;gap:14px;padding:12px 0;border-top:1px solid var(--hl2)}.t-feed .bm{border:0;margin:0;padding:0}
+.fk{width:6px;height:38px;flex:none;margin:3px 18px 0 14px;border-radius:2px;transform:skewX(var(--lean));background:var(--hl2)}.k-s .fk{background:var(--acc)}.k-r .fk{background:var(--tx)}.k-m .fk{background:var(--gold)}
+.cal{width:38px;flex:none;text-align:center;font-size:13px;color:var(--dim);line-height:1.1}.cal b{display:block;font-family:var(--fd);font-weight:300;font-size:26px;color:var(--tx);letter-spacing:-.03em}
+.ft2{min-width:0}.ft2 small{display:block;font-size:13px;color:var(--dim)}.ft2 b{display:block;font-weight:500}.ft2>span{display:block;font-size:14px;color:var(--dim)}
+/* season */
+.sg{display:flex;align-items:flex-end;gap:16px 40px;flex-wrap:wrap;flex:1;margin-bottom:12px}
+.l5{flex:1 1 220px;display:grid;grid-template-columns:repeat(5,1fr);gap:8px;height:100%;min-height:118px}
+.l5 div{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;text-align:center}.l5 b{font-weight:400;font-size:14px;font-variant-numeric:tabular-nums}
+.l5 i{display:block;height:calc(var(--h)*.76);min-height:4px;background:var(--hl2);border-radius:4px 4px 0 0;transform-origin:bottom}.l5 i.on{background:var(--acc)}
+.l5 div{height:100%}
+/* cards */
+.t-cards{--pb:var(--goldbg);--pe:transparent}.t-cards :is(.bh,.fg span,.note){color:var(--tx)}
+.cdw{display:flex;align-items:center;gap:14px;flex:1}.cdw .pb{margin-top:10px}
+.fan{width:132px;height:116px;flex:none;margin-left:-12px}
+.t-kit,.t-fant{--pb:var(--sf2);--pe:transparent}
+/* other tabs */
+.pg{padding:0 var(--s3);max-width:640px}.pd .pg h3{font-size:14px;font-weight:400;color:var(--dim);margin-top:var(--s4)}.pg .note{margin-top:var(--s3)}
+.pyh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:8px 0}
+.frame.phone .t-me{min-height:132px}
+@container app (max-width:760px){.bn{gap:10px}.rw,.ce{gap:10px}.fg b{font-size:36px}.t-game .gnd{right:-90px}.l5{height:118px;flex-basis:100%}}
+/* page tables */
+.srcw{overflow-x:auto}.tb{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}.tb th{text-align:left;font-weight:500;color:var(--pgd);font-size:13px}.tb :is(td,th){padding:11px 18px 11px 0;border-bottom:1px solid var(--pgl);vertical-align:top}.tb td:first-child{font-weight:500;width:21%}
+.tb a{color:inherit;text-underline-offset:3px}.dc{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.dc h3{font-size:16px;font-weight:600;margin:0 0 4px}.dc p{margin:0 0 6px;font-size:14px;color:var(--pgd)}
+.phead p{max-width:70ch}
+@media(max-width:700px){.tb{min-width:0}.tb thead{display:none}.tb tr{display:block;padding:12px 0;border-bottom:1px solid var(--pgl)}.tb td{display:block;width:auto!important;border:0;padding:3px 0}.tb td[data-l]::before{content:attr(data-l);display:block;font-size:13px;color:var(--pgd)}}
+.ahd{display:flex;justify-content:space-between;align-items:center;min-height:44px}.ah{padding-top:10px}
+.atabs .tabs{--lbg:var(--sf2)}.atabs .ind{background:var(--tx)!important}.pd .atabs button[aria-pressed=true]{color:var(--bg)}
+.t-todo .bb>ul:first-child{flex:1;display:flex;flex-direction:column}.t-todo .row{flex:1 1 auto}
+.gnd{-webkit-mask:linear-gradient(90deg,transparent 28%,#000 78%);mask:linear-gradient(90deg,transparent 28%,#000 78%)}
+@container app (max-width:760px){.gnd{opacity:.17}}
+.row.col{justify-content:center}.row.col .rt{flex:none}
+.t-game .et{color:rgba(255,255,255,.78)}
+.atabs .ind{transition:none!important}
+[data-mode=dark][data-club=green]{--acc:#0c8152}
+.et{flex-wrap:wrap}
 </style>
 </head>
 <body>
 <div class="bar"><div class="wrap">
-<b class="t"><span class="mark" aria-hidden="true"><i style="height:9px"></i><i style="height:13px"></i><i style="height:18px"></i></span>Player dashboard options</b>
+<b class="t"><span class="mark" aria-hidden="true"><i style="height:9px"></i><i style="height:13px"></i><i style="height:18px"></i></span>Player account</b>
 <a class="gbtn all" href="#">All screens</a>
 <div class="sw" id="clubs" role="group" aria-label="Club colour">
 <button data-club="red" aria-label="Red club" aria-pressed="true"><i style="background:#d4141f"></i></button>
@@ -1074,25 +1049,21 @@ ul>.row:first-child,ul>span:first-child>.row{border-top:0}
 </div></div>
 <div class="wrap">
 <div class="intro">
-<h1>The player dashboard as a player’s account</h1>
-<p>The first screen below is the new direction: a page that belongs to the player. It says who they are, what is outstanding, and what the club wants them to know, in tiles that change size as things get done. The three earlier layouts are kept underneath for comparison, with the rule list at the end. Screens open in Phone view. Switch to Desktop to see the tiles spread out. The player and figures are samples.</p>
-<nav class="jump" id="jump" aria-label="Screens"></nav>
+<h1>The player’s account</h1>
+<p>Who you are, what’s outstanding and what the club wants you to know, in tiles that change as the week goes on. It is redrawn from how airlines, banks, gyms and golf clubs handle the page you land on after signing in. The players and figures are samples.</p>
+<nav class="jump" id="jump" aria-label="On this page"></nav>
 </div>
 <main id="parts"></main>
-<section class="part" id="rules"><div class="phead"><h2>The rules, and what broke them last time</h2><p>Drawn from Refactoring UI, Apple’s Human Interface Guidelines, Material Design, Nielsen Norman Group and WCAG 2.2.</p></div>
-<div class="rl">
-<div><b>1. One thing leads</b><p>Each screen has one heading and one main button. Size and weight set the order, before colour.</p><small>Before: eight tiles and a lead panel, all the same weight.</small></div>
-<div><b>2. Colour means something</b><p>The club colour marks the main action and little else, about a tenth of the screen. State colours always come with words.</p><small>Before: red on the title, the panel, buttons, labels and the tab bar.</small></div>
-<div><b>3. Space before boxes</b><p>Group with space and a hairline. A card is for a thing you open, like a pack or a team.</p><small>Before: every section in a bordered card.</small></div>
-<div><b>4. A real type scale</b><p>Five sizes with clear steps: 13, 15, 17, 28 to 40, and one display number. Two weights. Body text is 15px on a phone.</p><small>Before: most text sat between 13 and 18px.</small></div>
-<div><b>5. A spacing scale</b><p>4, 8, 16, 24, 40. More room between groups than inside them, so the grouping reads without lines.</p><small>Before: 12px everywhere.</small></div>
-<div><b>6. Thumb-sized targets</b><p>Main buttons are 48px tall and anything tappable is at least 44px. The answer buttons sit where a thumb reaches.</p><small>Before: 36px buttons.</small></div>
-<div><b>7. Readable contrast</b><p>Every text and background pair meets WCAG AA, 4.5 to 1, in light and dark. The raw club red fails as text on dark, so text uses the lighter ink tone.</p><small>Measured, see the note under each screen.</small></div>
-<div><b>8. Show less, then more</b><p>Answer the question and it steps aside for the next one. Detail sits one tap down.</p><small>Before: everything open at once.</small></div>
-<div><b>9. Different jobs look different</b><p>Three concepts, three surfaces: a filled colour panel, a dark ticket, plain paper with big type.</p><small>Before: one skeleton, three times.</small></div>
+<section class="part" id="taken"><div class="phead"><h2>What we took from where</h2><p>Read from App Store screens, two company write-ups, one review and one design standard. We did not sign in to any of these products.</p></div><div class="srcw"><table class="tb"><thead><tr><th>Product</th><th>What it does</th><th>What it changed here</th></tr></thead><tbody><tr><td><a href="https://apps.apple.com/au/app/qantas-airways/id640437525">Qantas</a></td><td data-l="What it does">Greets you, shows points and status, then one trip card carrying what you need for that flight: boarding time, gate and group.</td><td data-l="What it changed here">One match tile carrying what you need that day: the question, then your selection, then directions, then how you went.</td></tr><tr><td><a href="https://yusmpgroup.com/cases/fairway-club-app">Fairway golf club app</a></td><td data-l="What it does">A member card with name, number and handicap, then the club account balance and the next booking. The figures are large and thin.</td><td data-l="What it changed here">The member card, the My account balance, and light figures in place of bold ones.</td></tr><tr><td><a href="https://apps.apple.com/au/app/oura/id1043837948">Oura</a> and <a href="https://apps.apple.com/au/app/whoop/id933944389">WHOOP</a></td><td data-l="What it does">A score, then a plain sentence saying what it means.</td><td data-l="What it changed here">The page opens with a sentence about you. Each figure has a line under it that explains it.</td></tr><tr><td><a href="https://www.dcrainmaker.com/2024/01/garmin-connect-through.html">Garmin Connect</a></td><td data-l="What it does">Rebuilt its home into sections you can edit. Readers of this review complained about half-empty tiles, extra taps and limits on what they could change.</td><td data-l="What it changed here">No half-empty tiles. Every tile answers its question before you open it. Arrange has no limit.</td></tr><tr><td><a href="https://monzo.com/blog/the-new-and-improved-home-screen">Monzo</a></td><td data-l="What it does">Lets people reorder and hide parts of home. It also <a href="https://monzo.com/blog/how-we-measured-change-aversion-with-our-new-home-screen">timed the everyday jobs</a> before and after the redesign so nothing got slower.</td><td data-l="What it changed here">Arrange, and a test for the build: answering availability must be as quick as it is today.</td></tr><tr><td><a href="https://design-system.service.gov.uk/components/task-list/">GOV.UK task list</a></td><td data-l="What it does">Research found finished tasks made unfinished ones harder to spot, so finished ones lost their colour.</td><td data-l="What it changed here">A finished job drops to one plain line with no button.</td></tr><tr><td><a href="https://apps.apple.com/au/app/heja/id1157335714">Heja</a></td><td data-l="What it does">Going and Not going sit on the event itself.</td><td data-l="What it changed here">You answer for Saturday inside the list, with the match named beside it.</td></tr><tr><td><a href="https://apps.apple.com/au/app/playcricket/id446007847">PlayCricket</a>, <a href="https://apps.apple.com/au/app/play-afl/id6449444200">Play AFL</a> and <a href="https://apps.apple.com/au/app/stack-team-app/id625607532">Stack Team App</a></td><td data-l="What it does">PlayCricket greets you and lists your clubs and matches. Play AFL adds weather and form to a match. Stack Team App opens on a grid of icons.</td><td data-l="What it changed here">The gap to fill. In the store screens we saw, none of them puts jobs, money, selection and your own season on one page.</td></tr></tbody></table></div></section>
+<section class="part" id="needs"><div class="phead"><h2>What it needs</h2><p>Checked against the code behind today’s player dashboard.</p></div><div class="srcw"><table class="tb"><thead><tr><th>Part of the page</th><th>We have it now</th><th>It needs</th></tr></thead><tbody><tr><td>Your card</td><td data-l="We have it now">Name, photo, shirt number and squads.</td><td data-l="It needs">First season, to show “Member since”.</td></tr><tr><td>To do</td><td data-l="We have it now">Availability, votes, fees and card packs are all on today’s page, in separate sections.</td><td data-l="It needs">One list that gathers them. A prompt for missing contact details.</td></tr><tr><td>The match</td><td data-l="We have it now">Opponent, ground, start time, captain or keeper, and the ladder. Selection shows only once the side is locked, as it does today.</td><td data-l="It needs">Last meeting with the opponent. The day-by-day changes come from the fixture date.</td></tr><tr><td>After the match</td><td data-l="We have it now">Your last five innings and spells.</td><td data-l="It needs">The result, the team total and your share of it.</td></tr><tr><td>From the club</td><td data-l="We have it now">Notices, events, links and images the club writes in Player Dashboard settings.</td><td data-l="It needs">One dated stream that adds selection, results and milestones. “New” needs your last visit stored.</td></tr><tr><td>Training</td><td data-l="We have it now">Sessions, attendance, check-in on the day, and your batting spot.</td><td data-l="It needs">Nothing new.</td></tr><tr><td>My season</td><td data-l="We have it now">All the figures and your rank in the club.</td><td data-l="It needs">Nothing new.</td></tr><tr><td>Next milestone</td><td data-l="We have it now">The rules that find milestones for the club’s own lists.</td><td data-l="It needs">A version that reads one player.</td></tr><tr><td>My account</td><td data-l="We have it now">Fees, fines, payments made and paying online.</td><td data-l="It needs">Nothing new.</td></tr>
+<tr><td>My details</td><td data-l="We have it now">Email, mobile, address and emergency contact, with the PIN asked for again on every change.</td><td data-l="It needs">A stronger sign-in, see To decide. Details and fees are both closed today where a club has turned the PIN off.</td></tr><tr><td>Player Cards, Fantasy, Teamwear</td><td data-l="We have it now">All live now.</td><td data-l="It needs">Nothing new.</td></tr><tr><td>Arrange</td><td data-l="We have it now">The club sets the order today.</td><td data-l="It needs">A saved order for each player.</td></tr></tbody></table></div></section>
+<section class="part" id="decide"><div class="phead"><h2>To decide</h2></div><div class="dc">
+<div><h3>Is a four-digit PIN enough?</h3><p>Players sign in with the last four digits of their mobile, and teammates often know those. Money and an emergency contact sit behind it.</p><p>Suggested: keep the PIN for answering, voting and check-in. Ask for a one-time code, once per device, before My details and Payments open.</p></div>
+<div><h3>Can the news name other players?</h3><p>Today a player’s page shows nobody else’s name. A milestone feed is better with names, and the public site already prints them.</p><p>Suggested: name players for selection and milestones, and leave out anyone whose public profile is off.</p></div>
+<div><h3>Who sets the order, the club or the player?</h3><p>Clubs order the page now and some will want their notice near the top.</p><p>Suggested: the club sets the starting order and can keep one tile in place. The player arranges the rest.</p></div>
+<div><h3>How do families use it?</h3><p>Switching player today signs you out and asks for a name and PIN again.</p><p>Suggested: a parent links their juniors once and swaps between them from the card. It is a separate piece of work.</p></div>
 </div></section>
-
-<footer>Prototype for review. Nothing here is connected to the live platform.</footer>
+<footer>Prototype for review. Nothing here is connected to the live platform. The three earlier dashboard layouts are in this page’s version history.</footer>
 </div>
 <script type="application/json" id="img">{}</script>
 <script>
@@ -1100,7 +1071,7 @@ ul>.row:first-child,ul>span:first-child>.row{border-top:0}
 const D={},IMG=JSON.parse(document.getElementById('img').textContent);
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const R=document.documentElement,f=n=>Number(n).toLocaleString('en-AU');
-const st=(k,v)=>{try{if(v===undefined)return localStorage.getItem('bc7.'+k);localStorage.setItem('bc7.'+k,v)}catch(e){return null}};
+const st=(k,v)=>{try{if(v===undefined)return localStorage.getItem('bc8.'+k);localStorage.setItem('bc8.'+k,v)}catch(e){return null}};
 const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 const morph=fn=>fn();
 const enter=el=>{if(!el)return;el.classList.remove('enter');void el.offsetWidth;el.classList.add('enter')};
@@ -1127,91 +1098,115 @@ const shell=(sideH,top,body)=>`${nav('')}<div class="adm"><div class="side">${si
 const sideMod=(m,groups)=>`<div class="cn">${crest()}<span>Applecross Cricket Club</span></div><div class="cn" style="margin-bottom:6px">${fm(mod(m),'lg')}<span>Better<span style="color:${mod(m)[1]}">${m}</span></span></div><ul><li class="sm">← Back to admin</li></ul>${groups.map(g=>`${g[0]?`<h4>${g[0]}</h4>`:''}<ul>${g[1].map(x=>`<li class="${x===g[2]?'a':''}">${x}</li>`).join('')}</ul>`).join('')}`;
 const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pb=(t,a='',c='')=>`<button class="pb ${c}" ${a}><span>${t}</span></button>`;
-const tbar=a=>`<div class="tabbar" aria-label="Phone navigation">${['Week','Stats','Cards','Fantasy','Club'].map(x=>`<span class="${x===a?'a':''}">${x}</span>`).join('')}</div>`;
-const pnav=`<div class="nav">${crest()}<div class="cn">Applecross Cricket Club<small>Player dashboard</small></div><span class="mut" style="margin-left:auto;font-weight:600">Sam Carter</span></div>`;
-/* sample player, sample figures */
-const GM=[['Sat 9 Jan','3rd XI v Wembley Districts','Pat Goodridge, 12:30'],['Sat 16 Jan','3rd XI v Bentley','Winthrop Park, 12:30'],['Sat 23 Jan','3rd XI v SPSTCC','Challenger Reserve, 12:30']];
-let av=['','',''],done={vote:false,fees:false,pack:false,train:false};
-const AVL={ok:'I’m in',mb:'Maybe',no:'Out'},AVS={ok:'You’re in',mb:'You said maybe',no:'You’re out'};
-const job=()=>!av[0]?'av':!done.vote?'vote':!done.fees?'fees':'';
-const nleft=()=>[!av[0],!done.vote,!done.fees].filter(Boolean).length;
-const seg3=(i,c='')=>`<div class="sg3 ${c}" role="group" aria-label="${GM[i][0]}">${Object.keys(AVL).map(k=>`<button data-a="${i}|${k}" aria-pressed="${av[i]===k}"><span>${AVL[k]}</span></button>`).join('')}</div>`;
-const row=(st,t,sub,right)=>`<li class="row"><i class="mk ${st}"></i><span class="rt"><b>${t}</b>${sub?`<small>${sub}</small>`:''}</span>${right||''}</li>`;
-const val=v=>`<span class="rv">${v}</span>`,go='<span class="chev" aria-hidden="true">›</span>';
-const BOX={
-heroA:()=>{const j=job(),n=3-nleft(),pr=`<div class="pg3" role="img" aria-label="${n} of 3 jobs done">${[0,1,2].map(i=>`<i class="${i<n?'d':''}"></i>`).join('')}</div><p class="hk">${n} of 3 done this week</p>`;
- if(j==='av')return `${pr}<h1 class="h1">Are you in for Saturday?</h1><p class="hs">${GM[0][1]}. ${GM[0][2]}.</p><div class="hb">${pb(AVL.ok,'data-a="0|ok"','w')}<div class="hb2">${pb(AVL.mb,'data-a="0|mb"','o')}${pb(AVL.no,'data-a="0|no"','o')}</div></div>`;
- if(j==='vote')return `${pr}<h1 class="h1">Who were the best three last Saturday?</h1><p class="hs">Round 7 votes close Sunday 9pm.</p><div class="hb">${pb('Give your 3, 2, 1','data-task="vote"','w')}</div>`;
- if(j==='fees')return `${pr}<h1 class="h1">$180 of your fees is still owing</h1><p class="hs">Half is paid. The rest was due 1 December.</p><div class="hb">${pb('Pay $180','data-task="fees"','w')}</div>`;
- return `${pr}<h1 class="h1">You’re all square</h1><p class="hs">Next up is training, Thursday 5:30.</p>`},
-needs:()=>{const j=job(),l=[];if(!done.vote&&j!=='vote')l.push(row('mb','Round 7 votes','Closes Sunday 9pm',pb('Vote','data-task="vote"','o s')));if(!done.fees&&j!=='fees')l.push(row('no','Season fees','$180 of $360 still owing',pb('Pay','data-task="fees"','o s')));if(!done.pack)l.push(row('mb','Player Cards','A new pack is ready',pb('Open','data-task="pack"','o s')));return l.length?l.join(''):`<li class="row"><i class="mk ok"></i><span class="rt"><b>Nothing else is waiting</b></span></li>`},
-sat:()=>row(av[0]||'nr','Saturday',av[0]?AVS[av[0]]+'. '+GM[0][1]:'Not answered yet',av[0]?`<button class="lk" data-a="0|${av[0]}">Change</button>`:''),
-segB:()=>seg3(0,'big'),
-later:()=>[1,2].map(i=>`<li class="row col"><span class="rt"><b>${GM[i][0]}</b><small>${GM[i][1]}. ${GM[i][2]}</small></span>${seg3(i)}</li>`).join(''),
-tl:()=>[['THU 7','Training','5:30pm, nets lane 2',done.train?'d':'n',done.train?'<span class="okt">You’re coming</span>':pb('I’ll be there','data-task="train"','o s')],['FRI 8','Teams named','You are in the 3rd XI, batting 4','d',''],['SAT 9','Game day','Arrive 11:45. Fantasy locks at 12:00',av[0]?'d':'u',av[0]?`<span class="okt">${AVS[av[0]]}</span>`:'<span class="mut">Answer above</span>'],['SUN 10','Votes','Round 7 closes 9pm',done.vote?'d':'u',done.vote?'<span class="okt">Voted</span>':pb('Vote','data-task="vote"','o s')]].map(x=>`<li class="${x[3]}"><span class="dy">${x[0]}</span><span class="rt"><b>${x[1]}</b><small>${x[2]}</small></span><span class="ta">${x[4]}</span></li>`).join(''),
-fee:()=>val(done.fees?'Paid':'$180 owing'),
-bar:()=>{const j=job(),n=nleft();return j==='av'?`<span class="hint"><b>${n} to do.</b> In for Saturday?</span>${seg3(0,'inv')}`:j==='vote'?`<span class="hint"><b>${n} to do.</b> Round 7 votes close Sunday.</span>${pb('Vote','data-task="vote"','w s')}`:j==='fees'?`<span class="hint"><b>1 to do.</b> $180 of fees owing.</span>${pb('Pay $180','data-task="fees"','w s')}`:`<span class="hint"><b>All square this week.</b></span>`}};
-const box=(k,tag='div')=>`<${tag} data-box="${k}">${BOX[k]()}</${tag}>`;
-const links=`${row('','Stats','212 runs at 26.50',go)}${row('','Player Cards','14 of 60 collected',go)}${row('','Fantasy','7th of 42, 412 points',go)}${row('','Teamwear','Orders close 20 Jan',go)}`;
-
-/* ---------- A: one job at a time ---------- */
-const dashA=()=>`${pnav}<div class="pd a">
-<header class="hero">${box('heroA')}</header>
-<section class="grp"><h2>Also waiting on you</h2><ul data-box="needs">${BOX.needs()}</ul></section>
-<section class="grp"><h2>This week</h2><ul><span data-box="sat" style="display:contents">${BOX.sat()}</span>${row('ok','Selection','3rd XI, batting 4',val('Named'))}${row('nr','Training','Thursday 5:30, nets lane 2')}${row('nr','Fantasy','Team locks Saturday 12:00',val('7th'))}</ul></section>
-<section class="grp"><h2>Yours</h2><ul>${links}${row('','Fees and fines','Season fees, one $5 fine',`<span data-box="fee" style="display:contents">${BOX.fee()}</span>`)}</ul></section>
-</div>${tbar('Week')}`;
-
-/* ---------- B: match day ---------- */
-const dashB=()=>`${pnav}<div class="pd b">
-<header class="tix"><p class="hk">Round 8 · 2 days to go</p><p class="vs">3rd XI <span>v</span></p><h1 class="h1">Wembley Districts</h1>
-<dl><div><dt>When</dt><dd>Sat 9 Jan, 12:30</dd></div><div><dt>Where</dt><dd>Pat Goodridge</dd></div><div><dt>You</dt><dd>Batting 4</dd></div></dl>
-${box('segB')}</header>
-<section class="grp"><h2>The week</h2><ol class="tl" data-box="tl">${BOX.tl()}</ol></section>
-<section class="grp"><h2>Later Saturdays</h2><ul data-box="later">${BOX.later()}</ul></section>
-<section class="grp"><h2>Yours</h2><ul>${links}${row('','Fees and fines','Season fees, one $5 fine',`<span data-box="fee" style="display:contents">${BOX.fee()}</span>`)}</ul></section>
-</div>${tbar('Week')}`;
-
-/* ---------- C: scorebook ---------- */
-const L5=[34,61,8,47,22];
-const dashC=()=>`${pnav}<div class="pd c">
-<header class="sbk"><p class="hk">Your season · 3rd XI</p><div class="bign">${tk(212,'num')}<span>runs</span></div><p class="hs">At 26.50 from 8 innings. That is 62% of last season’s 344 with seven rounds to play.</p><div class="bar1" role="img" aria-label="62% of last season"><i style="--w:62%"></i></div></header>
-<dl class="q4"><div><dd class="num">26.50</dd><dt>Average<small>Up 5.00 on last season</small></dt></div><div><dd class="num">61</dd><dt>High score<small>v Bentley, round 5</small></dt></div><div><dd class="num">6</dd><dt>Wickets<small>Best 2 for 14</small></dt></div><div><dd class="num">5</dd><dt>Catches<small>Most in the 3rd XI</small></dt></div></dl>
-<section class="grp"><h2>Last five innings</h2><div class="l5" role="img" aria-label="Last five scores: ${L5.join(', ')}">${L5.map(v=>`<div><i class="${v===61?'on':''}" style="--h:${v/61*100}%"></i><b class="num">${v}</b></div>`).join('')}</div><p class="note">Newest on the right. 38 runs to 1,000 for the club.</p></section>
-<section class="grp"><h2>Around the club</h2><div class="hs2"><div class="oc gd"><p>Player Cards</p><b class="num">14<small> of 60</small></b><span>A new pack is ready</span></div><div class="oc pu"><p>Fantasy</p><b class="num">7th<small> of 42</small></b><span>412 points</span></div><div class="oc"><p>Selection</p><b class="num">No. 4</b><span>3rd XI this week</span></div></div></section>
-<div class="ctx" data-box="bar">${BOX.bar()}</div>
-</div>${tbar('Stats')}`;
-
-
-/* ---------- D: my account ---------- */
-let ex='',atab='over';
-const FEED=[['Today','Teams are named for round 8. You are in the 3rd XI, batting 4.','fs'],['Today','Training is Thursday 5:30 in nets lane 2. 14 of the squad are coming.','fs'],['Sat','3rd XI lost to FMPCC Pirates by 22 runs. You made 22.','fr'],['Sat','Paul Barber passed 3,000 career runs for the club.','fm'],['Fri','Teamwear orders close 20 January. Your shirt size on file is M.','club'],['Thu','Presentation night is Saturday 20 March. Tickets open next week.','club']];
-const tsk=()=>{const l=[];if(!av[0])l.push(`<li class="row col"><span class="rt"><b>Are you in for Saturday?</b><small>${GM[0][1]}. ${GM[0][2]}.</small></span>${seg3(0)}</li>`);if(!done.vote)l.push(row('mb','Round 7 votes','Closes Sunday 9pm',pb('Vote','data-task="vote"','o s')));if(!done.fees)l.push(row('no','Season fees','$180 of $360 owing',pb('Pay','data-task="fees"','o s')));return l};
-const PAIR={todo:'game',game:'todo',feed:'seas',seas:'feed'},TRIO=['cards','fant','kit'];
-const bt=(id,c,p,label,right,body,more)=>{const o=ex===id;if(ex&&!o){if(PAIR[ex]===id)c=6;else if(TRIO.includes(ex)&&TRIO.includes(id)){c=3;p=1}}return `<article class="bt ${o?'open':''} t-${id}" style="--c:${o?6:c};--p:${o?2:p};view-transition-name:bt-${id}"><button class="bh" data-grow="${id}" aria-expanded="${o}"><span>${label}</span><span class="br2">${right||''}<i class="gx" aria-hidden="true"></i></span></button><div class="bb">${body}${o&&more?`<div class="bm">${more}</div>`:''}</div></article>`};
-BOX.ahead=()=>{const n=nleft();return n?`<span class="cnt">${n}</span> thing${n===1?'':'s'} to do`:'Nothing to do this week'};
-BOX.bento=()=>{const t=tsk(),n=t.length,tc=n>=2?4:n===1?3:2,gc=6-tc;
- return bt('todo',tc,2,'To do',n?`${n} open`:'',n?`<ul>${t.join('')}</ul>`:`<p class="bl">You’re all square.</p><p class="note">Next up is training, Thursday 5:30.</p>`,`<p class="note">Answered this week: ${3-n} of 3. Later Saturdays are under Availability.</p><ul>${[1,2].map(i=>`<li class="row col"><span class="rt"><b>${GM[i][0]}</b><small>${GM[i][1]}</small></span>${seg3(i)}</li>`).join('')}</ul>`)
- +bt('game',gc,2,'Next game',av[0]?AVS[av[0]]:'Not answered',`<p class="bl">v Wembley Districts</p><p class="note">Sat 9 Jan, 12:30. Pat Goodridge. You bat at 4.</p>${gc>=3||ex==='game'?`<dl class="kv"><div><dt>Team</dt><dd>3rd XI</dd></div><div><dt>You</dt><dd>Batting 4</dd></div><div><dt>Arrive</dt><dd>11:45</dd></div></dl>`:''}`,`<p class="note">Last time: lost by 3 wickets, round 2. You made 34.</p><ul>${row('nr','Training','Thursday 5:30, nets lane 2')}${row('nr','Ladder','3rd of 10 after seven rounds')}</ul>`)
- +bt('feed',3,2,'From the club','',`<ul class="fd">${FEED.slice(0,ex==='feed'?6:3).map(f=>`<li><span class="fw">${f[0]}</span><span class="ft2 ${f[2]}">${f[1]}</span></li>`).join('')}</ul>`,'')
- +bt('seas',3,2,'My season','3rd XI',`<div class="sn"><b class="num">212</b><span>runs at 26.50</span></div><p class="note">62% of last season’s 344 with seven rounds to play.</p>`,`<div class="l5" style="height:110px">${L5.map(v=>`<div><i class="${v===61?'on':''}" style="--h:${v/61*100}%"></i><b class="num">${v}</b></div>`).join('')}</div><dl class="kv" style="margin-top:14px"><div><dt>High score</dt><dd>61</dd></div><div><dt>Wickets</dt><dd>6</dd></div><div><dt>Catches</dt><dd>5</dd></div></dl>`)
- +bt('cards',2,1,'Player Cards',done.pack?'':'Pack ready',`<div class="sn"><b class="num">14</b><span>of 60</span></div>`,`<div class="rowg" style="margin-top:10px">${done.pack?'<span class="okt">Pack opened</span>':pb('Open pack','data-task="pack"','o s')}</div>`)
- +bt('fant',2,1,'Fantasy','',`<div class="sn"><b class="num">7th</b><span>of 42</span></div>`,`<p class="note">412 points. Your team locks Saturday 12:00.</p>`)
- +bt('kit',2,2,'Teamwear','',`<p class="bl">Shirt M</p><p class="note">Orders close 20 Jan.</p>`,`<div class="rowg" style="margin-top:10px">${pb('Open the shop','','o s')}</div>`)};
-BOX.abody=()=>atab==='over'?`<div class="bn" data-box="bento">${BOX.bento()}</div>`:atab==='det'?`<section class="grp" style="padding-top:8px"><ul>${[['Name','Sam Carter'],['Mobile','04•• ••• 218'],['Email','s•••@example.com'],['Emergency contact','On file'],['Shirt size','M'],['Playing role','Batter']].map(x=>row('',x[0],x[1],'<button class="lk">Edit</button>')).join('')}</ul><p class="note">Only you and the club’s registrar can see these.</p></section>`:`<section class="grp" style="padding-top:8px"><ul>${row(done.fees?'ok':'no','Season fees',done.fees?'$360 of $360 paid':'$180 of $360 paid',done.fees?val('Paid'):pb('Pay $180','data-task="fees"','o s'))}${row('mb','Fines','$5, dropped catch in round 6',val('$5'))}${row('ok','Teamwear','Playing shirt, paid 14 Oct',val('$65'))}</ul></section>`;
-const dashD=()=>`${pnav}<div class="pd d">
-<header class="ah"><span class="avx" aria-hidden="true">SC</span><div class="ai"><h1 class="h1">Sam Carter</h1><p class="note" style="margin-top:2px">3rd XI · Member since 2019 · Signed in with your mobile</p></div><p class="as" data-box="ahead">${BOX.ahead()}</p></header>
-<div class="atabs">${tabs('at',[['over','Overview'],['det','My details'],['pay','Payments']],'over')}</div>
-<div data-box="abody">${BOX.abody()}</div>
-</div>${tbar('Week')}`;
-H.at=v=>{atab=v;ex='';redraw()};
+const AVL={ok:'I’m in',mb:'Maybe',no:'Out'},AVS={ok:'You’re in',mb:'You’re a maybe',no:'You’re out'};
+/* ---------- state ---------- */
+let wd='mon',who='reg',av='',tab='over',ex='',edit=false,pin=[],hide=[],done={};
+const reset=()=>{av='';tab='over';ex='';edit=false;pin=[];hide=[];done={}};
+const P={reg:{n:'Sam Carter',i:'SC',t:'3rd XI',no:23,s:'Member since 2019'},neu:{n:'Alex Reid',i:'AR',t:'4th XI',no:0,s:'Joined this season'}};
+const me=()=>P[who],nw=()=>who==='neu',out=()=>av==='no',after=()=>wd==='sun';
+const DAY={mon:'Monday 4 January',thu:'Thursday 7 January',sat:'Saturday 9 January',sun:'Sunday 10 January'};
+const TEAM=()=>me().t,OPP='Wembley Districts',GR='Pat Goodridge Reserve';
+/* figures move once Saturday is played */
+const SE=()=>after()&&!out()?{r:253,a:'28.11',p:74,rk:'8th',l:[61,9,34,22,41],k:5,c:6}:{r:212,a:'26.50',p:62,rk:'11th',l:[18,61,9,34,22],k:46,c:5};
+/* ---------- tasks ---------- */
+const TASKS=()=>{const l=[];
+ if(!after())l.push({k:'av',t:'Are you in for Saturday?',s:`${TEAM()} v ${OPP}, 12:30`,d:!!av,q:1,dt:av?AVS[av]+' for Saturday':''});
+ if(nw())l.push({k:'det',t:'Add an emergency contact',s:'The club needs one before you play',b:'Add',dt:'Emergency contact added'});
+ if(!nw()&&(wd==='mon'||after()))l.push({k:wd==='mon'?'vote':'vote8',t:wd==='mon'?'Round 7 votes':'Round 8 votes',s:wd==='mon'?'Close tonight at 9':'Close Monday at 9pm',b:'Vote',dt:'Votes in'});
+ if(!nw()||wd!=='sat')l.push({k:'fees',t:'Season fees',s:nw()?'$360, due 31 January':'$180 of $360, due 31 January',b:'Pay',dt:'Fees paid'});
+ return l.map(x=>({...x,d:x.k==='av'?x.d:!!done[x.k]}))};
+const left=()=>TASKS().filter(x=>!x.d).length,W=['Nothing','One thing','Two things','Three things','Four things'];
+/* ---------- heading ---------- */
+const lead=()=>{const n=left();
+ if(wd==='mon')return nw()?(n?`Welcome to the club, Alex. ${W[n]} to set up.`:'Welcome to the club, Alex. You’re all set.'):n?`${W[n]} to do this week.`:'You’re set for the week.';
+ if(wd==='thu')return out()?'Teams are out. You’re not playing.':`Teams are out. You’re in the ${TEAM()}.`;
+ if(wd==='sat')return out()?'Game day. You’re having this one off.':nw()?'Your first game. Play starts at 12:30.':'Game day. Play starts at 12:30.';
+ return out()?'The 3rds won without you.':nw()?'You made 12 on debut.':'You made 41 and the 3rds won.'};
+/* ---------- tile shell ---------- */
+const NAMES={me:'Your card',todo:'To do',game:'The match',feed:'From the club',train:'Training',season:'My season',mile:'Next milestone',money:'My account',cards:'Player Cards',fant:'Fantasy',kit:'Teamwear'};
+const LOCK=['me','todo','game'];
+const T=(id,right,body,more)=>{const o=ex===id&&more,h=more&&!edit;
+ return `<article class="bt t-${id} ${o?'open':''} ${edit?'arng':''}"><i class="bgp" aria-hidden="true">${id==='game'?oval:''}</i>${h?`<button class="bh" data-grow="${id}" aria-expanded="${!!o}"><h2>${NAMES[id]}</h2><span class="br2">${right||''}<i class="gx" aria-hidden="true"></i></span></button>`:`<div class="bh"><h2>${NAMES[id]}</h2><span class="br2">${edit?'':right||''}</span></div>`}<div class="bb"${edit?' inert':''}>${body}${o?`<div class="bm">${more}</div>`:''}</div>${edit?`<div class="et">${LOCK.includes(id)?'<span>Always shown</span>':`${pb(pin.includes(id)?'Unpin':'Pin to top',`data-pin="${id}"`,'o s')}${pb('Hide',`data-hide="${id}"`,'o s')}`}</div>`:''}</article>`};
+const li=(t,s,r='')=>`<li class="row"><span class="rt"><b>${t}</b>${s?`<small>${s}</small>`:''}</span>${r}</li>`;
+const val=v=>`<span class="rv">${v}</span>`;
+const fig=(n,l,c='')=>`<p class="fg ${c}"><b>${n}</b><span>${l}</span></p>`;
+const kv=a=>`<dl class="kv">${a.map(x=>`<div><dt>${x[0]}</dt><dd>${x[1]}</dd></div>`).join('')}</dl>`;
+const seg3=()=>`<div class="sg3" role="group" aria-label="Saturday 9 January">${Object.keys(AVL).map(k=>`<button data-a="${k}" aria-pressed="${av===k}"><span>${AVL[k]}</span></button>`).join('')}</div>`;
+const bar=(n,of,c='')=>`<span class="ls ${c}" aria-hidden="true">${Array.from({length:of},(_,i)=>`<i class="${i<n?'f':''}" style="--i:${i}"></i>`).join('')}</span>`;
+/* a cricket ground, drawn in one line weight */
+const oval='<svg class="gnd" viewBox="0 0 320 260" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="160" cy="130" rx="152" ry="122"/><ellipse cx="160" cy="130" rx="142" ry="112" stroke-dasharray="3 7"/><rect x="88" y="66" width="144" height="128" rx="64" stroke-dasharray="8 6"/><rect x="150" y="96" width="20" height="68"/><path d="M146 106h28M146 154h28"/></g></svg>';
+/* ---------- tiles ---------- */
+const TL={
+me:()=>{const p=me();return `<article class="bt t-me"><i class="bgp" aria-hidden="true"></i><div class="mc"><span class="avx" aria-hidden="true">${p.i}</span><div><h2>${p.n}</h2><p>${p.t}${p.no?`, number ${p.no}`:''}</p></div>${crest('cw')}</div><div class="mf"><span>${p.s}</span><button class="lk" data-tab="det">My details</button></div></article>`},
+todo:()=>{const l=TASKS(),o=l.filter(x=>!x.d),d=l.filter(x=>x.d);
+ const rows=o.map(x=>x.q?`<li class="row col"><span class="rt"><b>${x.t}</b><small>${x.s}</small></span>${seg3()}</li>`:li(x.t,x.s,pb(x.b,`data-task="${x.k}"`,'o s'))).join('');
+ const dn=d.map(x=>`<li class="dn"><span>${x.dt}</span>${x.k==='av'?'<button class="lk" data-a="">Change</button>':'<span>Done</span>'}</li>`).join('');
+ return T('todo',o.length?`${d.length} of ${l.length} done`:'',`${o.length?`<ul>${rows}</ul>`:`<p class="tln">You’re all square.</p>`}${dn?`<ul class="dns">${dn}</ul>`:''}`)},
+game:()=>{const steps=[['Answer',!!av||wd!=='mon'],['Teams out',wd!=='mon'],['Match day',wd==='sat'||after()],['Votes',after()&&!!done.vote8]],now=wd==='mon'?(av?1:0):wd==='thu'?2:wd==='sat'?2:3;
+ const st=`<ol class="stp">${steps.map((s,i)=>`<li class="${s[1]&&i!==now?'sdn':''} ${i===now?'snw':''}"><i aria-hidden="true"></i><span>${s[0]}</span></li>`).join('')}</ol>`;
+ const last=nw()?'':'<li class="row"><span class="rt"><b>Last time</b><small>Lost by 3 wickets in round 2. You made 34.</small></span></li>';
+ const more=`<ul>${last}${li('Ladder','3rd v 6th after seven rounds')}${li('Scorer and umpires','Named on Friday')}</ul>`;
+ if(after()){if(out())return T('game','Result',`<p class="when">Won by 4 wickets</p><p class="vs">${TEAM()} v ${OPP}</p>${kv([['Them','168'],['Us','169 for 6']])}${st}`,`<ul>${li('Ladder','Up to 2nd')}</ul>`);
+  const n=nw()?12:41;return T('game','Won by 4 wickets',`<div class="wnt">${fig(n,nw()?'runs from 20 balls':'runs from 63 balls','xl')}<div class="sh"><p>${n} of the team’s 169</p>${bar(Math.round(n/169*24),24,'w')}</div></div>${kv([['Them','168'],['Us','169 for 6'],['You in the field',nw()?'Run out':'1 catch']])}<div class="acts">${pb('See the scorecard','','w s')}</div>${st}`,`<ul>${li('Ladder','Up one spot to 2nd')}${li('Your best v '+OPP,nw()?'This was your first go at them':'58 in 2024/25')}</ul>`)}
+ const w={mon:'Saturday 12:30',thu:'Saturday 12:30',sat:'Today 12:30'}[wd];
+ const stt=wd==='mon'?(av?AVS[av]:'Not answered'):out()?'Not playing':'Selected';
+ return T('game',stt,`<p class="when">${w}</p><p class="vs">v ${OPP}</p>${kv([['Ground',GR],...(wd==='mon'?[]:[['Your team',out()?'Not selected':TEAM()]]),...(wd==='sat'?[['Ladder','3rd v 6th']]:[])])}${wd==='sat'&&!out()?`<div class="acts">${pb('Directions','','w')}${pb('Add to calendar','','o wh')}</div>`:wd==='thu'&&!out()?`<div class="acts">${pb('Add to calendar','','w s')}${pb('Can’t make it now','data-a="no"','o wh s')}</div>`:''}${st}`,more)},
+feed:()=>{const F={
+ mon:[['r','Result','3rd XI lost to FMPCC Pirates by 22 runs',nw()?'Your new side is 3rd on the ladder.':'You made 22 and took a catch.','Sat'],['n','Notice','Training moves to 5:30 from this week','The top nets are being resurfaced.','Sun'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['n','Notice','Teamwear orders close 20 January','','Fri']],
+ thu:[['s','Selection','All four teams are named for round 8',out()?'You’re marked out this week.':`You’re in the ${TEAM()}.`,'Today'],['n','Notice','Nets are on from 5:30','Bring a jumper, wind from the west.','Today'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['m','Milestone','A 3rd XI bowler reached 100 wickets','In round 7 against FMPCC Pirates.','Tue']],
+ sat:[['n','Notice','Bar opens at 5, sausage sizzle from 6','Everyone is welcome after stumps.','Today'],['s','Selection','One late change in the 2nd XI','','Fri'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan']],
+ sun:[['r','Result','Three wins from four on Saturday','The 1sts, 3rds and 4ths won. The 2nds lost by 8 runs.','Today'],['m','Milestone','Highest opening stand of the season','112 by the 1st XI pair.','Today'],['e','Event','Junior carnival, volunteers wanted','Canteen and scoring, two hours each.','','17','Jan'],['n','Notice','Presentation night tickets go on sale Friday','','Today']]}[wd];
+ const it=x=>`<li class="fi k-${x[0]}">${x[5]?`<span class="cal"><b>${x[5]}</b>${x[6]}</span>`:'<i class="fk" aria-hidden="true"></i>'}<span class="ft2"><small>${x[1]}${x[4]?' · '+x[4]:''}</small><b>${x[2]}</b>${x[3]?`<span>${x[3]}</span>`:''}</span></li>`;
+ return T('feed','2 new',`<ul class="fd">${F.slice(0,ex==='feed'?9:3).map(it).join('')}</ul>`,`<ul class="fd">${[['n','Notice','Club rooms key safe has a new code','Ask your captain.','28 Dec'],['r','Result','3rd XI beat Melville by 41 runs',nw()?'':'You made 9.','19 Dec'],['e','Event','Presentation night','Tickets on sale 15 January.','','20','Mar']].map(it).join('')}</ul>`)},
+train:()=>{const ck=done.train;return T('train',wd==='thu'?'Tonight':'',wd==='thu'?`<p class="tln">${ck?'You’re checked in.':'Nets, 5:30'}</p><p class="note">${ck?'You bat third, in net 2, about 6:10.':'Check in here and you get a batting spot.'}</p><div class="acts">${ck?'':pb('Check in','data-task="train"','s')}</div>`:wd==='mon'?`<p class="tln">Thursday 5:30</p><p class="note">Nets for all teams. Check-in opens on the day.</p>`:`<p class="tln">Next Thursday 5:30</p><p class="note">${nw()?'Come along, everyone is welcome.':'You’ve been to 6 of the last 8.'}</p>`,`<ul>${li('Thursday 14 January','Nets, 5:30')}${li('Thursday 21 January','Nets and fielding, 5:30')}</ul>`)},
+season:()=>{if(nw()&&!after()||nw()&&out())return T('season','','<p class="tln">Your record starts Saturday.</p><p class="note">Runs, wickets and catches land here the day after each game, and stay with you for good. Played somewhere else before? Ask the club to link it.</p>');
+ if(nw())return T('season','4th XI',`${fig(12,'runs in one innings')}<p class="note">Your first score is on the books.</p>`,`<ul>${li('Batting','12 runs from 20 balls')}${li('Fielding','1 run out')}</ul>`);
+ const s=SE(),m=61;return T('season','2026/27',`<div class="sg">${fig(s.r,`runs at ${s.a}`,'xl')}<div class="l5" role="img" aria-label="Last five innings: ${s.l.join(', ')}">${s.l.map((v,i)=>`<div><b>${v}</b><i class="${i===4?'on':''}" style="--h:${v/m*100}%"></i></div>`).join('')}</div></div><p class="note">${s.rk} in the club for runs, and ${s.p}% of last season’s 344 with ${after()?'six':'seven'} rounds to play.</p>`,`${kv([['High score','61'],['Fifties','1'],['Wickets','6'],['Best bowling','3 for 24'],['Catches',s.c]])}`)},
+mile:()=>{if(nw())return T('mile','',`<p class="tln">${after()&&!out()?'First game played.':'First game'}</p>${bar(after()&&!out()?1:0,10)}<p class="note">${after()&&!out()?'Nine more to your tenth.':'Play Saturday and you’re on the club’s books.'}</p>`);const s=SE();return T('mile','',`${fig(s.k,'runs to 1,000')}${bar(19,20)}<p class="note">${1000-s.k} career runs for the club.</p>`,`<ul>${li('50 games','You’ve played '+(after()&&!out()?45:44))}${li('25 catches','You’ve taken '+(after()&&!out()?19:18))}</ul>`)},
+money:()=>{const f=done.fees,fi=nw()?0:5,o=(f?0:nw()?360:180)+fi;return T('money','',`${fig('$'+o,o?'to pay':'owing')}${bar(f?12:nw()?0:6,12)}<p class="note">${f?'Season fees are paid.':nw()?'Season fees, due 31 January.':'Half your season fees are paid. The rest is due 31 January.'}</p>`,`<ul>${li('Season fees','Due 31 January',val(f?'Paid':nw()?'$360':'$180'))}${fi?li('Fine','Dropped catch, round 6',val('$5')):''}</ul>`)},
+cards:()=>T('cards',done.pack?'':'Pack ready',`<div class="cdw"><svg class="fan" viewBox="0 0 132 116" aria-hidden="true">${[-15,0,15].map(r=>`<g transform="rotate(${r} 66 150)"><rect x="34" y="12" width="64" height="88" rx="7" fill="var(--sf)" stroke="var(--gold)"/><path d="M39 21a4 4 0 0 1 4-4h46a4 4 0 0 1 4 4v38l-54 12Z" fill="var(--acc)"/><circle cx="66" cy="36" r="8" fill="none" stroke="var(--on)" stroke-width="1.5"/><path d="M52 62c1-9 7-13 14-13s13 4 14 10" fill="none" stroke="var(--on)" stroke-width="1.5"/><path d="M44 80h30M44 88h18" stroke="var(--dim)" stroke-width="2"/></g>`).join('')}</svg><div>${fig(done.pack?17:nw()?0:14,'of 60')}${done.pack?'<p class="note">3 new cards.</p>':pb('Open pack','data-task="pack"','o s')}</div></div>`),
+fant:()=>T('fant','',nw()?`<p class="tln">Pick a team</p><p class="note">$100 to spend on club players. 42 people are in.</p>`:`${fig(after()?'5th':'7th','of 42')}<p class="note">${after()?'Up two spots after round 8.':wd==='sat'?'Locked at 12 today.':'Your team locks Saturday at 12.'}</p>`),
+kit:()=>T('kit','',`<p class="tln">${nw()?'Playing shirt':'Shirt size M'}</p><p class="note">Orders close 20 January.</p>`)
+};
+/* ---------- layout: rows of cells, each cell a stack of tiles ---------- */
+const ROWS={
+ mon:n=>n?[[[2,['me','game']],[4,['todo']]],[[4,['feed']],[2,['train','money']]],[[2,['mile']],[4,['season']]],[[2,['cards']],[2,['fant']],[2,['kit']]]]
+      :[[[2,['me','todo']],[4,['game']]],[[4,['feed']],[2,['train','money']]],[[2,['mile']],[4,['season']]],[[2,['cards']],[2,['fant']],[2,['kit']]]],
+ thu:()=>[[[2,['me','train']],[4,['game']]],[[4,['feed']],[2,['todo','fant']]],...(nw()?[[[2,['mile']],[2,['money']],[2,['season']]]]:[[[2,['mile','money']],[4,['season']]]]),[[3,['cards']],[3,['kit']]]],
+ sat:()=>[[[6,['game']]],[[2,['me','fant']],[4,['feed']]],[[2,['todo']],[4,['season']]],[[2,['mile']],[2,['money']],[2,['cards']]],[[3,['train']],[3,['kit']]]],
+ sun:()=>[[[2,['me','mile']],[4,['game']]],[[2,['todo']],[4,['season']]],[[4,['feed']],[2,['fant','money']]],[[2,['cards']],[2,['train']],[2,['kit']]]]};
+const PROWS={
+ mon:n=>n?[['me'],['todo'],['game'],['feed'],['mile','money'],['season'],['train'],['cards'],['fant','kit']]:[['me'],['game'],['todo'],['feed'],['mile','money'],['season'],['train'],['cards'],['fant','kit']],
+ thu:()=>[['me'],['game'],['train'],['todo'],['feed'],['mile','money'],['season'],['cards'],['fant','kit']],
+ sat:()=>[['me'],['game'],['feed'],['todo'],['mile','money'],['season'],['cards'],['fant','kit'],['train']],
+ sun:()=>[['me'],['game'],['todo'],['mile','money'],['season'],['feed'],['cards'],['train'],['fant','kit']]};
+let nar=true;
+const layout=()=>{const n=left();let r=nar?PROWS[wd](n).map(x=>x.map(i=>[3,[i]])):ROWS[wd](n);
+ const drop=[...hide,...pin],orph=[];if(!nar&&drop.length)r=r.map(x=>x.map(c=>{const k=c[1].filter(i=>!drop.includes(i));if(c[1].length>1&&k.length===1&&!LOCK.includes(k[0])){orph.push(k[0]);return [c[0],[]]}return c}));r=r.map(x=>x.map(c=>[c[0],c[1].filter(i=>!drop.includes(i))]).filter(c=>c[1].length)).filter(x=>x.length);
+ if(orph.length){const z=r[r.length-1];while(orph.length&&z.length<3&&z.every(c=>c[1].length===1&&!LOCK.includes(c[1][0])&&c[1][0]!=='feed'&&c[1][0]!=='season'))z.push([2,[orph.shift()]]);z.length===3&&z.forEach(c=>c[0]=2);if(orph.length)r.push(orph.map(i=>[3,[i]]))}
+ if(pin.length){const p=pin.filter(i=>!hide.includes(i)),k=nar?1:Math.min(3,p.length),rows=[];for(let i=0;i<p.length;i+=k)rows.push(p.slice(i,i+k).map(x=>[1,[x]]));let at=nar?r.findIndex(x=>x.some(c=>c[1].includes('game')))+1:1;r.splice(at,0,...rows)}
+ if(ex){const q=r.findIndex(x=>x.some(c=>c[1].includes(ex)));if(q>=0&&(r[q].length>1||r[q][0][1].length>1)){const rest=r[q].map(c=>[c[0],c[1].filter(i=>i!==ex)]).filter(c=>c[1].length);r.splice(q,1,[[6,[ex]]],rest.length===1&&rest[0][1].length>1&&!nar?rest[0][1].map(i=>[3,[i]]):rest)}}
+ return r};
+const bento=()=>layout().map(x=>`<div class="rw" style="grid-template-columns:${x.map(c=>`minmax(0,${c[0]}fr)`).join(' ')}">${x.map(c=>`<div class="ce">${c[1].map(i=>TL[i]()).join('')}</div>`).join('')}</div>`).join('');
+/* ---------- the other two tabs ---------- */
+const details=()=>`<section class="pg"><ul>${[['Name',me().n],['Mobile','0412 ••• •••'],['Email','s•••@example.com'],['Address','Applecross WA'],['Emergency contact',nw()&&!done.det?'Not added yet':'Jo, 0433 ••• •••'],['Shirt',me().no?`Size M, number ${me().no}`:'Size not chosen']].map(x=>li(x[0],x[1],'<button class="lk">Edit</button>')).join('')}</ul><p class="note">Only you and your club can see these. Saving a change asks for your PIN again.</p></section>`;
+const pays=()=>{const f=done.fees;return `<section class="pg"><div class="pyh">${fig('$'+((f?0:nw()?360:180)+(nw()?0:5)),'to pay')}${f?'':pb(nw()?'Pay $360':'Pay $180','data-task="fees"')}</div><h3>Owing</h3><ul>${f?'':li('Season fees','Due 31 January',val(nw()?'$360':'$180'))}${nw()?'':li('Fine','Dropped catch, round 6',val('$5'))}</ul><h3>Paid</h3><ul>${f?li('Season fees','Today, by card',val(nw()?'$360':'$180')):''}${nw()?(f?'':'<li class="dn"><span>Nothing yet this season</span></li>'):li('Season fees','3 October, bank transfer',val('$180'))+li('Playing shirt','14 October, by card',val('$65'))}</ul></section>`};
+const page=()=>`<header class="ah"><div class="ahd"><p class="note">${DAY[wd]}</p>${tab==='over'?`<button class="lk arr" data-edit>${edit?'Done':'Arrange'}</button>`:''}</div><h1 class="h1">${tab==='det'?'My details':tab==='pay'?'Payments':lead()}</h1></header>
+<div class="atabs">${tabs('at',[['over','Overview'],['det','My details'],['pay','Payments']],tab)}</div>
+${tab==='over'?`${edit?`<p class="note arn">Pin what you check most and hide what you don’t. ${hide.length?'Hidden:':''} ${hide.map(i=>`<button class="lk" data-show="${i}">Show ${NAMES[i]}</button>`).join(' ')}</p>`:''}<div class="bn">${bento()}</div>`:tab==='det'?details():pays()}`;
+const acct=()=>`<div class="nav">${crest()}<div class="cn">Applecross Cricket Club<small>Player account</small></div></div><div class="pd" id="acct"></div><p class="sr" role="status" id="say"></p><div class="tabbar" aria-hidden="true">${['Home','Stats','Cards','Fantasy','Club'].map(x=>`<span class="${x==='Home'?'a':''}">${x}</span>`).join('')}</div>`;
+H.at=v=>{tab=v;ex='';edit=false;redraw()};
+H.day=v=>{wd=v;ex='';edit=false;tab='over';if(wd!=='mon'&&!av)av='ok';redraw();$('#account .scr').scrollTop=0};
+H.who=v=>{const d=wd;who=v;reset();if(d!=='mon')av='ok';redraw();$('#account .scr').scrollTop=0};
 const N=(k,t)=>`<b>${k}.</b> ${t}`;
-const PARTS=[
-['account','My account','A player’s own page: who they are, what is outstanding, and what the club wants them to know.',dashD,null,[N('Account','A name, a team and three tabs: Overview, My details, Payments. It reads as theirs.'),N('Bento that moves','To do is the widest tile while jobs are open. Finish them and it shrinks, and Next game grows into the room. Tap any tile heading to open it full width.'),N('Fed, not just asked','From the club carries selection, results, milestones and notices, newest first.'),N('Less bold','Bold is kept for the name and the figures. Labels, rows and notes are regular weight.')]],
-['week','A. One job at a time','A filled panel asks one question. Everything else is a plain list.',dashA,null,[N('Hierarchy','One heading, one main button. Answer it and the next job takes its place, so the top of the page is always the thing to do.'),N('Fewer boxes','No cards. Three groups separated by space, rows separated by a hairline.'),N('Colour','The club colour fills the panel and nothing else. State uses a small marker with words beside it.')]],
-['line','B. Match day','The game is the page. A dark ticket up top, the week on a rail underneath.',dashB,null,[N('Hierarchy','The opponent is the biggest thing on screen. When, where and your spot sit in one row under it.'),N('One control','Availability is a single three-way switch, 48px tall, in thumb reach.'),N('Shape','The week is a real line with dots that fill as you go, so order and progress read without a word.')]],
-['season','C. Scorebook','Type does the work. One big number, four smaller ones, no boxes around figures.',dashC,null,[N('Hierarchy','Three sizes of number: 212, then the four season figures, then the last five. Each step is clearly smaller.'),N('Cards only for objects','Player Cards, Fantasy and Selection are things you open, so they get cards. Figures do not.'),N('Jobs','One bar stays in reach and steps through what needs an answer.')]]];
-$('#jump').innerHTML=PARTS.map(p=>`<a href="#${p[0]}">${p[1]}</a>`).join('')+'<a href="#rules">The rules</a>';
+const PARTS=[['account','Player account','Change the day to watch the page follow the week. Finish a job, open a tile or tap Arrange to move the tiles yourself.',acct,null,[
+N('It follows the week','Monday leads with jobs. Thursday leads with your selection. Saturday is the match, full width. Sunday is how you went. The same tiles change size and place each time.'),
+N('Your card','Name, team and shirt number sit together on the club colour, and stay on the page all week.'),
+N('To do','Answer, vote and pay from the list. A finished job loses its button and drops to one quiet line, so the open ones stand out.'),
+N('From the club','Selection, results, milestones, notices and events in one dated list. It has no box, so it reads as news and not as another widget.'),
+N('Light figures','Numbers are big and thin. Nothing in a tile is bold. The sentence at the top is the heaviest thing on the page, at a medium weight.'),
+N('A new member','Switch the player to see the page with no games and no history. Each empty tile says what will go there.')]]];
+$('#jump').innerHTML='<a href="#account">The prototype</a><a href="#taken">What we took from where</a><a href="#needs">What it needs</a><a href="#decide">To decide</a>';
 
 $('#parts').innerHTML=PARTS.map(p=>`<section class="part" id="${p[0]}" data-embeddable><div class="phead"><h2>${p[1]}</h2><p>${p[2]}</p><div class="pctl">${p[4]?seg('view:'+p[0],[['new','Proposed'],['old','Today']],'new'):''}${seg('dev:'+p[0],[['desk','Desktop'],['phone','Phone']],'desk')}</div></div><div class="frame" id="f-${p[0]}"><div class="scr" tabindex="0" aria-label="${p[1]} screen"><div class="app">${p[3]()}</div>${p[4]?`<div class="today"><p>Today, from the live site</p><img alt="Screenshot of the current ${p[1]} screen" data-k="${p[4]}"></div>`:''}</div></div><ul class="notes">${p[5].map(n=>`<li>${n}</li>`).join('')}</ul></section>`).join('');
 
@@ -1272,14 +1267,40 @@ if(innerWidth<620)$$('[data-tabs^="dev:"]').forEach(g=>{$$('button',g).forEach(x
 const fio=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){fio.unobserve(e.target);e.target.classList.add('live')}}),{threshold:.05});$$('.frame').forEach(x=>fio.observe(x));
 apply();solo();runTicks();
 document.fonts&&document.fonts.ready.then(placeAll);setTimeout(placeAll,600);
-const draw=()=>{$$('[data-box]').forEach(x=>x.innerHTML=BOX[x.dataset.box]());placeAll()};
-const redraw=()=>{if(document.startViewTransition&&!RM())document.startViewTransition(draw);else draw()};
+const keyOf=e=>{for(const a of ['data-grow','data-a','data-task','data-pin','data-hide','data-show','data-tab','data-edit'])if(e&&e.hasAttribute&&e.hasAttribute(a))return `[${a}="${e.getAttribute(a)}"]`;return ''};
+const draw=()=>{const h=$('#acct'),k=h.contains(document.activeElement)?keyOf(document.activeElement):'';h.innerHTML=page();if(k){const n=$(k,h);n&&n.focus({preventScroll:true})}placeAll()};
+let said='';
+/* tiles glide to their new place, the background resizes with them, and only content that changed fades in */
+const EZ='cubic-bezier(.3,.8,.3,1)';
+const inner=e=>[...e.children].filter(c=>!c.matches('.bgp'));
+const snap=()=>{const h=$('#acct'),o=h.getBoundingClientRect(),m=new Map();
+ $$('.bt,.atabs',h).forEach(e=>{const q=($('.bgp',e)||e).getBoundingClientRect();m.set(e.classList[1]||'tabs',{x:q.left-o.left,y:q.top-o.top,w:q.width,h:q.height,t:inner(e).map(c=>c.innerHTML).join('')})});
+ m.set('h1',$('.h1',h)?.textContent);return m};
+const move=(a,z)=>{const h=$('#acct');
+ $$('.bt,.atabs',h).forEach(e=>{const k=e.classList[1]||'tabs',o=a.get(k),n=z.get(k),opt={duration:440,easing:EZ,fill:'backwards'};
+  if(!o){e.animate([{opacity:0,transform:'scale(.97)'},{opacity:1,transform:'none'}],opt);return}
+  const dx=o.x-n.x,dy=o.y-n.y,dw=n.w-o.w,dh=n.h-o.h,p=$('.bgp',e);
+  if(Math.abs(dx)+Math.abs(dy)>1)e.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],opt);
+  if(p&&Math.abs(dw)+Math.abs(dh)>1)p.animate([{inset:`0px ${dw}px ${dh}px 0px`},{inset:'0px'}],opt);
+  const sz=p&&Math.abs(dw)>1;
+  if(p&&(sz||o.t!==n.t))inner(e).forEach(c=>c.animate([{opacity:0},{opacity:0,offset:sz?.35:.05},{opacity:1}],{duration:440,easing:'ease-out'}))});
+ if(a.get('h1')!==z.get('h1'))$('.h1',h)?.animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:320,easing:EZ})};
+const redraw=()=>{if(RM()||document.hidden)draw();else{const a=snap();draw();move(a,snap())}
+ const s=lead();if(s!==said){said=s;$('#say').textContent=s}};
 document.addEventListener('click',e=>{const t=e.target;let b;
- if(b=t.closest('[data-grow]')){ex=ex===b.dataset.grow?'':b.dataset.grow;redraw();return}
- if(b=t.closest('[data-a]')){const p=b.dataset.a.split('|');av[+p[0]]=av[+p[0]]===p[1]?'':p[1];redraw();$$('.hero').forEach(enter);return}
- if(b=t.closest('[data-task]')){const k=b.dataset.task;b.classList.add('busy');b.disabled=true;setTimeout(()=>{done[k]=true;redraw();$$('.hero').forEach(enter)},RM()?0:450);return}
+ if(b=t.closest('#acct [data-grow]')){ex=ex===b.dataset.grow?'':b.dataset.grow;redraw();return}
+ if(b=t.closest('#acct [data-a]')){av=b.dataset.a;redraw();return}
+ if(b=t.closest('#acct [data-tab]')){H.at(b.dataset.tab);return}
+ if(b=t.closest('#acct [data-edit]')){edit=!edit;ex='';redraw();return}
+ if(b=t.closest('#acct [data-pin]')){const i=b.dataset.pin;pin=pin.includes(i)?pin.filter(x=>x!==i):[...pin,i];redraw();return}
+ if(b=t.closest('#acct [data-hide]')){hide=[...hide,b.dataset.hide];pin=pin.filter(x=>x!==b.dataset.hide);redraw();return}
+ if(b=t.closest('#acct [data-show]')){hide=hide.filter(x=>x!==b.dataset.show);redraw();return}
+ if(b=t.closest('#acct [data-task]')){const k=b.dataset.task;b.classList.add('busy');b.disabled=true;setTimeout(()=>{done[k]=true;redraw()},RM()?0:420);return}
 });
-$$('[data-tabs^="dev:"]').forEach(g=>{$$('button',g).forEach(x=>x.setAttribute('aria-pressed',x.dataset.v==='phone'));$('#f-'+g.dataset.tabs.slice(4)).classList.add('phone')});setTimeout(placeAll,60);
+$('#account .pctl').insertAdjacentHTML('afterbegin',seg('day',[['mon','Mon'],['thu','Thu'],['sat','Sat'],['sun','Sun']],'mon')+seg('who',[['reg','Regular'],['neu','New member']],'reg'));
+$$('#account .pctl [data-tabs]').forEach((g,i)=>g.setAttribute('aria-label',['Day of the week','Player','Screen size'][i]));
+new ResizeObserver(()=>{const n=$('#account .app').clientWidth<760;if(n!==nar){nar=n;draw()}}).observe($('#account .app'));
+nar=$('#account .app').clientWidth<760;draw();setTimeout(placeAll,60);
 }
 </script>
 </body>
