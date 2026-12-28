@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, func, text
 
 from app.services.game_status import appearance_counts_as_match
+from app.services.game_exclusion_ddl import in_force_sql
 from app.models.db import (
     async_session_maker,
     Season, Grade, Game, Player, GameAppearance,
@@ -777,7 +778,8 @@ async def _stat_line_appearances(session, game_ids) -> list:
            -- A substitute fielder the club marked as not having played (services/game_exclusions.py):
            -- their catch is a sub's, not a match day.
            AND NOT EXISTS (SELECT 1 FROM game_exclusions gx
-                            WHERE gx.game_id = fs.game_id AND gx.player_id = fs.player_id)
+                            WHERE gx.game_id = fs.game_id AND gx.player_id = fs.player_id
+                              AND """ + in_force_sql("gx") + """)
     """), {"ids": list(game_ids)})
     from types import SimpleNamespace
     return [SimpleNamespace(game_id=r[0], player_id=r[1]) for r in rows.fetchall()]

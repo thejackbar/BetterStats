@@ -13,6 +13,9 @@ import PremiershipBanner from '../components/PremiershipBanner'
 import PremiersTick from '../components/PremiersTick'
 import TeamBadge from '../components/TeamBadge'
 import FallOfWicketsEditor from '../components/FallOfWicketsEditor'
+import ExtrasEditor from '../components/ExtrasEditor'
+import DismissalEditor from '../components/DismissalEditor'
+import HatTrickPanel from '../components/HatTrickPanel'
 import { NotPlayedNote, TeamListPanel } from '../components/admin/GameExclusions'
 import HiddenFillInNames from '../components/admin/HiddenFillInNames'
 import { MatchStatsExclusion } from '../components/admin/StatExclusions'
@@ -264,6 +267,11 @@ function MatchHeader({ game, innings }) {
 
   const inningsData = innings.map(inn => {
     const t = (game.innings_totals || {})[inn.num] || {}
+    // A side that never batted (a drawn two-day game, a forfeit) has an
+    // innings entry of its own marked did_not_bat: no score, no overs.
+    if (t.did_not_bat) {
+      return { ...inn, runs: null, wickets: null, oversStr: '', rr: null, didNotBat: true, battingTeam: t.batting_team || '', logoUrl: t.logo_url || null, clubSlug: t.club_slug || null }
+    }
     const batsRuns = t.runs ?? inn.batting.reduce((s, r) => s + (r.runs ?? 0), 0)
     const runs = batsRuns != null ? batsRuns + (t.extras ?? 0) : null
     const wickets = t.runs != null ? t.wickets : inn.batting.filter(r => !r.not_out && r.dismissal_type).length
@@ -325,6 +333,7 @@ function MatchHeader({ game, innings }) {
     // Overs/RR only make sense against a single innings; on a two-innings
     // match the per-innings cards below carry them instead.
     const single = inns.length === 1 ? inns[0] : null
+    const didNotBat = inns.length > 0 && inns.every(i => i.didNotBat)
     return (
       <div
         className={`px-3 sm:px-6 py-4 flex flex-col ${align === 'right' ? 'items-end text-right' : 'items-start text-left'} gap-1`}
@@ -345,6 +354,9 @@ function MatchHeader({ game, innings }) {
           >
             {scores.join(' & ')}
           </div>
+        )}
+        {didNotBat && (
+          <div className="font-mono text-[11px] text-pb-faint tracking-wide2" data-testid="side-did-not-bat">Did not bat</div>
         )}
         {single?.oversStr && (
           <div className="font-mono text-[10px] text-pb-faint tracking-wide2">
@@ -432,12 +444,14 @@ function ClaimButton({ row, onClaim }) {
 // BetterSocials' SC3 Dashboard share-image template lays it out — the
 // bowling figures of whichever team bowled at them, labelled by that
 // opponent's name. Two of these side by side is the whole scorecard.
-function TeamCard({ label, teamName, opponentName, won = false, batting = [], bowling = [], inningsTotal, fmtName = n => n, canManage = false, onClaim }) {
+function TeamCard({ label, teamName, opponentName, won = false, batting = [], bowling = [], inningsTotal, fmtName = n => n, canManage = false, onClaim, onEditExtras = null, hatTrickIds = [] }) {
   const batted = batting
     .filter(r => !r.did_not_bat)
     .sort((a, b) => (a.batting_position ?? 999) - (b.batting_position ?? 999))
   const dnb = batting.filter(r => r.did_not_bat)
   if (!batted.length && !dnb.length && !bowling.length) return null
+  // This side never batted in the match: its players are listed, nothing is scored.
+  const sideDidNotBat = inningsTotal?.did_not_bat === true
 
   const extras = inningsTotal?.extras ?? null
   const batsRuns = inningsTotal?.runs ?? batted.reduce((s, r) => s + (r.runs ?? 0), 0)
@@ -445,12 +459,12 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
   const wickets = inningsTotal?.runs != null
     ? inningsTotal.wickets
     : batted.filter(r => !r.not_out && r.dismissal_type).length
-  const score = fmtScore(total, wickets)
+  const score = sideDidNotBat ? null : fmtScore(total, wickets)
   // Overs faced = the innings' own overs from the feed when present, else the
   // sum of the opponent's bowling figures bowled at this team.
   const innOvers = inningsTotal?.overs
   const totalBalls = innOvers != null ? oversToBalls(innOvers) : sumOversBalls(bowling)
-  const oversStr = ballsToOversStr(totalBalls)
+  const oversStr = sideDidNotBat ? '' : ballsToOversStr(totalBalls)
   // Clean overs display (no trailing ".0") + run rate for the total row.
   // Empty when there are no overs at all, so the total row just shows the score.
   const oversDisplay = totalBalls > 0
@@ -480,6 +494,9 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
             </div>
           </div>
         </div>
+        {sideDidNotBat && (
+          <div className="font-mono text-[11px] tracking-wide2 text-pb-faint shrink-0" data-testid="card-did-not-bat">DID NOT BAT</div>
+        )}
         {score != null && (
           <div className="font-mono font-bold text-[22px] sm:text-[26px] pb-num leading-none shrink-0" style={{ color: won ? 'var(--pb-positive)' : 'var(--pb-accent)' }}>
             {score}
@@ -514,6 +531,9 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                   </td>
                   <td className="py-2 pr-5 font-mono text-[12px] whitespace-nowrap max-sm:hidden" style={{ color: 'var(--pb-faint)' }}>
                     {row.not_out ? 'not out' : fmtDismissal(row.dismissal_type, row.caught_behind)}
+                    {row.dismissal_corrected && (
+                      <span className="text-pb-faintest ml-1.5" title="Entered by the club from its scorebook">(club)</span>
+                    )}
                   </td>
                   <td className="py-2 px-3 text-right w-12">
                     <span
@@ -547,14 +567,23 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              {extras != null && extras > 0 && (
-                <tr className="pb-hairline-t">
+            {!sideDidNotBat && <tfoot>
+              {((extras != null && extras > 0) || onEditExtras) && (
+                <tr className="pb-hairline-t" data-testid="extras-row">
                   <td className="py-1.5 pl-5 pr-3 font-mono text-[11px] text-pb-faint" colSpan={2}>
                     Extras
                     {extrasStr && <span className="text-pb-faintest ml-1.5">{extrasStr}</span>}
+                    {inningsTotal?.extras_corrected && (
+                      <span className="text-pb-faintest ml-1.5" title="Entered by the club from its scorebook">(club figure)</span>
+                    )}
+                    {onEditExtras && (
+                      <button type="button" onClick={onEditExtras} data-testid="edit-extras" aria-label="Edit extras"
+                        className="ml-2 font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-accent transition-colors">
+                        EDIT
+                      </button>
+                    )}
                   </td>
-                  <td className="py-1.5 px-3 font-mono text-[13px] text-pb-faint text-right">{extras}</td>
+                  <td className="py-1.5 px-3 font-mono text-[13px] text-pb-faint text-right">{extras ?? 0}</td>
                   <td colSpan={3} />
                 </tr>
               )}
@@ -570,7 +599,7 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                 <td className="py-2 px-3 font-mono font-bold text-pb-text text-right pb-num">{score ?? '—'}</td>
                 <td colSpan={3} />
               </tr>
-            </tfoot>
+            </tfoot>}
           </table>
         </div>
       )}
@@ -608,6 +637,10 @@ function TeamCard({ label, teamName, opponentName, won = false, batting = [], bo
                         : <span className="text-pb-text font-semibold">{fmtName(row.player_name) || '—'}</span>
                       }
                       {row.is_fill_in && <FillInBadge />}
+                      {row.player_id && hatTrickIds.includes(row.player_id) && (
+                        <span data-testid="hat-trick-tag" className="ml-1.5 font-mono text-[9px] tracking-wide2 px-1.5 py-0.5 rounded"
+                          style={{ color: 'var(--pb-amber)', border: '1px solid currentColor' }}>HAT-TRICK</span>
+                      )}
                       {canManage && <ClaimButton row={row} onClaim={onClaim} />}
                     </td>
                     <td className="py-2 px-3 font-mono font-semibold text-[13px] text-right" style={{ color: 'var(--pb-text)' }}>{fmtOvers(row.overs)}</td>
@@ -985,10 +1018,13 @@ export default function MatchScorecard() {
   // edited from Manual entries).
   const canEditFow = hasCapability(CAP.MANAGE_MANUAL_ENTRIES)
   const [editingFow, setEditingFow] = useState(false)
+  const [editingExtras, setEditingExtras] = useState(false)
+  const [editingDismissals, setEditingDismissals] = useState(false)
   const [notPlayedKey, setNotPlayedKey] = useState(0)
   const [premiersKey, setPremiersKey] = useState(0)
   const [claimTarget, setClaimTarget] = useState(null)
   const [existingPlayers, setExistingPlayers] = useState([])
+  const side = () => orgId || readClubSlug() || user?.club_id || undefined
 
   useEffect(() => {
     // Always DB-first → Grassroots fallback for live/unsynced (api.getScorecard);
@@ -997,11 +1033,14 @@ export default function MatchScorecard() {
     // Whose side to read the match from: the club in the link, else the club the
     // visitor was last browsing. The server only honours it for a club that
     // played in the game, so a stale one is ignored rather than trusted.
-    api.getScorecard(gameId, orgId || readClubSlug())
+    // A signed-in club member who came from neither (an admin screen remembers no club) reads it
+    // from their own club's side: a shared fixture is otherwise read from whichever club synced it
+    // first, and that club's side shows none of this club's own corrections or hat-tricks.
+    api.getScorecard(gameId, side())
       .then(setGame)
       .catch(e => setError(e.message))
       .finally(() => setLoading(false))
-  }, [gameId])
+  }, [gameId, user?.club_id])
 
   // The owning club: from the scorecard payload itself when the game is ours
   // in the DB, else the legacy ?org= param some links still carry. Drives name
@@ -1068,7 +1107,7 @@ export default function MatchScorecard() {
       teamName: t.batting_team || `INNINGS ${i + 1}`,
       // Numbered only when the order is known: "Innings 1" is a claim about
       // who batted first that an imported scorebook cannot back.
-      label: orderKnown ? `INNINGS ${i + 1}` : 'INNINGS',
+      label: t.did_not_bat ? 'NO INNINGS' : (orderKnown ? `INNINGS ${i + 1}` : 'INNINGS'),
     }
   })
   const orderKnownNote = !orderKnown && cards.length > 1
@@ -1100,7 +1139,7 @@ export default function MatchScorecard() {
           clubName={orgData?.name}
           adminClubName={user?.club_name}
           canEdit={canEditFow}
-          onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+          onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
         />
 
         <PremiershipBanner gameId={gameId} orgId={effectiveOrgId} refreshKey={premiersKey} />
@@ -1110,7 +1149,7 @@ export default function MatchScorecard() {
         {canManage && !game.is_manual && (
           <HiddenFillInNames
             gameId={gameId}
-            onChanged={() => api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})}
+            onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
           />
         )}
 
@@ -1145,12 +1184,29 @@ export default function MatchScorecard() {
                 fmtName={fmtName}
                 canManage={canManage}
                 onClaim={setClaimTarget}
+                onEditExtras={canEditFow && !game.is_manual ? () => setEditingExtras(true) : null}
+                hatTrickIds={game.hat_trick_player_ids || []}
               />
             ))}
           </div>
         )}
 
+        {/* A how-out the synced card left blank or has wrong, typed from the club's scorebook. */}
+        {canEditFow && !game.is_manual && innings.length > 0 && (
+          <p className="mt-3 text-[12px] text-pb-dim" data-testid="edit-dismissals-line">
+            How-out blank or wrong on the card?{' '}
+            <button type="button" onClick={() => setEditingDismissals(true)} data-testid="edit-dismissals"
+              className="font-mono text-[10px] tracking-wide2 text-pb-faint hover:text-pb-accent transition-colors">
+              EDIT HOW OUT
+            </button>
+          </p>
+        )}
+
         <FieldingSection fielding={game.fielding ?? []} fmtName={fmtName} />
+        <HatTrickPanel
+          gameId={gameId}
+          onChanged={() => api.getScorecard(gameId, side()).then(setGame).catch(() => {})}
+        />
         <FallOfWicketsSection
           fow={game.fall_of_wickets ?? []}
           fmtName={fmtName}
@@ -1171,7 +1227,29 @@ export default function MatchScorecard() {
           onClose={() => setEditingFow(false)}
           onSaved={() => {
             setEditingFow(false)
-            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
+          }}
+        />
+      )}
+
+      {editingExtras && (
+        <ExtrasEditor
+          gameId={gameId}
+          onClose={() => setEditingExtras(false)}
+          onSaved={() => {
+            setEditingExtras(false)
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
+          }}
+        />
+      )}
+
+      {editingDismissals && (
+        <DismissalEditor
+          gameId={gameId}
+          onClose={() => setEditingDismissals(false)}
+          onSaved={() => {
+            setEditingDismissals(false)
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />
       )}
@@ -1184,7 +1262,7 @@ export default function MatchScorecard() {
           onClose={() => setClaimTarget(null)}
           onSaved={() => {
             setClaimTarget(null)
-            api.getScorecard(gameId, orgId || readClubSlug()).then(setGame).catch(() => {})
+            api.getScorecard(gameId, side()).then(setGame).catch(() => {})
           }}
         />
       )}

@@ -15,7 +15,7 @@ function prettyName(slug) {
 
 /**
  * Shown when a public club page can't be displayed. Two variants:
- *  - 'inactive' (403): the club is on BetterCricket but its page is paused.
+ *  - 'inactive' (403): the club is on BetterCricket but its page is archived.
  *  - 'notfound' (404): the slug doesn't match any club. This is the visitor
  *    who typed their own club's name hoping to find it, the moment to pitch
  *    getting them online.
@@ -32,11 +32,11 @@ export default function ClubInactive({ variant = 'inactive', slug, clubName }) {
   const trialHref = name ? `/trial?club=${encodeURIComponent(name)}` : '/trial'
   const primaryHref = isNotFound ? trialHref : contactHref
 
-  const pill = isNotFound ? `Not on ${BRAND} yet` : 'Club page paused'
+  const pill = isNotFound ? `Not on ${BRAND} yet` : 'Club page archived'
   const lead = isNotFound
     ? (name ? `No page for ${name}` : `Not on ${BRAND}`)
     : 'This club page is'
-  const gradientWord = isNotFound ? 'yet.' : 'paused.'
+  const gradientWord = isNotFound ? 'yet.' : 'archived.'
 
   const body = isNotFound
     ? `We couldn't find this club on ${BRAND}. If it's yours, get its full playing history online, from your own match data and synced automatically every week.`

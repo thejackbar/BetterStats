@@ -40,8 +40,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.game_status import not_played_game_sql
 from app.services.stat_exclusion_ddl import kept_sql  # a match the club left out of its stats (401)
-from app.services.grade_labels import GRADE_CATEGORIES, categories_for_name, org_grade_category_sets
+from app.services.grade_labels import format_sql_case, GRADE_CATEGORIES, categories_for_name, org_grade_category_sets
 from app.services.summary_only_seasons import held_years_cte, summary_only_seasons_clause
+from app.services import senior_tally
 from app.services.grade_scope import DEFAULT_CATEGORIES, GradeScope, club_default_categories, resolve_scope
 
 STATS = ("runs", "wickets", "matches", "catches")
@@ -68,8 +69,19 @@ def _ids(pids: Iterable) -> list[str]:
     return sorted({str(p) for p in pids if p})
 
 
-async def _unscoped(session: AsyncSession, pids: list[str]) -> dict[str, dict]:
-    """The effective view's season totals — the profile's unfiltered figures."""
+async def _unscoped(session: AsyncSession, org_id, pids: list[str]) -> dict[str, dict]:
+    """The profile's unfiltered figures: the effective view's season totals,
+    raised by the scorecards we hold where CA's season total is short or absent.
+
+    The raise is the profile header's own (``held_topup``), so a club whose
+    seasons are held only as scorecards (Oak Park: nothing from CA between
+    2008/09 and 2023/24) measures milestones on the runs its profiles show.
+    Without it the figure was CA's season rows plus any imported career sheet,
+    and a sheet reconciled down to what the scorecards do not already hold took
+    those runs and wickets with it. Matches are raised to the profile's grid
+    in ``totals_under``, so they are not added here.
+    """
+    from app.services import held_topup  # lazy: held_topup imports aggregations
     rows = await session.execute(text(f"""
         SELECT pss.player_id::text AS pid,
                COALESCE(SUM(pss.runs), 0)    AS runs,
@@ -80,7 +92,17 @@ async def _unscoped(session: AsyncSession, pids: list[str]) -> dict[str, dict]:
         WHERE pss.player_id = ANY({_PIDS})
         GROUP BY pss.player_id
     """), {"pids": pids})
-    return {r["pid"]: {s: int(r[s] or 0) for s in STATS} for r in rows.mappings()}
+    out = {r["pid"]: {s: int(r[s] or 0) for s in STATS} for r in rows.mappings()}
+    if not org_id:
+        return out
+    topups = await held_topup.season_topups_for_players(session, pids, str(org_id))
+    for pid, seasons in topups.items():
+        row = out.setdefault(pid, _empty())
+        for t in seasons.values():
+            row["runs"] += int((t.get("bat") or {}).get("runs") or 0)
+            row["wickets"] += int((t.get("bowl") or {}).get("wickets") or 0)
+            row["catches"] += int((t.get("field") or {}).get("catches") or 0)
+    return out
 
 
 async def _scoped(session: AsyncSession, org_id, pids: list[str],
@@ -130,7 +152,7 @@ async def _scoped(session: AsyncSession, org_id, pids: list[str],
              WHERE bs.player_id = ANY({_PIDS})
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-             WHERE fs.player_id = ANY({_PIDS})
+             WHERE fs.player_id = ANY({_PIDS}) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
             JOIN games ag ON ag.id = ga.game_id
@@ -149,7 +171,7 @@ async def _scoped(session: AsyncSession, org_id, pids: list[str],
     # A season CA gave a total for and the club holds no scorecards for is added
     # back, as the profile does (summary_only_seasons).
     held = held_years_cte(
-        f"{_OURS}{game_scope}", lambda a: f"{a}.player_id = ANY({_PIDS})")
+        f"{_OURS}{scope.held_clause('g.grade_id')}", lambda a: f"{a}.player_id = ANY({_PIDS})")
     rows = await session.execute(text(f"""
         WITH {held}
         SELECT pss.player_id::text AS pid,
@@ -179,7 +201,7 @@ async def totals_under(session: AsyncSession, org_id, pids: Iterable,
     if scope is not None and scope.active:
         got = await _scoped(session, org_id, ids, scope)
     else:
-        got = await _unscoped(session, ids)
+        got = await _unscoped(session, org_id, ids)
     got = await _matches_like_profile(session, org_id, ids, scope, got)
     return {p: got.get(p) or _empty() for p in ids}
 
@@ -229,7 +251,7 @@ async def played_grade_names(session: AsyncSession, org_id, pids: Iterable) -> d
              WHERE bs.player_id = ANY({_PIDS})
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-             WHERE fs.player_id = ANY({_PIDS})
+             WHERE fs.player_id = ANY({_PIDS}) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
              WHERE ga.player_id = ANY({_PIDS})
@@ -256,6 +278,72 @@ async def played_grade_names(session: AsyncSession, org_id, pids: Iterable) -> d
     return out
 
 
+async def left_out_by_player(session: AsyncSession, org_id, pids: Iterable,
+                             scope: GradeScope) -> dict[str, dict]:
+    """``{pid: {"formats": [...], "names": [...]}}`` for players with a game the senior tally leaves out.
+
+    One pass from the players' own rows, as ``played_grade_names`` does it.
+    """
+    ids = _ids(pids)
+    if not ids or not scope.tally_active:
+        return {}
+    fmt = format_sql_case("g")
+    rows = (await session.execute(text(f"""
+        WITH player_games AS (
+            SELECT bi.player_id, bi.game_id FROM v_effective_batting_innings bi
+             WHERE bi.player_id = ANY({_PIDS})
+            UNION
+            SELECT bs.player_id, bs.game_id FROM v_effective_bowling_spells bs
+             WHERE bs.player_id = ANY({_PIDS})
+            UNION
+            SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
+             WHERE fs.player_id = ANY({_PIDS}) AND NOT fs.sub_only
+            UNION
+            SELECT ga.player_id, ga.game_id FROM game_appearances ga
+             WHERE ga.player_id = ANY({_PIDS})
+               AND {kept_sql("ga.game_id", "ga.player_id")}
+        )
+        SELECT pg.player_id::text AS pid,
+               COALESCE(BOOL_OR(g.grade_id = ANY(CAST(:flagged AS uuid[]))), FALSE) AS flagged,
+               ARRAY_AGG(DISTINCT CASE
+                   WHEN g.grade_id = ANY(CAST(:flagged AS uuid[])) THEN NULL
+                   WHEN g.grade_id = ANY(CAST(:base AS uuid[])) THEN NULL
+                   WHEN ({fmt}) = ANY(CAST(:skip AS text[])) THEN ({fmt})
+                   WHEN g.grade_id = ANY(CAST(:only AS uuid[])) THEN CAST(:first AS text) END) AS formats
+          FROM player_games pg JOIN v_effective_games g ON g.id = pg.game_id
+         WHERE {_OURS}
+         GROUP BY pg.player_id
+    """), {
+        "pids": ids, "org": str(org_id), "flagged": [str(i) for i in scope.tally_grade_ids],
+        "base": [str(i) for i in scope._base_excluded_ids],
+        "only": [str(i) for i in scope.tally_format_ids], "skip": list(scope.skip_formats),
+        "first": scope.skip_formats[0] if scope.skip_formats else None,
+    })).mappings()
+    out = {}
+    for r in rows:
+        formats = [f for f in scope.skip_formats if f in (r["formats"] or [])]
+        if formats or r["flagged"]:
+            out[r["pid"]] = {"formats": formats, "names": list(scope.tally_names) if r["flagged"] else []}
+    return out
+
+
+async def senior_left_out(session: AsyncSession, org_id, pid, scope: GradeScope) -> list[dict]:
+    """The games a player's senior figures leave out, one line per reason, for their profile.
+
+    Scorecards only, without the by-grade grid's raise: that adds back matches
+    CA counts and nobody holds a card for, and nothing says those were T20s.
+    """
+    lines = []
+    for kind, sub in scope.left_out_scopes():
+        t = (await _scoped(session, org_id, [str(pid)], sub)).get(str(pid)) or _empty()
+        if not any(t.values()):
+            continue
+        words = (senior_tally.format_words(scope.skip_formats) if kind == "formats"
+                 else list(scope.tally_names))
+        lines.append({"kind": kind, "label": f"{senior_tally.join_words(words)} matches", **t})
+    return lines
+
+
 async def _auto_widen(session: AsyncSession, org_id) -> bool:
     row = (await session.execute(text(
         "SELECT stats_auto_show_played_grades FROM organisations WHERE id = CAST(:o AS uuid)"
@@ -276,7 +364,7 @@ async def profile_totals(session: AsyncSession, org_id, pids: Iterable, *,
     ids = _ids(pids)
     if not ids:
         return {}
-    default = await resolve_scope(session, org_id, hidden_grade_ids=hidden_grade_ids)
+    default = await resolve_scope(session, org_id, hidden_grade_ids=hidden_grade_ids, senior_tally=True)
     widen = default.category_active and await _auto_widen(session, org_id)
     need_played = widen or with_split
     played_names = await played_grade_names(session, org_id, ids) if need_played else {}
@@ -297,7 +385,7 @@ async def profile_totals(session: AsyncSession, org_id, pids: Iterable, *,
     primary: dict[str, dict] = {}
     for key, members in groups.items():
         scope = default if not key else await resolve_scope(
-            session, org_id, list(key), hidden_grade_ids=hidden_grade_ids)
+            session, org_id, list(key), hidden_grade_ids=hidden_grade_ids, senior_tally=True)
         primary.update(await totals_under(session, org_id, members, scope))
 
     out = {pid: {"totals": primary.get(pid) or _empty(), "split": None, "counts": None}
@@ -305,10 +393,20 @@ async def profile_totals(session: AsyncSession, org_id, pids: Iterable, *,
     if not with_split:
         return out
 
+    without = await resolve_scope(session, org_id, list(DEFAULT_CATEGORIES), judge_primary=True,
+                                  hidden_grade_ids=hidden_grade_ids, senior_tally=True)
+    # A club that leaves T20s or a grade out of its senior tally has a second
+    # reason for the two figures to differ, junior or not. Asked of the games
+    # themselves, never inferred from the figures differing: the whole career
+    # reads CA's season totals and the senior one reads scorecards, so the two
+    # can be apart for a player with nothing left out at all.
+    left_out = await left_out_by_player(session, org_id, ids, without)
     split_ids = []
     for pid in ids:
         cs = cats_of(pid)
         if any("junior" in c for c in cs) and any("junior" not in c for c in cs):
+            split_ids.append(pid)
+        elif pid in left_out:
             split_ids.append(pid)
     if not split_ids:
         return out
@@ -317,14 +415,19 @@ async def profile_totals(session: AsyncSession, org_id, pids: Iterable, *,
         await resolve_scope(session, org_id, list(GRADE_CATEGORIES),
                             hidden_grade_ids=hidden_grade_ids))
     without_junior = await totals_under(
-        session, org_id, split_ids,
-        await resolve_scope(session, org_id, list(DEFAULT_CATEGORIES), judge_primary=True,
-                            hidden_grade_ids=hidden_grade_ids))
+        session, org_id, split_ids, without)
     for pid in split_ids:
         w, s, p = with_junior[pid], without_junior[pid], out[pid]["totals"]
         if w == s:
             continue  # nothing junior actually counts towards a figure here
         out[pid]["split"] = {"with_junior": w, "without_junior": s}
+        gone = left_out.get(pid)
+        if gone:
+            # What the smaller figure leaves out, as it reads before "matches".
+            # Absent means junior matches only, which is what it always was.
+            cs = cats_of(pid)
+            out[pid]["split"]["leaves_out"] = senior_tally.left_out_words(
+                junior=any("junior" in c for c in cs), **gone)
         out[pid]["counts"] = ("with_junior" if p == w
                               else "without_junior" if p == s
                               else "club_default")

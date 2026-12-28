@@ -11,7 +11,7 @@ Revises: 307
 """
 from alembic import op
 
-from app.services.invoice_billing_ddl import DOWNGRADE, STATEMENTS
+from app.services.invoice_billing_ddl import DOWNGRADE, ONE_OFF_BACKFILL, STATEMENTS
 
 revision = "308"
 down_revision = "307"
@@ -20,7 +20,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    for stmt in STATEMENTS:
+    for stmt in [*STATEMENTS, *ONE_OFF_BACKFILL]:
         op.execute(stmt)
 
 

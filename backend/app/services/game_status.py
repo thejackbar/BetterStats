@@ -261,6 +261,6 @@ def appearance_counts_as_match(ga: str = "ga", *, for_stats: bool = True) -> str
                 )
                 OR EXISTS (
                     SELECT 1 FROM v_effective_fielding_stats _cf
-                    WHERE _cf.game_id = {ga}.game_id AND _cf.player_id = {ga}.player_id
+                    WHERE _cf.game_id = {ga}.game_id AND _cf.player_id = {ga}.player_id AND NOT _cf.sub_only
                 )
             ){kept})"""

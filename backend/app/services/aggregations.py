@@ -6,7 +6,7 @@ import uuid
 
 from app.services.venue_names import raw_venue_sql, venue_sql
 from app.services import milestone_cache, milestone_rules, milestone_scan
-from app.services.club_grades import club_game_clause, club_game_sql
+from app.services.club_grades import club_game_clause, club_game_ids, club_game_ids_clause, club_game_sql
 from app.services.summary_only_seasons import (
     HISTORICAL_BUNDLE_MATCH_CAP,
     club_player_ids as _club_player_ids,
@@ -131,7 +131,7 @@ def _residual_totals_cte(scope: GradeScope, season_ids, params: dict) -> str:
     season_clause = " AND pss.season_id = ANY(:season_ids)" if season_ids else ""
     # The caller binds `club_player_ids` (see _club_player_ids) beside `org_id`.
     held = _held_years_cte(
-        f"{_OURS_GAMES}{scope.clause('g.grade_id')}",
+        f"{_OURS_GAMES}{scope.held_clause('g.grade_id')}",
         lambda a: f"{a}.player_id = ANY(CAST(:club_player_ids AS uuid[]))")
     return f"""
         {held}, residual_totals AS (
@@ -204,7 +204,7 @@ async def _career_residuals(
     if _scoped(scope):
         params["club_org"] = await _player_org_id(session, player_id)
         held = "WITH" + _held_years_cte(
-            "TRUE" + scope.clause("g.grade_id") + club_game_clause("g"),
+            "TRUE" + scope.held_clause("g.grade_id") + club_game_clause("g"),
             lambda a: f"{a}.player_id = CAST(:pid AS UUID)")
         summary_clause = _summary_only_seasons_clause(scope)
     res = await session.execute(
@@ -362,7 +362,7 @@ def _matches_played_cte(season_clause: str, scope_clause: str,
                  WHERE bs.game_id IN (SELECT id FROM board_games)
                 UNION
                 SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-                 WHERE fs.game_id IN (SELECT id FROM board_games)
+                 WHERE fs.game_id IN (SELECT id FROM board_games) AND NOT fs.sub_only
                 UNION
                 SELECT ga.player_id, ga.game_id FROM game_appearances ga
                  WHERE ga.game_id IN (SELECT id FROM board_games)
@@ -541,7 +541,7 @@ async def _scoped_games_played(
             UNION
             SELECT bs.game_id FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:pid AS UUID)
             UNION
-            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:pid AS UUID)
+            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:pid AS UUID) AND NOT fs.sub_only
             UNION
             -- A bare roster appearance counts as a match played, unless the
             -- fixture was called off (migration 266) or its scorecard shows no
@@ -891,7 +891,7 @@ def _build_recent_games_cte(
             UNION
             SELECT bs.game_id FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:{player_id_param} AS UUID)
             UNION
-            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID)
+            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID) AND NOT fs.sub_only
             UNION
             SELECT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:{player_id_param} AS UUID)
               AND {_KEPT_GA}
@@ -938,7 +938,7 @@ def _build_date_filtered_games_cte(
             UNION
             SELECT bs.game_id FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:{player_id_param} AS UUID)
             UNION
-            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID)
+            SELECT fs.game_id FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:{player_id_param} AS UUID) AND NOT fs.sub_only
             UNION
             SELECT ga.game_id FROM game_appearances ga WHERE ga.player_id = CAST(:{player_id_param} AS UUID)
               AND {_KEPT_GA}
@@ -1133,7 +1133,7 @@ async def get_career_fielding_from_stats(
         game_filter = "AND fs.game_id IN (SELECT game_id FROM date_filtered_games)"
 
     ctes.append(f"""qualifying AS (
-        SELECT fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings, fs.game_id
+        SELECT fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings, fs.game_id, fs.sub_only
         FROM v_effective_fielding_stats fs
         JOIN v_effective_games g ON g.id = fs.game_id
         WHERE fs.player_id = CAST(:pid AS UUID)
@@ -1156,7 +1156,7 @@ async def get_career_fielding_from_stats(
             NULL::bigint AS total_unassisted_run_outs,
             COALESCE(SUM(stumpings), 0) AS total_stumpings,
             COALESCE(SUM(catches + run_outs + stumpings), 0) AS total_dismissals,
-            COUNT(DISTINCT game_id) AS games
+            COUNT(DISTINCT game_id) FILTER (WHERE NOT sub_only) AS games
         FROM qualifying
     """
     result = await session.execute(text(sql), params)
@@ -1271,10 +1271,10 @@ async def get_fielding_leaderboard(
         mp_cte, mp_join, games_expr = _grade_matches_played(
             by_name=False, season_clause="", finals_clause=finals_clause,
             scope_clause=scope_clause, captain_only=captain_only, finals_only=finals_only,
-            own_games="COUNT(DISTINCT fs.game_id)")
+            own_games="COUNT(DISTINCT fs.game_id) FILTER (WHERE NOT fs.sub_only)")
         base = f"""
             WITH fielding_qualifying AS (
-                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings
+                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings, fs.sub_only
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id{captain_join}
                 WHERE g.grade_id = :grade_id{finals_clause}{scope_clause}
@@ -1330,10 +1330,10 @@ async def get_fielding_leaderboard(
         mp_cte, mp_join, games_expr = _grade_matches_played(
             by_name=True, season_clause=season_clause, finals_clause=finals_clause,
             scope_clause=scope_clause, captain_only=captain_only, finals_only=finals_only,
-            own_games="COUNT(DISTINCT fs.game_id)")
+            own_games="COUNT(DISTINCT fs.game_id) FILTER (WHERE NOT fs.sub_only)")
         base = f"""
             WITH fielding_qualifying AS (
-                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings
+                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings, fs.sub_only
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id
                 JOIN grades gr ON gr.id = g.grade_id{captain_join}
@@ -1371,7 +1371,7 @@ async def get_fielding_leaderboard(
             SELECT
                 p.id AS player_id,
                 COALESCE(p.display_name_override, p.name) AS name,
-                COUNT(DISTINCT fs.game_id) AS games,
+                COUNT(DISTINCT fs.game_id) FILTER (WHERE NOT fs.sub_only) AS games,
                 COALESCE(SUM(fs.catches), 0) AS total_catches,
                 COALESCE(SUM(fs.catches_wk), 0) AS total_catches_wk,
                 COALESCE(SUM(fs.catches - fs.catches_wk), 0) AS total_catches_non_wk,
@@ -1400,7 +1400,7 @@ async def get_fielding_leaderboard(
             SELECT
                 p.id AS player_id,
                 COALESCE(p.display_name_override, p.name) AS name,
-                COUNT(DISTINCT fs.game_id) AS games,
+                COUNT(DISTINCT fs.game_id) FILTER (WHERE NOT fs.sub_only) AS games,
                 COALESCE(SUM(fs.catches), 0) AS total_catches,
                 COALESCE(SUM(fs.catches_wk), 0) AS total_catches_wk,
                 COALESCE(SUM(fs.catches - fs.catches_wk), 0) AS total_catches_non_wk,
@@ -1431,7 +1431,7 @@ async def get_fielding_leaderboard(
         matches_cte = _matches_played_cte(season_clause, scope_clause)
         base = f"""
             WITH {residual_cte}, qualifying AS (
-                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings
+                SELECT fs.player_id, fs.game_id, fs.catches, fs.catches_wk, fs.run_outs, fs.stumpings, fs.sub_only
                 FROM v_effective_fielding_stats fs
                 JOIN v_effective_games g ON g.id = fs.game_id
                 JOIN seasons s ON s.id = g.season_id
@@ -1920,12 +1920,19 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
     scope_active = bool(scope and scope.active)
     game_scope_clause = ""
     grade_agg_clause = ""
+    skipped_clause = ""
+    uncounted_clause = None
     if scope_active:
         scope.bind(params)
         # The category half is expressed against the joined `grades` row while
         # the format is still read off each game's own match_format, so the
         # games alias has to be named explicitly.
         game_scope_clause = scope.clause("gr.id", game_alias="g")
+        # The games of an in-scope grade that were a match type the club does
+        # not count towards its senior tally. Empty when it leaves none out.
+        if scope.skip_formats:
+            uncounted_clause = scope.clause("gr.id", "aggregate")
+            skipped_clause = uncounted_clause + scope.skipped_format_clause("g")
         grade_agg_clause = scope.clause("gr.id", "aggregate")
     # A game is this club's when it owns the fixture or is one of the two sides
     # — the same predicate `_club_game_clause` and `iq_trends._ours_clause` use,
@@ -1949,7 +1956,10 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
         scope.clause("pss.grade_id", "aggregate", label_column="pss.grade_label") if scope_active else "")
     return {
         "params": params, "scope_active": scope_active, "without_season_clause": without_season_clause,
-        "game_scope_clause": game_scope_clause, "grade_agg_clause": grade_agg_clause,
+        "game_scope_clause": game_scope_clause, "skipped_clause": skipped_clause,
+        # Named-not-played games come off CA's claim whatever match type they were.
+        "uncounted_clause": game_scope_clause if uncounted_clause is None else uncounted_clause,
+        "grade_agg_clause": grade_agg_clause,
         "club_games_clause": club_games_clause, "season_clause_gr": season_clause_gr,
         "season_clause_pss": season_clause_pss, "season_ids": season_ids,
     }
@@ -1958,7 +1968,7 @@ async def _grid_clauses(session: AsyncSession, org_id, season_id, scope: Optiona
 def _empty_grid_inputs() -> dict:
     return {"season_grade_games": {}, "exact": {}, "season_aggregate": {},
             "manual_by_season": {}, "mixed_seasons": set(), "without_season": 0,
-            "uncounted": {}}
+            "uncounted": {}, "skipped": {}}
 
 
 # The relations the grid reads, by default the effective views. A caller that has already
@@ -1984,7 +1994,7 @@ def _grid_appearances(rels: dict) -> str:
                 WHERE bs.player_id = ANY(CAST(:pids AS uuid[]))
                 UNION
                 SELECT fs.player_id, fs.game_id FROM {rels['fs']} fs
-                WHERE fs.player_id = ANY(CAST(:pids AS uuid[]))
+                WHERE fs.player_id = ANY(CAST(:pids AS uuid[])) AND NOT fs.sub_only
                 UNION
                 SELECT ga.player_id, ga.game_id FROM {rels['ga']} ga
                 WHERE ga.player_id = ANY(CAST(:pids AS uuid[]))
@@ -2279,7 +2289,7 @@ async def _grid_inputs(session: AsyncSession, player_ids: list, org_id, gc: dict
                 UNION SELECT bs.player_id, bs.game_id FROM {rels['bs']} bs
                  WHERE bs.player_id = ANY(CAST(:pids AS uuid[]))
                 UNION SELECT fs.player_id, fs.game_id FROM {rels['fs']} fs
-                 WHERE fs.player_id = ANY(CAST(:pids AS uuid[]))
+                 WHERE fs.player_id = ANY(CAST(:pids AS uuid[])) AND NOT fs.sub_only
             )
             SELECT ga.player_id, gr.season_id AS season_id,
                    {_GRID_GRADE_NAME} AS grade_name,
@@ -2290,7 +2300,7 @@ async def _grid_inputs(session: AsyncSession, player_ids: list, org_id, gc: dict
             WHERE ga.player_id = ANY(CAST(:pids AS uuid[]))
               AND rows.game_id IS NULL
               AND (ga.is_reserve IS TRUE OR {called_off_sql('g')})
-              {club_games_clause}{season_clause_gr}{game_scope_clause}
+              {club_games_clause}{season_clause_gr}{gc["uncounted_clause"]}
             GROUP BY ga.player_id, gr.season_id, {_GRID_GRADE_NAME}
         """),
         params,
@@ -2299,6 +2309,24 @@ async def _grid_inputs(session: AsyncSession, player_ids: list, org_id, gc: dict
         per = out[str(r["player_id"])]["uncounted"].setdefault(_canonical_season(r["season_id"]), {})
         gn = r["grade_name"]
         per[gn] = per.get(gn, 0) + int(r["games"] or 0)
+
+    # LEFT OUT OF THE SENIOR TALLY: matches of an in-scope grade played in a match type the club does
+    # not count (services/senior_tally.py). CA's per-grade claim counts them, so they come off it.
+    if gc.get("skipped_clause"):
+        skipped_rows = await session.execute(
+            text(f"""{appearances}
+                SELECT ap.player_id, gr.season_id AS season_id, {_GRID_GRADE_NAME} AS grade_name,
+                       COUNT(DISTINCT ap.game_id) AS games
+                FROM appearances ap
+                JOIN {rels['games']} g ON g.id = ap.game_id{_GRID_GR_JOIN_AP}{_GRID_GRADE_NAME_JOINS}
+                WHERE TRUE {club_games_clause}{season_clause_gr}{gc["skipped_clause"]}
+                GROUP BY ap.player_id, gr.season_id, {_GRID_GRADE_NAME}
+            """),
+            params,
+        )
+        for r in skipped_rows.mappings():
+            per = out[str(r["player_id"])]["skipped"].setdefault(_canonical_season(r["season_id"]), {})
+            per[r["grade_name"]] = per.get(r["grade_name"], 0) + int(r["games"] or 0)
 
     # The club's own corrections, entered against one season and one grade
     # (Manual Entries -> Adjustments). Additive, so a -1 takes a match off the
@@ -2363,9 +2391,10 @@ def _attribute_cells(gi: dict) -> tuple:
             # CA's own per-grade count is the source of truth, but never below
             # the number of scorecards we actually hold for that grade.
             uncounted = gi.get("uncounted", {}).get(sid, {})
+            skipped = gi.get("skipped", {}).get(sid, {})
             for gn in set(scorecards) | set(exact):
                 held = scorecards.get(gn, 0)
-                claimed = exact.get(gn, 0)
+                claimed = max(exact.get(gn, 0) - skipped.get(gn, 0), 0)
                 # CA counts a 12th man, and a washed-out fixture, about as often as it leaves one
                 # out. Whatever its claim runs past the games we can show were played, up to the
                 # games that do not count, is one of them: take it off, never below what we hold.
@@ -2437,10 +2466,30 @@ _GRID_CACHE_MAX_KEYS = 40
 _GRID_CACHE: dict = {}
 
 
+def forget_grid_cache(org_id=None) -> None:
+    """Drop the remembered roster grid totals, for one club or all.
+
+    The two-minute memory assumes the answer only changes when a sync lands. A
+    write that changes a career in-process (an import's deltas rebuilt, then the
+    milestones measured straight after) must forget it, or the second read is
+    the first read again.
+    """
+    if org_id is None:
+        _GRID_CACHE.clear()
+        return
+    for k in [k for k in _GRID_CACHE if k and k[0] == str(org_id)]:
+        _GRID_CACHE.pop(k, None)
+
+
 def _scope_cache_key(scope: Optional[GradeScope]) -> tuple:
     if scope is None:
         return ("none",)
-    return tuple(repr(getattr(scope, a, None)) for a in GradeScope.__slots__)
+    # The senior tally joins the key only where a club uses it, so every other
+    # club's kept answers keep the key they were stored under.
+    tally = ("tally_active", "skip_formats", "tally_format_ids", "tally_grade_ids",
+             "tally_labels", "tally_names", "_base_excluded_ids")
+    base = tuple(repr(getattr(scope, a, None)) for a in GradeScope.__slots__ if a not in tally)
+    return base + (tuple(repr(getattr(scope, a)) for a in tally) if scope.tally_active else ())
 
 
 async def grid_matches_for_players(
@@ -2450,6 +2499,7 @@ async def grid_matches_for_players(
     season_id: Optional[str] = None,
     scope: Optional[GradeScope] = None,
     rels: Optional[dict] = None,
+    chunk: Optional[int] = None,
 ) -> dict:
     """``{player_id: the by-grade grid's matches total}`` for several players.
 
@@ -2458,8 +2508,10 @@ async def grid_matches_for_players(
     the board's M column and the profile's MATCHES cannot disagree. Same loader
     and same attribution as `get_player_team_breakdown`.
 
-    Done in chunks of `_GRID_CHUNK` ids, and for a roster-sized request remembered
-    briefly (see `_GRID_CACHE_TTL`).
+    Done in chunks of `_GRID_CHUNK` ids (or `chunk`, for a caller that measured a better size), and for a
+    roster-sized request remembered briefly (see `_GRID_CACHE_TTL`). Each chunk carries a fixed cost from
+    the views it reads: the player cards read a whole club in one pass (Applecross, 1,671 players: 12 s in
+    one chunk against 23 s in chunks of 300, same totals).
     """
     ids = list(dict.fromkeys(str(p) for p in (player_ids or [])))
     if not org_id or not ids:
@@ -2477,8 +2529,9 @@ async def grid_matches_for_players(
     missing = [i for i in ids if i not in totals]
     if missing:
         gc = await _grid_clauses(session, org_id, season_id, scope)
-        for i in range(0, len(missing), _GRID_CHUNK):
-            inputs = await _grid_inputs(session, missing[i:i + _GRID_CHUNK], org_id, gc, rels)
+        size = max(1, int(chunk or _GRID_CHUNK))
+        for i in range(0, len(missing), size):
+            inputs = await _grid_inputs(session, missing[i:i + size], org_id, gc, rels)
             for pid, gi in inputs.items():
                 cells, _unknown, unattributed, _left = _attribute_cells(gi)
                 totals[pid] = (sum(sum(c.values()) for c in cells.values()) + sum(unattributed.values())
@@ -2606,7 +2659,7 @@ async def get_player_team_breakdown(
                 WHERE bs.player_id = CAST(:pid AS UUID)
                 UNION
                 SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-                WHERE fs.player_id = CAST(:pid AS UUID)
+                WHERE fs.player_id = CAST(:pid AS UUID) AND NOT fs.sub_only
                 UNION
                 SELECT ga.player_id, ga.game_id FROM game_appearances ga
                 WHERE ga.player_id = CAST(:pid AS UUID)
@@ -2936,7 +2989,7 @@ async def _season_by_season_scoped(
               + await _club_game_clause(session, player_id, params))
     resid_clause = scope.clause("pss.grade_id", "aggregate", label_column="pss.grade_label")
     held = _held_years_cte(
-        "TRUE" + scope.clause("g.grade_id") + club_game_clause("g"),
+        "TRUE" + scope.held_clause("g.grade_id") + club_game_clause("g"),
         lambda a: f"{a}.player_id = CAST(:pid AS UUID)")
     params["club_org"] = await _player_org_id(session, player_id)
     fold = _SEASON_FOLD_CTE.rstrip() + ",\n"
@@ -3010,7 +3063,7 @@ async def _season_by_season_scoped(
                 FROM (
                     SELECT game_id FROM v_effective_batting_innings WHERE player_id = CAST(:pid AS UUID)
                     UNION SELECT game_id FROM v_effective_bowling_spells WHERE player_id = CAST(:pid AS UUID)
-                    UNION SELECT game_id FROM v_effective_fielding_stats WHERE player_id = CAST(:pid AS UUID)
+                    UNION SELECT game_id FROM v_effective_fielding_stats WHERE player_id = CAST(:pid AS UUID) AND NOT sub_only
                     UNION SELECT ga.game_id FROM game_appearances ga
                           JOIN games ag ON ag.id = ga.game_id
                           WHERE ga.player_id = CAST(:pid AS UUID)
@@ -5280,20 +5333,10 @@ async def _club_results(
     self-corrects with the cross-club views) and replaces the retired
     PlayHQ Partner win/loss override.
     """
-    clauses = [
-        """(
-            g.organisation_id = CAST(:org_id AS UUID)
-            OR g.home_org_id = CAST(:org_id AS UUID)
-            OR g.away_org_id = CAST(:org_id AS UUID)
-            OR s.organisation_id = CAST(:org_id AS UUID)
-            OR EXISTS (
-                SELECT 1 FROM game_appearances ga
-                JOIN players p ON p.id = ga.player_id
-                WHERE ga.game_id = g.id AND p.organisation_id = CAST(:org_id AS UUID)
-            )
-        )""",
-    ]
-    params: dict = {"org_id": org_id}
+    # The rule above lives in club_grades.club_game_ids: resolved first and bound, so this reads the club's own
+    # games and not every game on the platform.
+    clauses = [club_game_ids_clause()]
+    params: dict = {"org_id": org_id, "club_game_ids": await club_game_ids(session, org_id)}
     if grade_id:
         clauses.append("""(
             gr.id = CAST(:grade_id AS UUID)
@@ -5436,6 +5479,7 @@ async def get_club_summary(
                     JOIN gg ON gg.id = fs.game_id
                     JOIN players p ON p.id = fs.player_id
                         AND p.organisation_id = CAST(:org_id AS UUID)
+                    WHERE NOT fs.sub_only
                 )
                 SELECT
                     (SELECT COALESCE(SUM(runs), 0) FROM bat)     AS total_runs,
@@ -5511,6 +5555,7 @@ async def get_club_summary(
                     JOIN gg ON gg.id = fs.game_id
                     JOIN players p ON p.id = fs.player_id
                         AND p.organisation_id = CAST(:org_id AS UUID)
+                    WHERE NOT fs.sub_only
                 )
                 SELECT
                     (SELECT COALESCE(SUM(runs), 0) FROM bat)     AS total_runs,

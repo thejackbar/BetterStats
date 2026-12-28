@@ -404,3 +404,24 @@ Asked for: Ryan Carmody (Applecross) has the third most keeper catches and the m
 - **Change.** `held_topup.season_topups_for_players` is the one top-up, batched over `= ANY(CAST(:pids AS uuid[]))`; `season_topups` calls it for one player. `_bowl_delta`: where CA has wickets, runs or balls but no spell count, spells neither decide the raise nor are added. `add_to_bowling` also returns `runs`, and `TopUpNote` says "N wickets" or "N bowling runs conceded" when no spells were added. `player_cards._raise_to_profile` applies the top-up and the grid matches to the snapshot (bat average, bowl average and dismissals recomputed), raise only, logged and skipped on failure.
 - **Not changed.** Leaderboards and Records still read CA's totals for runs, wickets and catches (only their games are raised). Not measured on production: the snapshot's extra cost for a large club (seven batched queries plus the grid loader, which is already cached for roster-sized requests).
 - **Verified.** `backend/verification/verify_card_figures_match_profile.py` (24 checks: the reported shape, a CA spell count that is behind, and no spell count with held wickets ahead; card against `get_player_stats` for matches, runs, wickets, bowling average and dismissals). The control on the previous commit fails 10 of them, including card 2 matches against profile 3 and the note's `{'spells': 3, 'wickets': 0}`. Also passing: `verify_season_split_and_topup.py` (37), `verify_player_cards.py` (764), `verify_compare_bowling_fields.py` (24), `verify_match_coverage.py` (72), `verify_board_games_match_profile.py` (66).
+
+## v9.174.3.1: Player Cards admin stuck on Loading (photo blobs)
+
+- **Symptom.** `/admin/player-cards` sat on "Loading…" for a club with uploaded player photos.
+- **Cause.** `GET /player-cards/settings` (`_payload`) and `club_snapshot`'s `_club_players` each ran `select(Player)` for the whole club, which loads `photo_data`, `hero_photo_data` and `action_photo_data` (up to 8 MB each) for every player. `/settings` builds the snapshot `fresh=True`, so every open pulled the blobs twice; the overview waits on settings, so the whole page hung.
+- **Change.** `player_cards.without_photo_blobs(stmt)` defers the three blob columns with `raiseload=True`; both reads use it. Nothing on these paths reads the bytes, only the URLs.
+- **Verified.** `verify_player_cards.py` 764 passed. A scratch check put 6 MB in each blob on the Cards CC players and called `_payload`: fixed, 0 SELECTs touch a blob column, 0.24 s, 150 MB RSS; control on the previous commit, 2 such SELECTs, 1.75 s, 424 MB RSS for 13 players. It grows with each player's photos.
+
+## v9.174.3.3: Player Cards admin opens on the cached snapshot
+
+- **Symptom.** After v9.174.3.1 the page loaded but was very slow.
+- **Cause.** `GET /player-cards/settings` built `club_snapshot(fresh=True)` on every open, a full cold build each time, and the overview and activity requests wait for it.
+- **Change.** `_payload(..., fresh=False)` on the GET. Writes (`save_settings`, `set_hidden`, specials) already call `forget(org)`, so the payload after a change is still built fresh. Safe because the backend runs one uvicorn process (`scripts/start.sh`); the cache is per process.
+- **Verified.** `verify_player_cards.py` 764 passed. Scratch check: two GETs build once (control: twice); a hide still shows at once. A cold build (first open after an hour or a restart) is still slow; `app/scripts/profile_player_cards_admin.py <slug>` times its steps on the server.
+
+## v9.174.3.4: the card snapshot reads the Analysis grid in one pass
+
+- **Measured on production** (Applecross, 1,671 players, `app/scripts/profile_player_cards_admin.py`, JIT off as the app runs): a cold `club_snapshot` took 49 s. `_FIGURES_SQL` 7 s, `held_topup` three reads of about 2.8 s, and `grid_matches_for_players` about 30 s in six chunks of 300. Each chunk carries a fixed cost from the views (a chunk of 70 still took 2.8 s).
+- **Change.** `grid_matches_for_players(..., chunk=)` takes a per-call chunk size; `_raise_to_profile` passes `len(ids)`. Measured there: 12.1 s in one pass against 23.5 s in chunks of 300, totals checksum identical (45265 over 1,671 players). Other callers keep `_GRID_CHUNK`.
+- **Profiling note.** The first production timings (105 s) came from a script on a bare engine with JIT on; `models/db.py` turns JIT off for the app. The script now uses the app's engine and prints `jit`. A plain `psql` EXPLAIN also runs with JIT on: `SET jit = off` first to see what the app sees.
+- **Verified.** `verify_player_cards.py` 764 passed, `verify_card_figures_match_profile.py` 24 passed, and grid totals agree at chunk 1, 300 and all on both suites' clubs.

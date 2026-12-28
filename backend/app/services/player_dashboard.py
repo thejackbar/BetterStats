@@ -227,7 +227,7 @@ async def _latest_season(db: AsyncSession, club: Organisation, player: Player):
     None when they have no recorded games."""
     scope, auto_shown = await grade_scope.resolve_scope_for_player(
         db, club.id, str(player.id), None,
-        auto_widen=bool(club.stats_auto_show_played_grades),
+        auto_widen=bool(club.stats_auto_show_played_grades), senior_tally=True,
     )
     rows = await get_season_by_season(db, str(player.id), include_prior=False, scope=scope)
     if not rows:

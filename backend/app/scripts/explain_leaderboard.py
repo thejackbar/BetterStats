@@ -128,7 +128,7 @@ async def main(args) -> None:
         hiding = await public_junior_hiding(real, None, org_id, with_players=False)
         scope = await grade_scope.resolve_scope(
             db, org_id, args.categories, formats=None, competitions=None,
-            hidden_grade_ids=hiding.grade_ids)
+            hidden_grade_ids=hiding.grade_ids, senior_tally=True)
 
         started = time.perf_counter()
         if args.board == "batting":

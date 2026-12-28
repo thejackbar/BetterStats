@@ -56,7 +56,7 @@ def _row_filter(scope: Optional[GradeScope], residual_only: bool) -> tuple[str, 
     if residual_only or not active:
         return "", plain
     held = held_years_cte(
-        f"{_OURS}{scope.clause('g.grade_id')}",
+        f"{_OURS}{scope.held_clause('g.grade_id')}",
         lambda a: f"{a}.player_id = ANY(CAST(:club_player_ids AS uuid[]))",
         rels={"bi": "_club_bi", "bs": "_club_bs", "fs": "_club_fs", "ga": "_club_ga", "games": "_club_games"},
     )

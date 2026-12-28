@@ -416,6 +416,9 @@ export function ContactDetailModal({ id, onClose, onSaved }) {
                 {d.complained && <span className="font-mono text-[9px] uppercase text-pb-red border border-pb-red/40 rounded px-1.5 py-0.5">complaint</span>}
                 {d.excluded && <span className="font-mono text-[9px] uppercase text-pb-red border border-pb-red/40 rounded px-1.5 py-0.5">excluded</span>}
               </div>
+              {!d.subscribed && !d.bounced && !d.complained && !d.excluded && (
+                <p className="text-xs text-pb-faint -mt-2 mb-4">Unsubscribed from marketing, still receives account and service emails.</p>
+              )}
 
               {mc && !editing && (
                 <div className="pb-card p-3 mb-4">

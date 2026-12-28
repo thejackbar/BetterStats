@@ -104,7 +104,7 @@ def held_years_cte(games_where: str, player_pred, rels: dict | None = None) -> s
                  WHERE {player_pred('bs')} AND bs.game_id = {held_ids}
                 UNION
                 SELECT fs.player_id, fs.game_id FROM {r_fs} fs
-                 WHERE {player_pred('fs')} AND fs.game_id = {held_ids}
+                 WHERE {player_pred('fs')} AND fs.game_id = {held_ids} AND NOT fs.sub_only
                 UNION
                 SELECT ga.player_id, ga.game_id FROM {r_ga} ga
                  WHERE {player_pred('ga')} AND ga.game_id = {held_ids}

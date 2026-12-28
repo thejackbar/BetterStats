@@ -418,3 +418,7 @@ The three functions the ownership audit still flagged outside its baseline, plus
 The ownership audit now passes with no new and no stale entries.
 
 Proof: `verify_shared_fixture_misc.py` 11 passed; against the previous commit 6 passed and 5 failed (the shared-game checks; the 6 are controls and "never us" checks). `verify_iq_opponent_lineup` 60, `verify_iq_player_vs_us` 35, `verify_opponent_name_match` 17, `verify_milestone_grade_schemes` 56, `verify_milestone_scheme` 38, `verify_upcoming_milestones` 24, `verify_milestone_lens` 34, `verify_records_cache` all OK, `verify_trial_summary` 54.
+
+## v9.174.13: Teammates counted names on the sheet
+
+Applecross reported Teammates counting games where a player was picked and then taken off the lineup. `iq_teammates` read every `game_appearances` row for both players. It now applies `appearance_counts_as_match` to the focal player, each teammate and the with/without split, so a withdrawal (`is_reserve` TRUE, no slot), a 12th man and a club's mark drop out. Verified in `verify_sub_fielder_and_teammates.py` section 4 (control fails 4 of 7).

@@ -6,6 +6,7 @@ import {
 } from '../../../components/admin/ui'
 import { DIRECTORY_FIELD_DEFS } from '../bettercomms/segmentFields'
 import { CrudPanes, DetailPane } from './crudShell'
+import OptOutContactsButton from './OptOutContacts'
 import {
   useSegments, RuleBuilder, SegmentListPane, SegmentTitleRow, SegmentRefPicker, segmentKind,
   DefinitionSection,
@@ -70,13 +71,14 @@ export default function InternalSegments() {
               segmentId={s.draft.id}
               memberIds={s.memberIds} inCount={s.total} outCount={s.outCount}
               reachable={s.reachable} otherRoute={s.otherRoute} clubs={s.clubs}
+              notEmailable={s.notEmailable} unsubscribed={s.unsubscribed}
               onChanged={() => { s.reloadStaticMembers(s.draft.id); s.reload() }}
             >
               {(() => {
                 const kind = segmentKind(s.definition.rules.length, s.staticMembers.length)
                 return (
                   <SegmentTitleRow
-                    draft={s.draft} setDraft={s.setDraft} busy={s.busy} total={s.total}
+                    draft={s.draft} setDraft={s.setDraft} busy={s.busy} total={s.total} reachable={s.reachable}
                     onSave={() => s.save('Segment')}
                     saveLabel={s.busy ? 'Saving…' : s.draft.id ? 'Save changes' : 'Save segment'}
                     onDelete={() => s.remove(`Delete "${s.draft.name}"? Emails already sent to it are unaffected.`)}
@@ -89,6 +91,7 @@ export default function InternalSegments() {
                         <Button size="sm" as="a" href={api.commsSegmentExportCsvUrl(s.draft.id)}
                           title="Download this segment's current contacts">Export CSV</Button>
                       )}
+                      {s.draft.id && <OptOutContactsButton segment={s.draft} total={s.reachable} />}
                     </>}
                   />
                 )

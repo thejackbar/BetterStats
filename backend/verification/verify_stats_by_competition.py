@@ -415,6 +415,10 @@ async def main() -> None:
         for _ in range(3):
             for stmt in STATEMENTS:
                 await conn.execute(text(stmt))
+        # Migration 429 adds counts_senior, which list_competitions reads too.
+        from app.services.senior_tally_ddl import STATEMENTS as TALLY
+        for ddl in TALLY:
+            await conn.execute(text(ddl))
         # Migration 315 adds club_competitions.is_junior, which
         # `list_competitions` now reads. The lifespan runs it straight after
         # 283, so the harness does too (the shipped list, not a retyped copy).

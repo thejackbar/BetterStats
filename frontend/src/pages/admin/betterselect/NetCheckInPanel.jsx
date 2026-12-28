@@ -11,6 +11,7 @@ import { useToast } from '../../../contexts/ToastContext'
 import { api } from '../../../lib/api'
 import { CAP } from '../../../lib/capabilities'
 import { Icon, Btn, Segmented } from './ui'
+import MissingPhonesNote from '../../../components/admin/MissingPhonesNote'
 
 export default function NetCheckInPanel({ onChanged }) {
   const { hasCapability, canEditCap } = useAuth()
@@ -168,10 +169,10 @@ export default function NetCheckInPanel({ onChanged }) {
                       <b className="text-pb-text">{cov.with_phone}</b> of <b className="text-pb-text">{cov.total}</b> active players have a mobile on file{cfg.require_pin ? ' and can check themselves in.' : '.'}
                     </div>
                     {cfg.require_pin && noPhone > 0 && (
-                      <div className="mt-2 text-[12.5px] rounded-lg px-3 py-2" style={{ background: 'color-mix(in srgb, var(--pb-amber) 12%, transparent)', color: 'var(--pb-amber)' }}>
+                      <MissingPhonesNote count={noPhone} missing={cov.missing}>
                         {noPhone} player{noPhone === 1 ? '' : 's'} can’t check in without a mobile number.{' '}
                         <a href="/admin/betterselect/players" className="underline">Add numbers</a>, or turn the PIN off.
-                      </div>
+                      </MissingPhonesNote>
                     )}
                     {!cfg.require_pin && (
                       <div className="mt-2 text-[12.5px] text-pb-faintest">

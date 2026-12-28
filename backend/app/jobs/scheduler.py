@@ -1,4 +1,5 @@
 import logging
+import os
 import asyncio
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -174,8 +175,11 @@ async def repair_effective_views():
         logger.info("Effective views: repaired %s", ", ".join(missing))
 
 
-async def sync_all_organisations():
+async def sync_all_organisations(only_midweek: bool = False):
     """Pull each eligible club's recent results.
+
+    `only_midweek` keeps it to the clubs that regularly play Monday to Thursday
+    (services/fixture_spread), for the extra weekday runs.
 
     Runs Sunday and Monday at 03:00 Perth time. Both firings do the same
     thing — fetch the fixtures played since this club's last successful sync —
@@ -198,6 +202,10 @@ async def sync_all_organisations():
 
     async with async_session_maker() as session:
         orgs, skipped = await auto_sync.eligible_clubs(session)
+        if only_midweek:
+            from app.services import fixture_spread
+            flagged = await fixture_spread.midweek_clubs(session, [o.id for o in orgs])
+            orgs = [o for o in orgs if str(o.id) in flagged]
 
     if skipped:
         by_reason: dict[str, int] = {}
@@ -614,6 +622,10 @@ async def send_trial_lifecycle_nudges():
     super-admin-managed flag, not an env var."""
     from app.services import platform_settings as ps
     from app.services import trial_lifecycle
+    from app.services import trial_email_stop
+    if trial_email_stop.LIFECYCLE_EMAILS_STOPPED:
+        logger.info("Trial lifecycle nudge scan skipped: trial emails are stopped")
+        return
     async with async_session_maker() as session:
         try:
             if not await ps.get_trial_nudges_enabled(session):
@@ -817,6 +829,20 @@ async def webinar_upkeep():
         logger.error(f"Webinar reminder sweep failed: {e}")
 
 
+async def comms_entry_snapshots_tick():
+    """Once a day per time zone, just after local midnight: record who is already in each campaign's entry segment, so
+    "only new clubs meeting the criteria" can mean clubs that started qualifying today (services/comms_entry_snapshots).
+    Runs hourly and only acts in the first hour of a campaign's local day."""
+    from app.services import comms_entry_snapshots
+    try:
+        async with async_session_maker() as session:
+            stats = await comms_entry_snapshots.take_all(session)
+        if stats.get("taken"):
+            logger.info("Campaign entry snapshots: %s", stats)
+    except Exception as e:
+        logger.error(f"Campaign entry snapshots failed: {e}")
+
+
 async def comms_campaigns_tick():
     """BetterComms Campaigns: one pass over every active campaign. Enrols clubs that now qualify and
     sends whatever is due. Each campaign is isolated, and a pass acts only on what is due, so a missed
@@ -902,6 +928,23 @@ def start_scheduler():
             minute=0,
             timezone=PERTH,
             id=_job_id,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    # The extra runs for clubs that regularly play Monday to Thursday, early Wednesday and early Friday. Extra
+    # unattended traffic to Cricket Australia, so OFF until BETTERSTATS_MIDWEEK_SYNC=1 is set. Same job as the
+    # weekend runs, so it asks only for what was played since the club's last sync and the cache is rebuilt after.
+    if os.environ.get("BETTERSTATS_MIDWEEK_SYNC", "0") in ("1", "true", "yes"):
+        scheduler.add_job(
+            sync_all_organisations,
+            trigger="cron",
+            kwargs={"only_midweek": True},
+            day_of_week="wed,fri",
+            hour=1,
+            minute=0,
+            timezone=PERTH,
+            id="midweek_results_sync",
             replace_existing=True,
             max_instances=1,
             coalesce=True,
@@ -1088,18 +1131,9 @@ def start_scheduler():
         id="daily_engagement_rescore",
         replace_existing=True,
     )
-    # Self-serve trial onboarding, Phase 16 — daily scan for trial lifecycle
-    # events and onboarding nudges, emailed straight to the club's own admin.
-    # Right after the engagement rescore since it's conceptually adjacent (both read
-    # org_module_subscriptions). No-op unless a super admin has turned it on.
-    scheduler.add_job(
-        send_trial_lifecycle_nudges,
-        trigger="cron",
-        hour=8,
-        minute=0,
-        id="daily_trial_lifecycle_nudges",
-        replace_existing=True,
-    )
+    # Self-serve trial onboarding, Phase 16 — the daily trial lifecycle and onboarding nudge emails
+    # (daily_trial_lifecycle_nudges) are STOPPED and no longer scheduled. See services/trial_email_stop:
+    # nothing automated is emailed to a trial club except a BetterAdmin Campaign.
     # Member self-service portal — daily qualification-expiry + fee-owing
     # reminder emails. Right after the trial nudge job for the same reason
     # (adjacent, low-traffic scans); no-op for every club until a super
@@ -1291,6 +1325,16 @@ def start_scheduler():
         trigger="cron",
         minute="3,13,23,33,43,53",
         id="comms_campaigns_tick",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Campaign entry-segment record, just after each campaign's local midnight (see comms_entry_snapshots_tick).
+    scheduler.add_job(
+        comms_entry_snapshots_tick,
+        trigger="cron",
+        minute=7,
+        id="comms_entry_snapshots_tick",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

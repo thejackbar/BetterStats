@@ -19,6 +19,7 @@
 // reordered goes through the same code path it always did.
 import { createContext, useContext, useEffect, useMemo, Children, cloneElement, isValidElement } from 'react'
 import { usePostLook, veilStyle } from './postLook'
+import { FitGroup } from './fitGroup'
 
 const PostLayerContext = createContext(null)
 
@@ -197,7 +198,14 @@ export function applyOrder(naturalIds, order) {
 // THE ROOT
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function LayerRoot({ style: ownStyle, children, ...rest }) {
+// Every layout's root. It also holds the layout's fitted-text groups
+// (fitGroup.jsx), so rows of the same kind draw at one size on any layout.
+export function LayerRoot(props) {
+  return <FitGroup><LayerRootBody {...props} /></FitGroup>
+}
+LayerRoot.displayName = 'LayerRoot'
+
+function LayerRootBody({ style: ownStyle, children, ...rest }) {
   const ctx = useContext(PostLayerContext)
   // The club's own veil over the background (postLook.js); the layout's fill
   // as it draws it when none is set.

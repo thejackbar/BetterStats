@@ -49,6 +49,14 @@ def _page(title: str, body: str, accent: str = "#243352") -> str:
 </div></body></html>"""
 
 
+# Unsubscribing stops marketing. It cannot stop the emails a person needs to use an account they hold (a sign-in code, a
+# password reset, an invite), and the page says so rather than promising "no more emails".
+_OUTREACH_UNSUB_BODY = (
+    "You won't receive any more marketing emails from BetterCricket. If you have a BetterCricket account or a trial, "
+    "we will still send the account and security emails you need, such as sign-in codes and password resets."
+)
+
+
 async def _unsubscribe(token: str, db: AsyncSession) -> tuple[str, str, str]:
     """Returns (title, body, accent). Idempotent + tolerant of bad tokens."""
     accent = "#243352"
@@ -108,11 +116,15 @@ async def _unsubscribe(token: str, db: AsyncSession) -> tuple[str, str, str]:
         # list it's on (the send gate already skips it, this keeps lists tidy).
         await comms_lists.auto_remove_from_all_lists(db, contact_ids=[contact.id])
         await db.commit()
+        if org and org_is_outreach(org):
+            return ("You're unsubscribed from marketing", _OUTREACH_UNSUB_BODY, accent)
         return ("You're unsubscribed",
                 f"You won't receive any more emails from {club_name}. Changed your mind? Just let them know.",
                 accent)
     # Token valid but no live contact (e.g. a test-send link) — report success
     # rather than reveal that nothing happened.
+    if org and org_is_outreach(org):
+        return ("You're unsubscribed from marketing", _OUTREACH_UNSUB_BODY, accent)
     return ("You're unsubscribed", f"You won't receive any more emails from {club_name}.", accent)
 
 

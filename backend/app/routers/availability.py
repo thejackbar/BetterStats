@@ -55,6 +55,16 @@ def phone_last4(phone: Optional[str]) -> Optional[str]:
     return digits[-4:] if len(digits) >= 4 else None
 
 
+def phone_coverage(players) -> dict:
+    """How many of these players can pass the last-4 PIN, and who cannot.
+
+    `missing` names each player with no usable mobile (id and name, roster
+    order) so the admin screen can list them and open each one to add a number.
+    """
+    missing = [{"id": str(p.id), "name": p.display_name} for p in players if not phone_last4(p.phone)]
+    return {"with_phone": len(players) - len(missing), "total": len(players), "missing": missing}
+
+
 async def dormant_player_ids(db: AsyncSession, club: Organisation) -> set[uuid.UUID]:
     """The club's players who last appeared before its dormancy window opened.
 
@@ -987,7 +997,6 @@ class SelfServiceUpdate(BaseModel):
 
 async def _self_service_payload(db: AsyncSession, club: Organisation) -> dict:
     players = await active_self_service_players(db, club)
-    with_phone = sum(1 for p in players if phone_last4(p.phone))
     return {
         "enabled": bool(club.availability_self_service_enabled),
         "require_pin": bool(club.availability_require_pin),
@@ -1002,7 +1011,7 @@ async def _self_service_payload(db: AsyncSession, club: Organisation) -> dict:
         "token": club.availability_link_token,
         # The link is a frontend route; the admin UI prefixes its own origin.
         "path": f"/playerdash/{club.availability_link_token}" if club.availability_link_token else None,
-        "phone_coverage": {"with_phone": with_phone, "total": len(players)},
+        "phone_coverage": phone_coverage(players),
     }
 
 

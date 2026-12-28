@@ -19,12 +19,16 @@ from app.routers import comms_sequences as comms_sequences_router
 from app.routers import audit as audit_router
 from app.routers import admin_broadcasts
 from app.routers import performance as performance_router
+from app.routers import season_review as season_review_router
+from app.routers import association as association_router
 from app.routers import support_chat as support_chat_router
 from app.routers import product_updates
+from app.routers import revenues as revenues_router
 from app.routers import public_captain_availability
 from app.routers import club_links as club_links_router
+from app.routers import hq_widget as hq_widget_router
 from app.routers import privacy_requests as privacy_requests_router
-from app.routers import card_review, player_games, auth, organisations, players, games, game_fow, game_exclusions, stat_exclusions, webhooks, leaderboard, records, admin, achievements, clubs, club_admin, statlab, yearbooks, award_definitions, images, og_preview, notifications, seo, families, manual_entries, imports, cricketstatz, player_import, usage, fees, fixtures, teams, availability, selection, selection_rules, ladders, iq, public_availability, public_player_register, public_player_cards, player_cards_admin, player_dashboard_admin, public_net_checkin, net_manager, rotation, public_rotation, fines, website, comms, public_comms, public_ses, public_contact, public_trusted_clubs, public_teaser, public_webinar, klubpro_migration, bookmarks, merch, public_square, public_xero, fantasy, public_fantasy, marketing, login_attempts, trial_summary, meta_ads, self_serve_trial, public_self_serve, onboarding_wizard, wizard_analytics, billing, public_stripe, public_billing, discount_coupons, backup_admin, crm, committee, volunteers, qualifications, events, assets, \
+from app.routers import card_review, player_games, auth, organisations, players, games, game_fow, match_corrections, game_exclusions, stat_exclusions, webhooks, leaderboard, records, admin, achievements, clubs, club_admin, statlab, yearbooks, award_definitions, images, og_preview, notifications, seo, families, manual_entries, imports, cricketstatz, player_import, usage, fees, fixtures, teams, availability, selection, selection_rules, ladders, iq, public_availability, public_player_register, public_player_cards, player_cards_admin, player_dashboard_admin, public_net_checkin, net_manager, rotation, public_rotation, fines, website, comms, public_comms, public_ses, public_contact, public_trusted_clubs, public_teaser, public_webinar, klubpro_migration, bookmarks, merch, public_square, public_xero, fantasy, public_fantasy, marketing, login_attempts, trial_summary, meta_ads, self_serve_trial, public_self_serve, onboarding_wizard, wizard_analytics, billing, public_stripe, public_billing, discount_coupons, backup_admin, crm, committee, volunteers, qualifications, events, assets, \
     stripe_connect, public_stripe_connect, public_player_pay, club_payments, member_portal_admin, public_member_portal, public_merch_store, \
     teamwear, public_teamwear, \
     club_diary, social_media, votes, public_votes, roles_activities, club_room, roster, facility_requests, directory, \
@@ -3528,14 +3532,18 @@ async def lifespan(app: FastAPI):
                 id, game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'api'::text AS source,
-                player_name
+                player_name,
+                -- services/game_exclusion_ddl.SUB_ONLY: superseded_ddl re-issues this view with the real
+                -- value later in the lifespan; the column must already be here or that replace fails.
+                FALSE AS sub_only
             FROM fielding_stats
             UNION ALL
             SELECT
                 id, manual_game_id AS game_id, player_id,
                 catches, catches_wk, run_outs, stumpings,
                 'manual'::text AS source,
-                player_name
+                player_name,
+                FALSE AS sub_only
             FROM manual_fielding_stats
         """))
         # Trial lifecycle notifications + onboarding nudges dedupe ledger
@@ -4390,6 +4398,13 @@ async def lifespan(app: FastAPI):
         for _stmt in _JUNIOR_HIDING_DDL:
             await conn.execute(text(_stmt))
 
+        # Migration 429: what a club does not count towards its senior tally.
+        # Same one-copy rule: this list and alembic's 429 both run
+        # services/senior_tally_ddl.STATEMENTS. Must follow the competitions DDL.
+        from app.services.senior_tally_ddl import STATEMENTS as _SENIOR_TALLY_DDL
+        for _stmt in _SENIOR_TALLY_DDL:
+            await conn.execute(text(_stmt))
+
         # Migration 316: hide a player at their own request. Three columns on
         # `players` recording that the person asked. Same one-copy rule: this
         # list and alembic's 316 both run services/player_privacy_ddl.STATEMENTS.
@@ -4661,6 +4676,11 @@ async def lifespan(app: FastAPI):
         from app.services.public_cache_schedule_ddl import STATEMENTS as _PC_SCHEDULE_DDL
         for _stmt in _PC_SCHEDULE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 428: games by grade and grades by season are indexed. Same one-copy rule: this list and
+        # alembic's 428 both run services/club_games_index_ddl.STATEMENTS.
+        from app.services.club_games_index_ddl import STATEMENTS as _CLUB_GAMES_INDEX_DDL
+        for _stmt in _CLUB_GAMES_INDEX_DDL:
+            await conn.execute(text(_stmt))
         # Migration 407: an event registration records adults and kids separately. Same one-copy rule: this
         # list and alembic's 407 both run services/event_headcount_ddl.STATEMENTS.
         from app.services.event_headcount_ddl import STATEMENTS as _EVENT_HEADCOUNT_DDL
@@ -4845,6 +4865,31 @@ async def lifespan(app: FastAPI):
         from app.services.comms_sequence_ddl import STATEMENTS as _COMMS_SEQUENCE_DDL
         for _stmt in _COMMS_SEQUENCE_DDL:
             await conn.execute(text(_stmt))
+        # Migration 419: typed extras, the hat-trick tick and automatic 10 wickets in a match
+        # (match_corrections_ddl). After player_achievements exists (created further up).
+        from app.services.match_corrections_ddl import STATEMENTS as _MATCH_CORRECTIONS_DDL
+        for _stmt in _MATCH_CORRECTIONS_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 425: how a batter was out, typed by the club for a synced match
+        # (dismissal_overrides_ddl). Same one-copy rule as 419.
+        from app.services.dismissal_overrides_ddl import STATEMENTS as _DISMISSAL_OVERRIDES_DDL
+        for _stmt in _DISMISSAL_OVERRIDES_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 426: the Mid Season Review's saved words (season_review_ddl). Same one-copy rule.
+        from app.services.season_review_ddl import STATEMENTS as _SEASON_REVIEW_DDL
+        for _stmt in _SEASON_REVIEW_DDL:
+            await conn.execute(text(_stmt))
+        # Migration 420: BetterAssociation's saved association links (association_sources_ddl).
+        # Same one-copy rule: this and alembic's 420 both run the one list.
+        from app.services.association_sources_ddl import STATEMENTS as _ASSOC_SOURCES_DDL
+        for _stmt in _ASSOC_SOURCES_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 421: BetterAssociation's nominated users (association_access_ddl).
+        # Same one-copy rule: this and alembic's 421 both run the one list.
+        from app.services.association_access_ddl import STATEMENTS as _ASSOC_ACCESS_DDL
+        for _stmt in _ASSOC_ACCESS_DDL:
+            await conn.execute(text(_stmt))
 
         # Migration 392: association socials workspaces (`organisations.workspace_kind`). Same
         # one-copy rule: this and alembic's 392 both run services/association_workspace_ddl.
@@ -4995,6 +5040,36 @@ async def lifespan(app: FastAPI):
         # services/committee_sync_ddl.STATEMENTS.
         from app.services.committee_sync_ddl import STATEMENTS as _COMMITTEE_SYNC_DDL
         for _stmt in _COMMITTEE_SYNC_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 422: why and by whom a contact was opted out on a club's behalf
+        # (services/contact_optout_ddl.STATEMENTS, also run by alembic's 422).
+        from app.services.contact_optout_ddl import STATEMENTS as _CONTACT_OPTOUT_DDL
+        for _stmt in _CONTACT_OPTOUT_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 423: a once-a-day record of who is already in each campaign entry segment at the start of the day
+        # (services/comms_entry_snapshot_ddl.STATEMENTS, also run by alembic's 423).
+        from app.services.comms_entry_snapshot_ddl import STATEMENTS as _ENTRY_SNAPSHOT_DDL
+        for _stmt in _ENTRY_SNAPSHOT_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 427: a campaign is Marketing or Service
+        # (services/comms_campaign_type_ddl.STATEMENTS, also run by alembic's 427).
+        from app.services.comms_campaign_type_ddl import STATEMENTS as _CAMPAIGN_TYPE_DDL
+        for _stmt in _CAMPAIGN_TYPE_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 431: a campaign's optional "Leave when" rule
+        # (services/comms_campaign_leave_ddl.STATEMENTS, also run by alembic's 431).
+        from app.services.comms_campaign_leave_ddl import STATEMENTS as _CAMPAIGN_LEAVE_DDL
+        for _stmt in _CAMPAIGN_LEAVE_DDL:
+            await conn.execute(text(_stmt))
+
+        # Migration 432: the record that a module's trial was cut short
+        # (services/trial_early_end_ddl.STATEMENTS, also run by alembic's 432).
+        from app.services.trial_early_end_ddl import STATEMENTS as _TRIAL_EARLY_END_DDL
+        for _stmt in _TRIAL_EARLY_END_DDL:
             await conn.execute(text(_stmt))
 
         # Migration 298: the crawl re-reads an existing club's associations.
@@ -6649,6 +6724,15 @@ async def lifespan(app: FastAPI):
         _cache_schedule_task.add_done_callback(_BACKGROUND_TASKS.discard)
     except Exception:
         logger.exception("could not start the public cache schedule loop")
+    # The nightly top-up of clubs whose public pages nothing has built (services/public_cache_topup.run_forever).
+    _cache_topup_task = None
+    try:
+        from app.services import public_cache_topup as _pc_topup
+        _cache_topup_task = asyncio.create_task(_pc_topup.run_forever(), name="public_cache_topup")
+        _BACKGROUND_TASKS.add(_cache_topup_task)
+        _cache_topup_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    except Exception:
+        logger.exception("could not start the public cache top-up loop")
     # Apply the super-admin-set CRM sweep cadences (Tier 2 / Tier 3) to the
     # just-started scheduler — the jobs were registered with the defaults, this
     # reconciles them to the persisted values so a restart keeps a custom cadence.
@@ -6671,6 +6755,8 @@ async def lifespan(app: FastAPI):
         _teaser_images_task.cancel()
     if _cache_schedule_task is not None:
         _cache_schedule_task.cancel()
+    if _cache_topup_task is not None:
+        _cache_topup_task.cancel()
     stop_scheduler()
     # Cancelling requests and tasks does not stop their queries in Postgres; end this app's own sessions so a
     # leftover read cannot hold up the next container's boot (services/boot_guard.py).
@@ -6814,6 +6900,7 @@ app.include_router(organisations.router)
 app.include_router(players.router)
 app.include_router(games.router)
 app.include_router(game_fow.router)  # a club types the fall of wickets for its own innings of a synced match
+app.include_router(match_corrections.router)  # a club types an innings' extras and ticks hat-tricks from the match page
 app.include_router(game_exclusions.router)  # a club marks a player as named for a synced game but not having played it
 app.include_router(stat_exclusions.router)  # a club leaves a whole match out of its players' stats (migration 401)
 app.include_router(leaderboard.router)
@@ -6821,6 +6908,8 @@ app.include_router(records.router)
 app.include_router(honours.router)
 app.include_router(webhooks.router)
 app.include_router(performance_router.router)  # Association Socials Performance Tracker (before admin's /admin/* routes)
+app.include_router(season_review_router.router)  # Mid Season Review (clubs, BetterSocials)
+app.include_router(association_router.router)  # BetterAssociation saved links, grades and weekends (before admin's /admin/* routes)
 app.include_router(admin.router)
 app.include_router(social_media.router)   # BetterSocials media library + brand kit
 app.include_router(achievements.router)
@@ -6872,9 +6961,11 @@ app.include_router(admin_broadcasts.router)  # Super-admin messages on the club 
 app.include_router(support_chat_router.admin_router)   # Help window identity (Chatwoot)
 app.include_router(support_chat_router.public_router)  # Chatwoot agent bot webhook (secret in the path)
 app.include_router(product_updates.router)  # Super-admin: daily product update (Stop switch, log)
+app.include_router(revenues_router.router)  # Revenues: named super admins only (auth/revenue_access)
 app.include_router(club_links_router.router)  # Super Admin: link clubs so Club Admins can switch between them
 app.include_router(privacy_requests_router.router)  # Super Admin: find a person, download the PDF of what we hold about them
 app.include_router(meta_ads.router)  # Meta Ads HQ dashboard (super-admin) — BetterCricket's own ad spend
+app.include_router(hq_widget_router.router)  # Meta Ads HQ phone widget feed (read only, X-Widget-Token, 404 when unset)
 app.include_router(self_serve_trial.router)  # Self-serve club trial registration (internal, flag-gated — see docs/self-serve-trial-onboarding-plan.md)
 app.include_router(public_self_serve.router)  # Public self-serve trial registration (unauthenticated, same flag — the /trial ad-campaign landing page)
 app.include_router(onboarding_wizard.router)  # Club onboarding wizard (flag-gated — see docs/self-serve-trial-onboarding-plan.md Phase 15)

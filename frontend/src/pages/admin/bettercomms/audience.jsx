@@ -139,7 +139,9 @@ export function matchesUnsubscribed(c, mode) {
 // the bounce moment instead ("Bounced on …"). Returns '' when we know neither, so
 // callers can leave the title off rather than show an empty tooltip.
 export function unsubscribedTitle(c) {
-  if (c.unsubscribed_at) return `Unsubscribed on ${formatDateTime(c.unsubscribed_at)}`
+  if (c.unsubscribed_at) {
+    return `Unsubscribed on ${formatDateTime(c.unsubscribed_at)}${c.unsubscribe_reason ? `. ${c.unsubscribe_reason}${c.unsubscribed_by ? ` (${c.unsubscribed_by})` : ''}` : ''}`
+  }
   if (c.bounced && c.bounced_at) return `Bounced on ${formatDateTime(c.bounced_at)}`
   return ''
 }

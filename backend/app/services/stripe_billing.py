@@ -393,7 +393,13 @@ async def _upsert_invoice(db: AsyncSession, org: Organisation, invoice: dict, no
         row = BillingInvoice(organisation_id=org.id, stripe_invoice_id=stripe_invoice_id)
         db.add(row)
     row.stripe_subscription_id = _invoice_subscription_id(invoice)
+    was_paid = row.status == "paid"
     row.status = invoice.get("status") or "open"
+    if row.status == "paid" and row.paid_at is None:
+        # An old payment replayed without Stripe's time keeps NULL: "now" would
+        # move it into the wrong year.
+        paid_epoch = (invoice.get("status_transitions") or {}).get("paid_at")
+        row.paid_at = epoch_to_datetime(paid_epoch) or (None if was_paid else now)
     row.amount_due = invoice.get("amount_due") or 0
     row.amount_paid = invoice.get("amount_paid") or 0
     row.currency = invoice.get("currency") or "aud"

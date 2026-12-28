@@ -1,5 +1,5 @@
 import { formatSeason } from '../lib/cricketFormat'
-import { CATEGORY_LABELS, TOGGLEABLE_CATEGORIES, scopeNote } from '../lib/gradeCategories'
+import { CATEGORY_LABELS, TOGGLEABLE_CATEGORIES, scopeNote, notSeniorNote, boardNotSenior } from '../lib/gradeCategories'
 import {
   FilterPillRow, competitionOptions, gradeTypeOptions, matchFormatOptions,
 } from './GradeFilterPills'
@@ -54,6 +54,10 @@ export default function SeasonSelector({
   // What the club counts when no grade type is picked, so "All" can say what it
   // actually leaves out instead of quietly dropping a club's juniors.
   defaultCategories = null,
+  // What the club leaves out of its senior tally. Passed only by a page whose
+  // figures follow that rule (a match list does not), and null where the page
+  // has a picked grade of its own.
+  notSenior = null,
   showGradeTypeFilter = false,
   showMatchFormatFilter = false,
 }) {
@@ -94,6 +98,11 @@ export default function SeasonSelector({
         'Grade Type',
       )
     : null
+
+  const tallyNote = notSeniorNote(boardNotSenior(notSenior, {
+    categories: gradeType ? [gradeType] : defaultCategories,
+    matchFormat, grade: selectedGrade, competition,
+  }))
 
   return (
     <div className="space-y-1.5">
@@ -313,6 +322,7 @@ export default function SeasonSelector({
         renders while something is actually excluded, so a club with only senior
         grades never reads about a filter that is doing nothing. */}
     {(note || defaultNote) && <p className="text-[11px] text-pb-faint">{note || defaultNote}</p>}
+    {tallyNote && <p className="text-[11px] text-pb-faint" data-testid="senior-tally-note">{tallyNote}</p>}
     </div>
   )
 }

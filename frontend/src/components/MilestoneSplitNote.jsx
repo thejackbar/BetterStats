@@ -20,9 +20,11 @@ export function milestoneSplitText(m) {
   const n = (v) => `${Number(v || 0).toLocaleString()}${unit ? ` ${unit}` : ''}`
   const w = split.with_junior
   const wo = split.without_junior
-  if (m.counts === 'with_junior') return `Includes junior matches · ${n(wo)} without them`
-  if (m.counts === 'without_junior') return `Excludes junior matches · ${n(w)} with them`
-  return `${n(w)} with junior matches · ${n(wo)} without`
+  // "junior", or "junior and T20" at a club whose senior tally leaves T20s out.
+  const what = split.leaves_out || 'junior'
+  if (m.counts === 'with_junior') return `Includes ${what} matches · ${n(wo)} without them`
+  if (m.counts === 'without_junior') return `Excludes ${what} matches · ${n(w)} with them`
+  return `${n(w)} with ${what} matches · ${n(wo)} without`
 }
 
 export default function MilestoneSplitNote({ m, className = '' }) {
@@ -32,7 +34,7 @@ export default function MilestoneSplitNote({ m, className = '' }) {
     <span
       data-testid="milestone-split"
       className={`block font-mono text-[10px] text-pb-dim tracking-wide2 ${className}`}
-      title="Worked out from the player's own record: the same milestone counted with and without the junior matches they played."
+      title="Worked out from the player's own record: the same milestone counted with and without the matches named here."
     >
       {t}
     </span>

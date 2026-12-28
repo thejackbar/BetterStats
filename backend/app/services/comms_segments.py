@@ -133,19 +133,31 @@ DIR_CLUB_FIELDS = {"club_state", "association", "country", "directory_status", "
 # 7 days", "expired in the last month"). A club with no tracked trial has no
 # number, so it can never be swept into either by a bound alone.
 DIR_TRIAL_FIELDS = {"trial_status", "trial_days_left", "trial_days_since_expiry"}
+# Where ONE module's trial stands at the club, read live off that module's own subscription
+# rows. ``trial_status`` answers for the club as a whole (its latest end date across every
+# module), so it cannot see a club whose BetterStats trial was ended while the others run on.
+# The rule value is "<billable module>:<state>", e.g. "core:in_trial".
+DIR_MODULE_TRIAL_FIELDS = {"module_trial"}
+MODULE_TRIAL_STATES = ("in_trial", "expired", "none", "ended_early")
+# Pick-one club fields that take "is not" (op ``neq``) as well as "is". Every one is a fact
+# about the club, so the negation is "every other club": see ``_negate``. A yes/no field
+# already has its opposite as a value and a multi-select is "any of", so neither is here.
+DIR_NEGATABLE_FIELDS = {"trial_status", "module_trial", "customer_status",
+                        "directory_status", "club_state", "association", "country"}
 # Numeric club-level metrics: page views / distinct visitors (from the same
 # UTM-resolved usage_events attribution the Club Directory + engagement score
 # use) and the cached engagement score. gte/lte only (no strict < / >
 # — mirrors the Club Directory's own engagement-score filter).
 DIR_METRIC_FIELDS = {"page_views", "distinct_visitors", "engagement_score"}
 DIRECTORY_FIELDS = (DIR_YESNO_FIELDS | DIR_CLUB_FIELDS | DIR_METRIC_FIELDS
-                    | DIR_TRIAL_FIELDS | DIR_PICK_FIELDS | DIR_TEASER_FIELDS)
+                    | DIR_TRIAL_FIELDS | DIR_PICK_FIELDS | DIR_TEASER_FIELDS | DIR_MODULE_TRIAL_FIELDS)
 # Directory fields that need the linked MarketingClub joined in (visited_page
 # correlates a usage_events row on marketing_clubs.utm_code; the trial/demo
 # fields read marketing_clubs columns; the metric fields read/join off it too).
 _DIR_MC_FIELDS = {"club_state", "association", "country", "directory_status", "customer_status",
                   "is_subscriber", "trial_kind", "is_trialing", "requested_trial", "had_demo",
-                  "visited_page", "primary_admin"} | DIR_METRIC_FIELDS | DIR_TRIAL_FIELDS | DIR_DEAL_FIELDS
+                  "visited_page", "primary_admin"} | DIR_METRIC_FIELDS | DIR_TRIAL_FIELDS | DIR_DEAL_FIELDS \
+    | DIR_MODULE_TRIAL_FIELDS
 # Directory fields that read the CUSTOMER Organisation the prospect converted
 # into (joined via marketing_clubs.existing_org_id): customer_status reads its
 # subscription_status, is_subscriber its live Stripe subscription id, trial_kind
@@ -442,6 +454,60 @@ _STAT_COLUMN = {
 }
 
 
+def matching_where(club_id):
+    """Who MATCHES, for showing a segment on screen: every contact of the club except people who asked to be
+    taken off the public site. Unlike ``sendable_where`` it keeps the unsubscribed, bounced, complained and
+    suppressed, so a segment still lists a person after they opted out and the screen can say they will not be
+    emailed. NEVER use it to decide who to send to: every send, campaign and entry segment keeps
+    ``sendable_where`` (the default of every function below)."""
+    return [CommsContact.organisation_id == club_id, *_not_removed_person()]
+
+
+async def sendable_ids(session: AsyncSession, contacts) -> set:
+    """Of these contacts, the ids that ``sendable_where`` would let through. Evaluated from the rows themselves plus
+    one batched look at the global suppression list and at archived clubs, so it agrees with the SQL gate for the
+    same people."""
+    ok = [c for c in contacts if c.subscribed and not c.bounced and not c.complained and not c.excluded]
+    if not ok:
+        return set()
+    suppressed: set = set()
+    emails = sorted({(c.email or "").lower() for c in ok if c.email})
+    for i in range(0, len(emails), 5000):
+        suppressed.update((await session.execute(
+            select(func.lower(EmailSuppression.email)).where(func.lower(EmailSuppression.email).in_(emails[i:i + 5000])))).scalars().all())
+    club_ids = sorted({c.marketing_club_id for c in ok if c.marketing_club_id}, key=str)
+    archived: set = set()
+    if club_ids:
+        mc = aliased(MarketingClub)
+        archived = set((await session.execute(
+            select(mc.id).where(mc.id.in_(archived_club_ids()), mc.id.in_(club_ids)))).scalars().all())
+    return {c.id for c in ok if (c.email or "").lower() not in suppressed and c.marketing_club_id not in archived}
+
+
+def service_where(club_id):
+    """The send gate for a SERVICE campaign: functional emails about a person's account and trial, with no promotion.
+
+    It is ``sendable_where`` minus the marketing unsubscribe (``subscribed``): a person who unsubscribed from marketing
+    can still be sent a purely functional email. Everything that means the address is not safe to write to still stops
+    it: a hard bounce, a spam complaint, an exclusion, the global suppression list, and a person hidden at their own
+    request. Only a campaign a person has marked Service uses this; every other send uses ``sendable_where``."""
+    return [
+        CommsContact.organisation_id == club_id,
+        CommsContact.bounced.is_(False),
+        CommsContact.complained.is_(False),
+        CommsContact.excluded.is_(False),
+        ~exists().where(func.lower(EmailSuppression.email) == func.lower(CommsContact.email)),
+        *_not_removed_person(),
+        *_club_not_archived(),
+    ]
+
+
+def _gate(club_id, sendable_only: bool, service: bool):
+    if not sendable_only:
+        return matching_where(club_id)
+    return service_where(club_id) if service else sendable_where(club_id)
+
+
 def sendable_where(club_id):
     """The always-on send gate shared with routers/comms.py: subscribed, not
     bounced / complained / excluded per club, and not on the global suppression
@@ -454,7 +520,26 @@ def sendable_where(club_id):
         CommsContact.excluded.is_(False),
         ~exists().where(func.lower(EmailSuppression.email) == func.lower(CommsContact.email)),
         *_not_removed_person(),
+        *_club_not_archived(),
     ]
+
+
+def archived_club_ids():
+    """The Clubs Directory rows whose BetterCricket club has been archived, as a sub-query of ids.
+
+    Archiving is how a club is taken off the platform, usually because it asked to be, so it is the one place
+    "this club is gone" is recorded. Read live, never stored: restoring the club (or the club registering again,
+    which un-archives it) makes its people sendable again with nothing to undo."""
+    mc, o = aliased(MarketingClub), aliased(Organisation)
+    return select(mc.id).join(o, o.id == mc.existing_org_id).where(o.archived_at.is_not(None))
+
+
+def _club_not_archived():
+    """Nobody at an archived club is sent anything: a campaign, a one-off email or a service email. A contact with
+    no club (a club's own members, a club-less outreach contact) is untouched. Aliased sub-query for the same
+    reason as ``_not_removed_person``."""
+    return [or_(CommsContact.marketing_club_id.is_(None),
+                CommsContact.marketing_club_id.not_in(archived_club_ids()))]
 
 
 def _not_removed_person():
@@ -579,6 +664,12 @@ def _trial_condition(rule: dict, trials):
         if v == "none":
             # No trial row at all (never onboarded, or converted / removed).
             return ~has_trial
+        if v == "ended_early":
+            # No trial running at the club now, and at least one module's trial was cut short
+            # and not given back since. Overlaps "expired" and "none"; see _module_trial_condition.
+            from app.services import trial_early_end
+            return and_(~func.coalesce(and_(has_trial, or_(open_ended, days >= 0)), false()),
+                        trial_early_end.early_end_exists(MarketingClub.existing_org_id))
         return None
 
     n = _num(val)
@@ -597,6 +688,54 @@ def _trial_condition(rule: dict, trials):
     return None
 
 
+def _module_trial_condition(rule: dict):
+    """A WHERE clause for "Module trial": where ONE billable module's trial stands at the club.
+
+    The value is ``"<module>:<state>"``. The module is a billable key (``core``, ``select``, ``socials``,
+    ``admin``, ``iq``, ``fantasy``); BetterAdmin is several entitlement keys that trial together, and it is
+    running if any of them is. The state is the same three ``trial_status`` has, by the same reading
+    (``club_trial_window.days_left_sql``; a trial row with no end date is running):
+
+      in_trial   a trial row for the module whose end has not passed
+      expired    a trial row for the module, and none of them still running
+      none       no trial row for the module at all (never trialled it, bought it, or it was removed)
+
+    Correlated EXISTS on the club's organisation, so it needs the MarketingClub join and nothing else. An
+    unknown module or state returns None, like every other vocabulary field."""
+    from app.auth.modules import BILLABLE_MODULES, STATUS_TRIAL, expand_billing_module
+    from app.models.db import OrgModuleSubscription
+    module, _, state = _vocab((rule or {}).get("value")).partition(":")
+    if module not in BILLABLE_MODULES or state not in MODULE_TRIAL_STATES:
+        return None
+    keys = list(expand_billing_module(module))
+    m = aliased(OrgModuleSubscription)
+    mine = [m.organisation_id == MarketingClub.existing_org_id, m.module_key.in_(keys), m.status == STATUS_TRIAL]
+    on_record = exists().where(*mine)
+    running = exists().where(*mine, or_(m.trial_ends_at.is_(None),
+                                         club_trial_window.days_left_sql(m.trial_ends_at) >= 0))
+    if state == "in_trial":
+        return running
+    if state == "expired":
+        return and_(on_record, ~running)
+    if state == "ended_early":
+        # Not one of the three that split every club: it overlaps "expired" (the end date was
+        # moved back) and "none" (the module was removed). It is the only state that says the
+        # trial was CUT SHORT, read off the record services/trial_early_end keeps.
+        from app.services import trial_early_end
+        return and_(~running, trial_early_end.early_end_exists(MarketingClub.existing_org_id, keys))
+    return ~on_record
+
+
+def _negate(rule: dict, cond):
+    """Apply "is not" (op ``neq``) to a pick-one club field's condition: every club the "is" form does
+    NOT match. NULL-safe, so a club the "is" form cannot answer for (no trial row, no customer org) counts
+    as not matching and is therefore IN the "is not" audience. A condition that resolved to nothing (an
+    unpicked or unknown value) stays nothing: it is never turned into "everyone"."""
+    if cond is None or (rule or {}).get("op") != "neq" or (rule or {}).get("field") not in DIR_NEGATABLE_FIELDS:
+        return cond
+    return ~func.coalesce(cond, false())
+
+
 def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_tokens=None):
     """A WHERE clause for one directory (outreach) field. ``cust`` is the aliased
     customer Organisation (joined via the marketing club's existing_org_id), only
@@ -611,6 +750,8 @@ def _directory_condition(rule: dict, cust, visits=None, trials=None, teaser_toke
     op = (rule or {}).get("op")
     if field in DIR_TRIAL_FIELDS:
         return _trial_condition(rule, trials)
+    if field in DIR_MODULE_TRIAL_FIELDS:
+        return _module_trial_condition(rule)
 
     if field == "exported":
         return CommsContact.marketing_club_id.isnot(None) if _yes(val) else CommsContact.marketing_club_id.is_(None)
@@ -894,10 +1035,11 @@ def directory_rules_allowed(club) -> bool:
     return org_is_outreach(club)
 
 
-async def build_query(session: AsyncSession, club, definition: dict):
-    """A SELECT of the matching, sendable CommsContact rows for this club."""
+async def build_query(session: AsyncSession, club, definition: dict, *, sendable_only: bool = True, service: bool = False):
+    """A SELECT of the matching CommsContact rows for this club: the sendable ones by default (every send path),
+    or everyone who matches when ``sendable_only`` is False (screens that show a segment)."""
     rules = [r for r in ((definition or {}).get("rules") or []) if r and r.get("field") in ALL_FIELDS]
-    q = select(CommsContact).where(*sendable_where(club.id))
+    q = select(CommsContact).where(*_gate(club.id, sendable_only, service))
 
     # A directory rule reaching a club's own audience can only be a hand-made
     # request — no club-facing screen can build one. FAIL CLOSED rather than
@@ -1013,7 +1155,7 @@ async def build_query(session: AsyncSession, club, definition: dict):
     pairs = []
     for rule in rules:
         if rule["field"] in DIRECTORY_FIELDS:
-            cond = _directory_condition(rule, cust, visits, trials, teaser_tokens)
+            cond = _negate(rule, _directory_condition(rule, cust, visits, trials, teaser_tokens))
             # A _DIR_MC_FIELDS condition is a fact about a PROSPECT CLUB. The
             # MarketingClub join is LEFT OUTER (so an OR branch on a contact-level
             # field — emailed, contact_is — still sees a contact with no linked
@@ -1111,7 +1253,7 @@ async def _segment_member_ids(session: AsyncSession, segment_id) -> list:
     )).scalars().all())
 
 
-async def _resolve_segment_union(session: AsyncSession, club, ids, seen) -> list[CommsContact]:
+async def _resolve_segment_union(session: AsyncSession, club, ids, seen, sendable_only: bool = True, service: bool = False) -> list[CommsContact]:
     """The union of the audiences of the given segments, as contact ROWS, resolved
     RECURSIVELY (each referenced segment carries its own rules, static set AND its
     own include/exclude refs) with a cycle guard: an id already being resolved in
@@ -1128,19 +1270,21 @@ async def _resolve_segment_union(session: AsyncSession, club, ids, seen) -> list
             continue
         static = await _segment_member_ids(session, seg.id)
         rows = await resolve_contacts(session, club, seg.definition or {},
-                                      static_ids=static, _seen=seen | {sid})
+                                      static_ids=static, _seen=seen | {sid}, sendable_only=sendable_only, service=service)
         for c in rows:
             by_email.setdefault(c.email, c)
     return list(by_email.values())
 
 
 async def resolve_contacts(session: AsyncSession, club, definition: dict,
-                           *, static_ids=None, _seen=frozenset()) -> list[CommsContact]:
+                           *, static_ids=None, _seen=frozenset(), sendable_only: bool = True, service: bool = False) -> list[CommsContact]:
     """The audience: the UNION of the rule matches, the frozen hand-picked (static)
     set AND the audiences of any INCLUDED segments, MINUS the audiences of any
     EXCLUDED segments.
 
-    Every source passes sendable_where, so a suppressed contact can never leak.
+    Every source passes sendable_where by default, so a suppressed contact can never leak. A screen that SHOWS
+    a segment passes ``sendable_only=False`` to see everyone who matches, flagged unsubscribed or not; nothing
+    that sends ever does.
     Exclusion wins over inclusion — a contact in both an included and an excluded
     segment is removed — because exclusions are applied last. A pure-static segment
     resolves to its static set alone; a definition with no rules, no static set and
@@ -1159,29 +1303,29 @@ async def resolve_contacts(session: AsyncSession, club, definition: dict,
     # to those alone rather than to everyone ∪ them.
     by_email: dict = {}
     if _has_active_rules(definition) or not (static_ids or incl):
-        q = await build_query(session, club, definition)
+        q = await build_query(session, club, definition, sendable_only=sendable_only, service=service)
         for c in (await session.execute(q.order_by(CommsContact.email))).scalars().all():
             by_email.setdefault(c.email, c)
     if static_ids:
         sq = (select(CommsContact)
-              .where(*sendable_where(club.id), CommsContact.id.in_(list(static_ids)))
+              .where(*_gate(club.id, sendable_only, service), CommsContact.id.in_(list(static_ids)))
               .order_by(CommsContact.email))
         for c in (await session.execute(sq)).scalars().all():
             by_email.setdefault(c.email, c)
 
     if incl:
-        for c in await _resolve_segment_union(session, club, incl, _seen):
+        for c in await _resolve_segment_union(session, club, incl, _seen, sendable_only, service):
             by_email.setdefault(c.email, c)
 
     if excl and by_email:
-        excluded = {c.id for c in await _resolve_segment_union(session, club, excl, _seen)}
+        excluded = {c.id for c in await _resolve_segment_union(session, club, excl, _seen, sendable_only, service)}
         if excluded:
             by_email = {e: c for e, c in by_email.items() if c.id not in excluded}
     return sorted(by_email.values(), key=lambda c: (c.email or ""))
 
 
 async def count(session: AsyncSession, club, definition: dict, *, static_ids=None,
-                _seen=frozenset()) -> int:
+                _seen=frozenset(), sendable_only: bool = True, service: bool = False) -> int:
     """The size of the audience, counted distinctly. Contacts are unique per
     (org, email), so a distinct id count is the contact count.
 
@@ -1190,14 +1334,15 @@ async def count(session: AsyncSession, club, definition: dict, *, static_ids=Non
     resolve_contacts; the common no-reference case keeps the fast SQL union path."""
     if _include_segment_ids(definition) or _exclude_segment_ids(definition):
         return len(await resolve_contacts(session, club, definition,
-                                          static_ids=static_ids, _seen=_seen))
+                                          static_ids=static_ids, _seen=_seen, sendable_only=sendable_only, service=service))
     subs = []
     if _has_active_rules(definition) or not static_ids:
-        q = await build_query(session, club, definition)
+        q = await build_query(session, club, definition, sendable_only=sendable_only, service=service)
         subs.append(select(q.subquery().c.id))
     if static_ids:
         subs.append(select(CommsContact.id)
-                    .where(*sendable_where(club.id), CommsContact.id.in_(list(static_ids))))
+                    .where(*_gate(club.id, sendable_only, service),
+                           CommsContact.id.in_(list(static_ids))))
     if not subs:
         return 0
     unioned = subs[0] if len(subs) == 1 else subs[0].union(*subs[1:])

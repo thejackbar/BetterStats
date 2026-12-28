@@ -327,6 +327,10 @@ export default function SelfServeTrialModal({ defaultTrialDays, onClose, publicM
   const [checking, setChecking] = useState(false)
   const [verifyError, setVerifyError] = useState('')
   const [verified, setVerified] = useState(false)
+  // Told by the server only once the emailed code is right, so only the owner of the mailbox ever sees it: this address
+  // had unsubscribed from marketing. It gets one optional, unticked line on the terms step. Never blocks registering.
+  const [marketingUnsub, setMarketingUnsub] = useState(false)
+  const [marketingOptIn, setMarketingOptIn] = useState(false)
 
   // The code goes out as soon as the step opens (no extra click), once per
   // email address; "Resend code" is there if it does not arrive.
@@ -340,6 +344,8 @@ export default function SelfServeTrialModal({ defaultTrialDays, onClose, publicM
     setVerifyCode('')
     setVerifyError('')
     setVerified(false)
+    setMarketingUnsub(false)
+    setMarketingOptIn(false)
   }, [adminForm.email])
 
   const sendCode = async () => {
@@ -361,7 +367,8 @@ export default function SelfServeTrialModal({ defaultTrialDays, onClose, publicM
     setChecking(true)
     setVerifyError('')
     try {
-      await calls.checkCode(adminForm.email, verifyCode.trim())
+      const checked = await calls.checkCode(adminForm.email, verifyCode.trim())
+      setMarketingUnsub(!!checked?.marketing_unsubscribed)
       setVerified(true)
       trackFunnelStep('email_verified')
       // Straight on to the next step: nothing left to do on this one.
@@ -480,6 +487,8 @@ export default function SelfServeTrialModal({ defaultTrialDays, onClose, publicM
         password,
         confirm_password: confirmPassword,
         modules: SELECTABLE_MODULES.map((m) => m.key),
+        // Only sent when the line was shown. Absent means the person was never asked.
+        ...(marketingUnsub ? { marketing_opt_in: marketingOptIn } : {}),
         ...(publicMode ? {
           website: honeypot,
           form_started_at: formStartedAtRef.current,
@@ -943,6 +952,24 @@ export default function SelfServeTrialModal({ defaultTrialDays, onClose, publicM
                   </a>
                 </span>
               </label>
+
+              {marketingUnsub && (
+                <div className="pt-2 border-t pb-hairline space-y-1" data-testid="marketing-optin">
+                  <label className="flex items-start gap-2 font-mono text-[11px] text-pb-faint">
+                    <input type="checkbox" className="mt-0.5" checked={marketingOptIn} data-testid="marketing-optin-box"
+                      onChange={(e) => setMarketingOptIn(e.target.checked)} />
+                    <span>
+                      Send me tips for getting the most from my trial, plus occasional BetterCricket news and offers.
+                      Unsubscribe any time. Account and security emails are always sent.
+                    </span>
+                  </label>
+                  <p className="font-mono text-[10px] text-pb-faint pl-6" data-testid="marketing-optin-help">
+                    You unsubscribed from BetterCricket marketing emails before. If you leave this unticked, you will not get marketing.
+                    You will still get account and security emails, such as sign-in codes and password resets, and emails that only help
+                    you set up and use your trial. Your trial works the same either way.
+                  </p>
+                </div>
+              )}
 
               {ackError && <p className="font-mono text-[10px] text-pb-red">{ackError}</p>}
             </div>

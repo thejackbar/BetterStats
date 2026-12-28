@@ -369,13 +369,14 @@ async def main():
         r = await get(f"/players/{P[0]}/stats")
         check("after the back-off a refresh succeeds", r.json()["gen"], 2)
 
-        print("a page older than a day is never served")
+        print("a kept page has no age limit")
         await reset(warm=[P[0]])
         await get(f"/players/{P[0]}/stats")
         FAILING.add("/{player_id}/stats")
-        now[0] += pc.PERSISTED_MAX_AGE_SECONDS + 5
+        now[0] += 90 * 24 * 3600
         r = await get(f"/players/{P[0]}/stats")
-        check("an expired page is not served: the route answers (and fails here)", (r.headers.get("x-kept-page"), r.status_code), (None, 500))
+        check("a page from 90 days ago is served, even while the route behind it fails", (r.headers.get("x-kept-page"), r.status_code), ("hit", 200))
+        await settle(); FAILING.clear()
 
         print("the TTL switches the cache off")
         await reset(warm=[P[0]])

@@ -1062,3 +1062,256 @@ Verification: `verify_club_page_images.py` now 110 checks; the real `_merge` and
 The same editor habit as the picture: `{{club_page_url}}` typed in the copy ("...is now live at {{club_page_url}}") sent the address as plain text. `club_page_images.link_bare_page_url` now turns each such token into `<a href="{{club_page_url}}">{{club_page_url}}</a>` inside `<!--if:club_page_url-->`, so a club with no public page gets no empty link. It skips a token inside a tag, and a token inside an existing link's text (found by comparing the last `<a` with the last `</a>` before it), so hand-built links are untouched. `embed_club_page` runs it and `embed_bare_picture` in turn, and `comms._render_parts` calls that on the body only. The outreach UTM tagging still tags the href, not the visible address.
 
 Verification: `verify_club_page_images.py` is 125 checks, with the real `_merge` and `_body_to_html` lifted by AST: the body as typed in the editor, a plain-text body, no page or picture, a nested-link case, hrefs and single-quoted tokens, email 01 byte for byte, idempotence. The control (functions removed) fails 15.
+
+## Trial sign-up person merge variables (v9.172.14)
+
+Asked for two template variables for a club: the first and last name, and the email address, of the person who signed up for the trial. `{{trial_signup_name}}` and `{{trial_signup_email}}` resolve in order from the self-serve registering admin (the `marketing_club_contacts` row with source `self_serve_trial`, the same first choice the CRM uses to seed a deal's contact), then the club's Primary Club Admin account, then the longest-standing Club Admin. The name is first plus last name from the account, else its display name, else blank; the email always prints when an account exists. A club with no BetterCricket account resolves both to blank. They are outreach-only (BetterCricket context), shown in the editor's variable list from `/merge-variables`, and resolve through the same four places as the trial figures. The editor's sample club shows a made-up person so the layout can be checked.
+
+Verification: `verify_trial_signup_vars.py` (17 checks against a real Postgres, including an email to the club's President rendered through the Campaign send; the control run with the variables not supplied fails 10), plus `verify_comms_sequences.py` (100) and `verify_comms_step_recipients.py` (13) unchanged.
+
+## Editing the sign-up person on a contact (v9.173.5.1)
+
+Reported: editing a contact's `{{trial_signup_name}}` in Comms did not save. The contact record built its `editable` list from every variable in the context, while `update_contact` only keeps `EDITABLE_MERGE_KEYS`, so the trial figures, teaser and club page links (and, from v9.172.14, the sign-up person) showed an input whose value was silently dropped on Save. Two fixes: `editable` is now limited to the keys the save keeps, so computed variables read "(auto)"; and `trial_signup_name` / `trial_signup_email` joined `EDITABLE_MERGE_KEYS`, with a per-contact value winning over the derived one and a blank reverting to it (they have no segment behind them, unlike the trial figures).
+
+Verification: `verify_trial_signup_vars.py` grew to 24 checks, including a PATCH through the route body read back from the database, the preview, test send and a real Campaign send using the edit, and a blank reverting. The control run on the previous `comms.py` fails 6.
+
+## The campaign log (v9.173.6)
+
+Asked for: "view a campaign log to see which clubs and contacts (and which segment they were in) received emails (and which template it was based on) each date providing a full, searchable log (by date, date range, club, contact, template and segment)".
+
+What was built, all on data the engine already writes (no migration):
+
+- **Source.** `comms_sequence_events` (`V`) joined to `comms_sequence_enrolments` (`E`) on `V.enrolment_id`, scoped to `V.sequence_id` and the attempt event types. The row's template is `V.template_name`; the segment that chose the template row is `V.criteria->>'matched_segment'` (null for the step's default row); the segment the club entered through is `E.entry_criteria->>'segment'`. Delivery comes from `_delivery_by_recipient` for the page's sent rows only.
+- **Filters.** `date_from`, `date_to` (yyyy-mm-dd, Perth time, 422 if malformed or reversed), `club` and `contact` (case-insensitive contains; contact matches name or email), `template` and `step` (exact, from the facet lists), `segment` (row segment or entry segment), `result` (sent, failed, skipped; sent includes in-flight "queued"). Anything else is a 422.
+- **Response.** `{total, limit, offset, totals{sent,failed,skipped,clubs,contacts}, timezone, rows, facets{templates,steps,segments}}`. Totals describe the whole filtered set, not the page. Page size capped at 200. The CSV (`/log.csv`) takes the same filters, is capped at 50,000 rows, and is stamped in Perth time with date and time (hh:mm) in separate columns. Follow-up from the user: every on-screen row carries its own date and a 24 hour hh:mm, and everything is Perth time, not the campaign's zone.
+- **Screen.** A Log tab beside Recipients: date presets, from and to dates, club, contact, template, segment, step and result, a summary line, Export CSV, Clear filters, rows grouped under day headings, a row opens the existing history drawer. Rows are wrapping cards, not a table, so 390px does not overflow.
+
+Proof: `backend/verification/verify_comms_campaign_log.py` (30 checks against real Postgres through the shipped route bodies and the real engine; `VERIFY_CONTROL=no_log` removes the routes and fails on the first check) and 13 new checks in `frontend/verification/verify_comms_campaigns_browser.mjs` (every filter on the wire together, day grouping, CSV request and filename, empty state, drawer, 390px).
+
+Two test notes: the heading text is CSS-uppercased so `innerText` is uppercase, and `en-AU` long weekday dates have no comma ("Thursday 10 December 2026").
+
+Follow-up (same release): the two enrolment choices were renamed ("Any club which has ever met the criteria", "Only new clubs meeting the criteria") and the second made the pre-selected default. Browser control run with the default flipped back fails on exactly the new pre-selection check. Also fixed "The 1 clubs that qualify now".
+
+## Activation defaults to only new clubs on the server too (v9.173.6.1)
+
+`ActivateIn.include_existing` now defaults to false, matching the screen's pre-selected choice. Two checks added to `verify_comms_sequences.py` (the model default, and a default activation writing the baseline and emailing nobody today); the control run against the old default fails exactly those two.
+
+## A running campaign can be edited (v9.173.7)
+
+Asked for: "I want to be able to change any element of the Campaign setup at any time." Until now `PUT /{id}` refused an active campaign ("Pause it first") and the Setup tab read only, because enrolled clubs track their place as a step number and changing the steps under them could skip or resend an email.
+
+What changed, and why each piece was needed:
+
+- **Stable step ids.** No migration: `id` lives in the steps JSON. A campaign saved before this reads as `legacy-N`, so its first save keeps every club where it was (checked).
+- **Remap on save.** `remap_next_step` moves each active club with its step. The rule set (follow the waiting step; a removed step hands over to the next surviving later step; never backwards; never a step already attempted) was tightened mid-build after finding that, from position alone, a reorder could put a step a club had already received ahead of it and resend it. The history-based `had` set closes that. The control run (clubs tracked by position) fails on the move, the report and the resend.
+- **Locking.** `run_sequence` holds a row lock on the campaign for its planning transaction; a save takes the same lock. Test: a pass started while a save holds the row waits, then carries on.
+- **No surprise sends.** A new entry segment or a return to rolling writes a baseline unless the person chooses to enrol the clubs that qualify; a schedule change on a recurring campaign marks the already-due cycle as run. Control run without the cycle guard emails both test clubs on the spot.
+- **Reports.** The Steps and templates report groups by step id and keeps a removed step's results.
+- **Screen.** Setup is editable while running or paused; Save changes opens a confirmation that lists what the save does; the existing "Pause" stays as its own action.
+
+Proof: `backend/verification/verify_comms_live_edit.py` (25 checks, real Postgres, real engine passes; `VERIFY_CONTROL=by_position`), `verify_comms_sequences.py` (the old "an active campaign cannot be edited" check is now "can be edited and stays running"), and browser checks in `verify_comms_campaigns_browser.mjs` (confirm text, no request before confirming, ids on the wire, entry choice on the wire, paused still editable, 390px modal). Browser control: the old read-only gate fails the first new check.
+
+Not changed: an ended campaign is still closed, and a completed club is not reopened when an email is added at the end. Those need a decision about whether finished clubs should get new emails.
+
+## Unsubscribe the current contacts of a segment (v9.174.3)
+
+Asked after "how do you exclude all of the contacts of one or more clubs from all future emails and campaigns": the current committee at a club asked never to be emailed by BetterCricket, and future committee members may feel differently. That ruled out a club-level block, so the answer is a one-time opt-out of the people there now.
+
+- **What exists today, found before building.** Per-contact Subscribed switch; a segment can exclude another segment, but only the segments that carry the exclusion are protected, and a club already inside a running campaign keeps being emailed because campaign recipients pass the send gate (`sendable_where`), not the entry segment; the global suppression list is per address and platform-wide.
+- **Built.** `comms_optout.preview` / `apply` over `comms_segments.resolve_contacts` (so it is exactly the people who can be emailed today and a second apply finds nobody), the route with preview/apply and a stale-count guard, `contact_optout_ddl` (two columns), the activity-log entry, the Directory mirror, and the button plus confirm modal.
+- **Migration number.** Written as 420, then renumbered to 422 when `origin/main` turned out to have 420 and 421 (BetterAssociation). Check `origin/main` for the highest number at merge time, as CLAUDE.md says.
+- **Proof.** `backend/verification/verify_comms_optout.py` (20 checks, real Postgres, real engine and route bodies; `VERIFY_CONTROL=noop` opts out nobody and fails 9, including "a campaign still emails the old contacts") and `frontend/verification/verify_segment_optout_browser.mjs` (15 checks: preview request, count and who, nothing applied before confirm, reason and count on the wire, stale 409, nothing-to-do, club screen has no button, 390px). The browser control is the missing button.
+- **Not built.** A "live" club block that follows criteria. Say if it is wanted for clubs that must never be emailed regardless of who sits on the committee.
+
+## A segment keeps listing contacts who have unsubscribed (v9.174.5)
+
+Reported straight after v9.174.3 went out: a "Specific club" segment showed 1 club and 3 contacts, then 0 and 0 once "Unsubscribe these" had been confirmed, so the contacts could not be found again.
+
+- **Cause.** Every segment query started from `sendable_where`, so an opted-out person stopped matching the segment at all. Right for sending, wrong for showing who is in it. The screen already had the Unsubscribed badge, the "reachable by email" figure and an `isSendable` mirror, so it was built for this; only the server withheld the people.
+- **Fix.** A `sendable_only` switch (default True) on `build_query` / `resolve_contacts` / `count`, passed False by the three display endpoints only, plus the figures and screen changes in guide rule 58a. The CSV export deliberately stays sendable-only, because a file can leave the system and be mailed from elsewhere.
+- **Older suites that encoded the old rule.** `verify_audience_clubs` asserts `clubs` means "where an email would land" and that the resolve route passes the FULL audience: kept, with a new `clubs_matching` beside it and the source-text guard updated to the new call. `verify_comms_segments_merge` asserted an unsubscribed contact is never counted "in"; its three counts moved by exactly one (the unsubscribed contact in its fixture) and now also assert `reachable`, which equals the old figure. `out_count` and the send-gate checks are unchanged.
+- **Proof.** `backend/verification/verify_comms_segment_shows_optouts.py` (14 checks on the user's own scenario, a club rule, opt out, show again; `VERIFY_CONTROL=sendable_only` brings back the 0 and 0 and fails 6), the six older segment suites above, and 8 new browser checks in `verify_segment_optout_browser.mjs`.
+
+## Duplicate a campaign (v9.174.8)
+
+Asked for: "the ability to Duplicate an existing Campaign". Modelled on Duplicate for Segments (`duplicate_segment`), but a campaign has a past a segment does not, so the rule is in guide rule 59: copy the setup, never the history. The easy way to get this wrong is a copy that inherits the original's baseline of clubs left alone (the copy would silently never enrol them) or its enrolments; both are asserted absent.
+
+- **Proof.** `backend/verification/verify_comms_duplicate.py` (14 checks on a running campaign with a baseline and send history: setup and steps equal bar ids, fresh step ids, no enrolments, events, baseline or run state, original untouched, "(copy 2)" and copy-of-a-copy names, an ended campaign can be copied, 404 on an unknown id, the copy previews, activates and enrols its own clubs while the original is unchanged; `VERIFY_CONTROL=no_duplicate` fails). Browser checks in `verify_comms_campaigns_browser.mjs` (one POST, opens the copy on Setup, toast, both in the list, ended campaigns too).
+
+## Rename a campaign from its title (v9.174.8.1)
+
+Reported straight after Duplicate shipped: the copy is called "Trial Nurturing (copy)" and the heading, the one thing people try to click, was read-only. The name box in Setup was editable but needs "Save draft" at the bottom, which is easy to miss. The heading is now editable in place and saves on Enter or on clicking away, for any status including ended.
+
+- **Why a separate endpoint.** The full save validates the whole definition, and on a running campaign remaps clubs. Renaming a campaign whose setup is momentarily invalid, or an ended one, should still work, and should touch nothing else.
+- **Proof.** 11 new checks in `backend/verification/verify_comms_duplicate.py` (draft, running, ended; trimmed; same name; 409, 422 twice, 404; `updated_at`, steps, status and enrolments unchanged; `VERIFY_CONTROL=no_rename` fails) and 13 in `verify_comms_campaigns_browser.mjs` (editable title in every state, one request with just the name, the Setup box follows, an unsaved note survives, empty name put back, taken name refused).
+
+## The first email waits for the send time, and "only new" means new today (v9.174.11)
+
+Asked for, after the Trial Nurturing campaign was started before its 17:30 send time and the club that qualified that day was not emailed: when a campaign starts running, check at once whether each club meets the entry criteria today; if the first email is "0 days after the club joins" and the send time is still ahead, send at the send time today, otherwise the next day.
+
+Logic confirmed with the user before building. Their answers: "Only new clubs" must include clubs that started qualifying earlier today (it was leaving them out because its cut-off was the moment of activation); "Any club which has ever met the criteria" stays as it is, because it would email every club that ever qualified; "criteria" means the campaign's entry segment; the same rule applies to every club that newly qualifies later; a later step set to 0 days after the previous email stays immediate. Defaults taken for the rest: next calendar day with no weekend skipping, other steps and recurring campaigns unchanged, clubs already waiting get re-timed.
+
+- **Before.** `compute_due` returned the enrolment instant for any 0-day step, so a first email went out at the next 10 minute pass regardless of the send time.
+- **The hard part.** "Started qualifying today" cannot be read off a segment, which has no history. Options considered: a per-club "first qualified at" ledger (a campaign created today for a long-standing segment would treat every club as new today, a mass email), evaluating the segment as of midnight (only works for the trial-day fields), and a daily record of the segment at the start of the day. The record was chosen because every failure mode leaves clubs out, not in. See guide rule 60 for exactly when it is trusted.
+- **Operational note.** The first record is taken at the next local midnight after deploy, so until then "only new" behaves as before (everyone qualifying now is left alone, and the Preview says so). A campaign has to exist as a draft at midnight to get a record for that day.
+- **Proof.** `backend/verification/verify_comms_first_email_timing.py` (34 checks: the rule at 10:00, 00:00, 17:29:59, exactly 17:30, 17:45 and 23:59, a weekend, Adelaide, a daylight saving change, previous-step and multi-day steps unchanged; the real engine activated before and after the send time with nothing sent early and once on time; a club qualifying at 09:00; the snapshot with each fallback and the nightly job; `VERIFY_CONTROL=old_timing` fails 16 and `VERIFY_CONTROL=no_snapshot` fails 4). The seven older campaign suites keep the old immediate first email through `verification/_legacy_timing.py`. Browser: the Preview checks in `verify_comms_campaigns_browser.mjs` were rewritten around the server's two views (124 checks).
+
+**Correction the same day.** The first cut of the rule sent the email at the NEXT day's send time when the send time had already passed (the user's first wording, and the default taken for the points they did not answer). The user corrected it: if the send time is earlier than the time the campaign launches, clubs that meet the criteria today must be emailed today, as soon as the data the email needs (for example the home page picture) is available, and not delayed until tomorrow. `compute_due` now returns the enrolment instant in that case, and the existing picture hold (`club_page_images.should_hold`, 24 hours from the due time) is what makes "as soon as the data is ready" true. `verify_comms_first_email_timing` grew to 37 checks, including a club held at 18:00 for a picture that is then drawn at 18:20 (sent that evening) and one whose picture never arrives (sent without it after the 24 hour limit); `VERIFY_CONTROL=next_day` (the first version of the rule) fails 9.
+
+## A new send time was not reflected in the Overview (v9.174.11.2)
+
+Reported: the send time of a running campaign was changed from 17:30 to 10:00 in Setup, and the Overview kept saying the next emails go out tomorrow at 17:30.
+
+Two causes, both needed fixing. (1) The server: the Overview reads the stored `next_due_at` of each active enrolment, which only the background pass rewrites (every 10 minutes), and a live save cleared it only for clubs whose step had moved. Now `update_sequence` recomputes it for every active enrolment through `refresh_due_times`. (2) The screen: the campaign detail loaded the Overview once, so even correct data would not show until a refresh; it now reloads on opening the tab and after a Setup save.
+
+Proof: `verify_comms_live_edit.py` (7 new checks: the Overview reports 10:00 at once after a send time change, every waiting club carries the new time, a time zone change and a step delay change move it at once, nothing is sent; `VERIFY_CONTROL=no_refresh` fails 4) and 3 browser checks (a Setup save reads the Overview again and shows the new time without a page refresh).
+
+
+## v9.176.3: a club that registers again starts a rolling campaign afresh
+
+A lapsed club registers onto its old row. A rolling campaign enrolled each club once (cycle `""`) and kept a "leave alone" baseline made at activation, which a club only leaves by stopping qualifying. For an entry segment that describes history (`trial_kind`), neither ever changes, so a returning club was never emailed again. `scan_rolling` now reads the newest completed `self_serve_idempotency_keys` row per club (`latest_registrations`). A registration newer than the baseline row takes the club off the baseline. A registration newer than its latest enrolment stops any active run (remaining steps cancelled) and enrols it with cycle `registered again YYYY-MM-DD` (Perth date). That cycle also keys its own `comms_campaigns` ledger row: `comms_recipients` is unique per (campaign, email), so a second welcome cannot share the first one's row (the suite hit this).
+
+Melville Cricket Club, the report behind this, was not blocked by it in the end: it was enrolled and held waiting for its home page picture.
+
+Proof: `backend/verification/verify_campaign_reregistration.py` 14 passed against real Postgres; `VERIFY_CONTROL=old` (engine blind to registrations) fails the 10 re-entry checks. `verify_comms_sequences.py` still 102 passed.
+
+## v9.176.3.1: the home page picture job reads the latest registration
+
+Melville Cricket Club's welcome sat "Held: waiting for the club's home page" because `club_page_images.candidates` only took clubs with `organisations.created_at` in the last `RECENT_DAYS` (60). A returning club keeps its first `created_at`, so its picture was never drawn and the step would only go out, without it, after `WAIT_HOURS`. The window now uses `GREATEST(created_at, newest completed self_serve_idempotency_keys row)`, and orders by the same. The existing schedule already retries: the picture tick runs just before each campaign pass and the pass re-checks the hold, so no separate retry or re-send is needed once the club is a candidate.
+
+Proof: `backend/verification/verify_club_page_candidates.py` 0 failures against real Postgres; `VERIFY_CONTROL=old` (the previous SQL) fails the returning-club checks. `verify_club_page_images.py` 0 failures.
+
+## v9.177.0: Marketing and Service campaigns, the unsubscribed-admin fallback, the registration choice
+
+Asked: what happens to a Trial Nurturing email meant for the club admin when that admin had unsubscribed from internal email and later registers a trial with the same address. Before this: the Welcome step was logged `skipped | Unsubscribed.`, the club finished the sequence having received nothing, and a club whose contacts had all unsubscribed was never enrolled and nothing was logged. The same unsubscribe flag also meant "no marketing", which cannot be honoured for the emails a person needs to use an account they hold, and the trial nurturing sequence mixes support with marketing. There was no way to tell the two apart.
+
+Built (all of it, as agreed):
+- Campaign type, Marketing (default) or Service, with the Service gate (`service_where`) and a warning and audit entry when Service is chosen. The Log and CSV carry the type per email (stored in `criteria.campaign_type`, so a later change of type does not rewrite history).
+- Marketing fallback to the club's other Club Admins, then its other contacts, with the reason on the email's Log row (rules 64 to 66 in the guide).
+- The "cannot be emailed" report on Recipients and Overview.
+- The /trial choice (rule 67), the `trial_service_only` tag, and the unsubscribe page and contact record wording. The page for BetterCricket emails says marketing stops and account and security emails continue.
+
+Design decisions worth keeping: (1) the unsubscribed person is never emailed by a Marketing campaign, the fallback only widens WHO ELSE at the club gets it; (2) the club participates in both campaigns when it has a declined registrant plus subscribed colleagues: the Marketing campaign emails the colleagues, the Service Only campaign emails the tagged person alone (entry rule on the tag, recipients `segment_contacts`); (3) the opt-in line is on the terms step, after the code check, because the code step auto-advances after 700 ms and the line must not appear before the mailbox is proved; (4) "unticked" and "not asked" are different on the wire (`marketing_opt_in` false versus absent) but behave the same for an unsubscribed address.
+
+Wording shown to the registrant (no dashes): line "Send me tips for getting the most from my trial, plus occasional BetterCricket news and offers. Unsubscribe any time. Account and security emails are always sent."; helper "You unsubscribed from BetterCricket marketing emails before. If you leave this unticked, you will not get marketing. You will still get account and security emails, such as sign-in codes and password resets, and emails that only help you set up and use your trial. Your trial works the same either way." The "emails that only help you set up" clause is only true while a live Service campaign exists.
+
+Known limit: an entry snapshot (`comms_entry_snapshots`) is per segment and day, so a Marketing and a Service campaign that share one entry segment share its "already qualifying at the start of today" record.
+
+Proof (real Postgres, each with a control run that fails): `verify_comms_service_campaigns.py` 46 passed, `VERIFY_CONTROL=no_service_gate` fails 3, `VERIFY_CONTROL=no_fallback` fails 7; `verify_trial_marketing_optin.py` 17 passed, `VERIFY_CONTROL=no_choice` fails 7; `verify_comms_sequences.py` expectations updated for the fallback (an unsubscribed admin's club now goes to its President). Browser: `verify_comms_service_browser.mjs` 24 passed, `verify_trial_marketing_optin_browser.mjs` 11 passed, 390px clean. `verify_admin_contact_list.py` has one failure that predates this change ("the trial countdown resolves too", fails identically on the previous commit).
+
+## v9.177.5: an archived club kept getting Trial Nurturing
+
+Reported 24 Dec 2026: AYC Harlequins Cricket Club asked to be taken off BetterCricket. The club was archived on All Clubs and its Club Admin account deleted, and the admin still received step 4 of Trial Nurturing. Asked: should the campaign or its segment keep checking that the trial is still running, that the club is not archived, and anything else that means the club is no longer active.
+
+Cause: a club is tested against the entry segment once, when it is enrolled. After that `run_sequence` only re-checked the goal and each recipient's own flags (subscribed, bounced, complained, excluded, suppressed). Nothing read `organisations.archived_at`: not the engine, not `sendable_where`, not the segment resolver. Deleting the admin account stopped a `primary_admin` or `club_admins` step (they read live accounts) but not an `all_contacts`, `roles` or `segment_contacts` step, because the person's contact row in the BetterCricket list stays (rule 20: the admin list is upsert only).
+
+Built:
+- `comms_segments.archived_club_ids()` and `_club_not_archived()`, added to `sendable_where` and `service_where` and mirrored in `sendable_ids`. Same aliased sub-query shape as `_not_removed_person`.
+- `comms_sequences.archived_units` and `_end_archived`, run for every active enrolment before the goal check. The run summary gains `archived`.
+- Overview line under the tiles now reads "stopped: the campaign was ended, or the club was archived. Recipients shows which."
+
+Decisions worth keeping:
+1. Archive is the one signal used. It is the house rule for "stop treating this club as live" (rules 20 and 44) and it is a deliberate act by a person.
+2. No continuous re-test of the entry segment. Trial Nurturing enters on "Days left equals 14", true on one Perth day, so every club would leave the next morning.
+3. A finished trial does not end an enrolment. Trial-end steps already skip themselves when the trial ended before the send time, and `trial_end_after` steps are meant for clubs whose trial is over. A campaign that should stop at trial end can use a goal segment ("Trial status is not in trial").
+4. `is_active` is left out of it. It is a separate switch from archiving (see the comment on `Organisation.archived_at`) and whether an inactive club should still be emailed was not asked or checked.
+5. The stopped run is not reopened on restore. A club that registers again is un-archived by the registration and starts afresh through the existing re-registration cycle.
+
+Not built: marking a contact when its Club Admin account is removed from a live club. That person is often also a committee contact from PlayHQ, so it needs a decision first.
+
+Proof: `backend/verification/verify_comms_archived_club.py` 28 passed against real Postgres through the shipped engine, gate and Overview report. `VERIFY_CONTROL=no_archive_check` fails 20, and the same file run against the commit before the fix fails the same 20, including "NOTHING goes to anybody at the archived club" (both of the archived club's contacts were emailed). Still passing: `verify_comms_sequences.py` 102, `verify_comms_service_campaigns.py` 46, `verify_comms_recipients.py` 22, `verify_comms_step_recipients.py` 13, `verify_campaign_reregistration.py` 14, `verify_comms_segment_shows_optouts.py` 14, `verify_comms_optout.py` 20. The Overview wording change is one sentence and was not driven in a browser.
+
+## v9.177.5.1: an archived club still showed a scheduled email
+
+Reported the same day, after v9.177.5 was merged: AYC Harlequins, archived, still showed "Step 5 of 6" with a next email on 26 Dec on the campaign's Recipients tab.
+
+Why: v9.177.5 only ended an archived club's run inside `run_sequence`, so the stored enrolment row (`status`, `next_due_at`) stayed as it was until a pass ran on code that has the check. The Recipients tab prints that stored row. Three ways it stays stale: the new code is merged but not deployed, the ten-minute tick has not come round yet, or the campaign is paused and has no pass at all. In none of them would the email have gone on deployed code, because the check runs before every send, but the screen said it would.
+
+Built: `stop_archived_enrolments` (guide rule 69), called from the archive button and at the start of every tick, and the live read in `reports.recipients`.
+
+Could not be checked from the sandbox: which of the three applied in production. The first thing to confirm there is that the backend container was rebuilt after the merge.
+
+Proof: `verify_comms_archived_club.py` now 38 passed. Against v9.177.5 as merged, the 5 new checks fail (Recipients still shows "Step 2 of 2" with a date; the archive route leaves both runs active; the paused campaign keeps the club). Still passing: `verify_comms_sequences` 102, `verify_comms_service_campaigns` 46, `verify_comms_recipients` 22, `verify_comms_step_recipients` 13, `verify_campaign_reregistration` 14, `verify_comms_live_edit` 32, `verify_comms_campaign_log` 32.
+
+## v9.178.0: the Leave when rule and removing one club
+
+Asked, after the archived-club fix: rather than only a remove button, a campaign should be able to define criteria that are checked before every step email to decide whether the club and its contacts leave the campaign, for example "trial has expired". Optional per campaign. And a "remove club from campaign" button as well.
+
+Built:
+- `leave_segment_id` on the campaign (migration 431, additive, one shared DDL list, lifespan mirror, ORM column). Setup field "Leave when (optional)" with "No rule" as the empty choice.
+- Engine: `leave_units`, `_end_left`, the entry exclusion in `_enrol`, the hold when the segment is gone, the activation check.
+- Removal: `remove_enrolment` in the engine and the route, `removed_keys`, the drawer button with an inline question, `can_remove` and `removed` in the reports.
+
+Decisions worth keeping:
+1. A removal does not end the club's trial. "Stop these emails" and "end my trial" are different requests, and the club that prompted this had a trial that had already expired.
+2. Goal beats leave when both are true in one pass: a club that bought is a win.
+3. A deleted leave segment holds sends. Carrying on without the check could email a club the rule was there to take out. The run note says so and Setup can clear the rule.
+4. The rule is read without the send gate. Under the gate a club whose only matching person had unsubscribed would never be seen to match.
+5. A club that left under the rule stays out when it stops matching, like any other finished run. A club the rule kept OUT at entry is enrolled once it stops matching.
+6. Removal is permanent for that campaign, including across a new registration. There is no "put back" control; if one is wanted it is a separate job.
+7. The Remove button lives in the history drawer, not on the Recipients row, because the whole row is a click target that opens the drawer.
+
+Test note: `verify_comms_archived_club.py` and the new suite step their clocks by two days. A one-day step only reached the next email when the suite happened to run late enough in the Perth day.
+
+Proof, real Postgres through the shipped engine, routes and reports: `verify_comms_leave_rule.py` 39 passed; `VERIFY_CONTROL=no_leave` fails 22; the same file against the commit before the feature fails 31. Still passing: `verify_comms_archived_club` 38, `verify_comms_sequences` 102, `verify_comms_service_campaigns` 46, `verify_comms_recipients` 22, `verify_comms_step_recipients` 13, `verify_campaign_reregistration` 14, `verify_comms_live_edit` 32, `verify_comms_campaign_log` 32, `verify_comms_duplicate` 25, `verify_comms_first_email_timing` 37. `audit_route_access.py` passes with the new route. Browser, production build, API stubbed: `verify_comms_leave_and_remove_browser.mjs` 21 passed (exact bodies on the wire, the has-button and no-button pair, 390px); `verify_comms_campaigns_browser.mjs` 131 passed after its entry-segment selector was narrowed (the new select lists the same segments and comes first). The browser suite was not run against the previous commit because neither control exists there.
+
+Not run: the alembic upgrade itself (the DDL statements were run twice through the suite's harness instead).
+
+## v9.178.1: Module trial, and "is not" on segments
+
+**Asked:** a segment condition for "the club started a trial on every module and only the BetterStats trial was ended", and why a condition could not be set to "is not".
+
+**Why nothing could answer it.** `trial_status` ("Club trial") joins `club_trial_window.trial_window_subquery`, which takes `max(trial_ends_at)` over every trial row the club holds, so a club with BetterStats ended and the rest running reads `in_trial`. `is_trialing` ("Is trialing module") is per module but reads `marketing_clubs.trial_modules`, a list written by the directory and CRM screens that no trial expiry or removal updates. No pick-one field had a negative operator; only the multi-selects with `not_in` did.
+
+**What was built.**
+- `module_trial`: `comms_segments._module_trial_condition`. Value `"<billable module>:<in_trial|expired|none>"`. Correlated EXISTS on `org_module_subscriptions` for the club's organisation, status `trial`, the keys from `expand_billing_module`. Running is "end date not passed, or no end date", by `club_trial_window.days_left_sql`, the same reading `trial_status` uses. Expired is "a trial row exists and none is running". None is "no trial row".
+- `neq`: `comms_segments._negate`, called once in `build_query` around `_directory_condition`, for `DIR_NEGATABLE_FIELDS` = `trial_status`, `module_trial`, `customer_status`, `directory_status`, `club_state`, `association`, `country`.
+- Screen: `segmentFields.jsx` gets `IS_ISNT_OPS`, the `module_trial` field with a new `pair` input (`PairValue`, two selects stored as one string), and shorter `trial_status` labels ("running now", "expired") so they read after either operator. Stored values did not change.
+- No migration. A saved segment is unchanged.
+
+**Things worth knowing.**
+- Removing a module deletes its row (`module_subscriptions.remove_module`), so "removed" is indistinguishable from "bought" and "never trialled" on this field: all three are `none`. "Ended early by moving the end date back" is `expired`. A segment for "trial ended early or removed" is `trial_status is in_trial` AND `module_trial <module> is not in_trial`, which also catches a club that bought the module; add a customer rule to drop those.
+- "Started a trial" (`trial_kind`) reads `organisations.onboarding_method`, so it stays true after expiry and removal.
+- A half-picked pair (`core:`) is no condition, like an unpicked select. Under AND that means the rule narrows to directory clubs and nothing more; it never becomes its opposite under "is not".
+
+**Proof.**
+- `backend/verification/verify_module_trial_and_is_not.py`: 27 passed on a real Postgres. With the previous `comms_segments.py` 23 fail and 4 pass.
+- `frontend/verification/verify_module_trial_rule_browser.mjs`: 18 passed on the production build with the API stubbed (exact rules on the resolve wire, 390px, the club builder offers neither trial field).
+- Still passing: `verify_primary_admin_segment` 109, `verify_comms_segments_merge` 97, `verify_admin_person_segments` 27, `verify_comms_segment_summary` 12, `verify_teaser_pictures_segment` 45, `verify_comms_segment_shows_optouts` 14, `verify_comms_leave_rule` 39, `verify_comms_sequences` 102, `verify_comms_recipients` 22, and `verify_segments_merge_browser.mjs` 53.
+- `verify_club_trial_segments`: 72 passed, 1 failed ("the batched send and the one-at-a-time preview agree for every club"). The same check fails with this change stashed, so it predates it. Not investigated here.
+
+## v9.178.2: the "ended early" trial state
+
+**Asked:** with "Leave when: BetterStats trial expired", every club leaves the campaign the moment its trial ends, so a step timed for n days after the trial never sends. What is wanted is the club whose trial ended before its full period.
+
+**Why it could not be read from what was stored.** Ending a trial early moves `trial_ends_at` back (`set_trial_end_billing`), which is the same row a natural expiry leaves. Comparing the length to the club's default trial days is wrong for an extended trial (`extend_trial_for_org` with `reset_start` gives a shorter fresh run) and impossible for a removed module (`remove_module` deletes the row).
+
+**What was built.**
+- Table `module_trial_early_ends` (organisation, module key, `ended_at`, `how`: `end_moved`, `removed`, `cancelled`). Migration 432, shared DDL list, lifespan mirror, ORM model (so the football database gets it from `create_all`).
+- Writer `trial_early_end.note`, called from `set_trial_end_billing` (running trial, new end earlier than the old one; dated at the new end, or now if that is past), `remove_module` (running trial) and `set_status` (running trial set to cancelled). Added to the caller's session through `object_session(org)`, so it commits or rolls back with the change. It covers the Super Admin PATCH and DELETE on a club's module, the Core cascade, the overrides reconcile, the module action queue's cancel and the club's own cancel, because all of them go through those functions.
+- Reader `trial_early_end.early_end_exists`: a record counts when its date has passed and no row for that module is paid, and no trial row for it ends after the record or is open ended. Extending, restarting, moving the end later or buying therefore clear it with no write.
+- Segment states: `module_trial "<module>:ended_early"` (module not running now, and a counting record for its keys) and `trial_status "ended_early"` (no trial running at the club, and a counting record for any module). The screen lists "ended early" in `TRIAL_STATES`.
+
+**Limits.**
+- Nothing before this release is recorded. A trial ended earlier reads `expired` or `none` as before.
+- A trial that is started with a short length on purpose, then runs out, is not "ended early": nobody moved its end.
+- Pausing a trial is not recorded.
+
+**Proof.**
+- `backend/verification/verify_trial_ended_early.py`: 18 passed on a real Postgres, driving the shipped `module_subscriptions` functions. `VERIFY_CONTROL=no_record` (the writer switched off) fails 6. The DDL is run twice in the harness. The alembic upgrade itself was not run.
+- `frontend/verification/verify_module_trial_rule_browser.mjs`: 20 passed on the production build.
+- Still passing: `verify_module_trial_and_is_not` 27, `verify_comms_leave_rule` 39, `verify_primary_admin_segment` 109, `verify_comms_tier_follows_subscription` 48, `verify_invoice_billing` 103, `verify_lapsed_trial_is_new` 43, `verify_manual_core_checkout` 53, `verify_trial_extension_request` 37, `verify_trial_summary` 54, `verify_trial_days_calendar` 34, `verify_returning_admin_reregister` 27, `verify_segments_merge_browser.mjs` 53.
+- Not run: five suites that need a separate `DATABASE_URL` harness (`verify_association_socials`, `verify_club_teaser_archived`, `verify_directory_note`, `verify_player_kit`, `verify_render_returning_only`).
+
+## v9.178.2.1: "ended early" missed the club screen's own trial update
+
+**Reported:** after deploying v9.178.2, shortening a trial on a club did not make "Module trial: BetterStats ended early" find it. The segment stayed at 0.
+
+**Cause.** v9.178.2 hooked `set_trial_end_billing`, `remove_module` and `set_status`. The club screen (`SuperClubs.jsx`, `applyTrial`) edits trial dates by re-posting the whole trial to `POST /club-admin/super/clubs/{id}/modules/{key}/trial`, which is `start_trial_billing` then `upsert_subscription`. Nothing on that path wrote a record. The v9.178.2 verifier drove `set_trial_end_billing` only, so it passed while the screen's path was uncovered.
+
+**Fix.** `module_subscriptions._note_cut_short`, called from `upsert_subscription` when the row already exists. It records `end_moved` when a running trial is replaced by a trial with the same start (not later than the stored one, with a minute's slack because the screen's date input drops the seconds) and an earlier end, and `cancelled` when a running trial is replaced by a cancelled row. A later start is a fresh trial and records nothing.
+
+**Proof.** `verify_trial_ended_early` now drives the screen's path: 21 passed. With the v9.178.2 `module_subscriptions.py`, 2 fail ("the club screen's trial Update with an earlier end records it" and the segment membership check). Still passing: `verify_comms_tier_follows_subscription` 48, `verify_invoice_billing` 103, `verify_lapsed_trial_is_new` 43, `verify_manual_core_checkout` 53, `verify_trial_extension_request` 37, `verify_trial_summary` 54, `verify_returning_admin_reregister` 27, `verify_trial_days_calendar` 34, `verify_module_trial_and_is_not` 27.
+
+**Not done.** The route was not called over HTTP and the screen was not driven in a browser against a real backend; the proof is the service function the route calls, with the dates shaped as the screen sends them. A trial shortened on v9.178.2 before this fix left no record: it has to be restarted and ended again to match.
+

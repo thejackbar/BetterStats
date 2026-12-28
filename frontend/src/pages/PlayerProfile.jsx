@@ -3491,6 +3491,27 @@ export default function PlayerProfile() {
 
             <TopUpNote batting={batting} bowling={bowling} fielding={fielding} className="-mt-1" />
 
+            {/* Games the club does not count towards its senior tally. They are
+                this player's games all the same, so they get a line each. */}
+            {(data.left_out || []).length > 0 && (
+              <div className="pb-card px-4 py-3" data-testid="left-out">
+                <Label>NOT IN THE SENIOR FIGURES ABOVE</Label>
+                <div className="mt-1.5 space-y-1">
+                  {data.left_out.map(l => (
+                    <div key={l.kind} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-[13px]">
+                      <span className="text-pb-text font-semibold min-w-0 break-words">{l.label}</span>
+                      <span className="font-mono text-[12px] text-pb-dim">
+                        {[[l.matches, 'match', 'matches'], [l.runs, 'run', 'runs'],
+                          [l.wickets, 'wicket', 'wickets'], [l.catches, 'catch', 'catches']]
+                          .map(([v, one, many]) => `${Number(v || 0).toLocaleString()} ${v === 1 ? one : many}`)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Row 2 — Batting */}
             {batting && (
               <div>

@@ -311,6 +311,9 @@ async def _premiership_follow_up(club_id: uuid.UUID, *, was: bool, now: bool) ->
     """
     if was or now:
         await premierships.maybe_reconcile(club_id)
+    # Any change to a hand-entered game can make or unmake 10 wickets in a match (services/match_honours.py).
+    from app.services import match_honours
+    await match_honours.maybe_reconcile(club_id)
 
 
 async def _game_roles(db: AsyncSession, gid: uuid.UUID) -> dict:
@@ -952,6 +955,38 @@ async def update_season_adjustment(
     payload.pop("player_id", None)
     payload.pop("season_id", None)
     payload.pop("grade_id", None)
+
+    # The screen's Edit lets the season and grade be changed, and this route used to drop both
+    # silently, so a correction saved on the wrong grade could not be moved by editing it (Payneham,
+    # Dec 2026). A key that was not sent leaves the field alone; an explicit empty grade clears it
+    # back to "whole season".
+    sent = data.model_fields_set
+    new_season_id, new_grade_id = adj.season_id, adj.grade_id
+    if "season_id" in sent and data.season_id:
+        new_season_id = _to_uuid(data.season_id, "season")
+        if new_season_id != adj.season_id:
+            await _assert_season_in_org(db, new_season_id, club.id)
+    if "grade_id" in sent:
+        new_grade_id = _to_uuid(data.grade_id, "grade") if data.grade_id else None
+    if (new_season_id, new_grade_id) != (adj.season_id, adj.grade_id):
+        if new_grade_id:
+            await _assert_grade_in_season(db, new_grade_id, new_season_id)
+        clash = await db.execute(
+            select(ManualSeasonAdjustment.id).where(
+                ManualSeasonAdjustment.player_id == adj.player_id,
+                ManualSeasonAdjustment.season_id == new_season_id,
+                ManualSeasonAdjustment.grade_id.is_(None) if new_grade_id is None
+                else ManualSeasonAdjustment.grade_id == new_grade_id,
+                ManualSeasonAdjustment.id != adj.id,
+            )
+        )
+        if clash.first():
+            raise HTTPException(
+                status_code=409,
+                detail="An adjustment already exists for this player/season/grade — edit that one instead.",
+            )
+        adj.season_id, adj.grade_id = new_season_id, new_grade_id
+
     for k, v in payload.items():
         setattr(adj, k, v)
     adj.updated_at = datetime.now(timezone.utc)
@@ -2310,6 +2345,36 @@ async def undo_edit(
         f = (await db.execute(select(ManualFieldingStat.player_id).where(ManualFieldingStat.manual_game_id == gid))).scalars().all()
         return {pid for pid in (list(b) + list(o) + list(f)) if pid}
 
+    if table == "import_batches" and action == "set_cut_off":
+        # The last season a career sheet covers, set after upload (services/import_cut_off.py,
+        # scripts/import_sheet_cut_off). Undo puts the earlier cut-off back; the deltas and the
+        # milestones are rebuilt below, after the commit.
+        from app.services import import_cut_off as _cut
+        try:
+            batch = await _cut.undo_cut_off(db, club.id, log, current_user.id)
+        except _cut.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        undo_player_ids |= set(await _cut.batch_player_ids(db, batch.id))
+        await db.commit()
+        from app.services.import_reconcile import reconcile_imported_totals
+        await reconcile_imported_totals(str(club.id))
+        await _recompute_milestones(db, club.id, undo_player_ids)
+        return {"undone": True}
+    if action in ("reclassify_junior_grades", "move_merged_club_games"):
+        # Stored rows put right by scripts/repair_club_figures (services/club_figure_repairs.py).
+        # Either moves figures for the whole club, so every player is recomputed.
+        from app.services import club_figure_repairs as _cfr
+        try:
+            await _cfr.undo(db, club.id, log, current_user.id)
+        except _cfr.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        club_id = club.id  # read before the commit expires it
+        everyone = (await db.execute(select(Player.id).where(Player.organisation_id == club_id))).scalars().all()
+        await db.commit()
+        from app.services.import_reconcile import reconcile_imported_totals
+        await reconcile_imported_totals(str(club_id))
+        await _compute_milestones(db, everyone, club_id, reconcile=True, catch_up=True)
+        return {"undone": True}
     if table == "game_stat_exclusions" and action in ("create", "delete"):
         # A whole match the club left out of its players' stats (services/stat_exclusions.py).
         # Undoing the exclusion counts the match again; undoing "counted again" leaves it out again.
@@ -2613,6 +2678,8 @@ async def undo_edit(
         # Any undo of a game can move a grand final (a flag set, a game back, a game gone), and a
         # club with no finals costs this one cheap check.
         await premierships.maybe_reconcile(club.id)
+        from app.services import match_honours
+        await match_honours.maybe_reconcile(club.id)
     return {"undone": True, **({"removed": removed_refs} if removed_refs else {})}
 
 

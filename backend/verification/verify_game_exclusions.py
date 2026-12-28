@@ -232,6 +232,11 @@ async def grid(key) -> int:
 
 
 async def board(key) -> int | None:
+    # The board serves kept rows. A write route rebuilds them through its `rebuild_after` dependency, which a
+    # direct call to the route body skips, so rebuild them here as that dependency's job does.
+    from app.services import leaderboard_cache
+    leaderboard_cache.schedule_rebuild(ORG)
+    await leaderboard_cache.wait_idle(ORG)
     async with Session() as s:
         rows = await batting_leaderboard(db=s, viewer=None, org_id=str(ORG), season_id=None, grade_id=None, grade_name=None,
                                          limit=50, finals_only=None, captain_only=None, gender=None, overseas=None,

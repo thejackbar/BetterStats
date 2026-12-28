@@ -40,6 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.modules import org_entitled_modules
+from app.services import trial_email_stop
 from app.config.settings import settings as app_settings
 from app.models.db import Organisation, async_session_maker
 from app.services import email_service, milestone_scan
@@ -90,7 +91,37 @@ async def _src_milestone_achieved(session: AsyncSession, org_id, config: dict) -
     """), {"org": str(org_id), "cutoff": cutoff, "cap": MAX_PER_EVENT * 3})).mappings().all()
 
     out = []
+    # A club that leaves T20s or a grade out of its senior tally is told when
+    # THAT figure gets there too, and not told about a total its own profiles
+    # do not show. None, and no change at all, for every other club.
+    senior = await milestone_scan.senior_recently_reached(session, str(org_id), cutoff)
+    for r in (senior or {}).get("reached", [])[:MAX_PER_EVENT]:
+        if not is_displayable(r["type"], r["milestone_value"], scheme):
+            continue
+        stat = _MILESTONE_STAT_LABELS.get(r["type"], r["type"])
+        out.append({
+            "dedupe_key": f"milestone:{r['player_id']}:{r['type']}:{r['milestone_value']}:senior",
+            "title": f"{r['player_name']} reached {r['milestone_value']:,} {stat}"
+                     f" ({milestone_scan.split_label(r)})",
+            "body": milestone_split_body(r),
+            "link": f"/admin/players?player={r['player_id']}",
+            "payload": {"player_id": r["player_id"], "player_name": r["player_name"],
+                        "milestone_type": r["type"], "milestone_value": r["milestone_value"]},
+            "occurred_at": datetime.now(timezone.utc),
+        })
     for r in rows:
+        person = (senior or {}).get("people", {}).get(str(r["player_id"]))
+        split = (person or {}).get("split") or {}
+        stat_key = r["milestone_type"]
+        both = ""
+        if person and split.get("leaves_out"):
+            shown = int(person.get(milestone_scan.STAT_COLUMNS.get(stat_key, ""), 0) or 0)
+            if shown < r["milestone_value"]:
+                continue
+            both = " " + milestone_split_body({"current": shown, "junior_split": {
+                "with_junior": int(split["with_junior"].get(stat_key) or 0),
+                "without_junior": int(split["without_junior"].get(stat_key) or 0),
+                "leaves_out": split["leaves_out"]}})
         # The stored table keeps smaller, retired thresholds (10 matches, 100
         # runs) that no screen draws any more. Announcing one would be telling a
         # club about a milestone its own Records page does not recognise.
@@ -100,7 +131,7 @@ async def _src_milestone_achieved(session: AsyncSession, org_id, config: dict) -
         out.append({
             "dedupe_key": f"milestone:{r['player_id']}:{r['milestone_type']}:{r['milestone_value']}",
             "title": f"{r['player_name']} reached {r['milestone_value']:,} {stat}",
-            "body": f"Passed on {r['achieved_at'].strftime('%-d %b %Y')}.",
+            "body": f"Passed on {r['achieved_at'].strftime('%-d %b %Y')}.{both}",
             "link": f"/admin/players?player={r['player_id']}",
             "payload": {
                 "player_id": str(r["player_id"]),
@@ -124,7 +155,7 @@ def milestone_split_body(r: dict) -> str:
     if not split:
         return body
     w, wo = split["with_junior"], split["without_junior"]
-    return (f"{body} {w:,} including junior matches, "
+    return (f"{body} {w:,} including {split.get('leaves_out') or 'junior'} matches, "
             f"{wo:,} excluding them.")
 
 
@@ -143,7 +174,7 @@ async def _src_milestone_upcoming(session: AsyncSession, org_id, config: dict) -
         # The variant's basis is in its key: it is a different fact from the
         # headline figure reaching the same threshold.
         variant = f":{r['counts']}" if r.get("variant") else ""
-        qualifier = (f" ({milestone_scan.SPLIT_LABELS[r['counts']]})"
+        qualifier = (f" ({milestone_scan.split_label(r)})"
                      if r.get("variant") and r.get("counts") in milestone_scan.SPLIT_LABELS
                      else "")
         out.append({
@@ -582,6 +613,12 @@ async def scan_org(session: AsyncSession, org: Organisation) -> dict:
     club_settings = await notif.club_settings(session, org.id)
     if not club_settings.get("enabled", True):
         return stats
+    if await trial_email_stop.is_trial_club(session, org.id):
+        # A club on a trial is not emailed by the system (see services/trial_email_stop). The bell still gets
+        # everything, so the notification is recorded and shown in the app; only the email channel is closed, which
+        # means no email delivery row is created to be sent later.
+        club_settings = {**club_settings, "email_enabled": False}
+        stats["email_held_for_trial"] = True
     rules = await notif.club_rules(session, org.id)
     entitled = org_entitled_modules(org)
 
@@ -737,6 +774,18 @@ async def dispatch_emails(session: AsyncSession, org: Organisation) -> dict:
     stats = {"emails_sent": 0, "deliveries_sent": 0, "failed": 0}
     club_settings = await notif.club_settings(session, org.id)
     if not club_settings.get("enabled", True):
+        return stats
+    if await trial_email_stop.is_trial_club(session, org.id):
+        # Close out anything queued for email before the club was held. Marked skipped, not left pending, so a club
+        # that subscribes later is not sent a digest of everything that came up during its trial.
+        res = await session.execute(text("""
+            UPDATE notification_deliveries d
+               SET status = 'skipped', error = :why
+              FROM notifications n
+             WHERE n.id = d.notification_id AND n.organisation_id = :org
+               AND d.channel = :channel AND d.status IN ('pending', 'failed')
+        """), {"org": str(org.id), "channel": ev.CHANNEL_EMAIL, "why": trial_email_stop.SKIPPED_REASON})
+        stats["skipped_for_trial"] = res.rowcount or 0
         return stats
     if not _should_email_today(club_settings, date.today()):
         return stats

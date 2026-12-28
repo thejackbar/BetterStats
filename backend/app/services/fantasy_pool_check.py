@@ -47,7 +47,7 @@ async def zero_stat_pool_players(db: AsyncSession, org_id) -> list[dict]:
                 SELECT player_id, game_id FROM game_appearances WHERE game_id = ANY(:g)
                 UNION ALL SELECT player_id, game_id FROM v_effective_batting_innings WHERE game_id = ANY(:g)
                 UNION ALL SELECT player_id, game_id FROM v_effective_bowling_spells WHERE game_id = ANY(:g)
-                UNION ALL SELECT player_id, game_id FROM v_effective_fielding_stats WHERE game_id = ANY(:g)
+                UNION ALL SELECT player_id, game_id FROM v_effective_fielding_stats WHERE game_id = ANY(:g) AND NOT sub_only
             ) x WHERE player_id IS NOT NULL GROUP BY player_id"""), {"g": game_ids})).all():
             games[str(pid)] = int(n)
     players = (await db.execute(text("""

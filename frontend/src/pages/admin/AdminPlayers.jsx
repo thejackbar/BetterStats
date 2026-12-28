@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../../lib/api'
 import BetterStatsLayout from '../../components/admin/BetterStatsLayout'
 import { nameMatchesSearch, formatPlayerName, joinDisplayName, nameSortKey } from '../../lib/nameFormat'
@@ -139,7 +139,7 @@ function ProfileModal({ playerId, teams, canEdit, index, total, onPrev, onNext, 
         onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
       >
         <div className="pl-root pb-card bg-pb-surface w-full max-w-5xl mt-8 mb-8 max-h-[88vh] overflow-hidden flex flex-col">
-          {total > 1 && (
+          {total > 1 && index >= 0 && (
             <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-pb-hairline shrink-0">
               <div className="pm-nav">
                 <button onClick={onPrev} title="Previous player (←)" disabled={total < 2}>
@@ -237,6 +237,16 @@ export default function AdminPlayers() {
   const [creating, setCreating] = useState(false)
   const [createMsg, setCreateMsg] = useState('')
   const [editingId, setEditingId] = useState(null) // player id or null
+  // ?edit=<player id> opens that profile straight away (the "no mobile" lists on the PIN screens
+  // link here). The param is dropped once read, so closing the profile doesn't reopen it.
+  const [searchParams, setSearchParams] = useSearchParams()
+  useEffect(() => {
+    const id = searchParams.get('edit')
+    if (!id) return
+    setEditingId(id)
+    const next = new URLSearchParams(searchParams); next.delete('edit')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
   // Bulk: who is ticked, and a "not played in N years" filter that finds the past players to tick.
   const [selected, setSelected] = useState(() => new Set())
   const [notPlayedYears, setNotPlayedYears] = useState(0)

@@ -412,17 +412,23 @@ export function Initials({ name, size = 30, className = '' }) {
 
 // A master-list row: avatar, name, sub-line, optional flag dot and figure. The
 // avatar is for people — pass `avatar={false}` for a list of things.
-export function ListRow({ name, sub, figure, flag = false, selected = false, avatar = true, onClick }) {
+export function ListRow({ name, sub, lead, leadColor, figure, flag = false, selected = false, avatar = true, onClick }) {
   return (
     <button
-      type="button" onClick={onClick} title={sub || undefined}
+      type="button" onClick={onClick} title={[lead, sub].filter(Boolean).join(' · ') || undefined}
       className={`w-full flex items-center gap-2.5 px-[11px] py-[9px] rounded-lg text-left border transition-colors ${selected ? '' : 'border-transparent hover:bg-pb-surface2'}`}
       style={selected ? { borderColor: TINT.border, background: TINT.panel } : undefined}
     >
       {avatar && <Initials name={name} />}
       <span className="min-w-0 flex-1">
         <span className="block text-[13.5px] font-semibold text-pb-text truncate">{name}</span>
-        {sub && <span className="block font-mono text-[9.5px] uppercase text-pb-faint truncate">{sub}</span>}
+        {(lead || sub) && (
+          <span className="block font-mono text-[9.5px] uppercase text-pb-faint truncate">
+            {/* `lead` is a state word that should stand out from the rest of the line, e.g. a running campaign. */}
+            {lead && <span style={leadColor ? { color: leadColor, fontWeight: 700 } : undefined} data-testid="row-lead">{lead}</span>}
+            {lead && sub ? ' · ' : ''}{sub}
+          </span>
+        )}
       </span>
       {flag && <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: '#f5b542' }} />}
       {figure != null && (

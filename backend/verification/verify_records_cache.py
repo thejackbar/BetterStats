@@ -454,9 +454,9 @@ async def main():
         rcache.clear(); stub.gen = 1; now[0] += 400; stub.builds = 0
         r = await read(); await settle()
         check("a stored payload past the TTL is served once and refreshed behind the read", (r["batting"]["top_career_runs"][0]["gen"], stub.builds), (0, 1))
-        rcache.clear(); stub.builds = 0; now[0] += 24 * 3600 + 5
-        await read(); await settle()
-        check("one over a day old is not used", stub.builds >= 1, True)
+        rcache.clear(); stub.gen = 2; stub.builds = 0; now[0] += 90 * 24 * 3600
+        r = await read(); await settle()
+        check("a stored payload has no age limit: one from 90 days ago is served and refreshed behind the read", (r["batting"]["top_career_runs"][0]["gen"], stub.builds), (1, 1))
         await reset(); stub.builds = 0; fake.fail_saves = True
         await read(); await settle(); stub.builds = 0
         await read()

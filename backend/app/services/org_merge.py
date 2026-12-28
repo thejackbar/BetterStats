@@ -34,12 +34,11 @@ does NOT undo the reassignment; season/grade/game moves and redirects have
 no built-in undo in this first cut. A merged (collided) player DOES have a
 real undo via the existing per-player `undo_merge`.
 
-NOT handled (flagged, not silently mangled): a match where the two merging
-clubs played EACH OTHER historically. After the merge both `home_org_id` and
-`away_org_id` on that one shared game row would resolve to the SAME target
-org — accurate in a sense (two clubs that are now one club used to play each
-other) but a genuine display oddity; this tool repoints the game's grade_id
-but does not attempt to rewrite home_org_id/away_org_id for that case.
+The source club's side of each game (`home_org_id`/`away_org_id`) moves to the
+target too (`move_game_sides`), or a fixture a third club synced first stops
+counting for the merged players. NOT handled: a match where the two merging
+clubs played EACH OTHER. It counts through the target's own side; the source's
+side keeps the source id, so the row never says one club was both teams.
 """
 
 from __future__ import annotations
@@ -52,6 +51,56 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import Organisation, User
+
+
+# Which side of a synced game each club was on. A game another BetterCricket club synced
+# first hangs off THAT club's grade, so these two columns are the only thing saying the
+# merged club played in it (`club_grades.club_game_sql`). Left on the source club, the game
+# drops out of every player's figures (Oak Park St Francis de Sales, Dec 2026: the St
+# Francis games Craigieburn had synced first).
+#
+# A game the two clubs played against EACH OTHER already counts through the target's own
+# side. Its other side is left as it is, or the row would say we were both teams.
+_SOURCE_SIDE_GAMES = """
+    SELECT g.id::text AS id,
+           CASE WHEN g.home_org_id = CAST(:src AS UUID) THEN 'home' ELSE 'away' END AS side
+      FROM games g
+     WHERE (g.home_org_id = CAST(:src AS UUID)
+            AND g.away_org_id IS DISTINCT FROM CAST(:tgt AS UUID))
+        OR (g.away_org_id = CAST(:src AS UUID)
+            AND g.home_org_id IS DISTINCT FROM CAST(:tgt AS UUID))
+"""
+
+
+async def move_game_sides(db: AsyncSession, source_org_id, target_org_id) -> list[dict]:
+    """Put the target club on the side of every game the source club played.
+
+    Returns ``[{"id", "side"}]`` for the games moved, which is what
+    :func:`restore_game_sides` needs to put them back. Never commits.
+    """
+    rows = [dict(r) for r in (await db.execute(
+        text(_SOURCE_SIDE_GAMES),
+        {"src": str(source_org_id), "tgt": str(target_org_id)})).mappings()]
+    await _set_sides(db, rows, source_org_id, target_org_id)
+    return rows
+
+
+async def restore_game_sides(db: AsyncSession, rows: list[dict], source_org_id, target_org_id) -> int:
+    """Undo :func:`move_game_sides`. A side something else has since changed is left alone."""
+    return await _set_sides(db, rows, target_org_id, source_org_id)
+
+
+async def _set_sides(db: AsyncSession, rows: list[dict], old, new) -> int:
+    moved = 0
+    for side in ("home", "away"):
+        ids = [r["id"] for r in rows if r["side"] == side]
+        if ids:
+            res = await db.execute(text(
+                f"UPDATE games SET {side}_org_id = CAST(:new AS UUID)"
+                f" WHERE id = ANY(CAST(:ids AS uuid[])) AND {side}_org_id = CAST(:old AS UUID)"),
+                {"new": str(new), "old": str(old), "ids": ids})
+            moved += res.rowcount or 0
+    return moved
 
 
 async def merge_organisation(
@@ -67,14 +116,20 @@ async def merge_organisation(
     target_org = await db.get(Organisation, target_org_id)
     if not source_org or not target_org:
         raise ValueError("Both organisations must exist")
+    # Read once, up front. A refused player merge below rolls the session
+    # back, which expires every loaded object, and reading an expired
+    # attribute afterwards is lazy IO (MissingGreenlet, a bare 500).
+    source_org_name = source_org.name
+    user_id = current_user.id
 
     counts = {
         "seasons_moved": 0, "seasons_merged": 0,
         "grades_moved": 0, "grades_merged": 0,
-        "games_repointed": 0,
+        "games_repointed": 0, "game_sides_moved": 0,
         "players_moved": 0, "players_merged": 0,
         "season_stats_repointed": 0, "grade_stats_repointed": 0,
         "manual_games_moved": 0,
+        "members_unlinked": 0,
     }
 
     # ── Seasons ──────────────────────────────────────────────────────────
@@ -144,6 +199,8 @@ async def merge_organisation(
             {"tgid": str(target_grade_id), "sgid": str(source_grade_id)},
         )
         counts["games_repointed"] += result.rowcount or 0
+
+    counts["game_sides_moved"] = len(await move_game_sides(db, source_org_id, target_org_id))
 
     # ── Leaf per-player-season stats ────────────────────────────────────────
     # player_season_stats / player_season_grade_stats reference season_id (and
@@ -223,13 +280,43 @@ async def merge_organisation(
         )
         counts["manual_games_moved"] += 1
 
+    # ── The source club's member rows ───────────────────────────────────
+    # fee_members has a same-club foreign key, (organisation_id, player_id)
+    # onto players (organisation_id, id), with no ON UPDATE action. Moving a
+    # linked player to the target club therefore fails while the source
+    # club's member row still points at it: the second 500 on Monash into
+    # Monash Morrow. The member rows (fees, contacts, notes) are the source
+    # club's own and stay on it, untouched but for the player link, which
+    # is cleared here. Each cleared pair goes into the audit entry below so
+    # it can be put back.
+    unlinked_members = [
+        {"member_id": str(mid), "player_id": str(pid)}
+        for mid, pid in (await db.execute(
+            text("""
+                UPDATE fee_members fm SET player_id = NULL
+                FROM players p
+                WHERE fm.player_id = p.id
+                  AND fm.organisation_id = :oid
+                  AND p.organisation_id = :oid
+                RETURNING fm.id, p.id
+            """),
+            {"oid": str(source_org_id)},
+        )).all()
+    ]
+    counts["members_unlinked"] = len(unlinked_members)
+
+    # Make the season, grade and game work durable before the player loop.
+    # _merge_players_core commits on success and rolls back on a conflict, so
+    # without this the first refused pair threw all of the above away.
+    await db.commit()
+
     # ── Players ──────────────────────────────────────────────────────────
-    from app.routers.admin import _merge_players_core
+    from app.routers import admin as admin_router
 
     # _merge_players_core commits internally on every call (existing
     # behaviour, unchanged here) — so a club merge with several colliding
     # players is NOT one atomic transaction; the season/grade/game work above
-    # is flushed along with the first player commit. That's an accepted
+    # is committed just before this loop. That's an accepted
     # trade-off for reusing the real, already-battle-tested dedup/undo logic
     # rather than re-deriving it (see module docstring). To stop one bad
     # pair from aborting the WHOLE merge, a per-player conflict is caught and
@@ -237,11 +324,38 @@ async def merge_organisation(
     # reconciliation via the ordinary Merge Players tool) rather than raising.
     skipped_player_conflicts: list[dict] = []
 
+    # A player of the source club can share an identity with a player of the
+    # target club three ways, and each is unique per club:
+    #   grassroots_id           the Cricket Australia participant GUID
+    #   playhq_id               the PlayHQ participant id
+    #   cricketstatz_player_id  an id from a CricketStatz file
+    # The first two name the same real person, so either one is a match and
+    # the pair is merged. A CricketStatz id is local to the file it came from,
+    # so it is not a match; a clash only means the moved player cannot keep it.
+    # Moving a row into the target with any of these still set to a value the
+    # target holds breaks the unique constraint, which is what made merging two
+    # clubs with shared players (Monash into Monash Morrow) a bare 500.
+    rehome_sql = text("""
+        UPDATE players p SET
+            organisation_id = :tid,
+            grassroots_id = CASE WHEN :null_gid THEN NULL ELSE p.grassroots_id END,
+            playhq_id = CASE WHEN EXISTS (
+                SELECT 1 FROM players t
+                WHERE t.organisation_id = :tid AND t.playhq_id = p.playhq_id AND t.id <> p.id
+            ) THEN NULL ELSE p.playhq_id END,
+            cricketstatz_player_id = CASE WHEN EXISTS (
+                SELECT 1 FROM players t
+                WHERE t.organisation_id = :tid
+                  AND t.cricketstatz_player_id = p.cricketstatz_player_id AND t.id <> p.id
+            ) THEN NULL ELSE p.cricketstatz_player_id END
+        WHERE p.id = :pid
+    """)
+
     source_players = (await db.execute(
-        text("SELECT id, grassroots_id FROM players WHERE organisation_id = :oid"),
+        text("SELECT id, grassroots_id, playhq_id FROM players WHERE organisation_id = :oid"),
         {"oid": str(source_org_id)},
     )).all()
-    for pid, grassroots_id in source_players:
+    for pid, grassroots_id, playhq_id in source_players:
         target_match = None
         if grassroots_id:
             target_match = (await db.execute(
@@ -250,35 +364,51 @@ async def merge_organisation(
                 ),
                 {"oid": str(target_org_id), "gid": grassroots_id},
             )).scalar_one_or_none()
+        if not target_match and playhq_id:
+            target_match = (await db.execute(
+                text(
+                    "SELECT id FROM players WHERE organisation_id = :oid AND playhq_id = :phq LIMIT 1"
+                ),
+                {"oid": str(target_org_id), "phq": playhq_id},
+            )).scalar_one_or_none()
         if target_match:
+            # Commit the plain moves made so far: a refused pair below rolls
+            # the session back, and would put those players back under the
+            # source club too.
+            await db.commit()
             # _merge_players_core requires both players already in the SAME
-            # org — re-home the source player into the target org first,
-            # nulling grassroots_id in the same statement so the move itself
-            # can't trip the UNIQUE(organisation_id, grassroots_id)
-            # constraint against the very row it's about to be merged into
-            # (harmless: this row is deleted by the merge moments later).
-            await db.execute(
-                text("UPDATE players SET organisation_id = :tid, grassroots_id = NULL WHERE id = :pid"),
-                {"tid": str(target_org_id), "pid": str(pid)},
-            )
+            # org, so re-home the source player into the target org first.
+            # grassroots_id is cleared (the keeper holds it), and the PlayHQ and
+            # CricketStatz ids are cleared where the target already holds them,
+            # so the move can't trip a per-club unique key against the very row
+            # it is about to be merged into.
+            await db.execute(rehome_sql, {"tid": str(target_org_id), "pid": str(pid), "null_gid": True})
             try:
-                await _merge_players_core(db, target_match, pid, target_org_id, current_user)
+                await admin_router._merge_players_core(db, target_match, pid, target_org_id, current_user)
                 counts["players_merged"] += 1
             except HTTPException as exc:
+                # The pair merge rolled the session back, re-home included.
+                # Re-home again and commit, so the player is left under the
+                # target club, unmerged, for the ordinary Merge Players tool,
+                # rather than stranded under a club that is about to be archived.
+                await db.execute(rehome_sql, {"tid": str(target_org_id), "pid": str(pid), "null_gid": True})
+                await db.commit()
+                # The next pair merge reads current_user.id, expired by that rollback.
+                await db.refresh(current_user)
                 skipped_player_conflicts.append({
                     "source_player_id": str(pid),
                     "target_player_id": str(target_match),
                     "detail": exc.detail,
                 })
         else:
-            await db.execute(
-                text("UPDATE players SET organisation_id = :tid WHERE id = :pid"),
-                {"tid": str(target_org_id), "pid": str(pid)},
-            )
+            await db.execute(rehome_sql, {"tid": str(target_org_id), "pid": str(pid), "null_gid": False})
             counts["players_moved"] += 1
 
     # ── Archive the source org ──────────────────────────────────────────
-    source_org.archived_at = datetime.now(timezone.utc)
+    await db.execute(
+        text("UPDATE organisations SET archived_at = :at WHERE id = :oid"),
+        {"at": datetime.now(timezone.utc), "oid": str(source_org_id)},
+    )
     await db.execute(
         text("UPDATE users SET active_club_id = NULL WHERE active_club_id = :oid"),
         {"oid": str(source_org_id)},
@@ -298,24 +428,27 @@ async def merge_organisation(
         """),
         {
             "source_org_id": str(source_org_id),
-            "source_org_name": source_org.name,
+            "source_org_name": source_org_name,
             "target_org_id": str(target_org_id),
-            "performed_by_user_id": str(current_user.id),
+            "performed_by_user_id": str(user_id),
             **counts,
         },
     )
 
     from app.services.audit_log import log_activity
     await log_activity(
-        db, org_id=target_org_id, user_id=current_user.id,
+        db, org_id=target_org_id, user_id=user_id,
         action="merge_organisation", target_type="organisation", target_id=str(target_org_id),
-        details={"source_org": {"id": str(source_org_id), "name": source_org.name}, **counts},
+        details={
+            "source_org": {"id": str(source_org_id), "name": source_org_name}, **counts,
+            "unlinked_members": unlinked_members,
+        },
     )
 
     await db.commit()
     return {
         "source_org_id": str(source_org_id),
-        "source_org_name": source_org.name,
+        "source_org_name": source_org_name,
         "target_org_id": str(target_org_id),
         **counts,
         "skipped_player_conflicts": skipped_player_conflicts,

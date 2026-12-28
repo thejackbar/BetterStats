@@ -166,7 +166,7 @@ See `guides/marketing-funnel-ads-and-webinar.md`.
 - **[FLAG-MKT-6]** v9.71.4, migration 298 gate and association refresh are Club Directory rules nested under the webinar section | not webinar code | L2117-2281 | move to the club directory guide (kept as rules 52 to 54).
 - **[FLAG-MKT-7]** Wizard Clubs v9.23.0 searched table versus v9.23.1 | later changes it (`resolved_searched_clubs`) | L7437-7573 | later wins, read both.
 - **[FLAG-MKT-8]** Self-serve says Twenty must be configured for the Hot-100 Lead | Twenty retired in v9.71.0 | L15249-15329 | verify `push_self_serve_registration`.
-- **[FLAG-MKT-9]** Suites cited for wizard clubs, search beacon, self-serve, usage | none found in `backend/verification` or `frontend/verification` | L7437-7573, L15249-15559 | verify or retire.
+- **[FLAG-MKT-9]** Suites cited for wizard clubs, search beacon, self-serve, usage | none found in `backend/verification` or `frontend/verification` | L7437-7573, L15249-15559 | verify or retire. Search beacon and `resolved_searched_clubs` now covered by `verify_meta_ads_searched_runs.py` (v9.175.4); self-serve and usage still open.
 - **[FLAG-MKT-10]** Webinar date (Mon 21 Sep 2026) is a hardcoded constant | today is 30 Sep 2026 | webinar section | verify `EVENT` and `webinar_recording_url`.
 
 ## platform-ops-and-site

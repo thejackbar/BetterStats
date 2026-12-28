@@ -81,7 +81,7 @@ export function RecordListPane({
   items, groups, selId, onSelect, emptyText, loading = false, avatar = false, children, query = '',
 }) {
   const q = query.trim().toLowerCase()
-  const keep = it => !q || [it.name, it.sub].some(v => v && String(v).toLowerCase().includes(q))
+  const keep = it => !q || [it.name, it.sub, it.lead].some(v => v && String(v).toLowerCase().includes(q))
   const sections = (groups || [{ items: items || [] }])
     .map(g => ({ ...g, items: (g.items || []).filter(keep) }))
   const nothing = sections.every(g => !(g.items || []).length)
@@ -96,7 +96,7 @@ export function RecordListPane({
             <div className="px-1 pb-1 text-[12.5px] text-pb-faint leading-[1.5]">{g.emptyText}</div>
           ) : g.items.map(it => (
             <ListRow
-              key={it.id} name={it.name} sub={it.sub} figure={it.figure} flag={it.flag}
+              key={it.id} name={it.name} sub={it.sub} lead={it.lead} leadColor={it.leadColor} figure={it.figure} flag={it.flag}
               avatar={avatar} selected={it.id === selId} onClick={() => onSelect(it.id)}
             />
           ))}
@@ -120,7 +120,7 @@ export function DetailPane({ children }) {
 //
 // `readOnly` is for a record that can no longer be renamed — a sent email is
 // the club's record of what went out, so its name is history, not a field.
-export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = false, actions, inputRef, onSubmit }) {
+export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = false, actions, inputRef, onSubmit, onBlur, ariaLabel }) {
   return (
     <div className="flex items-start gap-3.5 flex-wrap">
       <div className="flex-1 min-w-[220px]">
@@ -132,6 +132,7 @@ export function RecordTitleRow({ name, onName, placeholder, blurb, readOnly = fa
           <TextInput
             ref={inputRef}
             value={name} onChange={e => onName(e.target.value)} placeholder={placeholder}
+            onBlur={onBlur} aria-label={ariaLabel}
             // Only where the record is little more than its name — pressing
             // Enter there used to be how a list got created.
             onKeyDown={onSubmit ? (e => { if (e.key === 'Enter') { e.preventDefault(); onSubmit() } }) : undefined}

@@ -25,8 +25,10 @@ export const REBUILD_GROUPS = [
   { key: 'archived', label: 'Archived clubs', test: (c) => !!c.archived_at },
   { key: 'never', label: 'Never built', hint: 'Nothing kept yet for the public pages',
     test: (c) => !c.public_pages_built_at },
-  { key: 'stale', label: 'Not built in the last day', hint: 'Never built, or the newest answer is over 24 hours old',
-    test: (c) => !c.public_pages_built_at || Date.now() - new Date(c.public_pages_built_at).getTime() > DAY },
+  { key: 'stale', label: 'Not built in the last week', hint: 'Never built, or built more than seven days ago. That is normal for a club that has not played since',
+    test: (c) => !c.public_pages_built_at || Date.now() - new Date(c.public_pages_built_at).getTime() > 7 * DAY },
+  { key: 'midweek', label: 'Regular mid-week games', hint: 'Played on Monday to Thursday in at least three of the last six weeks, so the Sunday and Monday syncs leave results waiting',
+    test: (c) => !!c.fixture_spread?.needs_midweek_sync },
   { key: 'recent', label: 'Admin active in the last 30 days', hint: 'Clubs people are using now',
     test: (c) => !!c.last_active_at && Date.now() - new Date(c.last_active_at).getTime() < 30 * DAY },
 ]
@@ -297,6 +299,12 @@ export default function PublicCacheRebuild({ clubs, trialInfo, showArchived, set
             <span className="text-pb-text text-sm truncate min-w-0">{c.name}</span>
             <span className="font-mono text-[10px] text-pb-faintest whitespace-nowrap">/{c.slug}</span>
             {c.archived_at && <span className="font-mono text-[9px] uppercase text-pb-red whitespace-nowrap">Archived</span>}
+            {c.fixture_spread?.needs_midweek_sync && (
+              <span className="font-mono text-[9px] uppercase text-pb-faint whitespace-nowrap"
+                title={`${c.fixture_spread.midweek} games on Monday to Thursday in the last ${c.fixture_spread.window_days} days, ${c.fixture_spread.weekend} at the weekend`}>
+                Mid-week
+              </span>
+            )}
             <span className="ml-auto font-mono text-[10px] text-pb-faint whitespace-nowrap" title="When this club's newest kept public-page answer was built">
               {fmtWhen(c.public_pages_built_at)}
             </span>

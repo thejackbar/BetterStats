@@ -10,12 +10,14 @@ import { IS_AFL } from '../lib/sport'
 // copies. Coordinates live in 1080-space; the interactive layer divides pointer
 // deltas by the preview `scale` so dragging tracks the cursor 1:1.
 // ─────────────────────────────────────────────────────────────────────────────
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { BrandLockup, GrainSVG, CreditMark } from './cricket-templates'
 import { resolveBind, splitPlayerName, bindLabel, autoMarks } from './boundResolve'
 import FramedImage, { hasImageDesign } from './FramedImage'
 import { TEXTURES, halftoneDots, newSeed } from './designFx'
 import { PastLine } from './pastMeetings'
+import { CREDIT_H } from './postTokens'
+import { Hollow } from './hollowText'
 
 // Colour tokens resolve against the live palette so a palette switch re-tints
 // any block left on a token; a raw hex (custom colour) passes straight through.
@@ -342,8 +344,13 @@ function TextBlock({ item, palette, data }) {
     paintOrder: 'stroke fill',
   })
   const echo = item.echo && item.echo.count > 1 ? item.echo : null
+  // Hollow type is drawn by hollowText.jsx: a stroke on a variable font draws the
+  // joins inside every letter.
+  const line = (hollow, sw, sc, extra, props = {}) => (hollow && sw
+    ? <Hollow {...props} color={sc} width={sw} style={{ ...style, ...extra }}>{shown || ' '}</Hollow>
+    : <div {...props} style={{ ...face(hollow, sw, sc), ...extra }}>{shown || ' '}</div>)
   if (!echo) {
-    return <div style={{ ...face(item.hollow, strokeW, strokeC), textShadow: shadow, transform: skew, transformOrigin: 'left center' }}>{shown || ' '}</div>
+    return line(item.hollow, strokeW, strokeC, { textShadow: shadow, transform: skew, transformOrigin: 'left center' })
   }
   const n = Math.min(12, Math.round(echo.count))
   const step = (echo.step ?? 0.82) * item.fontSize
@@ -357,13 +364,10 @@ function TextBlock({ item, palette, data }) {
         const filled = filledIdx === -2 || i === filledIdx
         const dist = filledIdx >= 0 ? Math.abs(i - filledIdx) : i
         const op = echo.fade ? Math.max(0.12, 1 - dist * (0.85 / Math.max(1, n - 1))) : 1
-        return (
-          <div key={i} data-echo={i} style={{
-            ...face(!filled || item.hollow, filled ? strokeW : ew, filled ? strokeC : color),
-            position: 'absolute', left: 0, top: i * step, opacity: op,
-            textShadow: filled ? shadow : undefined,
-          }}>{shown || ' '}</div>
-        )
+        return <Fragment key={i}>{line(!filled || item.hollow, filled ? strokeW : ew, filled ? strokeC : color, {
+          position: 'absolute', left: 0, top: i * step, opacity: op,
+          textShadow: filled ? shadow : undefined,
+        }, { 'data-echo': i })}</Fragment>
       })}
     </div>
   )
@@ -997,7 +1001,7 @@ export function BlankCanvas({
           overlay layer (real templates carry their own footer mark). */}
       {!transparent && (
         <div style={{ position: 'absolute', right: 36, bottom: 30, pointerEvents: 'none', zIndex: 2 }}>
-          <CreditMark ink={palette.ink || '#fff'} h={44} />
+          <CreditMark ink={palette.ink || '#fff'} h={CREDIT_H} />
         </div>
       )}
       {items.map((raw) => {

@@ -82,21 +82,56 @@ export function CompetitionLineupBox({ onPick }) {
         <p className="text-pb-faintest text-[11px]">No matches in that round.</p>
       )}
       <div className="flex flex-col gap-1.5 max-h-[320px] overflow-y-auto">
-        {matches.map((m) => (
-          <div key={m.match_id} className="px-3 py-2 rounded-lg border pb-hairline bg-pb-surface2">
-            <div className="font-mono text-[9px] text-pb-faint mb-1.5">{[m.date, m.venue].filter(Boolean).join(' · ')}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {m.teams.map((t) => (
-                <button key={t.id} onClick={() => onPick(m, t)} disabled={!t.published}
-                  className="flex-1 min-w-0 text-left px-2 py-1.5 rounded border pb-hairline bg-pb-surface hover:border-pb-accent disabled:opacity-50 disabled:cursor-not-allowed">
-                  <span className="block text-pb-text text-[12px] truncate">{t.label}</span>
-                  <span className="block font-mono text-[9px] text-pb-faint">{t.is_home ? 'Home' : 'Away'}{t.published ? ` · ${t.players.length} named` : ' · not named yet'}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        <LineupMatches matches={matches} onPick={onPick} />
+      </div>
+    </div>
+  )
+}
+
+// One round's matches, each side a button that loads its published team.
+function LineupMatches({ matches, onPick }) {
+  return matches.map((m) => (
+    <div key={m.match_id} className="px-3 py-2 rounded-lg border pb-hairline bg-pb-surface2">
+      <div className="font-mono text-[9px] text-pb-faint mb-1.5">{[m.date, m.venue].filter(Boolean).join(' · ')}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {m.teams.map((t) => (
+          <button key={t.id} onClick={() => onPick(m, t)} disabled={!t.published}
+            className="flex-1 min-w-0 text-left px-2 py-1.5 rounded border pb-hairline bg-pb-surface hover:border-pb-accent disabled:opacity-50 disabled:cursor-not-allowed">
+            <span className="block text-pb-text text-[12px] truncate">{t.label}</span>
+            <span className="block font-mono text-[9px] text-pb-faint">{t.is_home ? 'Home' : 'Away'}{t.published ? ` · ${t.players.length} named` : ' · not named yet'}</span>
+          </button>
         ))}
       </div>
+    </div>
+  ))
+}
+
+// A weekend pulled from the BetterAssociation round picker, grade by grade:
+// `groups` is [{ grade, round, data }] where `data` is that grade's lineups or
+// matches payload. `kind` 'lineup' lists each side's published team; 'match'
+// lists the matches for a single-match post (Final Score, Scorecard, Player of
+// the Match). A grade that could not be read says so instead of vanishing.
+export function WeekendList({ kind, groups, onPickSide, onPickMatch }) {
+  if (!groups?.length) return null
+  return (
+    <div className="flex flex-col gap-3 max-h-[420px] overflow-y-auto" data-testid={`weekend-${kind}`}>
+      {groups.map((g) => {
+        const matches = g.data?.matches || []
+        return (
+          <div key={g.grade} className="flex flex-col gap-1.5">
+            <p className="font-mono text-[9px] text-pb-faint uppercase tracking-wide2">{[g.grade, g.data?.round || g.round].filter(Boolean).join(' · ')}</p>
+            {g.error && <p className="font-mono text-[9px] text-amber-400">✗ {g.error}</p>}
+            {!g.error && !matches.length && <p className="text-pb-faintest text-[11px]">No matches that weekend.</p>}
+            {kind === 'lineup' ? <LineupMatches matches={matches} onPick={onPickSide} /> : matches.map((m) => (
+              <button key={m.match_id} type="button" onClick={() => onPickMatch(m.match_id)} data-testid="weekend-match"
+                className="text-left px-3 py-2 rounded-lg border pb-hairline bg-pb-surface2 hover:border-pb-accent transition-colors">
+                <span className="block text-pb-text text-[12px] truncate">{m.home || 'TBC'} v {m.away || 'TBC'}</span>
+                <span className="block font-mono text-[9px] text-pb-faint truncate">{[m.date, m.time, m.result || (m.completed ? '' : m.status)].filter(Boolean).join(' · ')}</span>
+              </button>
+            ))}
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -20,7 +20,7 @@ from app.auth.capabilities import (
 from app.models.db import (
     User, Organisation, ClubMembership, Player, Season, Grade, ManualPartnershipRecord,
     PlayerSyncRequest, Sponsor, ClubOnboardingRequest, ClubUnpauseRequest, OrgModuleSubscription,
-    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, get_db
+    ModuleActionRequest, CommsLimitRequest, MarketingClub, SyncRun, OnboardingWizardState, Team, SelfServeIdempotencyKey, get_db
 )
 from sqlalchemy import text as _text
 from sqlalchemy.exc import IntegrityError
@@ -49,6 +49,7 @@ from app.services.milestone_rules import (
 )
 from app.services import sponsor_tiers
 from app.services import section_names
+from app.services import senior_tally
 from app.services import club_trial_window
 from app.services import honour_layout
 from app.services import honours as honours_service
@@ -259,6 +260,8 @@ async def list_players(
             "hero_photo_url": p.hero_photo_url,
             "action_photo_url": p.action_photo_url,
             "hero_source": p.hero_source,
+            # Squad Cards prints each player's shirt number.
+            "shirt_number": p.shirt_number,
             "gender": p.gender,
             "is_player": p.is_player,
             "player_role": p.player_role,
@@ -938,11 +941,16 @@ class SettingsPatch(BaseModel):
     public_show_opening: Optional[bool] = None
     public_show_gender: Optional[bool] = None
     include_fill_ins_in_stats: Optional[bool] = None
+    # Whether a game a player was marked as a substitute fielder in counts (services/game_exclusions.py).
+    count_sub_fielder_games: Optional[bool] = None
     # Which grade categories count towards the club's stats by default
     # (migration 228) — a list of grade_labels.GRADE_CATEGORIES keys, or null to
     # clear back to the platform default of everything-except-junior. An empty
     # list would hide every stat the club has, so it clears rather than saves.
     stats_grade_categories: Optional[list[str]] = None
+    # Match types that do not count towards the senior tally (services/senior_tally.py).
+    # An empty list means they all count.
+    senior_excluded_formats: Optional[list[str]] = None
     # When the default would leave a player with nothing (a junior who has never
     # played a senior game), show them the grades they did play (migration 229).
     stats_auto_show_played_grades: Optional[bool] = None
@@ -1016,6 +1024,17 @@ _SOCIALS_STYLE_KEYS = {
     # What the chips beside each roundup row show: the team's recent form
     # ('form'), its record against that row's opponent ('h2h'), or nothing.
     "round_chips",
+    # The Brand panel's Colours overrides (primary, secondary, accent, ink) over
+    # the open palette. Per club: kept only in the browser, one club's accent
+    # rode over the next club's Club palette.
+    "roles",
+    # Each layout's own colours, strengths and words (layoutParts.js), keyed by
+    # post type. Per club for the same reason as roles: kept only in the browser,
+    # one club's picks drew on the next club's posts.
+    "parts",
+    # The photo look on a built-in layout's own photos (Effects with nothing
+    # selected): colour pop, noir, duotone and the like. Per club, as parts.
+    "photo_fx",
 }
 # Raised from 32KB when Saved Templates joined the blob: a Blank Canvas
 # template carries its whole block layout, so a club with a few of those runs
@@ -1125,6 +1144,7 @@ async def get_settings(
         "public_show_opening": bool(club.public_show_opening),
         "public_show_gender": bool(club.public_show_gender),
         "include_fill_ins_in_stats": bool(club.include_fill_ins_in_stats),
+        "count_sub_fielder_games": bool(club.count_sub_fielder_games),
         # The stored preference (null when the club has never set one) alongside
         # what that actually resolves to, so the settings screen can show the
         # effective selection without re-deriving the fallback itself.
@@ -1133,6 +1153,8 @@ async def get_settings(
             await grade_scope.club_default_categories(db, club.id)
         ),
         "available_grade_categories": await grade_scope.org_available_categories(db, club.id),
+        "senior_excluded_formats": list(club.senior_excluded_formats or []),
+        "available_match_formats": await grade_scope.org_available_formats(db, club.id),
         "stats_auto_show_played_grades": bool(club.stats_auto_show_played_grades),
         "stats_min_rate_innings": club.stats_min_rate_innings,
         "stats_min_rate_spells": club.stats_min_rate_spells,
@@ -1205,12 +1227,29 @@ async def patch_settings(
         club.public_show_gender = bool(data.public_show_gender)
     if data.include_fill_ins_in_stats is not None:
         club.include_fill_ins_in_stats = bool(data.include_fill_ins_in_stats)
+    sub_players: list = []
+    if data.count_sub_fielder_games is not None and bool(data.count_sub_fielder_games) != bool(club.count_sub_fielder_games):
+        # The fielding view reads the setting live; the appearance flags are written again here so
+        # every games-played count follows in the same commit.
+        from app.services import game_exclusions as _gx
+        club.count_sub_fielder_games = bool(data.count_sub_fielder_games)
+        await db.flush()
+        await _gx.apply_sub_fielder_setting(db, club.id)
+        sub_players = await _gx.sub_fielder_players(db, club.id)
     if data.stats_grade_categories is not None:
         picked = grade_scope.normalise_categories(data.stats_grade_categories)
         # A selection that survives normalisation to nothing — an empty list, or
         # nothing but junk keys — is stored as NULL rather than saved. Honouring
         # it would leave the club looking at empty stats with no obvious way back.
         club.stats_grade_categories = list(picked) if picked else None
+    tally_changed = False
+    if data.senior_excluded_formats is not None:
+        try:
+            left_out = senior_tally.clean_formats(data.senior_excluded_formats)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        tally_changed = (left_out or []) != list(club.senior_excluded_formats or [])
+        club.senior_excluded_formats = left_out
     if data.stats_auto_show_played_grades is not None:
         club.stats_auto_show_played_grades = bool(data.stats_auto_show_played_grades)
     # Present-but-null means "back to the platform default", which `is not None`
@@ -1277,7 +1316,14 @@ async def patch_settings(
         details={"changed_fields": changed},
     )
 
+    club_id = str(club.id)
     await db.commit()
+    if tally_changed:
+        public_cache.schedule(club_id, "senior_tally", reset=True)
+    if sub_players:
+        from app.routers.manual_entries import _recompute_milestones
+        await _recompute_milestones(db, club.id, sub_players)
+        public_cache.schedule(club.id, "exclusion")
     return {"status": "updated"}
 
 
@@ -2251,6 +2297,8 @@ def _club_payload(
     engagement_scored_at=None,
     engagement_actions: dict | None = None,
     public_pages_built_at=None,
+    fixture_spread: dict | None = None,
+    last_registered_at=None,
 ) -> dict:
     return {
         "id": str(org.id),
@@ -2296,6 +2344,9 @@ def _club_payload(
         "comms_production_cap": getattr(org, "comms_production_cap", None),
         "comms_monthly_cap": getattr(org, "comms_monthly_cap", None),
         "created_at": org.created_at.isoformat() if org.created_at else None,
+        # Newest self-serve registration, later than created_at when a lapsed club registered
+        # again. None for a club that never registered itself.
+        "last_registered_at": last_registered_at.isoformat() if last_registered_at else None,
         "seasons_count": seasons_count,
         "players_count": players_count,
         "grades_count": grades_count,
@@ -2329,8 +2380,11 @@ def _club_payload(
         "engagement_actions": engagement_actions or {},
         # When the club's newest kept public-page answer (home boards, Leaderboard, Records, StatLab,
         # player pages) was built, epoch seconds as an ISO time. NULL = nothing kept yet. Drives the
-        # All Clubs "not built yet / older than a day" filter for the bulk rebuild.
+        # All Clubs "not built yet / older than a week" filter for the bulk rebuild.
         "public_pages_built_at": public_pages_built_at,
+        # The days this club has played on lately and whether it needs a mid-week sync
+        # (services/fixture_spread). NULL = no game in the window, so nothing is claimed.
+        "fixture_spread": fixture_spread,
     }
 
 
@@ -2364,10 +2418,12 @@ async def list_all_clubs(
     wizard_state_by_org: dict = {}
     last_active_by_org: dict = {}
     last_sync_by_org: dict = {}
+    registered_by_org: dict = {}       # org_id -> newest completed self-serve registration
     running_by_org: set = set()
     paused_by_org: dict = {}  # org_id -> kind, for the run currently paused
     active_kind_by_org: dict = {}  # org_id -> kind, for the run currently running or paused
 
+    spread_by_org: dict = {}           # org_id (str) -> services/fixture_spread row
     built_at_by_org: dict = {}         # org_id -> ISO time of the newest kept public-page answer
     engagement_by_org: dict = {}       # org_id -> (score, tier, scored_at)
     mc_trial_signal_by_org: dict = {}  # org_id -> True when the marketing row carries trial interest
@@ -2426,6 +2482,12 @@ async def list_all_clubs(
         )
         grades_by_org = {row[0]: row[1] for row in grades_rows.all()}
 
+        try:
+            from app.services import fixture_spread as _fixture_spread
+            async with db.begin_nested():
+                spread_by_org = await _fixture_spread.by_club(db, org_ids)
+        except Exception:
+            _logging.getLogger(__name__).exception("All Clubs: could not read the fixture spread")
         for _oid, _epoch in (await public_cache.built_at_by_club(db)).items():
             if _epoch:
                 built_at_by_org[_oid] = _datetime.fromtimestamp(float(_epoch), _timezone.utc).isoformat()
@@ -2448,6 +2510,17 @@ async def list_all_clubs(
             last_sync_by_org[row.org_id] = row.last_started
             if row.running:
                 running_by_org.add(row.org_id)
+
+        # A club whose trial lapsed registers again onto its SAME row, so organisations.created_at
+        # keeps the first date. The newest completed self-serve registration is the one the
+        # "Newly registered" filter must read, the same rows the Trial Summary counts.
+        reg_rows = await db.execute(
+            select(SelfServeIdempotencyKey.org_id, func.max(SelfServeIdempotencyKey.created_at))
+            .where(SelfServeIdempotencyKey.org_id.in_(org_ids),
+                   SelfServeIdempotencyKey.status == "completed")
+            .group_by(SelfServeIdempotencyKey.org_id)
+        )
+        registered_by_org = {oid: at for oid, at in reg_rows.all()}
 
         # Most recent RUNNING-or-PAUSED full-sync run per org, if any —
         # separate from the aggregate above (which only computes last_started
@@ -2579,6 +2652,8 @@ async def list_all_clubs(
             engagement_tier=eng[1] if eng else None,
             engagement_scored_at=eng[2] if eng else None,
             public_pages_built_at=built_at_by_org.get(o.id),
+            fixture_spread=spread_by_org.get(str(o.id)),
+            last_registered_at=registered_by_org.get(o.id),
             engagement_actions={
                 "web_visits": int(web_count_by_org.get(o.id, 0)),
                 "email_engagement": email_count_by_org.get(o.id, 0),
@@ -2901,7 +2976,7 @@ def _workspace_out(o: Organisation) -> dict:
 
 @router.get("/super/association-workspaces")
 async def list_association_workspaces(
-    _: User = Depends(require_super_admin),
+    me: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Super Admin → Association Socials: every association workspace, the
@@ -2912,13 +2987,17 @@ async def list_association_workspaces(
         .where(Organisation.workspace_kind == "association")
         .order_by(Organisation.archived_at.is_not(None), Organisation.name)
     )).scalars().all()
-    return {"workspaces": [_workspace_out(o) for o in rows]}
+    # BetterAssociation is open only to nominated super admins (services/association_access.py):
+    # every workspace is listed, and can_open says whether this one may open it.
+    from app.services import association_access
+    mine = set(await association_access.workspace_ids_for(db, me.id))
+    return {"workspaces": [{**_workspace_out(o), "can_open": str(o.id) in mine} for o in rows]}
 
 
 @router.post("/super/association-workspaces", status_code=201)
 async def create_association_workspace(
     data: AssociationWorkspaceCreate,
-    _: User = Depends(require_super_admin),
+    me: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Create an association workspace: an organisation with no Cricket
@@ -2971,9 +3050,190 @@ async def create_association_workspace(
                (gen_random_uuid(), :o, 'socials', 'active', NOW(), NOW(), NOW())
         ON CONFLICT (organisation_id, module_key) DO NOTHING
     """), {"o": org.id})
+    # Whoever makes a workspace is put on its BetterAssociation list, so they can open it.
+    from app.services import association_access
+    await association_access.grant(db, me.id, org.id, me.id)
     await db.commit()
     await db.refresh(org)
-    return _workspace_out(org)
+    return {**_workspace_out(org), "can_open": True}
+
+
+class AssociationAccessSet(BaseModel):
+    workspace_ids: list[str]
+
+
+class AssociationUserCreate(BaseModel):
+    username: str
+    display_name: Optional[str] = None
+    email: str
+    mobile_number: Optional[str] = None
+    workspace_ids: list[str]
+
+
+async def _live_workspace_ids(db: AsyncSession) -> set:
+    return set((await db.execute(
+        select(Organisation.id).where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
+    )).scalars().all())
+
+
+async def _association_access_rows(db: AsyncSession) -> dict:
+    """Everyone who can hold BetterAssociation access, with the workspaces they
+    hold: every super admin, and every BetterAssociation user (a login whose
+    membership is on an association workspace). Workspaces that can be chosen
+    are the unarchived ones."""
+    from app.services import association_access
+    workspaces = (await db.execute(
+        select(Organisation.id, Organisation.name, Organisation.short_name)
+        .where(Organisation.workspace_kind == "association", Organisation.archived_at.is_(None))
+        .order_by(Organisation.name)
+    )).all()
+    people = (await db.execute(_text("""
+        SELECT u.id, u.username, u.display_name, u.email, u.last_login_at,
+               (u.password_hash IS NULL AND u.invite_token IS NOT NULL) AS invite_pending,
+               CASE WHEN cm.role = 'super_admin' THEN 'super_admin' ELSE 'association' END AS kind
+        FROM users u
+        JOIN club_memberships cm ON cm.user_id = u.id
+        JOIN organisations o ON o.id = cm.club_id
+        WHERE cm.role = 'super_admin' OR o.workspace_kind = 'association'
+        ORDER BY (cm.role = 'super_admin'), lower(coalesce(u.display_name, u.username))
+    """))).mappings().all()
+    users = []
+    for u in people:
+        users.append({
+            "id": str(u["id"]), "username": u["username"], "display_name": u["display_name"], "email": u["email"],
+            "kind": u["kind"], "invite_pending": bool(u["invite_pending"]),
+            "last_login_at": u["last_login_at"].isoformat() if u["last_login_at"] else None,
+            "workspace_ids": await association_access.workspace_ids_for(db, u["id"]),
+        })
+    return {
+        "workspaces": [{"id": str(w.id), "name": w.name, "short_name": w.short_name} for w in workspaces],
+        "users": users,
+    }
+
+
+@router.get("/super/association-access")
+async def list_association_access(
+    _: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super Admin → Users → BetterAssociation users: who may open which
+    association workspace. Super admins and invited BetterAssociation users."""
+    from app.services.email_service import email_is_live
+    return {**await _association_access_rows(db), "email_live": email_is_live()}
+
+
+@router.put("/super/association-access/{user_id}")
+async def set_association_access(
+    user_id: str,
+    data: AssociationAccessSet,
+    me: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the workspaces one person may open. Workspaces added are granted,
+    workspaces left out are revoked (the row is kept, marked revoked_at and
+    revoked_by). A BetterAssociation user left with none cannot work anywhere
+    until given one again. A club's own users cannot be given access: they log
+    in to their club."""
+    from app.services import association_access
+    try:
+        uid = uuid.UUID(user_id)
+        wanted = {uuid.UUID(w) for w in data.workspace_ids}
+    except ValueError:
+        raise HTTPException(422, "Invalid id")
+    m = (await db.execute(
+        select(ClubMembership.role, ClubMembership.club_id).where(ClubMembership.user_id == uid)
+    )).first()
+    if not m or not (m.role == "super_admin" or await association_access.is_workspace(db, m.club_id)):
+        raise HTTPException(422, "Only super admins and BetterAssociation users can hold BetterAssociation access")
+    if wanted - await _live_workspace_ids(db):
+        raise HTTPException(422, "That is not an association workspace")
+    current = {uuid.UUID(w) for w in await association_access.workspace_ids_for(db, uid)}
+    for org_id in wanted - current:
+        await association_access.grant(db, uid, org_id, me.id)
+    for org_id in current - wanted:
+        await association_access.revoke(db, uid, org_id, me.id)
+    await db.commit()
+    rows = await _association_access_rows(db)
+    return next((u for u in rows["users"] if u["id"] == str(uid)), None)
+
+
+@router.post("/super/association-users", status_code=201)
+async def create_association_user(
+    data: AssociationUserCreate,
+    background_tasks: BackgroundTasks,
+    me: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Invite a BetterAssociation user, the way a club invites a colleague
+    (create_club_user): no password is set here; the account gets an invite
+    token and the person sets their own password from /login?invite=<token>.
+
+    Their one membership is a club_admin row on the first workspace chosen
+    (their home), and they are granted every workspace chosen, so they log in
+    straight to BetterAssociation and work only there. The invite link is
+    returned to the super admin as well, with whether email is live, so an
+    invite never silently goes nowhere."""
+    from app.services import association_access
+    from app.services.email_service import email_is_live
+    username = (data.username or "").strip().lower()
+    email = (data.email or "").strip().lower()
+    if not username:
+        raise HTTPException(422, "Username is required")
+    if not email or not _INVITE_EMAIL_RE.match(email):
+        raise HTTPException(422, "A valid email address is required to send the invite")
+    try:
+        ids = list(dict.fromkeys(uuid.UUID(w) for w in data.workspace_ids))
+    except ValueError:
+        raise HTTPException(422, "Invalid workspace id")
+    if not ids:
+        raise HTTPException(422, "Choose at least one workspace")
+    if set(ids) - await _live_workspace_ids(db):
+        raise HTTPException(422, "That is not an association workspace")
+    if (await db.execute(_text("SELECT 1 FROM users WHERE username = :u"), {"u": username})).first():
+        raise HTTPException(409, "Username already in use")
+
+    new_user_id = uuid.uuid4()
+    invite_token = _secrets.token_urlsafe(32)
+    invite_expires = _datetime.now(_timezone.utc) + _timedelta(days=_INVITE_TOKEN_TTL_DAYS)
+    await db.execute(
+        _text(
+            "INSERT INTO users (id, username, display_name, email, mobile_number, "
+            "password_hash, invite_token, invite_token_expires_at, failed_login_count, ui_preferences) "
+            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp, 0, CAST('{}' AS JSONB))"
+        ),
+        {"id": str(new_user_id), "u": username, "d": (data.display_name or "").strip() or None,
+         "e": email, "m": _clean_mobile(data.mobile_number), "tok": invite_token, "exp": invite_expires},
+    )
+    home = ids[0]
+    await db.execute(
+        _text(
+            "INSERT INTO club_memberships (id, club_id, user_id, role, capabilities) "
+            "VALUES (:id, :club, :uid, 'club_admin', CAST('[]' AS JSONB))"
+        ),
+        {"id": str(uuid.uuid4()), "club": str(home), "uid": str(new_user_id)},
+    )
+    for org_id in ids:
+        await association_access.grant(db, new_user_id, org_id, me.id)
+
+    from app.services.audit_log import log_activity
+    await log_activity(
+        db, org_id=home, user_id=me.id,
+        action="create_association_user", target_type="user", target_id=str(new_user_id),
+        details={"username": username, "email": email, "workspaces": [str(i) for i in ids]},
+    )
+    await db.commit()
+
+    home_name = await db.scalar(select(Organisation.name).where(Organisation.id == home))
+    from app.config.settings import settings as _settings
+    from app.services.user_invite import send_invite_email
+    invite_link = f"{_settings.public_base_url}/login?invite={invite_token}"
+    background_tasks.add_task(
+        send_invite_email, email=email, display_name=data.display_name or username,
+        club_name=f"{home_name} (BetterAssociation)", link=invite_link,
+    )
+    rows = await _association_access_rows(db)
+    row = next((u for u in rows["users"] if u["id"] == str(new_user_id)), None)
+    return {**(row or {}), "invite_link": invite_link, "email_live": email_is_live()}
 
 
 @router.post("/super/clubs", status_code=201)
@@ -4446,8 +4706,19 @@ async def archive_club(
         action="archive_club", target_type="organisation", target_id=club_id,
         details={"name": org.name},
     )
+    # The club leaves every BetterComms campaign it is in now, not at the next ten-minute pass, so the
+    # Recipients tab never shows an email still scheduled for a club that has just been archived. In a
+    # savepoint: a campaign problem must never stop a club being archived, and the pass stops it anyway.
+    stopped = 0
+    try:
+        from app.services import comms_sequences
+        await db.flush()
+        async with db.begin_nested():
+            stopped = await comms_sequences.stop_archived_enrolments(db, org_id=org.id)
+    except Exception:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("archive_club: could not stop campaign runs for %s", club_id)
     await db.commit()
-    return {"status": "archived", "id": club_id}
+    return {"status": "archived", "id": club_id, "campaign_runs_stopped": stopped}
 
 
 @router.post("/super/clubs/{club_id}/restore")
@@ -6655,8 +6926,8 @@ async def create_club_user(
     await db.execute(
         _text(
             "INSERT INTO users (id, username, display_name, email, mobile_number, "
-            "password_hash, invite_token, invite_token_expires_at) "
-            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp)"
+            "password_hash, invite_token, invite_token_expires_at, failed_login_count, ui_preferences) "
+            "VALUES (:id, :u, :d, :e, :m, NULL, :tok, :exp, 0, CAST('{}' AS JSONB))"
         ),
         {
             "id": str(new_user_id), "u": username, "d": data.display_name,

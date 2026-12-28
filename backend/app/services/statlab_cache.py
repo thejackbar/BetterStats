@@ -61,7 +61,6 @@ MAX_PAGE = 50
 
 # The stored copy's shape. Bump it when the shape of a payload, a key or a stored request changes (rule 17).
 VERSION = 2  # 2: venue column on the match, innings and spell lists (v9.170.5)
-PERSISTED_MAX_AGE_SECONDS = 24 * 3600
 _STORE = "statlab"
 
 _clock = time.time  # wall clock, so a stored payload's age survives a restart; replaced by the suite
@@ -74,6 +73,10 @@ ARGS = {
     "derived": ("name", "limit", "page", "ctx", "categories", "formats", "competitions"),
 }
 _UUID_CTX = ("season_id", "grade_id", "player_id")
+# Derived reports that read only what a person records by hand (a hat-trick ticked on a match page or typed
+# in Awards). The read is one small table, and a kept copy would show the board without the tick just made
+# until the next rebuild (a club's rebuild can take minutes), so they are always answered fresh.
+NEVER_KEPT_DERIVED = frozenset({"hat_tricks"})
 _UUID_LIST_CTX = ("season_ids", "grade_ids")
 
 
@@ -167,7 +170,7 @@ def cacheable(kind: str, **req) -> bool:
     if not _ctx_ok(req.get("ctx")):
         return False
     if kind == "derived":
-        return _text_ok(req.get("name"))
+        return _text_ok(req.get("name")) and req.get("name") not in NEVER_KEPT_DERIVED
     if not _text_ok(req.get("target")) or not _text_ok(req.get("sort_by")) or req.get("sort_dir") not in ("asc", "desc"):
         return False
     filters = req.get("filters") or []
@@ -257,8 +260,6 @@ async def _from_store(key: tuple) -> "_Entry | None":
     if got is None:
         return None
     built_at, payload, _meta = got
-    if _clock() - built_at > PERSISTED_MAX_AGE_SECONDS:
-        return None
     entry = _Entry(built_at, payload, _size(payload))
     _set_entry(key, entry)
     if _clock() - built_at > TTL_SECONDS:

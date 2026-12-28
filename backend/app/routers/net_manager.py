@@ -78,7 +78,7 @@ from app.models.db import (
 from app.routers.auth import get_current_club
 from app.routers.availability import (
     DEFAULT_DORMANCY_MONTHS, active_self_service_players, club_player_roster,
-    dormant_player_ids, phone_last4,
+    dormant_player_ids, phone_coverage,
 )
 from app.services import net_slots
 
@@ -1749,7 +1749,6 @@ class CheckInLinkUpdate(BaseModel):
 
 async def _checkin_link_payload(db: AsyncSession, club: Organisation) -> dict:
     players = await active_self_service_players(db, club)
-    with_phone = sum(1 for p in players if phone_last4(p.phone))
     pending = await db.execute(
         select(func.count(NetCheckInRegistration.id)).where(
             NetCheckInRegistration.organisation_id == club.id,
@@ -1765,7 +1764,7 @@ async def _checkin_link_payload(db: AsyncSession, club: Organisation) -> dict:
         # A club whose players have no phone numbers on file cannot use the PIN
         # gate, and should be told that before they turn it on rather than
         # after nobody can check in.
-        "phone_coverage": {"with_phone": with_phone, "total": len(players)},
+        "phone_coverage": phone_coverage(players),
         "pending_registrations": int(pending.scalar() or 0),
     }
 

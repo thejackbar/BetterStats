@@ -27,6 +27,7 @@ from app.models.db import (
     EmailEvent, MarketingClub,
 )
 from app.services import club_trial_window
+from app.services import comms_segments
 from app.services import comms_sequences as eng
 
 E = CommsSequenceEnrolment
@@ -102,6 +103,7 @@ async def overview(s: AsyncSession, seq: CommsSequence, now: Optional[datetime] 
         "completed": int(by_status.get("completed", 0)),
         "goal_reached": int(by_status.get("goal_reached", 0)),
         "stopped": int(by_status.get("stopped", 0)),
+        "removed": int(by_status.get("removed", 0)),
         "held": held,
         "unique_contacts_emailed": unique_contacts,
         "clubs_emailed": unique_clubs_emailed,
@@ -175,6 +177,9 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
         for ev in (await s.execute(select(V).where(V.enrolment_id.in_(eids), V.event_type.in_(ATTEMPT_TYPES))
                                    .order_by(V.created_at))).scalars().all():
             events_by.setdefault(ev.enrolment_id, []).append(ev)
+    # Read live: a club archived since the last pass is shown as leaving, never as waiting for its next email.
+    archived = await eng.archived_units(s, [(r[0].unit_key, r[0].marketing_club_id) for r in rows
+                                            if r[0].status == "active"])
     steps = seq.steps or []
     last_sent = {k: next((x for x in reversed(v) if x.event_type == "sent"), None) for k, v in events_by.items()}
     deliv = await _delivery_by_recipient(s, [x.recipient_id for x in last_sent.values() if x])
@@ -192,7 +197,10 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
         contact_ev = ls or last
         total_steps = len(steps)
         if e.status != "active":
-            step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped"}.get(e.status, e.status)
+            step_txt = {"completed": "Finished", "goal_reached": "Left at goal", "stopped": "Stopped",
+                        "removed": "Removed"}.get(e.status, e.status)
+        elif e.unit_key in archived:
+            step_txt = "Leaving: club archived"
         elif e.next_step < total_steps:
             step_txt = f"Step {e.next_step + 1} of {total_steps}: {steps[e.next_step].get('name')}"
         else:
@@ -206,10 +214,12 @@ async def recipients(s: AsyncSession, seq: CommsSequence, *, q: str = "", state:
             "delivery": (deliv.get(ls.recipient_id) or "sent") if ls else None,
             "state": badge, "enrolment_status": e.status, "end_reason": e.end_reason,
             "current_step": step_txt,
-            "next_email_at": _iso(e.next_due_at) if e.status == "active" else None,
-            "hold_reason": e.hold_reason if e.status == "active" else None,
+            "next_email_at": _iso(e.next_due_at) if e.status == "active" and e.unit_key not in archived else None,
+            "hold_reason": e.hold_reason if e.status == "active" and e.unit_key not in archived else None,
             "sent": int(ns or 0), "failed": int(nf or 0), "skipped": int(nk or 0),
             "enrolled_at": _iso(e.enrolled_at), "cycle": e.cycle or None,
+            # Only a club still in the campaign can be taken out of it.
+            "can_remove": e.status == "active",
         })
     return {"total": total, "rows": out, "limit": limit, "offset": offset}
 
@@ -236,7 +246,7 @@ async def enrolment_history(s: AsyncSession, org, seq: CommsSequence, enrolment:
                            .order_by(V.created_at, V.id))).scalars().all()
     deliv = await _delivery_by_recipient(s, [x.recipient_id for x in evs if x.event_type == "sent"])
     upcoming = []
-    cache: dict = {}
+    cache: dict = {"__service__": eng.is_service(seq)}
     if enrolment.status == "active":
         steps = seq.steps or []
         windows = await eng._windows_for_units(s, [enrolment.marketing_club_id], now)
@@ -300,10 +310,21 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
         for rid, et in (await s.execute(select(EmailEvent.recipient_id, EmailEvent.event_type)
                                         .where(EmailEvent.recipient_id.in_(rids)))).all():
             prov.setdefault(rid, set()).add(et)
-    steps = seq.steps or []
+    steps = eng.with_step_ids(seq.steps)
+
+    def _sid(x):    # the step an event belongs to: by id, so editing the steps never re-labels history
+        return (x.criteria or {}).get("step_id") or (f"legacy-{x.step}" if x.step is not None else None)
+
+    live_ids = {st["id"] for st in steps}
+    # Steps that were removed from the campaign keep their results, after the current ones.
+    removed: dict = {}
+    for x in sorted(evs, key=lambda e: e.created_at or datetime.min.replace(tzinfo=timezone.utc)):
+        k = _sid(x)
+        if k and k not in live_ids:
+            removed[k] = {"id": k, "name": f"{x.step_name or 'Step'} (removed)", "anchor": None, "offset_days": None, "removed": True}
     out = []
-    for i, st in enumerate(steps):
-        mine = [x for x in evs if x.step == i]
+    for i, st in enumerate([*steps, *removed.values()]):
+        mine = [x for x in evs if _sid(x) == st["id"]]
         tpls: dict = {}
         for x in mine:
             key = str(x.template_id) if x.template_id else None
@@ -326,6 +347,7 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
                 t["skipped"] += 1
         out.append({
             "step": i, "name": st.get("name"), "anchor": st.get("anchor"), "offset_days": st.get("offset_days"),
+            "removed": bool(st.get("removed")),
             "clubs_reached": len({x.enrolment_id for x in mine}),
             "sent": sum(1 for x in mine if x.event_type in ("sent", "queued")),
             "failed": sum(1 for x in mine if x.event_type == "failed"),
@@ -339,17 +361,27 @@ async def step_report(s: AsyncSession, seq: CommsSequence) -> dict:
 
 # ─── preview before activation ───────────────────────────────────────────────
 
-async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[datetime] = None) -> dict:
+async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[datetime] = None, only_new: bool = False) -> dict:
     """What activating this campaign would do right now: how many clubs qualify, how many contacts
     would get the first email, and per club the recipients, send date and template."""
     now = now or datetime.now(timezone.utc)
-    cache: dict = {}
+    cache: dict = {"__service__": eng.is_service(seq)}
     units = await eng.segment_units(s, org, seq.entry_segment_id, cache)
     if units is None:
         return {"problem": "Choose a saved segment for the campaign to draw clubs from."}
     keys = list(units)
     at_goal, gproblem = await eng.goal_units(s, org, seq, [(k, units[k].club_id) for k in keys], cache)
     qualifying = [k for k in keys if k not in at_goal]
+    # "Only new clubs meeting the criteria": the clubs that started qualifying today. Those already qualifying at the
+    # start of today are left alone; with no trustworthy start-of-day record, everyone who qualifies now is.
+    basis = None
+    left_alone = 0
+    if only_new and seq.schedule_mode == "rolling":
+        from app.services import comms_entry_snapshots as snaps
+        base_keys, basis = await snaps.baseline_for(s, seq, units, now)
+        left_set = set(base_keys)
+        left_alone = sum(1 for k in qualifying if k in left_set)
+        qualifying = [k for k in qualifying if k not in left_set]
     already = set()
     if getattr(seq, "id", None) is not None and seq.schedule_mode == "rolling":
         already = set((await s.execute(select(E.unit_key).where(E.sequence_id == seq.id, E.cycle == ""))).scalars().all())
@@ -381,7 +413,7 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         row = {"unit_key": sim.unit_key, "club": u.label, "already_enrolled": sim.unit_key in already,
                "recipients": [{"name": c.name, "email": c.email} for c in r.contacts],
                "not_emailable": [{"name": c.name, "email": c.email, "reason": why} for c, why in r.dropped],
-               "note": r.note, "send_at": None, "step": None, "template": None, "matched_segment": None,
+               "note": r.note, "fallback": r.fallback, "send_at": None, "step": None, "template": None, "matched_segment": None,
                "trial_days_left": (club_trial_window.days_left(w.ends_at, now) if (w is not None and w.ends_at) else None)}
         if steps:
             kind, val = eng.compute_due(seq, steps[0], sim, w, now)
@@ -398,6 +430,9 @@ async def preview(s: AsyncSession, org, seq, *, limit: int = 100, now: Optional[
         "trial_ended_clubs": trial_ended,
         "clubs_with_recipients": len(qualifying) - no_recipient, "clubs_without_recipients": no_recipient,
         "contacts_first_email": contacts_total, "step_plan": step_plan,
+        # Which clubs "only new" would join: "start_of_today" (the clubs that started qualifying today), or
+        # "activation_moment" when there is no start-of-day record for this segment and everyone qualifying is left alone.
+        "only_new": bool(only_new), "enrol_basis": basis, "left_alone": left_alone,
         "shown": len(rows), "rows": rows, "problem": gproblem,
     }
 
@@ -465,12 +500,13 @@ async def _step_plan(s, org, seq, sims, recips, units, windows, org_of, now, cac
     return plan
 
 
-async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None) -> dict:
+async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[datetime] = None,
+                          service: bool = False) -> dict:
     """What choosing this segment as a campaign's entry segment would qualify, right now: clubs, the
     contacts reachable by email in them (the same gate as every audience), and how many of those
     clubs are in a running trial, have a finished one, or have none."""
     now = now or datetime.now(timezone.utc)
-    units = await eng.segment_units(s, org, segment_id, {})
+    units = await eng.segment_units(s, org, segment_id, {}, service=service)
     if units is None:
         return {"problem": "That segment no longer exists."}
     club_ids = [u.club_id for u in units.values() if u.club_id]
@@ -490,3 +526,200 @@ async def segment_summary(s: AsyncSession, org, segment_id, *, now: Optional[dat
         ended += 1 if w.expired else 0
     return {"clubs": len(units), "contacts": sum(len(u.contacts) for u in units.values()),
             "clubs_in_trial": in_trial, "clubs_trial_ended": ended}
+
+
+# ─── the campaign log ────────────────────────────────────────────────────────
+
+#: What the log's Result filter offers. "sending" is an email written to the log but not yet handed to the provider.
+LOG_RESULTS = ("sent", "failed", "skipped")
+LOG_MAX_EXPORT = 50000
+
+
+#: The log is always read in Perth, Western Australia time (BetterCricket's home time), whatever time zone the
+#: campaign's own send times use. Dates, day headings, times and the CSV all follow it.
+LOG_TZ_NAME = "Australia/Perth"
+
+
+def _day_bounds(seq, date_from: str, date_to: str):
+    """``(start, end)`` UTC instants for a date range read as calendar days in Perth time, so "9 Dec" means
+    the Perth day. ``end`` is exclusive. Either may be None. A malformed date raises ValueError, which the
+    route turns into a 422."""
+    from datetime import date, time, timedelta
+    tz = eng._tz(LOG_TZ_NAME)
+    start = end = None
+    if date_from:
+        start = datetime.combine(date.fromisoformat(date_from), time.min, tzinfo=tz).astimezone(timezone.utc)
+    if date_to:
+        end = datetime.combine(date.fromisoformat(date_to) + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return start, end
+
+
+def _log_query(seq, *, date_from="", date_to="", club="", contact="", template="", segment="", step="", result=""):
+    """The one query behind the log, the totals, the facets and the CSV, so they can never disagree.
+    One row per attempt at one contact: an email sent, one that failed, or one a step skipped."""
+    entry_seg = E.entry_criteria["segment"].astext
+    row_seg = V.criteria["matched_segment"].astext
+    q = (select(V, E.label, E.marketing_club_id, entry_seg.label("entry_segment"))
+         .join(E, E.id == V.enrolment_id)
+         .where(V.sequence_id == seq.id, V.event_type.in_(ATTEMPT_TYPES)))
+    if result:
+        q = q.where(V.event_type.in_(("sent", "queued")) if result == "sent" else V.event_type == result)
+    start, end = _day_bounds(seq, date_from, date_to)
+    if start is not None:
+        q = q.where(V.created_at >= start)
+    if end is not None:
+        q = q.where(V.created_at < end)
+    if (club or "").strip():
+        q = q.where(E.label.ilike(f"%{club.strip()}%"))
+    if (contact or "").strip():
+        like = f"%{contact.strip()}%"
+        q = q.where(or_(V.email.ilike(like), V.contact_name.ilike(like)))
+    if (template or "").strip():
+        q = q.where(V.template_name == template.strip())
+    if (segment or "").strip():
+        # The segment that chose the template row, or the entry segment the club came in through.
+        q = q.where(or_(row_seg == segment.strip(), entry_seg == segment.strip()))
+    if (step or "").strip():
+        q = q.where(V.step_name == step.strip())
+    return q
+
+
+def _log_row(ev, club, club_id, entry_segment, deliv) -> dict:
+    kind = {"queued": "sending"}.get(ev.event_type, ev.event_type)
+    crit = ev.criteria or {}
+    return {
+        "id": str(ev.id), "at": _iso(ev.created_at), "enrolment_id": str(ev.enrolment_id),
+        "club": club, "marketing_club_id": str(club_id) if club_id else None,
+        "contact_id": str(ev.contact_id) if ev.contact_id else None,
+        "contact_name": ev.contact_name, "email": ev.email,
+        "step": ev.step, "step_name": ev.step_name,
+        "template_id": str(ev.template_id) if ev.template_id else None, "template": ev.template_name,
+        # The segment row that chose this template (null: the step's default row), and the entry segment.
+        "segment": crit.get("matched_segment"), "entry_segment": entry_segment,
+        "recipient_rule": crit.get("recipient_rule"),
+        # The type the campaign had when this email was decided (it can be changed later), and the sentence saying
+        # why a Marketing email went to someone other than the person the rule chose.
+        "campaign_type": crit.get("campaign_type") or "marketing",
+        "recipient_fallback": crit.get("recipient_fallback"),
+        "result": kind, "reason": ev.reason,
+        "delivery": (deliv.get(ev.recipient_id) or "sent") if ev.event_type == "sent" else None,
+    }
+
+
+async def campaign_log(s: AsyncSession, seq: CommsSequence, *, limit: int = 50, offset: int = 0, **filters) -> dict:
+    """A searchable log of every email attempt in one campaign, newest first. Filters (all optional, all
+    combinable): ``date_from`` / ``date_to`` (campaign-time-zone days, inclusive), ``club``, ``contact``
+    (name or email), ``template``, ``segment`` (the row's segment or the entry segment), ``step``, ``result``.
+    Returns the page of rows, the totals for the WHOLE filtered set, and the facets the dropdowns offer."""
+    base = _log_query(seq, **filters)
+    sub = base.with_only_columns(V.id, V.event_type, V.enrolment_id, V.email).order_by(None).subquery()
+    tot = (await s.execute(select(
+        func.count(),
+        func.count().filter(sub.c.event_type.in_(("sent", "queued"))),
+        func.count().filter(sub.c.event_type == "failed"),
+        func.count().filter(sub.c.event_type == "skipped"),
+        func.count(distinct(sub.c.enrolment_id)),
+        func.count(distinct(func.lower(sub.c.email))).filter(sub.c.email.isnot(None)),
+    ).select_from(sub))).one()
+    rows = (await s.execute(base.order_by(V.created_at.desc(), V.id).limit(limit).offset(offset))).all()
+    deliv = await _delivery_by_recipient(s, [r[0].recipient_id for r in rows if r[0].event_type == "sent"])
+    return {
+        "total": int(tot[0]), "limit": limit, "offset": offset,
+        "totals": {"sent": int(tot[1]), "failed": int(tot[2]), "skipped": int(tot[3]),
+                   "clubs": int(tot[4]), "contacts": int(tot[5])},
+        "timezone": LOG_TZ_NAME,
+        "rows": [_log_row(ev, club, cid, eseg, deliv) for ev, club, cid, eseg in rows],
+        "facets": await log_facets(s, seq),
+    }
+
+
+async def log_facets(s: AsyncSession, seq: CommsSequence) -> dict:
+    """The names the log's dropdowns offer, from what this campaign has actually done."""
+    scope = (V.sequence_id == seq.id, V.event_type.in_(ATTEMPT_TYPES))
+    templates = (await s.execute(select(V.template_name).where(*scope, V.template_name.isnot(None))
+                                 .group_by(V.template_name).order_by(V.template_name))).scalars().all()
+    steps = (await s.execute(select(V.step, V.step_name).where(*scope, V.step_name.isnot(None))
+                             .group_by(V.step, V.step_name).order_by(V.step))).all()
+    row_segs = (await s.execute(select(V.criteria["matched_segment"].astext).where(*scope).distinct())).scalars().all()
+    entry_segs = (await s.execute(select(E.entry_criteria["segment"].astext).where(E.sequence_id == seq.id).distinct())).scalars().all()
+    return {"templates": list(templates), "steps": list(dict.fromkeys(n for _, n in steps)),
+            "segments": sorted({x for x in (*row_segs, *entry_segs) if x}, key=str.lower)}
+
+
+async def campaign_log_csv(s: AsyncSession, seq: CommsSequence, **filters) -> str:
+    """The same filtered log as a CSV, in Perth time. Cells that a spreadsheet would read as a
+    formula are quoted with a leading apostrophe. Times are Perth time."""
+    import csv
+    import io
+    tz = eng._tz(LOG_TZ_NAME)
+    base = _log_query(seq, **filters)
+    rows = (await s.execute(base.order_by(V.created_at.desc(), V.id).limit(LOG_MAX_EXPORT))).all()
+    deliv = await _delivery_by_recipient(s, [r[0].recipient_id for r in rows if r[0].event_type == "sent"])
+
+    def safe(v):
+        v = "" if v is None else str(v)
+        return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Date", "Time", "Club", "Contact", "Email", "Step", "Template", "Segment (template row)",
+                "Entry segment", "Type", "Result", "Delivery", "Reason"])
+    for ev, club, cid, eseg in rows:
+        r = _log_row(ev, club, cid, eseg, deliv)
+        local = ev.created_at.astimezone(tz)
+        w.writerow([safe(x) for x in (local.strftime("%Y-%m-%d"), local.strftime("%H:%M"), r["club"], r["contact_name"], r["email"],
+                                      r["step_name"], r["template"], r["segment"] or "", r["entry_segment"] or "",
+                                      "Service" if r["campaign_type"] == "service" else "Marketing", r["result"],
+                                      r["delivery"] or "", r["reason"])])
+    return buf.getvalue()
+
+
+# ─── clubs the campaign can never reach ──────────────────────────────────────
+
+async def unreachable(s: AsyncSession, org, seq, *, limit: int = 200) -> dict:
+    """Clubs (or club-less contacts) the entry segment matches, with nobody who can be emailed.
+
+    A segment only ever lists people the campaign may email, so a club whose only matching contacts have
+    unsubscribed, bounced or are suppressed never enters the campaign and nothing is logged against it. This is the
+    other half of that picture: the entry rule is read WITHOUT the send gate, and every club it matches but the gated
+    reading drops is listed with the reason. It never decides a send.
+
+    Reasons: ``only_contact_unsubscribed`` (the club has one contact and they have unsubscribed, so there is nobody
+    else to fall back to) and ``nobody_reachable`` (every matching contact has unsubscribed or cannot be emailed).
+    A Service campaign does not count the marketing unsubscribe, so it lists only addresses that cannot be written to."""
+    service = eng.is_service(seq)
+    if not seq.entry_segment_id:
+        return {"count": 0, "shown": 0, "rows": [], "service": service, "problem": "No entry segment is chosen."}
+    cache: dict = {"__service__": service}
+    gated = await eng.segment_units(s, org, seq.entry_segment_id, cache)
+    everyone = await eng.segment_units(s, org, seq.entry_segment_id, cache, everyone=True)
+    if gated is None or everyone is None:
+        return {"count": 0, "shown": 0, "rows": [], "service": service, "problem": "That segment no longer exists."}
+    missing = [k for k in everyone if k not in gated]
+    club_ids = [everyone[k].club_id for k in missing if everyone[k].club_id]
+    totals: dict = {}
+    if club_ids:
+        totals = {cid: n for cid, n in (await s.execute(
+            select(CommsContact.marketing_club_id, func.count()).where(
+                CommsContact.organisation_id == org.id, CommsContact.marketing_club_id.in_(club_ids),
+                *comms_segments._not_removed_person()).group_by(CommsContact.marketing_club_id))).all()}
+    rows = []
+    for k in missing:
+        u = everyone[k]
+        details = [{"name": c.name, "email": c.email, "why": eng._why_unsendable(c, service)} for c in u.contacts]
+        everyone_unsub = all(eng.is_unsubscribed(c) for c in u.contacts)
+        only_one = (totals.get(u.club_id, len(u.contacts)) if u.club_id else 1) == 1 and len(u.contacts) == 1
+        if only_one and everyone_unsub and not service:
+            code, text = "only_contact_unsubscribed", "The only contact has unsubscribed, so there is nobody else to email."
+        else:
+            code, text = "nobody_reachable", "Every contact has unsubscribed or cannot be emailed."
+            if service:
+                text = "Every contact is bounced, suppressed or excluded, so nobody can be emailed."
+        rows.append({"unit_key": k, "club": u.label, "marketing_club_id": str(u.club_id) if u.club_id else None,
+                     "reason_code": code, "reason": text, "contacts": details})
+    rows.sort(key=lambda r: (r["club"] or "").lower())
+    by_code: dict = {}
+    for r in rows:
+        by_code[r["reason_code"]] = by_code.get(r["reason_code"], 0) + 1
+    return {"count": len(rows), "shown": min(len(rows), limit), "rows": rows[:limit], "by_reason": by_code,
+            "service": service, "problem": None}

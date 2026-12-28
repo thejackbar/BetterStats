@@ -1441,80 +1441,95 @@ async def get_searched_clubs(db: AsyncSession, days: int = CAMPAIGN_LENGTH_DAYS,
     club is actually clicked/selected.
 
     The `/trial` search box (and the wizard's own) fire a `club_searched`
-    beacon whenever a search returns results, carrying the top-matching club
-    and the raw text typed (public_self_serve.py track_step). This surfaces the
-    interest-without-commitment those beacons capture: a club whose name got
-    searched but which was never selected is a warm prospect the "Clubs
-    selected" table would otherwise miss entirely.
+    beacon whenever the TOP result of a search changes, carrying that top
+    match and the raw text typed (public_self_serve.py track_step). The top
+    match is what the search engine ranked first, not what the person wanted:
+    typing "Towns" on the way to Towns Cricket Club ranked a Woolworths
+    community program first, and grouping on it listed that program as a
+    "Searched only" lead. So the beacons are resolved the way the Wizard Clubs
+    page resolves them (wizard_club_lists.resolve_search_beacons): one
+    visitor's consecutive typing is one search, settled by the club they then
+    picked, else by the longest query when it plainly names one club. A search
+    that names no club is reported as the query typed (`is_query_row`, keyed
+    `search:<query>`), with the top match carried as `guess_name` only.
 
-    Each row reports the top-matched club, how many distinct visitors searched
+    Each row reports the club (or query), how many distinct visitors searched
     it, a sample of the literal search terms, whether the search came through a
-    Meta ad, and — the point of the table — whether it was ever `selected`
-    (clicked into the wizard). Test noise flagged on the selected-clubs table is
-    hidden here too, keyed on the same normalised club name.
+    Meta ad, and whether it was ever `selected` (clicked into the wizard). Test
+    noise flagged on the selected-clubs table is hidden here too, keyed on the
+    same normalised club name.
 
     Deliberately NOT windowed by the counting-since cutoff (_since()) — same
     reasoning as get_selected_clubs: this is a follow-up/lead-management
     list, not a funnel stat, so a reset shouldn't drop past leads from view."""
+    from app.services.wizard_club_lists import resolve_search_beacons
+
     await _use_active_campaign(db)
     scope = normalise_scope(scope)
     window = _scope_params(days, _scope_since(scope, manual=False))
 
-    # Clubs typed into the search box, grouped by the top result the search
-    # returned, tagged Meta-or-not, with a sample of the literal search terms.
-    search_rows = (await db.execute(text(f"""
-        SELECT metadata->>'club_name'   AS club_name,
-               metadata->>'club_org_id' AS org_id,
-               MIN(created_at)          AS first_at,
-               MAX(created_at)          AS last_at,
-               COUNT(DISTINCT visitor_id) AS visitors,
-               COUNT(*)                   AS searches,
-               bool_or({_META_VISITOR_EXISTS_PLAIN_BOUND}) AS via_meta,
-               bool_or({_campaign_visitor_exists(_SINCE_LOWER_BOUND)}) AS via_campaign,
-               {_VISITOR_ORIGIN_SQL} AS origins,
-               (array_agg(DISTINCT NULLIF(TRIM(metadata->>'search_query'), ''))
-                  FILTER (WHERE NULLIF(TRIM(metadata->>'search_query'), '') IS NOT NULL)
-               )[1:5] AS queries
+    # Every beacon, one row each, ordered so one visitor's typing reads as the
+    # sequence it was. `result_count` is regex-matched before casting: the
+    # metadata blob is free-form, and one junk value would abort the cast.
+    raw = (await db.execute(text(f"""
+        SELECT ue.visitor_id::text                            AS visitor_id,
+               ue.metadata->>'club_name'                      AS club_name,
+               ue.metadata->>'club_org_id'                    AS org_id,
+               NULLIF(TRIM(ue.metadata->>'search_query'), '') AS query,
+               CASE WHEN ue.metadata->>'result_count' ~ '^[0-9]+$'
+                    THEN (ue.metadata->>'result_count')::int END AS result_count,
+               ue.created_at                                  AS created_at,
+               {_META_VISITOR_EXISTS_PLAIN_BOUND}             AS via_meta,
+               {_campaign_visitor_exists(_SINCE_LOWER_BOUND)} AS via_campaign,
+               {_VISITOR_ORIGIN_ROW_SQL}                      AS origin
         FROM usage_events ue
-        WHERE event_type = 'self_serve_step'
-          AND route = 'club_searched'
-          AND created_at >= {_SINCE_LOWER_BOUND}
-          AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
-        GROUP BY 1, 2
+        WHERE ue.event_type = 'self_serve_step'
+          AND ue.route = 'club_searched'
+          AND ue.created_at >= {_SINCE_LOWER_BOUND}
+          AND NULLIF(TRIM(ue.metadata->>'club_name'), '') IS NOT NULL
+        ORDER BY ue.visitor_id, ue.created_at
     """), window)).mappings().all()
 
-    # The set of clubs that went on to actually be SELECTED (clicked into the
-    # wizard) in the same window — a searched club present here converted, the
-    # rest are searched-only. Keyed by normalised name, so it lines up with the
-    # search rows' own grouping regardless of which org_id each side captured.
-    selected_keys = set((await db.execute(text(f"""
-        SELECT DISTINCT lower(TRIM(metadata->>'club_name')) AS k
+    # Every club a visitor went on to SELECT (click into the wizard) in the same
+    # window: it settles what their typing was for, and a resolved club found
+    # here converted, the rest are searched-only.
+    picks = (await db.execute(text(f"""
+        SELECT visitor_id::text         AS visitor_id,
+               metadata->>'club_name'   AS name,
+               metadata->>'club_org_id' AS org_id,
+               created_at               AS at
         FROM usage_events
         WHERE event_type = 'self_serve_step'
           AND route = 'club_prepared'
           AND created_at >= {_SINCE_LOWER_BOUND_PLAIN}
           AND NULLIF(TRIM(metadata->>'club_name'), '') IS NOT NULL
-    """), {"days": days, "since": _scope_since(scope, manual=False)})).scalars().all())
+    """), {"days": days, "since": _scope_since(scope, manual=False)})).mappings().all()
+
+    beacons = []
+    for r in raw:
+        b = dict(r)
+        o = b.get("origin")
+        b["origin"] = json.loads(o) if isinstance(o, str) else o
+        beacons.append(b)
 
     rows: list[dict] = []
-    for r in search_rows:
-        name = (r["club_name"] or "").strip()
-        if not name:
-            continue
-        key = name.lower()
+    for c in resolve_search_beacons(beacons, [dict(p) for p in picks]):
         rows.append({
-            "name": name,
-            "key": key,
-            "org_id": r["org_id"],
-            "visitors": int(r["visitors"] or 0),
-            "searches": int(r["searches"] or 0),
-            "queries": list(r["queries"] or []),
-            "via_meta": bool(r["via_meta"]),
-            "via_campaign": bool(r["via_campaign"]),
-            "origin": pick_origin([origin_from_event(ev) for ev in (r["origins"] or [])]),
-            "selected": key in selected_keys,
-            "first_at": r["first_at"].isoformat() if r["first_at"] else None,
-            "last_at": r["last_at"].isoformat() if r["last_at"] else None,
+            "name": c["name"],
+            "key": c["key"],
+            "org_id": c["org_id"],
+            "visitors": int(c["visitors"] or 0),
+            "searches": int(c["searches"] or 0),
+            "queries": list(c["queries"] or []),
+            "via_meta": bool(c["via_meta"]),
+            "via_campaign": bool(c["via_campaign"]),
+            "origin": pick_origin([origin_from_event(ev) for ev in c["origins"]]),
+            "selected": bool(c["selected"]),
+            "is_query_row": bool(c["is_query_row"]),
+            "confidence": c["confidence"],
+            "guess_name": c["guess_name"],
+            "first_at": c["first_at"],
+            "last_at": c["last_at"],
         })
 
     if scope == "campaign":
@@ -2197,7 +2212,7 @@ def pick_origin(origins: list[dict | None]) -> dict | None:
 
 # One scalar subquery per beacon row: the visitor's earliest page view that carried a signal
 # (a UTM, an outreach code, a bucketed source or a referrer), else their earliest page view.
-_VISITOR_ORIGIN_SQL = """(array_agg(DISTINCT (
+_VISITOR_ORIGIN_ROW_SQL = """(
     SELECT jsonb_build_object('s', mv.utm_source, 'm', mv.utm_medium, 'c', mv.utm_campaign, 'i', mv.utm_id,
                               'k', mv.traffic_source, 'r', mv.referer, 'p', mv.path)
       FROM usage_events mv
@@ -2205,7 +2220,9 @@ _VISITOR_ORIGIN_SQL = """(array_agg(DISTINCT (
      ORDER BY (mv.utm_source IS NULL AND mv.utm_id IS NULL AND mv.traffic_source IS NULL AND mv.referer IS NULL),
               mv.created_at
      LIMIT 1
-)))[1:5]"""
+)"""
+# The same, aggregated over a group of beacon rows: up to five distinct visitor origins.
+_VISITOR_ORIGIN_SQL = f"(array_agg(DISTINCT {_VISITOR_ORIGIN_ROW_SQL}))[1:5]"
 
 
 # ── A registration the campaign's ad brought in, whatever its stored first touch says ──

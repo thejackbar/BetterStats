@@ -53,9 +53,10 @@ from app.models.db import (
 )
 from app.routers.auth import get_current_user, get_current_club, require_super_admin
 from app.services.marketing_org import get_outreach_org, org_is_outreach
+from app.services import comms_optout
 from app.services import email_suppression as suppress
 from app.services import comms_segments
-from app.services import club_page_images, club_teaser_images, club_trial_window
+from app.services import club_page_images, club_teaser_images, club_trial_signup, club_trial_window
 from app.services import comms_contacts
 from app.services import comms_lists
 from app.services import directory
@@ -181,6 +182,8 @@ def _contact_out(c: CommsContact, mc: "Optional[MarketingClub]" = None,
         # When the address unsubscribed / hard-bounced (nullable — we don't always
         # have the moment). Powers the "Unsubscribed on …" / "Bounced on …" hover.
         "unsubscribed_at": c.unsubscribed_at.isoformat() if c.unsubscribed_at else None,
+        "unsubscribe_reason": c.unsubscribe_reason,
+        "unsubscribed_by": c.unsubscribed_by,
         "bounced_at": c.bounced_at.isoformat() if c.bounced_at else None,
         "complained": complained,
         "excluded": c.excluded,
@@ -531,6 +534,8 @@ MERGE_VARIABLES = [
     {"name": "trial_days_left", "desc": "Days until the recipient club's trial ends (blank if it isn't on a trial)", "marketing_only": True},
     {"name": "trial_days_since_expiry", "desc": "Days since the recipient club's trial expired (blank if it hasn't)", "marketing_only": True},
     {"name": "trial_end_date", "desc": "The date the recipient club's trial ends or ended, e.g. 14 September 2026", "marketing_only": True},
+    {"name": "trial_signup_name", "desc": "First and last name of the person who signed the club up for its trial (the Primary Club Admin for a club a super admin set up). Blank if the club has no BetterCricket account", "marketing_only": True},
+    {"name": "trial_signup_email", "desc": "Email address of the person who signed the club up for its trial. Not the recipient's own address, which is {{email}}", "marketing_only": True},
     {"name": "teaser_url", "desc": "Link to the recipient club's own season page (blank if the club has no snapshot yet). Opens a page where tapping anything invites them to claim the club", "marketing_only": True},
     {"name": "teaser_image_url", "desc": "Address of the recipient club's season picture, for an image in the email (blank until the picture has been drawn). Put it inside a link to {{teaser_url}}", "marketing_only": True},
     {"name": "club_page_url", "desc": "Link to the recipient club's live BetterCricket home page (blank if the club has no public page). Typed as text in the body it becomes a live link showing the address", "marketing_only": True},
@@ -543,7 +548,10 @@ MERGE_VARIABLES = [
 # Merge-variable keys a user can override per contact (stored in
 # comms_contacts.merge_vars). name/email live in their own columns and are edited
 # directly; unsubscribe_url is per-recipient and never editable.
-EDITABLE_MERGE_KEYS = ("first_name", "club", "association", "utm_code", "state", "website")
+EDITABLE_MERGE_KEYS = ("first_name", "club", "association", "utm_code", "state", "website",
+                       # The sign-up person is derived from the club's admin accounts, which can be wrong or out of
+                       # date (the form was filled in by a colleague), so a super admin can set it per contact.
+                       "trial_signup_name", "trial_signup_email")
 
 
 def _apply_overrides(base: dict, overrides: "Optional[dict]") -> dict:
@@ -551,7 +559,8 @@ def _apply_overrides(base: dict, overrides: "Optional[dict]") -> dict:
     place that rule lives, so the preview, the test send and the real send can't
     drift apart. Only EDITABLE_MERGE_KEYS may be overridden — the trial figures are
     computed facts about the club's subscription, and a hand-typed "days left"
-    would print a number the segment behind the audience disagrees with."""
+    would print a number the segment behind the audience disagrees with. (The sign-up
+    person has no segment behind it, so it can be overridden.)"""
     merged = dict(base)
     for k, v in (overrides or {}).items():
         if k in EDITABLE_MERGE_KEYS and v is not None and str(v).strip() != "":
@@ -570,7 +579,8 @@ async def _trial_vars(db: AsyncSession, mc: "Optional[MarketingClub]") -> dict:
     # preview, the test send and the real send, and neither is overridable.
     return {**await club_trial_window.vars_for_marketing_club(db, mc),
             **await club_teaser_images.vars_for_marketing_club(db, mc),
-            **await club_page_images.vars_for_marketing_club(db, mc)}
+            **await club_page_images.vars_for_marketing_club(db, mc),
+            **await club_trial_signup.vars_for_marketing_club(db, mc)}
 
 
 def _contact_vars(mc: "Optional[MarketingClub]", overrides: "Optional[dict]",
@@ -616,7 +626,10 @@ async def _sample_dir_vars(db: AsyncSession, org: Organisation) -> Optional[dict
     return {"club": "Sample Cricket Club", "association": "Sample Association",
             "utm_code": "sample-cricket-club", "state": "WA", "website": "https://example.com",
             **club_trial_window.BLANK_TRIAL_VARS, **club_teaser_images.BLANK_TEASER_VARS,
-            **club_page_images.BLANK_VARS}
+            **club_page_images.BLANK_VARS,
+            # A made-up club has no sign-up, so the sample shows a made-up person: it keeps the layout honest
+            # without implying a trial the way a day count would.
+            "trial_signup_name": "Alex Sample", "trial_signup_email": "alex.sample@example.com"}
 
 
 def _context_var_keys(org: Organisation) -> list:
@@ -627,6 +640,7 @@ def _context_var_keys(org: Organisation) -> list:
     if org_is_outreach(org):
         keys += ["association", "utm_code", "state", "website",
                  "trial_days_left", "trial_days_since_expiry", "trial_end_date",
+                 "trial_signup_name", "trial_signup_email",
                  "teaser_url", "teaser_image_url", "club_page_url", "club_page_image_url"]
     keys.append("unsubscribe_url")
     return keys
@@ -661,8 +675,11 @@ def _resolved_vars(c: CommsContact, mc: Optional[MarketingClub], org: Organisati
         "state": pick("state", mv.get("state", "")),
         "website": pick("website", mv.get("website", "")),
         # Computed from the club's subscription rows, never overridable per
-        # contact — see _apply_overrides.
+        # contact — see _apply_overrides. The sign-up person is the exception: a
+        # per-contact value wins over the derived one.
         **(trial_vars if mc is not None else {}),
+        **{k: ov[k] for k in ("trial_signup_name", "trial_signup_email")
+           if mc is not None and ov.get(k) is not None and str(ov.get(k)).strip() != ""},
     }
 
 
@@ -1018,9 +1035,8 @@ class ContactUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     subscribed: Optional[bool] = None
-    # Per-contact merge-variable overrides (first_name / club / association /
-    # utm_code / state / website). Keys present are applied; a blank value reverts
-    # that variable to its derived default.
+    # Per-contact merge-variable overrides (EDITABLE_MERGE_KEYS). Keys present are
+    # applied; a blank value reverts that variable to its derived default.
     merge_vars: Optional[dict] = None
 
 
@@ -1067,6 +1083,9 @@ async def update_contact(
     if data.subscribed is not None:
         c.subscribed = data.subscribed
         c.unsubscribed_at = None if data.subscribed else datetime.now(timezone.utc)
+        if data.subscribed:
+            c.unsubscribe_reason = None
+            c.unsubscribed_by = None
     c.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok"}
@@ -1816,12 +1835,15 @@ async def _run_send(campaign_id: str, org_id: str) -> None:
                     s, [mc for _, _, mc in rows_v if mc is not None])
                 page_by_club = await club_page_images.vars_by_club_ids(
                     s, [mc.id for _, _, mc in rows_v if mc is not None])
+                signup_by_club = await club_trial_signup.vars_by_club_ids(
+                    s, [mc.id for _, _, mc in rows_v if mc is not None])
                 for cid, ov, mc in rows_v:
                     merged = _contact_vars(
                         mc, ov,
                         {**trial_by_club.get(mc.id, club_trial_window.BLANK_TRIAL_VARS),
                          **teaser_by_club.get(mc.id, club_teaser_images.BLANK_TEASER_VARS),
-                         **page_by_club.get(mc.id, club_page_images.BLANK_VARS)}
+                         **page_by_club.get(mc.id, club_page_images.BLANK_VARS),
+                         **signup_by_club.get(mc.id, club_trial_signup.BLANK_VARS)}
                         if mc is not None else None)
                     if merged:
                         mc_vars[cid] = merged
@@ -2434,6 +2456,8 @@ async def get_contact(
         "id": str(c.id), "email": c.email, "name": c.name, "source": c.source,
         "subscribed": c.subscribed, "bounced": c.bounced,
         "unsubscribed_at": c.unsubscribed_at.isoformat() if c.unsubscribed_at else None,
+        "unsubscribe_reason": c.unsubscribe_reason,
+        "unsubscribed_by": c.unsubscribed_by,
         "bounced_at": c.bounced_at.isoformat() if c.bounced_at else None,
         "complained": getattr(c, "complained", False), "excluded": c.excluded,
         "tags": c.tags or [],
@@ -2445,7 +2469,9 @@ async def get_contact(
         "variables": variables,
         # Which variables can be edited, and the raw per-contact override stored for
         # each (so the editor shows the override, not the resolved/derived value).
-        "editable": [k for k in keys if k != "unsubscribe_url"],
+        # Only the keys the save actually keeps: the trial figures, teaser and club page links are computed and
+        # show as read-only (auto), instead of offering a box whose value is silently thrown away.
+        "editable": [k for k in keys if k in EDITABLE_MERGE_KEYS],
         "overrides": {k: (c.merge_vars or {}).get(k, "") for k in EDITABLE_MERGE_KEYS},
     }
 
@@ -2609,6 +2635,38 @@ async def _segment_or_404(db: AsyncSession, club: Organisation, sid: str) -> Com
     return s
 
 
+class OptOutSegmentIn(BaseModel):
+    reason: str
+    apply: bool = False
+    expected_count: Optional[int] = None
+
+
+@router.post("/segments/{segment_id}/opt-out-contacts")
+async def opt_out_segment_contacts(
+    segment_id: str,
+    data: OptOutSegmentIn,
+    user: User = _require,
+    club: Organisation = Depends(get_current_club),
+    db: AsyncSession = Depends(get_db),
+):
+    """Opt out the contacts who are in this segment TODAY, on a club's behalf (the committee asked not to be
+    emailed). Without ``apply`` it only counts and samples. With ``apply`` it needs the ``expected_count``
+    the preview showed, so a segment that changed in between opts out nothing. Contacts added to those
+    clubs later are not affected: they are new people."""
+    seg = await _segment_or_404(db, club, segment_id)
+    reason = (data.reason or "").strip()
+    if len(reason) < 3 or len(reason) > comms_optout.MAX_REASON:
+        raise HTTPException(status_code=422, detail=f"Say why, in a few words (up to {comms_optout.MAX_REASON} characters).")
+    if not data.apply:
+        return {**await comms_optout.preview(db, club, seg), "applied": False}
+    if data.expected_count is None:
+        raise HTTPException(status_code=422, detail="Preview first: say how many contacts you expect.")
+    res = await comms_optout.apply(db, club, seg, user, reason, data.expected_count)
+    if res.get("stale"):
+        raise HTTPException(status_code=409, detail=f"This segment now has {res['contacts']} contacts to opt out, not {data.expected_count}. Nobody was changed. Preview it again.")
+    return {**res, "applied": True}
+
+
 @router.put("/segments/{segment_id}")
 async def update_segment(
     segment_id: str,
@@ -2680,14 +2738,15 @@ async def preview_segment(
     """Live count for an unsaved definition + draft static set (the UNION)."""
     await reconcile_contacts_from_directory(db, club)
     static = await _validate_contact_ids(db, club, data.static_member_ids)
-    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static)
+    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static,
+                                                     sendable_only=False)
     return {
         "count": len(contacts),
         "sample": [{"email": c.email, "name": c.name} for c in contacts[:8]],
     }
 
 
-def audience_figures(contacts) -> dict:
+def audience_figures(contacts, sendable=None) -> dict:
     """The readout under a segment or a list: how many match, how many can
     actually be emailed, and how many distinct clubs that reaches.
 
@@ -2704,6 +2763,20 @@ def audience_figures(contacts) -> dict:
     screen computes from its own (uncapped) membership rows.
     """
     reachable = [c for c in contacts if (c.email or "").strip()]
+    if sendable is not None:
+        # A segment SCREEN lists everyone who matches, including people who opted out, so "reachable" is
+        # narrowed to those who can be emailed. ``sendable`` is the set of ids ``comms_segments.sendable_ids``
+        # let through. `clubs` keeps its meaning (where an email would land); `clubs_matching` is the clubs the
+        # segment spans, which is what a person looking for an opted-out committee wants to see.
+        reach = [c for c in reachable if c.id in sendable]
+        return {
+            "reachable": len(reach),
+            "other_route": 0,
+            "clubs": len({c.marketing_club_id for c in reach if c.marketing_club_id}),
+            "clubs_matching": len({c.marketing_club_id for c in contacts if c.marketing_club_id}),
+            "not_emailable": len(contacts) - len(reach),
+            "unsubscribed": sum(1 for c in contacts if not c.subscribed),
+        }
     return {
         "reachable": len(reachable),
         "other_route": 0,   # a comms contact always has an address; kept for shape
@@ -2724,25 +2797,32 @@ async def resolve_segment(
     computed before the cap (see audience_figures)."""
     await reconcile_contacts_from_directory(db, club)
     static = await _validate_contact_ids(db, club, data.static_member_ids)
-    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static)
+    # Everyone who MATCHES, including the unsubscribed, so a person who opted out is still found here and marked.
+    contacts = await comms_segments.resolve_contacts(db, club, data.definition or {}, static_ids=static,
+                                                     sendable_only=False)
+    sendable = await comms_segments.sendable_ids(db, contacts)
+    # Subscribed and otherwise fine, yet not sendable: the address is on the global suppression list.
+    globally_suppressed = {c.id for c in contacts if c.subscribed and not c.bounced and not c.complained
+                           and not c.excluded and c.id not in sendable}
     rows = contacts[:5000]
     mc_map = await _mc_map(db, rows)
     # The total sendable population, so the screen's two tiles ("in this segment"
     # / "not in this segment") are drawn from one universe and add up: out =
     # universe − count.
     universe = await comms_segments.sendable_universe(db, club)
+    # The "not in this segment" tile is drawn from the SENDABLE population, so subtract only the sendable members.
     return {
         "count": len(contacts),
         "universe": universe,
-        "out_count": max(0, universe - len(contacts)),
+        "out_count": max(0, universe - len(sendable)),
         # The FULL set of in-segment contact ids (ids only, not the capped rows
         # below). The screen partitions its OWN complete contact list into the
         # "in" and "not in" lists with this — deriving membership from the capped
         # `contacts` sample instead made those lists disagree with the exact
         # counts (a contact past the 5000 cap read as "not in" though it was in).
         "member_ids": [str(c.id) for c in contacts],
-        **audience_figures(contacts),
-        "contacts": [_contact_out(c, mc_map.get(c.marketing_club_id)) for c in rows],
+        **audience_figures(contacts, sendable),
+        "contacts": [_contact_out(c, mc_map.get(c.marketing_club_id), suppressed=c.id in globally_suppressed) for c in rows],
     }
 
 
@@ -2947,7 +3027,7 @@ async def segment_size(
     seg = await _segment_or_404(db, club, segment_id)
     static = await _segment_static_ids(db, seg.id)
     n = await comms_segments.count(db, club, seg.definition or {}, static_ids=static,
-                                   _seen=frozenset({seg.id}))
+                                   _seen=frozenset({seg.id}), sendable_only=False)
     return {"count": n}
 
 

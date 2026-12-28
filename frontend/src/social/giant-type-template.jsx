@@ -21,6 +21,8 @@ import { LayerRoot } from './postLayers'
 import { cornerLine, glowDisc, hatch, niceName, glowColor } from './card-kit'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { EDGE, creditSize } from './postTokens'
+import { Hollow } from './hollowText'
 
 const FONT = "var(--social-display-font, 'Anton', 'Hanken Grotesk', sans-serif)"
 const WEIGHT = 'var(--social-display-font-weight, 700)'
@@ -101,12 +103,11 @@ export function GiantType({
       )}
 
       {/* The same word again, outline only, over the player. */}
-      <div data-layer="Giant type outline" style={{
+      <Hollow data-layer="Giant type outline" color={`${pc(parts, 'c5OutlineColor', ink)}b8`} width={Math.max(2, Math.round(3 * f))} style={{
         position: 'absolute', left: 40, right: 40, top: g.wordTop, height: wordBoxH, pointerEvents: 'none',
-        color: 'transparent', WebkitTextStroke: `${Math.max(2, Math.round(3 * f))}px ${pc(parts, 'c5OutlineColor', ink)}b8`,
       }}>
         <AutoFitText text={word || '—'} max={g.wordMax} min={80} lines={1} measureDeps={[width, height, word]} style={wordStyle} />
-      </div>
+      </Hollow>
 
       <div data-layer="Name shade" style={{
         position: 'absolute', left: 0, right: 0, bottom: 0, height: height - g.photoBottomY + Math.round(80 * f), pointerEvents: 'none',
@@ -115,16 +116,16 @@ export function GiantType({
 
       {kind && (
         <div data-layer="Kind chip" style={{
-          position: 'absolute', left: 48, top: pick(g.A, { square: 44, portrait: 60, story: 170 }), padding: `${Math.round(8 * f)}px ${Math.round(16 * f)}px`,
+          position: 'absolute', left: EDGE, top: pick(g.A, { square: 44, portrait: 60, story: 170 }), padding: `${Math.round(8 * f)}px ${Math.round(16 * f)}px`,
           background: pc(parts, 'badgeBg', accent), color: pc(parts, 'badgeColor', partPicked(parts, 'badgeBg') ? inkOn(pc(parts, 'badgeBg', accent)) : base), fontSize: Math.round(24 * f), letterSpacing: 4, lineHeight: 1,
         }}>{kind}</div>
       )}
-      <div data-layer="Club logo" style={{ position: 'absolute', right: 48, top: pick(g.A, { square: 36, portrait: 50, story: 160 }), width: Math.round(76 * f), height: Math.round(76 * f) }}>
+      <div data-layer="Club logo" style={{ position: 'absolute', right: EDGE, top: pick(g.A, { square: 36, portrait: 50, story: 160 }), width: Math.round(76 * f), height: Math.round(76 * f) }}>
         <ClubLogo src={team.logo} monogram={team.monogram} color={ink} size={Math.round(76 * f)} shape="shield" />
       </div>
 
       <div data-layer="Name and line" style={{
-        position: 'absolute', left: 48, right: 48, bottom: g.stackBottom, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
+        position: 'absolute', left: EDGE, right: EDGE, bottom: g.stackBottom, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
       }}>
         {first && <div style={{ fontSize: Math.round(46 * f), letterSpacing: 2, lineHeight: 1, opacity: 0.85, color: pc(parts, 'firstColor', undefined) }}>{first.toUpperCase()}</div>}
         <div style={{ width: '100%' }}>
@@ -146,7 +147,7 @@ export function GiantType({
       </div>
 
       <div data-layer="Platform credit" style={{ position: 'absolute', left: 0, right: 0, top: pick(g.A, { square: 52, portrait: 68, story: 178 }), display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
-        <CreditMark ink={ink} h={Math.round(34 * f)} />
+        <CreditMark ink={ink} h={creditSize(f)} />
       </div>
     </LayerRoot>
   )

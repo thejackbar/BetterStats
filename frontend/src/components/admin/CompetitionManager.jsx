@@ -27,6 +27,9 @@ export default function CompetitionManager({
   // Cricket only: the Junior/Senior tag behind "Hide juniors" in Club Settings.
   // BetterFootball's backend has no such endpoint, so it stays off there.
   showJuniorTag = false,
+  // Cricket only, for the same reason: whether the competition counts towards
+  // the club's senior tally.
+  showSeniorTally = false,
 }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -187,6 +190,18 @@ export default function CompetitionManager({
                     busy={busy}
                     onChange={value => act(() => api.adminTagCompetitionJunior(c.id, value))}
                   />
+                )}
+                {showSeniorTally && !c.is_junior && (
+                  <label className="flex items-center gap-2 mt-2 text-xs text-pb-faint cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={c.counts_senior !== false}
+                      disabled={busy}
+                      onChange={e => { const on = e.target.checked; act(() => api.adminSetCompetitionCountsSenior(c.id, on)) }}
+                      data-testid="competition-senior-tally"
+                      className="accent-pb-accent shrink-0" />
+                    <span>Counts towards the senior tally</span>
+                  </label>
                 )}
               </div>
               <div className="flex items-center gap-3 shrink-0">

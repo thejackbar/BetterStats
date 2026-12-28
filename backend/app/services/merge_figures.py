@@ -30,6 +30,13 @@ async def scorebook_figures(db: AsyncSession, player_ids) -> dict:
         return out
     params = {"ids": ids}
 
+    # No JIT for these reads. The planner prices the views' plans in the millions (the season view's
+    # washout subquery and per-row ownership check), far past `jit_above_cost`, so Postgres compiled
+    # about 1,500 functions before running a query that then took 0.1s. On a 1,500-player club that
+    # was 10 to 15s of compiling per query, and the Merge Duplicates screen runs this after every
+    # merge. SET LOCAL ends with the transaction, so nothing else on the session is affected.
+    await db.execute(text("SET LOCAL jit = off"))
+
     for r in (await db.execute(text("""
         SELECT player_id::text AS pid,
                COUNT(DISTINCT season_id) AS seasons,
@@ -61,7 +68,7 @@ async def scorebook_figures(db: AsyncSession, player_ids) -> dict:
             WHERE bs.player_id = ANY(CAST(:ids AS uuid[]))
             UNION
             SELECT fs.player_id, fs.game_id FROM v_effective_fielding_stats fs
-            WHERE fs.player_id = ANY(CAST(:ids AS uuid[]))
+            WHERE fs.player_id = ANY(CAST(:ids AS uuid[])) AND NOT fs.sub_only
             UNION
             SELECT ga.player_id, ga.game_id FROM game_appearances ga
             WHERE ga.player_id = ANY(CAST(:ids AS uuid[])) AND {_PLAYED}

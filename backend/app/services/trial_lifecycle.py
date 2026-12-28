@@ -23,7 +23,8 @@ gets retried on the next scan instead of being silently marked done:
 
 BetterAdmin's three billing members (fees/comms/merch) are collapsed to one
 nudge via billing_key_for — a club that started a BetterAdmin trial gets one
-email, not three. Off by default (platform_settings.trial_nudges_enabled) —
+email, not three. STOPPED (services/trial_email_stop.LIFECYCLE_EMAILS_STOPPED); it was off by default
+(platform_settings.trial_nudges_enabled), and is now off whatever that setting says —
 see Phase 0's "nothing here touches prod until a super admin flips it on"
 caution; there is no staging environment for this app.
 """
@@ -40,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.modules import BILLABLE_MODULE_NAMES, billing_key_for
 from app.config.settings import settings
 from app.services import email_service
+from app.services import trial_email_stop
 from app.services.club_login_link import club_login_url
 
 logger = logging.getLogger(__name__)
@@ -139,6 +141,10 @@ def _shell(greeting: str, body_lines: list[str], cta_label: str, cta_url: str) -
 
 
 async def _send(admin: dict, subject: str, html: str, text_body: str) -> bool:
+    if trial_email_stop.LIFECYCLE_EMAILS_STOPPED:
+        # The one place every lifecycle email leaves from, so even a direct call cannot send.
+        logger.warning("trial_lifecycle: refused to send %r: trial emails are stopped", subject)
+        return False
     msg = email_service.EmailMessage(
         to_email=admin["email"],
         to_name=admin.get("first_name") or admin.get("display_name"),
@@ -423,6 +429,10 @@ async def scan_and_send(session: AsyncSession) -> dict:
     """Entry point for the daily scheduler job. Returns a stats dict for the
     log line. Every sub-scan isolates its own per-row failures — one bad club
     never stops the rest running."""
+    if trial_email_stop.LIFECYCLE_EMAILS_STOPPED:
+        # Stopped outright (see services/trial_email_stop): nothing here is sent to any club any more.
+        logger.info("trial_lifecycle: stopped, nothing sent")
+        return {"stopped": True}
     stats = await _run_lifecycle_events(session)
     stats["no_historical_data"] = await _run_no_historical_data(session)
     stats["module_unopened"] = await _run_module_unopened(session)

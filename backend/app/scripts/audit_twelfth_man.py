@@ -37,6 +37,12 @@ counts) are set against CA's total:
   MISSED      CA is lower than held and nothing was flagged: another cause.
   AGREES      CA already counts every named-only game: supports leaving those alone.
 
+PER GRADE (`--by-grade`, v9.174.16). CA also keeps a total per player, season and grade
+(`player_season_grade_stats`). Where ours is above it, `services/ca_matched_extras` reads the cards of that
+grade's games where the player did not bat or bowl, fielding-only ones included, and reports which it
+would mark (CONFIRMED), which need a person (AMBIGUOUS, UNEXPLAINED), and why. Each judged appearance is
+also read for `reserve_players.extra_shape`, the shapes that check acts on.
+
 Writes nothing. Upstream cost: one scorecard request per named-only game (the client caches),
 paced, and bounded by --max-games. Ctrl-C stops it.
 
@@ -59,7 +65,7 @@ from app.services import grassroots_scores_client as gr
 from app.services.club_grades import club_game_sql
 from app.services.game_status import appearance_counts_as_match, not_played_game_sql
 from app.services.reserve_players import (CODES, SAME_NAME_ON_SHEET, TWELFTH_MAN, WITHDRAWN, XI,  # noqa: F401  (re-exported for the suite)
-                                          classify, classify_withdrawal)
+                                          classify, classify_withdrawal, extra_shape)
 
 def verdict(held: int, ca: int | None, flagged: int) -> str:
     """How the rule sits against CA's own season total for one player and season."""
@@ -253,6 +259,7 @@ async def audit_club(org: str, label: str, args, budget: list[int]) -> list[dict
             await asyncio.sleep(args.pace)
         guids = {str(c["raw_guid"]).lower(), str(c["player_id"]).lower()} | merged.get(c["player_id"], set())
         c.update(classify_withdrawal(cards[gid], guids, c.get('player_name')))
+        c["extra"] = extra_shape(cards[gid], guids)["code"]
 
     judged = [c for c in cands if c.get("code")]
     if skipped:
@@ -265,6 +272,12 @@ async def audit_club(org: str, label: str, args, budget: list[int]) -> list[dict
     for code in CODES + (WITHDRAWN, SAME_NAME_ON_SHEET):
         if counts.get(code):
             print(f"  {code:<18} {counts[code]}")
+
+    extras = Counter(c["extra"] for c in judged if c.get("extra"))
+    if extras:
+        print("\n-- the same appearances read for an extra past the XI (`extra_shape`; acted on only with CA's grade total)")
+        for code, n in sorted(extras.items()):
+            print(f"  {code:<18} {n}")
 
     flagged_by = Counter()
     for c in judged:
@@ -313,7 +326,30 @@ async def audit_club(org: str, label: str, args, budget: list[int]) -> list[dict
             print(f"  ... {len(flagged) - args.list} more (raise --list or use --csv)")
     for c in judged:
         c["org"] = org
+    if getattr(args, "by_grade", False):
+        await by_grade(org, args, budget)
     return judged
+
+
+async def by_grade(org: str, args, budget: list[int]) -> None:
+    """The per-grade check (`services/ca_matched_extras`): what an automatic run would mark. Writes nothing.
+
+    Unlike the season test above it reaches a game whose only line is fielding (a substitute fielder's
+    catch), and the sheet slot plays no part: CA's team sheet is not in batting order.
+    """
+    from app.scripts.mark_ca_matched_extras import _print_plan, _season_ids
+    from app.services import ca_matched_extras
+    if budget[0] <= 0:
+        say("\n-- per grade against CA's grade totals: not read, the --max-games allowance ran out")
+        return
+    say("\n-- per grade against CA's grade totals (what `mark_ca_matched_extras --apply` would mark)")
+    async with async_session_maker() as session:
+        await session.execute(text("SET TRANSACTION READ ONLY"))
+        planned = await ca_matched_extras.plan(
+            session, org, gr.get_match_scorecard, max_cards=budget[0], pace=args.pace,
+            season_ids=await _season_ids(session, org, args.year))
+    budget[0] -= planned["cards_read"]
+    _print_plan(planned)
 
 
 async def main(args) -> None:
@@ -355,4 +391,6 @@ if __name__ == "__main__":
     ap.add_argument("--list", type=int, default=40, help="rows to print in each detail list")
     ap.add_argument("--csv", default=None, help="write every judged appearance to this file")
     ap.add_argument("--timeout", type=int, default=120, help="seconds any one database statement may run")
+    ap.add_argument("--by-grade", action="store_true",
+                    help="also run the per-grade check against CA's grade totals (reads more scorecards)")
     asyncio.run(main(ap.parse_args()))

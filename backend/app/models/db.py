@@ -349,6 +349,9 @@ class Organisation(Base):
     # all-time club records — those are already scoped to a `players` join
     # that a NULL player_id naturally never matches.
     include_fill_ins_in_stats = Column(Boolean, nullable=False, server_default="true", default=True)
+    # Raw-SQL column (services/game_exclusion_ddl.ORG_COLUMN): whether a game a player was marked as a
+    # substitute fielder in counts as one of their games.
+    count_sub_fielder_games = Column(Boolean, nullable=False, server_default="false", default=False)
     # Show the club crest beside the club name in public page headers
     # (migration 226). Opt-in: a club that has uploaded a logo used to see it
     # only in the menu bar, and turning this on for everyone would change every
@@ -400,6 +403,10 @@ class Organisation(Base):
     # means no club preference, and the platform default applies: everything
     # except junior. Read through services/grade_scope.py, never directly.
     stats_grade_categories = Column(JSONB, nullable=True)
+    # Match types that do NOT count towards the club's senior tally (migration
+    # 429), a JSONB list of grade_labels.MATCH_FORMATS keys. NULL means all of
+    # them count. Read through services/senior_tally.py, never directly.
+    senior_excluded_formats = Column(JSONB, nullable=True)
     # When the club default would leave out every grade category a player has
     # actually played, show them the categories they did play rather than a page
     # of zeroes (migration 229). Only ever affects the default, never an explicit
@@ -1044,6 +1051,22 @@ class OrgModuleSubscription(Base):
     organisation = relationship("Organisation", back_populates="module_subscriptions")
 
 
+class ModuleTrialEarlyEnd(Base):
+    """A module's trial was cut short (migration 432, services/trial_early_end_ddl.py).
+
+    Append-only. Written by services/trial_early_end.note when a running trial's end date is moved
+    earlier, the module is removed, or the trial is cancelled. Whether a row still counts is derived
+    on read (services/trial_early_end.early_end_exists); rows are never updated or cleared."""
+    __tablename__ = "module_trial_early_ends"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False)
+    module_key = Column(Text, nullable=False)
+    ended_at = Column(TIMESTAMP(timezone=True), nullable=False)
+    how = Column(Text, nullable=False)  # end_moved | removed | cancelled
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class ModuleActionRequest(Base):
     """A request to change a club's module entitlement, actioned by a super admin
     (migration 119). A request never changes entitlement on its own — it queues an
@@ -1145,6 +1168,8 @@ class BillingInvoice(Base):
     email_error = Column(Text, nullable=True)
     issued_by_user_id = Column(UUID(as_uuid=True), nullable=True)
     coupon_redemption_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 430. Stripe's own paid time; NULL on payments recorded before it.
+    paid_at = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
@@ -1366,6 +1391,8 @@ class ClubCompetition(Base):
     # True on a row this app seeded, cleared the moment a person edits it, so a
     # later re-seed can never overwrite a club's own naming.
     is_seeded = Column(Boolean, nullable=False, server_default="false", default=False)
+    # FALSE = nothing in this competition counts towards the senior tally (migration 429).
+    counts_senior = Column(Boolean, nullable=True)
     # Junior or senior cricket (migration 315). NULL = nobody has said, and the
     # reader guesses from the name (services/junior_hiding.py). A person's
     # TRUE/FALSE is never overwritten by sync or a re-seed.
@@ -1413,6 +1440,9 @@ class Grade(Base):
     # (games.match_format), then to the grade name. Distinct from `fee_format`,
     # which is a BetterFees billing override with its own extra values.
     match_formats = Column(ARRAY(Text), nullable=True)
+    # FALSE = the club does not count this grade towards its senior tally
+    # (migration 429). NULL and TRUE both count. Attaches to the grade NAME.
+    counts_senior = Column(Boolean, nullable=True)
     # Whether this grade is shared on the club's public site (migration 123).
     # Defaults true so nothing is hidden until a club explicitly opts a grade
     # (e.g. their whole junior programme) out of public grade surfaces.
@@ -4811,6 +4841,9 @@ class CommsContact(Base):
     marketing_club_id = Column(UUID(as_uuid=True), ForeignKey("marketing_clubs.id", ondelete="SET NULL"), nullable=True)
     subscribed = Column(Boolean, nullable=False, server_default="true", default=True)
     unsubscribed_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 422: set when a super admin opted this contact out on a club's behalf; cleared on re-subscribe.
+    unsubscribe_reason = Column(Text, nullable=True)
+    unsubscribed_by = Column(Text, nullable=True)
     bounced = Column(Boolean, nullable=False, server_default="false", default=False)
     bounced_at = Column(TIMESTAMP(timezone=True), nullable=True)
     # Admin exclusion (from the marketing directory) — kept out of every audience,
@@ -5011,6 +5044,8 @@ class CommsSequence(Base):
     goal_label = Column(Text, nullable=True)
     # No FKs to segments or templates on purpose: deleting one must not cascade into the history.
     goal_segment_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 431: the optional "Leave when" rule. A club in this segment is not enrolled and leaves if enrolled.
+    leave_segment_id = Column(UUID(as_uuid=True), nullable=True)
     entry_segment_id = Column(UUID(as_uuid=True), nullable=True)
     recipient_mode = Column(Text, nullable=False, server_default="primary_admin", default="primary_admin")
     recipient_roles = Column(JSONB, nullable=False, server_default="[]", default=list)
@@ -5021,6 +5056,8 @@ class CommsSequence(Base):
     steps = Column(JSONB, nullable=False, server_default="[]", default=list)
     status = Column(Text, nullable=False, server_default="draft", default="draft")  # draft | active | paused | ended
     include_existing = Column(Boolean, nullable=False, server_default="true", default=True)
+    # marketing | service (migration 427): which send gate the campaign uses. See comms_campaign_type_ddl.
+    category = Column(Text, nullable=False, server_default="marketing", default="marketing")
     activated_at = Column(TIMESTAMP(timezone=True), nullable=True)
     activated_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     ended_at = Column(TIMESTAMP(timezone=True), nullable=True)

@@ -24,6 +24,7 @@ import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { creditSize } from './postTokens'
 
 // The club's chosen display face and weight (Style, Font in the editor).
 const FONT = "var(--social-display-font, 'Hanken Grotesk', 'Inter', sans-serif)"
@@ -168,7 +169,7 @@ export function ResultGlass({
   const endShade = Math.round(pick(g.A, { square: 300, portrait: 340, story: 420 }))
 
   const sp = glassSponsorSlot(width, height, Math.max(1, sponsorCount), { position: L.position })
-  const creditH = Math.round(46 * f)
+  const creditH = creditSize(f)
   const creditY = top ? height - g.botM - creditH : g.topM
   // The BetterCricket logo takes the other side from the sponsors.
   const creditLeft = side === 'left' ? false : true

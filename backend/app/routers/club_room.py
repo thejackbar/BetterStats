@@ -803,7 +803,7 @@ async def _expand_leaderboard(db, club, entry: ClubRoomSlide) -> list[dict]:
     categories = _grade_type(cfg)
     hiding = await public_junior_hiding(db, None, org_id, with_players=False)
     scope = await grade_scope.resolve_scope(
-        db, org_id, categories, hidden_grade_ids=hiding.grade_ids)
+        db, org_id, categories, hidden_grade_ids=hiding.grade_ids, senior_tally=True)
 
     if stat_group == "bowling":
         sort_by = cfg.get("sort_by") if cfg.get("sort_by") in _BOWLING_SORTS else "total_wickets"
@@ -885,6 +885,7 @@ async def _expand_statlab_report(db, club, entry: ClubRoomSlide) -> list[dict]:
             db, str(club.id), _csv_or_none(qj.get("context"), "categories"),
             formats=_csv_or_none(qj.get("context"), "formats"),
             competitions=_csv_or_none(qj.get("context"), "competitions"),
+            senior_tally=svc.wants_senior_tally(context),
         )
         context[svc._SCOPE_KEY] = scope
         if qj.get("derived"):

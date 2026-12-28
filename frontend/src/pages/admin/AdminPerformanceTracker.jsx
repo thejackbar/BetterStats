@@ -2,15 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 import BetterSocialsLayout from '../../components/admin/BetterSocialsLayout'
+import AssociationRoundPicker from '../../components/association/AssociationRoundPicker'
 import {
   roundView, roundText, winText, ordinal, pulledComps, LEADER_TABLES, seasonBoards, seasonBlocks, milestoneRows,
 } from '../../lib/performanceRound'
+import {
+  MAKEUP_KINDS, MAKEUP_LABELS, TOTW_MIN, TOTW_MAX, SHAPE_PRESETS, cleanShape, makeupSize, poolKinds, pickTeam, shortfallText, shapeParams, totwLine,
+} from '../../social/totwMakeup'
+import { smallestCap } from '../../components/admin/socialpost/CompetitionControls'
 
-// Performance Tracker (Association Socials). One page per round across every
-// grade the association follows. A grade is added by pasting ONE
-// play.cricket.com.au match link from the round; the backend
-// (services/performance_round.py) reads the whole grade round from it, and the
-// grade takes its name from Cricket Australia's (renameable).
+// Round Tracker (BetterAssociation, began as the Performance Tracker). One page
+// per weekend across every grade the association follows. A weekend is pulled
+// from the round picker (a saved association, its ticked grades and a weekend:
+// components/association/AssociationRoundPicker), which writes one weekend
+// reference per grade; one grade can still be added by pasting a match link.
+// The backend (services/performance_round.py) reads each grade's weekend, and
+// the grade takes its name from Cricket Australia's (renameable).
 //
 // The page is built to be read: one grade filter at the top that every section
 // follows, each section folds away (remembered in this browser), and each has a
@@ -91,7 +98,7 @@ function Section({ id, title, summary, folded, onFold, posts, onPost, controls, 
         {posts && posts.length > 0 && (
           <span className="flex flex-wrap gap-1">
             {posts.map(p => (
-              <button key={p.template} type="button" className="btn-secondary btn-sm" onClick={() => onPost(p.template)} data-testid={`post-${p.template}`}>
+              <button key={p.template} type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={() => onPost(p.template)} data-testid={`post-${p.template}`}>
                 {posts.length > 1 ? p.label : 'Make post'}
               </button>
             ))}
@@ -163,6 +170,143 @@ function MilestoneTable({ rows }) {
   )
 }
 
+// ── Team of the Week ─────────────────────────────────────────────────────────
+// The round's team, read from the same pool and picked by the same rules as the
+// Team of the Week post (GET /admin/social/totw, social/totwMakeup.pickTeam), so
+// Make post opens the editor on exactly these players. The shape, the club cap
+// and the layout are saved with the round (`data.totw`).
+
+const TOTW_LAYOUTS = [
+  { id: 'TW1', label: 'Team Sheet', desc: 'Photo cards' },
+  { id: 'TW2', label: 'Ranked Board', desc: 'One row each, best first' },
+  { id: 'DL18', label: 'The Oval', desc: 'Placed round a ground' },
+  { id: 'TW3', label: 'Round Cards', desc: 'Crest and photo cards' },
+]
+// Batting-order reading of a set make-up.
+const SEAT_ORDER = ['BAT', 'WK', 'AR', 'BOWL']
+const SEAT_SHORT = { WK: 'WK', BAT: 'BAT', AR: 'AR', BOWL: 'BWL' }
+
+function totwName(p) {
+  return [p.first, p.last].filter(Boolean).join(' ') || p.short || 'Player'
+}
+
+function Stepper({ value, onChange, min, max, label, testid }) {
+  const btn = 'w-7 h-7 rounded border pb-hairline font-mono text-sm text-pb-text disabled:opacity-30'
+  return (
+    <span className="inline-flex items-center gap-1.5" data-testid={testid}>
+      <button type="button" className={btn} disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={`Fewer ${label}`}>−</button>
+      <span className="font-mono text-sm text-pb-text w-5 text-center" data-testid={testid ? `${testid}-count` : undefined}>{value}</span>
+      <button type="button" className={btn} disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={`More ${label}`}>+</button>
+    </span>
+  )
+}
+
+function TotwShapeControls({ shape, layout, onShape, onLayout, pool }) {
+  const total = makeupSize(shape.makeup)
+  const have = pool ? poolKinds(pool.players || []) : null
+  const capLeast = pool?.neutral ? smallestCap(pool.clubs || 0, shape.mode === 'makeup' ? total : shape.size) : 0
+  const seats = [...MAKEUP_KINDS, 'ANY']
+  const presetOn = (m) => seats.every(k => (Number(shape.makeup[k]) || 0) === (m[k] || 0))
+  return (
+    <div className="w-full grid gap-3 md:grid-cols-2" data-testid="totw-controls">
+      <div className="min-w-0">
+        <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">LAYOUT</p>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Post layout">
+          {TOTW_LAYOUTS.map(l => (
+            <button key={l.id} type="button" aria-pressed={layout === l.id} onClick={() => onLayout(l.id)} title={l.desc} data-testid={`totw-layout-${l.id}`}
+              className={`px-2.5 py-1 rounded-full border text-xs ${layout === l.id ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>{l.label}</button>
+          ))}
+        </div>
+        <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mt-3 mb-1.5">PICK THE TEAM BY</p>
+        <Tabs label="Team shape" value={shape.mode} onChange={(mode) => onShape({ mode })}
+          options={[{ key: 'makeup', label: 'Positions' }, { key: 'best', label: 'Best performers' }]} />
+        {pool?.neutral && (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mt-3 mb-1.5">MOST FROM ONE CLUB</p>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Most players from one club">
+              {[0, 1, 2, 3, 4].map(n => {
+                const off = n > 0 && capLeast > 0 && n < capLeast
+                return (
+                  <button key={n} type="button" aria-pressed={shape.cap === n} disabled={off} onClick={() => onShape({ cap: n })} data-testid={`totw-cap-${n}`}
+                    title={off ? `${pool.clubs} clubs cannot fill the team at ${n} each` : undefined}
+                    className={`px-2.5 py-1 rounded-full border text-xs disabled:opacity-40 ${shape.cap === n ? 'border-pb-accent text-pb-accent bg-pb-surface2' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>
+                    {n === 0 ? 'No limit' : n}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
+      </div>
+      <div className="min-w-0">
+        {shape.mode === 'best' ? (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">PLAYERS</p>
+            <div className="flex items-center gap-2">
+              <Stepper value={shape.size} min={TOTW_MIN} max={TOTW_MAX} label="players" onChange={(size) => onShape({ size })} testid="totw-size" />
+              <span className="text-xs text-pb-dim">the top {shape.size} on points, whatever they did</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-mono text-[10px] tracking-wide2 text-pb-faint mb-1.5">POSITIONS · TEAM OF {total}</p>
+            <div className="flex flex-col gap-1">
+              {seats.map(k => {
+                const n = Number(shape.makeup[k]) || 0
+                return (
+                  <div key={k} className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs text-pb-text w-28 shrink-0">{MAKEUP_LABELS[k]}</span>
+                    <Stepper value={n} min={0} max={n + Math.max(0, TOTW_MAX - total)} label={MAKEUP_LABELS[k].toLowerCase()} testid={`totw-seat-${k}`}
+                      onChange={(v) => onShape({ makeup: { ...shape.makeup, [k]: v } })} />
+                    {have && k !== 'ANY' && <span className="font-mono text-[10px] text-pb-faint truncate">{have[k]} played</span>}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="flex flex-wrap gap-1 mt-2" role="group" aria-label="Make-up presets">
+              {SHAPE_PRESETS.map(p => (
+                <button key={p.key} type="button" aria-pressed={presetOn(p.makeup)} onClick={() => onShape({ makeup: { ...p.makeup } })} data-testid={`totw-preset-${p.key}`}
+                  className={`px-2 py-0.5 rounded-full border text-[11px] ${presetOn(p.makeup) ? 'border-pb-accent text-pb-accent' : 'pb-hairline text-pb-dim hover:text-pb-text'}`}>{p.label}</button>
+              ))}
+            </div>
+            {total < TOTW_MIN && <p className="text-xs text-amber-600 mt-1.5">A team of the week is at least {TOTW_MIN} players.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TotwTeam({ pool, shape, library }) {
+  const { picks, short, wanted } = pickTeam(pool.players || [], shape)
+  const warn = shape.mode === 'makeup' ? shortfallText(short, picks.length, wanted) : (picks.length < wanted ? `Only ${picks.length} players are in the pool for a team of ${wanted}.` : '')
+  const crestOf = (p) => p.clubLogo || (library || []).find(c => c.caOrgId && p.clubId && String(c.caOrgId).toLowerCase() === String(p.clubId).toLowerCase())?.logo || null
+  const rows = shape.mode === 'makeup'
+    ? SEAT_ORDER.flatMap(k => picks.filter(p => p.kind === k))
+    : picks
+  return (
+    <>
+      <ol className="divide-y pb-hairline" data-testid="totw-team">
+        {rows.map((p, i) => (
+          <li key={p.guid || i} className="flex items-center gap-3 py-2 min-w-0" data-testid="totw-player">
+            <span className="font-mono text-[10px] text-pb-faint w-8 shrink-0 text-right">{shape.mode === 'makeup' ? SEAT_SHORT[p.kind] || '' : i + 1}</span>
+            <Crest src={crestOf(p)} size={26} />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm text-pb-text truncate">{totwName(p)}{p.overCap ? <span className="ml-1.5 font-mono text-[9px] text-amber-600">PAST CLUB CAP</span> : null}</div>
+              <div className="text-xs text-pb-dim truncate">{[p.club, p.opp ? `v ${p.opp}` : ''].filter(Boolean).join(' · ')}</div>
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="font-mono text-sm text-pb-text">{totwLine(p)}</div>
+              <div className="font-mono text-[10px] text-pb-faint">{p.points} pts</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {warn && <p className="text-xs text-amber-600 mt-2" data-testid="totw-warn">{warn}</p>}
+    </>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export default function AdminPerformanceTracker() {
@@ -186,6 +330,8 @@ export default function AdminPerformanceTracker() {
   const [folded, setFolded] = useState(readFolded)
   const [newLink, setNewLink] = useState('')
   const [gradesOpen, setGradesOpen] = useState(false)
+  // Team of the Week pool (GET /admin/social/totw): { key, status: 'loading' | 'ok' | message, data, raised }.
+  const [totwPool, setTotwPool] = useState({ key: '', status: '', data: null })
   const saveTimer = useRef(null)
   const pending = useRef(null)
 
@@ -293,7 +439,8 @@ export default function AdminPerformanceTracker() {
   // Read one grade's round from its link. A grade with no name of its own takes
   // Cricket Australia's ("PSWL South A").
   const pull = async (key, linkOverride) => {
-    const comp = round.data.competitions.find(c => c.key === key)
+    // `round` may be an older render's (a weekend pull starts a new round): the link is passed in then.
+    const comp = round?.data?.competitions?.find(c => c.key === key)
     const link = (linkOverride ?? comp?.link ?? '').trim()
     if (!link) { setComp(key, { pull: { kind: 'invalid', message: 'Paste a match link first.' } }); return }
     setPulling(s => ({ ...s, [key]: true }))
@@ -316,6 +463,60 @@ export default function AdminPerformanceTracker() {
   }
   const pullAll = async () => {
     for (const c of round.data.competitions) if ((c.link || '').trim()) await pull(c.key)
+  }
+
+  // A weekend from the round picker: every grade it names becomes a competition
+  // of this round (a round already on that weekend is filled again, anything
+  // else starts a new round, so a tracked weekend is never overwritten), then
+  // each is pulled, three at a time.
+  const [weekBusy, setWeekBusy] = useState('')
+  const pullWeekend = async ({ grades, week, label }) => {
+    await flush()
+    setError('')
+    const marker = `week=${week}`
+    const comps0 = round?.data?.competitions || []
+    const sameWeek = comps0.length > 0 && comps0.every(c => (c.link || '').includes(marker))
+    let base = round
+    try {
+      if (!base || (comps0.length > 0 && !sameWeek)) {
+        const d = await api.performanceCreateRound()
+        await loadList()
+        base = { ...d, data: withDefaults(d.data) }
+        setPicked([])
+      }
+    } catch (e) { setError(e.message); return }
+    const held = new Map((sameWeek ? comps0 : []).map(c => [c.link, c]))
+    const comps = grades.map((g, i) => {
+      const was = held.get(g.link)
+      return was ? { ...was } : { key: `w${Date.now().toString(36)}${i}`, name: g.name, link: g.link }
+    })
+    const rounds = [...new Set(grades.map(g => g.round).filter(Boolean))]
+    const sat = new Date(`${week}T00:00:00`)
+    sat.setDate(sat.getDate() + 5)
+    const satIso = `${sat.getFullYear()}-${String(sat.getMonth() + 1).padStart(2, '0')}-${String(sat.getDate()).padStart(2, '0')}`
+    setRound({
+      ...base,
+      round_label: base.round_label && sameWeek ? base.round_label : (rounds.length === 1 ? `${rounds[0]} · ${label}` : `Weekend of ${label}`),
+      round_date: satIso,
+      data: { ...base.data, competitions: comps },
+    })
+    pending.current = null
+    // Let the new round land in state before the pulls write into it.
+    await new Promise(r => setTimeout(r, 0))
+    update(p => ({ ...p }))
+    let done = 0
+    setWeekBusy(`0 of ${comps.length} grades read`)
+    const queue = [...comps]
+    const worker = async () => {
+      while (queue.length) {
+        const c = queue.shift()
+        await pull(c.key, c.link)
+        done += 1
+        setWeekBusy(`${done} of ${comps.length} grades read`)
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    setWeekBusy('')
   }
   const addGrade = async () => {
     const link = newLink.trim()
@@ -345,6 +546,44 @@ export default function AdminPerformanceTracker() {
     const next = ks.includes(key) ? ks.filter(k => k !== key) : [...ks, key]
     return next.length === comps.length ? [] : next
   })
+
+  // Team of the Week: the shape saved with the round, the picked grades' links
+  // pooled into one team (the same reading as an association's weekend pull).
+  const totwShape = cleanShape(data?.totw)
+  const totwLayout = TOTW_LAYOUTS.some(l => l.id === data?.totw?.layout) ? data.totw.layout : 'TW1'
+  const totwRefs = comps.filter(c => !keys || keys.includes(c.key)).map(c => (c.link || '').trim()).filter(Boolean).join(' ')
+  const totwKey = totwRefs ? `${totwRefs}|${totwShape.cap}|${pullStamp}` : ''
+  const setTotw = (patch) => update(p => ({ ...p, data: { ...p.data, totw: { ...cleanShape(p.data.totw), layout: p.data.totw?.layout || 'TW1', ...patch } } }))
+  useEffect(() => {
+    if (folded.totw || !totwKey || totwPool.key === totwKey) return undefined
+    let dead = false
+    setTotwPool(s => ({ ...s, key: totwKey, status: 'loading' }))
+    api.getSocialTotw(totwRefs, { cap: totwShape.cap })
+      .then(d => {
+        if (dead) return
+        if (d && d.kind === 'round' && (d.players || []).length) setTotwPool(s => ({ ...s, key: totwKey, status: 'ok', data: d }))
+        else setTotwPool(s => ({ ...s, key: totwKey, status: d?.message || 'No team this round yet.', data: null }))
+      })
+      .catch(e => { if (!dead) setTotwPool(s => ({ ...s, key: totwKey, status: e.message || 'Could not read the team', data: null })) })
+    return () => { dead = true }
+  }, [folded.totw, totwKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A cap the round's clubs cannot fill the team with (1 a club, 6 clubs, 11
+  // places) is raised to the smallest that can, the same rule as the post.
+  const totwData = totwPool.status === 'ok' && totwPool.key === totwKey ? totwPool.data : null
+  const totwSize = totwShape.mode === 'makeup' ? makeupSize(totwShape.makeup) : totwShape.size
+  const totwLeast = totwData?.neutral ? smallestCap(totwData.clubs || 0, totwSize) : 0
+  useEffect(() => {
+    if (totwData && totwShape.cap > 0 && totwLeast > totwShape.cap) {
+      setTotwPool(s => ({ ...s, raised: { from: totwShape.cap, to: totwLeast } }))
+      setTotw({ cap: totwLeast })
+    }
+  }, [totwData, totwLeast, totwShape.cap]) // eslint-disable-line react-hooks/exhaustive-deps
+  const makeTotwPost = async () => {
+    await flush()
+    const q = new URLSearchParams({ template: totwLayout, totw: totwRefs })
+    for (const [k, val] of Object.entries(shapeParams(totwShape))) if (val) q.set(k, val)
+    navigate(`/admin/social-post?${q.toString()}`)
+  }
 
   const copy = async () => {
     try {
@@ -381,7 +620,7 @@ export default function AdminPerformanceTracker() {
   const actions = (
     <div className="flex items-center gap-2">
       {saveState && <span className="font-mono text-[10px] text-pb-faint" data-testid="save-state">{saveState.toUpperCase()}</span>}
-      <button type="button" className="btn-primary btn-sm" onClick={newRound}>New round</button>
+      <button type="button" className="btn-primary !px-3 !py-1.5 !text-xs" onClick={newRound}>New round</button>
     </div>
   )
 
@@ -404,15 +643,21 @@ export default function AdminPerformanceTracker() {
   const nextShown = v ? v.nextRound.filter(n => n.fixtures.length) : []
 
   return (
-    <BetterSocialsLayout title="Performance Tracker" actions={actions}>
+    <BetterSocialsLayout title="Round Tracker" actions={actions}>
       <div className="max-w-5xl mx-auto">
         {error && <div className="mb-3 p-3 rounded border border-red-400 text-sm text-red-600" role="alert">{error}</div>}
+
+        {/* Pull a weekend: the association's ticked grades, one weekend, one press */}
+        <section className="mb-3 rounded border pb-hairline bg-pb-surface p-4" data-testid="pull-weekend">
+          <h2 className="text-base font-semibold text-pb-text mb-2">Pull a weekend</h2>
+          <AssociationRoundPicker mode="done" onPull={pullWeekend} busy={!!weekBusy || Object.values(pulling).some(Boolean)}
+            status={weekBusy || null} pullLabel="Pull all" />
+        </section>
 
         {rounds !== null && !round && (
           <div className="p-6 rounded border pb-hairline bg-pb-surface text-center">
             <p className="text-sm text-pb-text mb-1">No rounds tracked yet.</p>
-            <p className="text-xs text-pb-dim mb-3">Start one, paste a match link for each grade you follow, and the round's results, performers, milestones, ladders and next round come through.</p>
-            <button type="button" className="btn-primary btn-sm" onClick={newRound}>Track a round</button>
+            <p className="text-xs text-pb-dim mb-3">Pick your grades and a weekend above and press Pull all. The weekend's results, performers, milestones, ladders and next round come through.</p>
           </div>
         )}
 
@@ -431,19 +676,20 @@ export default function AdminPerformanceTracker() {
                   value={round.round_label || ''} placeholder="Round" aria-label="Round"
                   onChange={(e) => update(p => ({ ...p, round_label: e.target.value }))} />
                 <span className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="btn-secondary btn-sm" onClick={copy}>{copied ? 'Copied' : 'Copy as text'}</button>
-                  <button type="button" className="btn-secondary btn-sm" onClick={download}>Download</button>
-                  <button type="button" className="btn-secondary btn-sm" onClick={print}>Print</button>
-                  <button type="button" className="btn-quiet btn-sm" onClick={archive}>Archive</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={copy}>{copied ? 'Copied' : 'Copy as text'}</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={download}>Download</button>
+                  <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={print}>Print</button>
+                  <button type="button" className="btn-ghost !px-2.5 !py-1 !text-xs" onClick={archive}>Archive</button>
                 </span>
               </div>
 
-              {/* Add a grade: paste a link, it reads the round and names itself */}
-              <div className="mt-3 flex flex-wrap sm:flex-nowrap gap-2" data-testid="add-grade">
+              {/* Add one grade: paste a link, it reads the round and names itself */}
+              <p className="mt-3 font-mono text-[9px] tracking-wide2 text-pb-faint uppercase">Or add one grade by link</p>
+              <div className="mt-1 flex flex-wrap sm:flex-nowrap gap-2" data-testid="add-grade">
                 <input className={`${INPUT} font-mono flex-1 basis-56`} value={newLink} onChange={(e) => setNewLink(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') addGrade() }}
                   placeholder="Paste any match link from the round to add a grade" aria-label="Match link for a new grade" />
-                <button type="button" className="btn-primary btn-sm shrink-0" onClick={addGrade} disabled={!newLink.trim()}>Add grade</button>
+                <button type="button" className="btn-primary !px-3 !py-1.5 !text-xs shrink-0" onClick={addGrade} disabled={!newLink.trim()}>Add grade</button>
               </div>
               <p className="text-[11px] text-pb-faint mt-1">Open any match from the round on play.cricket.com.au and copy the address. The whole grade round is read from it and the grade takes its own name, which you can change.</p>
 
@@ -463,14 +709,14 @@ export default function AdminPerformanceTracker() {
                             <input className={`${INPUT} font-mono flex-1 basis-40`} value={c.link || ''} aria-label={`${c.name || 'Grade'} match link`}
                               placeholder="https://play.cricket.com.au/match/…" onChange={(e) => setComp(c.key, { link: e.target.value })}
                               onKeyDown={(e) => { if (e.key === 'Enter') pull(c.key) }} />
-                            <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => pull(c.key)} disabled={!!pulling[c.key]}>
+                            <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs shrink-0" onClick={() => pull(c.key)} disabled={!!pulling[c.key]}>
                               {pulling[c.key] ? 'Pulling…' : c.pull?.kind === 'round' ? 'Pull again' : 'Pull'}
                             </button>
-                            <button type="button" className="btn-quiet btn-sm shrink-0" onClick={() => removeGrade(c.key)} aria-label={`Remove ${c.name || 'grade'}`}>✕</button>
+                            <button type="button" className="btn-ghost !px-2.5 !py-1 !text-xs shrink-0" onClick={() => removeGrade(c.key)} aria-label={`Remove ${c.name || 'grade'}`}>✕</button>
                           </div>
                         </div>
                       ))}
-                      <button type="button" className="btn-secondary btn-sm" onClick={pullAll} disabled={Object.values(pulling).some(Boolean)}>Pull every grade again</button>
+                      <button type="button" className="btn-ghost border pb-hairline !px-3 !py-1.5 !text-xs" onClick={pullAll} disabled={Object.values(pulling).some(Boolean)}>Pull every grade again</button>
                     </div>
                   )}
                 </div>
@@ -572,6 +818,26 @@ export default function AdminPerformanceTracker() {
                       </ul>
                     </div>
                   )}
+                </Section>
+
+                <Section id="totw" title="Team of the Week" folded={folded.totw} onFold={() => fold('totw')}
+                  summary={totwData ? `${pickTeam(totwData.players, totwShape).picks.length} players · ${totwShape.mode === 'makeup' ? 'by position' : 'best performers'}` : ''}
+                  posts={totwData ? [{ template: totwLayout, label: 'Make post' }] : []} onPost={makeTotwPost}
+                  controls={<TotwShapeControls shape={totwShape} layout={totwLayout} pool={totwData} onShape={setTotw} onLayout={(layout) => setTotw({ layout })} />}>
+                  {!totwRefs ? <p className="text-sm text-pb-dim">These grades have no links to read a team from. Pull the weekend again.</p>
+                    : totwPool.status === 'loading' || totwPool.key !== totwKey ? <p className="text-sm text-pb-dim">Picking the team from every scorecard in the round…</p>
+                      : !totwData ? <p className="text-sm text-pb-dim" data-testid="totw-empty">{totwPool.status}</p>
+                        : (
+                          <>
+                            <TotwTeam pool={totwData} shape={totwShape} library={library} />
+                            {totwPool.raised && totwPool.raised.to === totwShape.cap && (
+                              <p className="text-[11px] text-pb-faint mt-2" data-testid="totw-cap-raised">{totwData.clubs} clubs cannot fill a team of {totwSize} at {totwPool.raised.from} each, so the cap is {totwPool.raised.to} a club.</p>
+                            )}
+                            <p className="text-[11px] text-pb-faint mt-2">
+                              Points are the same as Player of the Match, a player once with their best game of the round{keys && keys.length === 1 ? '' : ', across the grades shown'}. A keeper is whoever the scorecard lists as one; an all-rounder made 20 and took a wicket; the rest are batters or bowlers by what earned them more points. Make post opens this team on the chosen layout, ready to swap players or change the look.
+                            </p>
+                          </>
+                        )}
                 </Section>
 
                 <Section id="season" title="Season leaderboards" summary={boards?.runs?.[0] ? `${boards.runs[0].name} leads with ${boards.runs[0].value} runs` : ''}

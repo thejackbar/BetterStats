@@ -88,6 +88,7 @@ BASELINE: dict[tuple[str, str], str] = {
     ("routers/manual_entries.py", "commit_manual_games"): TO_CHECK + " (re-source warning counts only)",
     ("routers/teams.py", "seed_candidates"): CONFIRMED + " (auto-seed picker)",
     ("routers/teams.py", "auto_assign_suggest"): CONFIRMED + " (squad appearance counts)",
+    ("services/club_figure_repairs.py", "junior_grades_to_fix"): DELIBERATE + ": the club's own grade rows; the count is only printed beside each",
     ("services/cricketstatz_import.py", "synced_coverage"): CONFIRMED + " (import preview undercounts synced years)",
     ("services/crm.py", "hard_delete_registered_club"): DESTRUCTIVE + " (club hard delete cascades through games under its season rows)",
     # ---- public yearbook (32 statements across these functions)

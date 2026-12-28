@@ -85,6 +85,7 @@ export const SUPER_SECTIONS = [
       { to: '/admin/super/marketing', label: 'Club Directory', blurb: 'Prospect clubs, outreach lists and engagement scoring.' },
       { to: '/admin/comms/segments', label: 'Directory Segments', blurb: 'Outreach segments built from prospect activity. Opens in BetterAdmin; switch to BetterCricket internal to see the directory fields.' },
       { to: '/admin/super/crm/engagement-params', label: 'Engagement Score Parameters', blurb: 'What the CRM treats as a warm club, and which clubs reach the pipeline at all.' },
+      { to: '/admin/super/crm/revenues', label: 'Revenues', blurb: 'What clubs have paid, by year, module and club, with ARR and MRR.', flag: 'revenues' },
       { to: '/admin/super/crm/sales-management', label: 'Sales Management', blurb: 'Workspace, lists, follow-ups, performance, targets and automation.' },
       { to: '/admin/super/crm', label: 'Sales Pipeline', blurb: 'Trials, demos and deal stages.', exact: true },
     ],
@@ -105,11 +106,11 @@ export const SUPER_SECTIONS = [
 ]
 
 // Runtime flags decide which items are visible (e.g. the self-serve trial page
-// is hidden until its platform flag is on). Returns the section's items with
-// hidden ones removed.
-export function visibleSectionItems(section, { selfServeEnabled } = {}) {
-  return section.items.filter(i =>
-    i.flag !== 'selfServeRegistration' || selfServeEnabled)
+// is hidden until its platform flag is on, and Revenues shows only to the people
+// /auth/me says may open it). An item with a flag nobody passed stays hidden.
+export function visibleSectionItems(section, { selfServeEnabled, canViewRevenues } = {}) {
+  const on = { selfServeRegistration: !!selfServeEnabled, revenues: !!canViewRevenues }
+  return section.items.filter(i => !i.flag || on[i.flag])
 }
 
 // Aggregate badge count for a section's sidebar button — sums the counts of

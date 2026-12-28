@@ -58,6 +58,8 @@ STAT_DEFS = (
     ("catches", "fielding", "total_catches"),
 )
 
+STAT_COLUMNS = {stat: col for stat, _cat, col in STAT_DEFS}
+
 # Who counts as active. The career FIGURES come from milestone_totals, which
 # is the profile's own definition; this only decides whose to read.
 _ACTIVE_SQL = text("""
@@ -75,11 +77,22 @@ _ACTIVE_SQL = text("""
     ORDER BY COALESCE(p.display_name_override, p.name)
 """)
 
-# The label a split figure is given where it is shown or emailed.
+# The label a split figure is given where it is shown or emailed, for a club
+# whose senior tally leaves out nothing but juniors. See `split_label`.
 SPLIT_LABELS = {
     "with_junior": "including junior matches",
     "without_junior": "excluding junior matches",
 }
+
+
+def split_label(r: dict) -> str:
+    """The figure an entry is counted on, in the club's own terms.
+
+    A club that leaves T20s (or a grade) out of its senior tally has those named
+    here too, from the player's own split (services/senior_tally.py).
+    """
+    word = "including" if r.get("counts") == "with_junior" else "excluding"
+    return f"{word} {(r.get('junior_split') or {}).get('leaves_out') or 'junior'} matches"
 
 
 async def active_player_totals(session: AsyncSession, org_id: str) -> list[dict]:
@@ -151,6 +164,8 @@ def upcoming_from_totals(rows: list[dict], scheme: Scheme | None = None) -> list
                 if w != wo:
                     extra = {"junior_split": {"with_junior": w, "without_junior": wo},
                              "counts": r.get("counts")}
+                    if split.get("leaves_out"):
+                        extra["junior_split"]["leaves_out"] = split["leaves_out"]
             hit = _in_reach(stat, current, scheme)
             if hit:
                 out.append({**base, **extra, "current": current,
@@ -175,6 +190,60 @@ async def upcoming_career_milestones(session: AsyncSession, org_id: str) -> list
         await active_player_totals(session, org_id),
         await load_scheme(session, org_id),
     )
+
+
+async def senior_recently_reached(session: AsyncSession, org_id: str,
+                                  recent_since: datetime.date) -> dict | None:
+    """Milestones on the SENIOR figure, for a club that leaves games out of it.
+
+    None for every other club, which is told about reached milestones exactly as
+    before. A stored milestone is a whole-career one, so a club that does not
+    count T20s would hear "reached 100 matches" when the career got there and
+    nothing when the senior tally did. Returns:
+
+    - ``people``: ``{player_id: row}`` from :func:`active_player_totals`, so the
+      caller can check a stored milestone against what the profile shows;
+    - ``reached``: thresholds the senior figure cleared on or after
+      ``recent_since``, worked out as :func:`grade_milestones` does it (the
+      total now against the total without those games).
+    """
+    from app.services.grade_scope import DEFAULT_CATEGORIES, resolve_scope
+    scope = await resolve_scope(session, org_id, list(DEFAULT_CATEGORIES),
+                                judge_primary=True, senior_tally=True)
+    if not scope.tally_active:
+        return None
+    scheme = await load_scheme(session, org_id)
+    people = {r["player_id"]: r for r in await active_player_totals(session, org_id)}
+    pids = [pid for pid, r in people.items() if (r.get("split") or {}).get("leaves_out")]
+    reached: list[dict] = []
+    if not pids:
+        return {"people": people, "reached": reached}
+    params = scope.bind({"pids": pids, "org": str(org_id), "recent": recent_since})
+    for grade_type, table, alias, value, extra in _GRADE_STATS:
+        stat = grade_type.removeprefix("grade_")
+        agg = f"COALESCE(SUM({value}), 0)" if value else f"COUNT(DISTINCT {alias}.game_id)"
+        rows = (await session.execute(text(f"""
+            SELECT {alias}.player_id::text AS pid, {agg} AS v
+              FROM {table} {alias} JOIN v_effective_games g ON g.id = {alias}.game_id
+             WHERE {alias}.player_id = ANY(CAST(:pids AS uuid[])) {extra}
+               AND g.played_at >= :recent
+               AND (g.organisation_id = CAST(:org AS uuid) OR g.home_org_id = CAST(:org AS uuid)
+                    OR g.away_org_id = CAST(:org AS uuid)){scope.clause("g.grade_id")}
+             GROUP BY {alias}.player_id
+        """), params)).mappings().all()
+        for r in rows:
+            person = people[r["pid"]]
+            split = person["split"]
+            now = int(split["without_junior"].get(stat) or 0)
+            earlier = set(crossed_thresholds(stat, now - int(r["v"] or 0), scheme))
+            for threshold in crossed_thresholds(stat, now, scheme):
+                if threshold not in earlier:
+                    reached.append({
+                        "player_id": r["pid"], "player_name": person["player_name"], "type": stat,
+                        "milestone_value": threshold, "current": now, "counts": "without_junior",
+                        "junior_split": {"with_junior": int(split["with_junior"].get(stat) or 0),
+                                         "without_junior": now, "leaves_out": split["leaves_out"]}})
+    return {"people": people, "reached": reached}
 
 
 # ─── Grade-level milestones, every grade at once ─────────────────────────────

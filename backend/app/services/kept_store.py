@@ -30,6 +30,11 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
+# A STORED COPY HAS NO AGE LIMIT. It is served until the next sync (or hand edit) rebuilds it, however long that is:
+# a club's figures only move when it plays, and the sync skips a club that has not. A 24 hour limit used to throw
+# nearly every copy away from Tuesday on, so a restart, a deploy or an eviction sent the club back to a cold build
+# (30 seconds for a Leaderboard, 24 for Records on the live site, Dec 2026). Do not add one back.
+
 _tasks: set[asyncio.Task] = set()   # a task nobody holds can be collected mid-run
 
 

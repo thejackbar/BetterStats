@@ -137,6 +137,21 @@ async def build_schema() -> None:
                 await conn.execute(text(f"DROP VIEW IF EXISTS {name} CASCADE"))
                 await conn.execute(text(sql.replace("OR REPLACE ", "")))
 
+        # Production re-applies services/superseded_ddl LAST on every boot (it owns sub_only
+        # on the fielding view); build the views the way the server has them.
+        from app.services import superseded_ddl
+        # The profile's top-up folds seasons through season_aliases (a lifespan table).
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS season_aliases (
+                id SERIAL PRIMARY KEY, merged_at TIMESTAMPTZ DEFAULT NOW(), org_id UUID NOT NULL,
+                canonical_season_id UUID NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+                alias_season_id UUID NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+                undone_at TIMESTAMPTZ)"""))
+        await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS ca_called_off BOOLEAN"))
+        await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS round_name TEXT"))
+        for stmt in superseded_ddl.STATEMENTS:
+            await conn.execute(text(stmt))
+
 
 async def seed(session) -> None:
     async def ex(sql, **kw):

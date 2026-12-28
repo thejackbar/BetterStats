@@ -50,8 +50,15 @@ from app.services.trial_lifecycle import TRIAL_ENDING_SOON_DAYS as ENDING_SOON_D
 # trials-ending-soon CSV already use, so every surface reads the same clubs.
 # The recent-activity window.
 RECENT_DAYS = 7
-# Dates are counted as days in the clubs' own part of the world.
-LOCAL_TZ = "Australia/Melbourne"
+# Days are counted in Perth, the zone the "N days left" count, the trial segments and the Calendar
+# view use, so an "active day" here is the same day the calendar draws it on.
+LOCAL_TZ = club_trial_window.TRIAL_TZ_NAME
+
+# Who the page lists (the list and the Calendar view read this one clause): a self-serve
+# registration, or any module trial ever started.
+LISTED_SQL = """(organisations.signup_source IS NOT NULL OR EXISTS (
+    SELECT 1 FROM org_module_subscriptions s
+    WHERE s.organisation_id = organisations.id AND s.trial_started_at IS NOT NULL))"""
 
 SIGNUP_CHANNELS = {
     "self_serve_ad": "Self-serve, from a tracked link",
@@ -365,9 +372,7 @@ async def build_summary(db: AsyncSession, now: datetime | None = None) -> dict:
     orgs = (await db.execute(
         select(Organisation)
         .options(selectinload(Organisation.module_subscriptions))
-        .where(text("""(organisations.signup_source IS NOT NULL OR EXISTS (
-            SELECT 1 FROM org_module_subscriptions s
-            WHERE s.organisation_id = organisations.id AND s.trial_started_at IS NOT NULL))"""))
+        .where(text(LISTED_SQL))
     )).scalars().all()
     ids = [str(o.id) for o in orgs]
     if not ids:

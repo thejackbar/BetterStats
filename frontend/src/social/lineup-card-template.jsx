@@ -20,12 +20,14 @@
 // Every part is a root child with a `data-layer` name, so each is a layer in
 // the Layers panel and can be reordered or hidden.
 import { useLayoutEffect, useRef, useState } from 'react'
-import { AutoFitText, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, LINEUP_MAX } from './cricket-templates'
+import { AutoFitText, EXPORT_PINCH, CreditMark, RoleChip, DebutTag, MilestoneBadge, watchStrip, watchStripH, LINEUP_MAX } from './cricket-templates'
 import { mixHex } from './split-template'
 import { aspectOf, pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { pc, pt, inkOn, registerParts, colorPart, textPart, colorPart as C, textPart as T, picked as partPicked } from './layoutParts'
 import { usePostLook } from './postLook'
+import { realComp } from './postText'
+import { CREDIT_H } from './postTokens'
 
 // The club's chosen display face and its weight (Style, Font in the editor), the
 // same variables every other layout reads, so the card follows the brand.
@@ -185,7 +187,8 @@ function useSharedNameSize(listRef, cap) {
         const prev = el.style.fontSize
         el.style.fontSize = `${cap}px`
         const room = (el.parentElement ? el.parentElement.clientWidth : 0) - 8
-        const need = el.offsetWidth
+        // Plus the room the phone export needs (EXPORT_PINCH in cricket-templates).
+        const need = el.offsetWidth + Array.from((el.textContent || '').trim()).length * EXPORT_PINCH * cap
         el.style.fontSize = prev
         if (need > room && need > 0) best = Math.min(best, (cap * room) / need)
       })
@@ -257,7 +260,7 @@ export function LineupCard({
   const detailsW = width - EDGE - detailsX
   const fixture = pick(A, { square: 58, portrait: 64, story: 70 })
   const small = pick(A, { square: 40, portrait: 44, story: 48 })
-  const compText = (match.competition && match.competition !== 'COMPETITION' ? match.competition : '').toUpperCase()
+  const compText = realComp(match).toUpperCase()
 
   return (
     <LayerRoot style={{
@@ -357,7 +360,7 @@ export function LineupCard({
 
       {g.barH > 0 && (
         <div data-layer="Platform credit" style={{ position: 'absolute', left: 36, top: height - g.lift - 16 - 52, height: 52, display: 'flex', alignItems: 'center' }}>
-          <CreditMark ink={barLight ? '#0b0b0c' : '#ffffff'} h={52} />
+          <CreditMark ink={barLight ? '#0b0b0c' : '#ffffff'} h={CREDIT_H} />
         </div>
       )}
     </LayerRoot>

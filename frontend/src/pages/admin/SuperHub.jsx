@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { api } from '../../lib/api'
+import { useAuth } from '../../contexts/AuthContext'
 import AdminLayout from '../../components/admin/AdminLayout'
 import { findSection, visibleSectionItems } from '../../lib/superNav'
 
@@ -33,6 +34,7 @@ function ToolTile({ to, name, blurb, badge }) {
 
 export default function SuperHub() {
   const { sectionKey } = useParams()
+  const { user } = useAuth()
   const section = findSection(sectionKey)
 
   const [selfServeEnabled, setSelfServeEnabled] = useState(false)
@@ -60,7 +62,7 @@ export default function SuperHub() {
   // Unknown section key → back to the control room.
   if (!section) return <Navigate to="/admin/super" replace />
 
-  const items = visibleSectionItems(section, { selfServeEnabled })
+  const items = visibleSectionItems(section, { selfServeEnabled, canViewRevenues: user?.can_view_revenues })
 
   // A single-item section is a straight link in the sidebar; if someone lands
   // on its hub directly, send them to the one tool it holds.

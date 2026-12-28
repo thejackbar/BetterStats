@@ -211,8 +211,9 @@ async def main() -> int:
     ib, ddl, sb = mods
 
     # A pre-308 schema: create_all built the new columns from the ORM, so take
-    # them back off, seed a card club with a paid module, then apply 308 three
-    # times the way the lifespan re-runs it on every boot.
+    # them back off, seed a card club with a paid module, then apply 308 (which
+    # alone runs the one-off backfill) and re-run the schema the way the
+    # lifespan does on every boot.
     async with engine.begin() as conn:
         for stmt in ddl.DOWNGRADE:
             await conn.execute(text(stmt))
@@ -224,7 +225,9 @@ async def main() -> int:
             "INSERT INTO org_module_subscriptions (id, organisation_id, module_key, status, renewal_date) "
             "VALUES (gen_random_uuid(), :i, 'select', 'active', CURRENT_DATE - 3)"
         ), {"i": card_org})
-        for _ in range(3):
+        for stmt in [*ddl.STATEMENTS, *getattr(ddl, "ONE_OFF_BACKFILL", [])]:
+            await conn.execute(text(stmt))
+        for _ in range(2):
             for stmt in ddl.STATEMENTS:
                 await conn.execute(text(stmt))
         row = (await conn.execute(text(

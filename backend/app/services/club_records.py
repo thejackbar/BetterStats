@@ -41,6 +41,8 @@ from typing import Any, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.club_grades import club_game_ids, club_game_ids_clause
+
 # How many rows a board carries. Matches routers/records.py's own `_LIMIT`.
 BOARD_LIMIT = 25
 
@@ -98,17 +100,7 @@ WITH our_games AS (
     -- one). LEFT JOIN so a manual-sourced effective row simply carries NULL,
     -- which is the same fall-back-to-the-bat-sum case as a pre-233 game.
     LEFT JOIN games gg ON gg.id = g.id
-    WHERE (
-        g.organisation_id = CAST(:org AS UUID)
-        OR g.home_org_id = CAST(:org AS UUID)
-        OR g.away_org_id = CAST(:org AS UUID)
-        OR s.organisation_id = CAST(:org AS UUID)
-        OR EXISTS (
-            SELECT 1 FROM game_appearances ga
-            JOIN players gp ON gp.id = ga.player_id
-            WHERE ga.game_id = g.id AND gp.organisation_id = CAST(:org AS UUID)
-        )
-    )
+    WHERE {ours}
     -- A washout or an abandoned fixture has no team total to record and no
     -- result to streak on, so it never reaches a record book.
     AND g.result IS NOT NULL
@@ -151,7 +143,7 @@ their_bat AS (
     JOIN players p ON p.id = bs.player_id AND p.organisation_id = CAST(:org AS UUID)
     GROUP BY bs.game_id, bs.innings_number
 ),
-stored AS (
+stored_raw AS (
     -- GR's own per-innings figure: the batters' runs PLUS extras. Keyed on
     -- `innings_number`, which sync writes from GR's `inningsOrder` for BOTH
     -- this column and batting_innings/bowling_spells — so the three line up.
@@ -162,7 +154,8 @@ stored AS (
            NULLIF(elem->>'extras', '')::numeric AS extras
     FROM our_games og,
          LATERAL jsonb_array_elements(COALESCE(og.innings_totals, '[]'::jsonb)) elem
-)
+),
+{stored_cte}
 SELECT og.id::text AS game_id, og.played_at, og.venue, og.opp_club_name,
        og.match_format, og.home_team, og.away_team, og.is_final,
        og.grade_id::text AS grade_id, og.grade_name,
@@ -192,6 +185,35 @@ ORDER BY og.played_at ASC, og.id ASC, inn.innings_number ASC
 """
 
 
+# The innings figures the records read: Cricket Australia's own, with the club's typed extras in place
+# (services/extras_overrides.py, migration 419). A typed innings counts as the batters' runs on the card when
+# the club saved plus the extras it typed, which is the true total by definition.
+_STORED_PLAIN = """stored AS (SELECT game_id, innings_number, runs_scored, wickets, extras FROM stored_raw)"""
+_STORED_TYPED = """stored AS (
+    SELECT COALESCE(sr.game_id, xo.game_id) AS game_id,
+           COALESCE(sr.innings_number, xo.innings_number) AS innings_number,
+           COALESCE(xo.total_runs::numeric, sr.runs_scored) AS runs_scored,
+           sr.wickets,
+           COALESCE(xo.extras_total::numeric, sr.extras) AS extras
+    FROM stored_raw sr
+    FULL JOIN (SELECT x.game_id, x.innings_number, x.total_runs, x.extras_total
+                 FROM innings_extras_overrides x
+                 JOIN our_games og ON og.id = x.game_id
+                WHERE x.org_id = CAST(:org AS UUID)) xo
+      ON xo.game_id = sr.game_id AND xo.innings_number = sr.innings_number
+)"""
+
+
+async def _stored_cte(db: AsyncSession) -> str:
+    """The typed-extras form once migration 419's table exists (always, after the lifespan has run)."""
+    try:
+        async with db.begin_nested():
+            has = (await db.execute(text("SELECT to_regclass('innings_extras_overrides') IS NOT NULL"))).scalar()
+    except Exception:
+        has = False
+    return _STORED_TYPED if has else _STORED_PLAIN
+
+
 async def per_game(
     db: AsyncSession,
     org_id: str,
@@ -215,7 +237,7 @@ async def per_game(
     copy here is how the record book and the rest of the page start
     disagreeing about which games a renamed grade covers.
     """
-    params: dict = {"org": org_id}
+    params: dict = {"org": org_id, "club_game_ids": await club_game_ids(db, org_id)}
     if extra_params:
         params.update(extra_params)
 
@@ -235,6 +257,8 @@ async def per_game(
     grade_clause += scope_clause
 
     sql = _GAMES_SQL.format(
+        stored_cte=await _stored_cte(db),
+        ours=club_game_ids_clause("g"),
         season_clause=season_clause,
         grade_clause=grade_clause,
         finals_clause=" AND g.is_final IS TRUE" if finals_only else "",

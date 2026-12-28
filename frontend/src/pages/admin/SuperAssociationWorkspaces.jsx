@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
+import { Link } from 'react-router-dom'
 import AdminLayout from '../../components/admin/AdminLayout'
 
 // Super Admin → Association Socials. An association workspace is an organisation
@@ -82,14 +83,20 @@ export default function SuperAssociationWorkspaces() {
                 <div className="flex-1 min-w-0">
                   <div className="text-sm text-pb-text truncate">{w.name}</div>
                   <div className="font-mono text-[10px] text-pb-faint">{w.archived_at ? 'Archived' : (w.short_name || 'No short name')}</div>
+                  {!w.archived_at && !w.can_open && (
+                    <div className="text-[11px] text-pb-dim mt-0.5" data-testid="assoc-not-listed">
+                      You are not on its BetterAssociation list. A super admin can add you under{' '}
+                      <Link to="/admin/users" className="text-pb-accent hover:underline">Users</Link>.
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button onClick={() => open(w.id, 'admin/social-post')} disabled={!!opening || !!w.archived_at}
+                  <button onClick={() => open(w.id, 'admin/association')} disabled={!!opening || !!w.archived_at || !w.can_open}
                     className="px-3 py-1.5 rounded text-xs font-mono tracking-wide2 disabled:opacity-50"
                     style={{ background: 'var(--pb-accent)', color: 'var(--pb-bg)' }}>
-                    {opening === w.id ? 'Opening…' : 'Open BetterPosts'}
+                    {opening === w.id ? 'Opening…' : 'Open BetterAssociation'}
                   </button>
-                  <button onClick={() => open(w.id, 'admin/settings')} disabled={!!opening || !!w.archived_at}
+                  <button onClick={() => open(w.id, 'admin/settings')} disabled={!!opening || !!w.archived_at || !w.can_open}
                     className="px-3 py-1.5 rounded border pb-hairline text-xs font-mono tracking-wide2 text-pb-text disabled:opacity-50">
                     Branding
                   </button>

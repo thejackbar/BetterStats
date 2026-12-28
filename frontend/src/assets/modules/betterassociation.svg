@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="BetterAssociation">
+  <defs>
+    <linearGradient id="assocTile" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fb8a3c"/>
+      <stop offset="1" stop-color="#c2410c"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#assocTile)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="none" stroke="#ffffff" stroke-opacity="0.16"/>
+  <!-- many clubs under one association: a crest over a row of three -->
+  <path d="M32 12 L44 16.5 V25 C44 31.5 38.8 35.6 32 38 C25.2 35.6 20 31.5 20 25 V16.5 Z" fill="#ffffff"/>
+  <circle cx="17" cy="47" r="5.5" fill="#ffffff" fill-opacity="0.9"/>
+  <circle cx="32" cy="47" r="5.5" fill="#ffffff" fill-opacity="0.9"/>
+  <circle cx="47" cy="47" r="5.5" fill="#ffffff" fill-opacity="0.9"/>
+  <path d="M32 38 V41.5 M17 41.5 H47" fill="none" stroke="#ffffff" stroke-opacity="0.75" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

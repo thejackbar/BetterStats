@@ -193,7 +193,7 @@ async def list_competitions(db: AsyncSession, org_id) -> list[dict]:
                    c.display_order, c.is_seeded,
                    COUNT(gr.id) AS grade_count,
                    COUNT(DISTINCT gr.season_id) AS season_count,
-                   c.is_junior
+                   c.is_junior, c.counts_senior
               FROM club_competitions c
               LEFT JOIN grades gr ON gr.competition_id = c.id
              WHERE c.organisation_id = CAST(:org AS UUID)
@@ -219,6 +219,7 @@ async def list_competitions(db: AsyncSession, org_id) -> list[dict]:
             "is_junior_tag": row[8],
             "is_junior": effective_is_junior(row[8], row[1], row[3]),
             "suggested_junior": guess_is_junior(row[1], row[3]),
+            "counts_senior": row[9] is not False,
         }
         for row in res.fetchall()
     ]
@@ -239,6 +240,22 @@ async def set_competition_junior(
             " WHERE id = CAST(:id AS UUID) AND organisation_id = CAST(:org AS UUID)"
         ),
         {"j": is_junior, "id": str(competition_id), "org": str(org_id)},
+    )
+    if not res.rowcount:
+        raise ValueError("Competition not found")
+
+
+async def set_competition_counts_senior(db: AsyncSession, org_id, competition_id, counts: bool) -> None:
+    """Whether games in this competition count towards the senior tally. Does NOT commit.
+
+    Raises ValueError for a competition that is not this club's.
+    """
+    res = await db.execute(
+        text(
+            "UPDATE club_competitions SET counts_senior = :v"
+            " WHERE id = CAST(:id AS UUID) AND organisation_id = CAST(:org AS UUID)"
+        ),
+        {"v": bool(counts), "id": str(competition_id), "org": str(org_id)},
     )
     if not res.rowcount:
         raise ValueError("Competition not found")

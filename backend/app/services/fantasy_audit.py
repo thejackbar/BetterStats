@@ -130,7 +130,7 @@ async def audit_season(db: AsyncSession, fs, check_draw: bool = True, today: dat
                       SELECT game_id FROM game_appearances WHERE player_id = CAST(:p AS UUID)
                       UNION SELECT game_id FROM v_effective_batting_innings WHERE player_id = CAST(:p AS UUID)
                       UNION SELECT game_id FROM v_effective_bowling_spells WHERE player_id = CAST(:p AS UUID)
-                      UNION SELECT game_id FROM v_effective_fielding_stats WHERE player_id = CAST(:p AS UUID))
+                      UNION SELECT game_id FROM v_effective_fielding_stats WHERE player_id = CAST(:p AS UUID) AND NOT sub_only)
                 GROUP BY gr.name ORDER BY gr.name"""),
                 {"org": str(fs.organisation_id), "year": fs.season_year, "grades": grades, "p": z["player_id"]})).all()
             z["off_grade_games"] = [{"grade": r[0], "games": int(r[1])} for r in rows]

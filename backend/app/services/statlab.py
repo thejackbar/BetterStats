@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from typing import Optional
 from datetime import date
+import json
 import uuid
 
 # The one list of "aggregate-only, no per-game rows behind it" sources
@@ -68,6 +69,15 @@ _SCOPE_KEY = "_scope"
 # (`with_season_scope`, defined beside `_build_context_filters`). Never read from the URL.
 _SEASON_SCOPE_KEY = "_season_scope"
 _SEASON_PICK_KEYS = ("season_id", "season_ids")
+
+
+def wants_senior_tally(ctx: dict) -> bool:
+    """Whether what the club leaves out of its senior tally applies to this query.
+
+    Naming a grade shows everything in it (services/senior_tally.py), and StatLab's
+    Grade picker rides in the context rather than in the scope.
+    """
+    return not any((ctx or {}).get(k) for k in ("grade_id", "grade_ids", "grade_name", "grade_names"))
 
 
 def _ctx_scope(ctx: dict):
@@ -254,7 +264,9 @@ TARGETS: dict[str, dict] = {
                          "sort_extra": ("played_at",)},
     "match_list":       {"metrics": MATCH_METRICS,       "default_sort": "team_runs"},
     "team_innings_list": {"metrics": TEAM_INNINGS_METRICS, "default_sort": "runs"},
-    "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs"},
+    # A partnership list sorts by date too, so a filtered list (every stand of 0, say) reads newest first.
+    "partnership_list": {"metrics": PARTNERSHIP_METRICS, "default_sort": "runs",
+                         "sort_extra": ("played_at",)},
 }
 
 # ─── Context filter spec ───────────────────────────────────────────────────────
@@ -292,6 +304,11 @@ def _dismissal_match_sql(param: str) -> str:
         f"WHEN LOWER(:{param}) = 'lbw'     THEN (LOWER(bi.dismissal_type) LIKE 'lbw%' OR LOWER(bi.dismissal_type) LIKE 'leg before%') "
         f"WHEN LOWER(:{param}) = 'run out' THEN LOWER(bi.dismissal_type) LIKE 'run out%' "
         f"WHEN LOWER(:{param}) = 'hit wicket' THEN LOWER(bi.dismissal_type) LIKE 'hit wicket%' "
+        # NOT OUT IS THE FLAG, NOT THE TEXT. The Not Outs column counts `not_out` (services/dismissal.py:
+        # not out, retired not out and retired hurt), and a club's own scorecard stores a not out with a
+        # blank dismissal. Matching the text 'not out' alone kept only Cricket Australia's plain not outs:
+        # Lily Thompson read 38 not outs unfiltered and 4 with this filter (Payneham, Dec 2026).
+        f"WHEN LOWER(:{param}) = 'not out' THEN (bi.not_out IS TRUE AND bi.did_not_bat IS NOT TRUE) "
         f"ELSE LOWER(COALESCE(bi.dismissal_type, '')) = LOWER(:{param}) END)"
     )
 
@@ -467,7 +484,7 @@ _MATCH_PLAYER_CLAUSE = (
     "SELECT ga.game_id::text FROM game_appearances ga WHERE ga.player_id = CAST(:ctx_player_id AS UUID) "
     "UNION SELECT bi.game_id::text FROM v_effective_batting_innings bi WHERE bi.player_id = CAST(:ctx_player_id AS UUID) "
     "UNION SELECT bs.game_id::text FROM v_effective_bowling_spells bs WHERE bs.player_id = CAST(:ctx_player_id AS UUID) "
-    "UNION SELECT fs.game_id::text FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:ctx_player_id AS UUID))"
+    "UNION SELECT fs.game_id::text FROM v_effective_fielding_stats fs WHERE fs.player_id = CAST(:ctx_player_id AS UUID) AND NOT fs.sub_only)"
 )
 
 
@@ -1617,7 +1634,7 @@ def _player_agg_innings_cte(
                 SELECT gu.game_id, fs.player_id
                 FROM game_universe gu
                 JOIN v_effective_fielding_stats fs ON fs.game_id = gu.game_id
-                WHERE fs.player_id IS NOT NULL
+                WHERE fs.player_id IS NOT NULL AND NOT fs.sub_only
                 UNION
                 SELECT gu.game_id, gap0.player_id
                 FROM game_universe gu
@@ -2217,6 +2234,24 @@ async def query_player_grade(
 # Family-aggregate SUM/derivation SQL shared by all three targets. Takes the
 # group_cols / select_extra / join_extra / order_extra placeholders that
 # differentiate career / season / grade.
+async def _family_member_ids(session: AsyncSession, org_id: str) -> list:
+    """Every player in one of the club's families, once, to bind as an array.
+
+    The family targets join the ``v_effective_*`` views to ``players`` by
+    ``player_id``. A join is not pushed into the views, so each request read
+    every club's season rows and innings on the platform, which ran past the
+    60s nginx gives ``/api/`` and showed "System refreshing" (CLAUDE.md rule 11).
+    ``= ANY(CAST(:fam_pids AS uuid[]))`` is pushed down. Not scoped by
+    ``players.organisation_id`` here: each query keeps its own scoping, and this
+    list only has to hold every id those queries could match.
+    """
+    return (await session.execute(
+        text("""SELECT array_agg(DISTINCT fm.player_id)
+                  FROM family_members fm JOIN families f ON f.id = fm.family_id
+                 WHERE f.organisation_id = CAST(:o AS UUID)"""),
+        {"o": str(org_id)})).scalar() or []
+
+
 def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: str = "") -> str:
     """Per-family covered halves of the two rates, from the members' scorecards.
 
@@ -2244,7 +2279,8 @@ def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: st
             JOIN players p ON p.id = fm.player_id AND p.organisation_id = :org_id
             JOIN v_effective_batting_innings bi ON bi.player_id = p.id
             JOIN v_effective_games g ON g.id = bi.game_id
-            WHERE f.organisation_id = :org_id{scope_bat}{sf}
+            WHERE f.organisation_id = :org_id
+              AND bi.player_id = ANY(CAST(:fam_pids AS uuid[])){scope_bat}{sf}
             GROUP BY {grp}
         ),
         fam_cov_bowl AS (
@@ -2255,7 +2291,8 @@ def _family_covered_ctes(scope, params: dict, by_season: bool, season_filter: st
             JOIN players p ON p.id = fm.player_id AND p.organisation_id = :org_id
             JOIN v_effective_bowling_spells bs ON bs.player_id = p.id
             JOIN v_effective_games g ON g.id = bs.game_id
-            WHERE f.organisation_id = :org_id{scope_bowl}{sf}
+            WHERE f.organisation_id = :org_id
+              AND bs.player_id = ANY(CAST(:fam_pids AS uuid[])){scope_bowl}{sf}
             GROUP BY {grp}
         )"""
 
@@ -2336,6 +2373,7 @@ async def query_family_career(
 
     metric_clause_sql, metric_params = _compile_metric_clause(metric_filters, filter_tree, FAMILY_AGG_METRICS)
     params = {"org_id": org_id, "limit": limit, "offset": offset, **metric_params}
+    params["fam_pids"] = await _family_member_ids(session, org_id)
     where_sql = (f"WHERE {metric_clause_sql}" if metric_clause_sql else "")
 
     select_cols = _family_agg_select_cols()
@@ -2360,6 +2398,9 @@ async def query_family_career(
             -- (see query_player_career's own note). A career-level residual
             -- has no season_id at all and must still be kept.
             LEFT JOIN v_effective_player_season_stats pss ON pss.player_id = p.id
+                -- The bound array is what reaches inside the view; the join
+                -- alone reads every club's season rows (_family_member_ids).
+                AND pss.player_id = ANY(CAST(:fam_pids AS uuid[]))
                 -- Only this org's seasons (shared cross-club GUID guard, migration 060)
                 AND (pss.season_id IS NULL OR EXISTS (
                     SELECT 1 FROM seasons s
@@ -2398,6 +2439,7 @@ async def query_family_season(
 
     metric_clause_sql, metric_params = _compile_metric_clause(metric_filters, filter_tree, FAMILY_AGG_METRICS)
     params = {"org_id": org_id, "limit": limit, "offset": offset, **metric_params}
+    params["fam_pids"] = await _family_member_ids(session, org_id)
 
     season_filter = _pss_season_filter(context, params, "ctx_fs_")
     # Same aggregate-only scope as family_career above — see its note.
@@ -2421,6 +2463,7 @@ async def query_family_season(
             -- career-level residual has no season_id and is naturally
             -- excluded by the INNER JOIN to seasons below, same as before.
             JOIN v_effective_player_season_stats pss ON pss.player_id = p.id
+                AND pss.player_id = ANY(CAST(:fam_pids AS uuid[]))
             JOIN seasons s ON s.id = pss.season_id
             LEFT JOIN fam_cov_bat cb ON cb.family_id = f.id AND cb.season_id = s.id
             LEFT JOIN fam_cov_bowl cw ON cw.family_id = f.id AND cw.season_id = s.id
@@ -3093,7 +3136,7 @@ async def query_partnership_list(
         )
         SELECT * FROM rows
         {where_sql}
-        ORDER BY {sort_by} {sort_dir} NULLS LAST, runs DESC
+        ORDER BY {sort_by} {sort_dir} NULLS LAST, runs DESC, played_at DESC, partnership_row_id
         LIMIT :limit OFFSET :offset
     """
 
@@ -4543,6 +4586,71 @@ async def derived_top_partnerships_by_wicket(
     return [dict(r) for r in result.mappings()]
 
 
+async def derived_family_partnerships(
+    session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
+) -> list[dict]:
+    """Every partnership where both batters are in the same one of the club's families, biggest first.
+
+    Membership is the club's own family list (Families in the admin area), so a pair counts only when both
+    batters are listed in one family. Read the way query_partnership_list reads: the club's games first, then
+    their stands by game_id, then a hash join to the club's family pairs. Binding the member ids into the
+    view instead (rule 11's usual cure) made the planner expect two stands where there are thousands, and it
+    re-read the game universe once per stand: 95s on the 36,000-game suite.
+    """
+    mc, mp, _ic, _ip, _pc, pp, _ = _build_context_filters(context)
+    params = {"org_id": org_id, "limit": min(max(1, limit), 500), **mp, **pp}
+    universe = _game_universe_sql(mc)
+    sql = f"""
+        WITH {universe},
+        fam_pairs AS MATERIALIZED (
+            -- Every ordered pair of two different members of one of this club's families. A pair listed
+            -- together in two families reads under the first name.
+            SELECT fa.player_id AS a_id, fb.player_id AS b_id, MIN(f.name) AS family_name
+            FROM families f
+            JOIN family_members fa ON fa.family_id = f.id
+            JOIN family_members fb ON fb.family_id = f.id AND fb.player_id <> fa.player_id
+            WHERE f.organisation_id = :org_id
+            GROUP BY fa.player_id, fb.player_id
+        ),
+        stands AS (
+            SELECT
+                pt.runs::int                                          AS runs,
+                pt.balls::int                                         AS balls,
+                pt.wicket_number                                      AS wicket_number,
+                pt.batter1_id::text                                   AS player_a_id,
+                COALESCE(p1.display_name_override, p1.name)           AS player_a_name,
+                pt.batter2_id::text                                   AS player_b_id,
+                COALESCE(p2.display_name_override, p2.name)           AS player_b_name,
+                pt.batter1_runs                                       AS batter1_runs,
+                pt.batter2_runs                                       AS batter2_runs,
+                fp.family_name                                        AS family_name,
+                gu.game_id::text                                      AS game_id,
+                gu.played_at                                          AS played_at,
+                gu.display_grade_name                                 AS grade_name,
+                gu.season_name                                        AS season_name,
+                CASE
+                    WHEN gu.club_team = gu.home_team THEN gu.away_team
+                    WHEN gu.club_team = gu.away_team THEN gu.home_team
+                    ELSE NULL
+                END                                                   AS opposition,
+                pt.id                                                 AS partnership_row_id
+            FROM game_universe gu
+            JOIN v_effective_partnerships pt ON pt.game_id = gu.game_id
+            JOIN fam_pairs fp ON fp.a_id = pt.batter1_id AND fp.b_id = pt.batter2_id
+            JOIN players p1 ON p1.id = pt.batter1_id
+            JOIN players p2 ON p2.id = pt.batter2_id
+            WHERE pt.is_club_innings IS NOT FALSE
+              AND p1.organisation_id = :org_id AND p2.organisation_id = :org_id
+        )
+        SELECT * FROM stands
+        ORDER BY runs DESC NULLS LAST, played_at DESC, partnership_row_id
+        LIMIT :limit OFFSET :offset
+    """
+    params["offset"] = offset
+    result = await session.execute(text(_inline_helpers(sql)), params)
+    return [dict(r) for r in result.mappings()]
+
+
 async def derived_partnership_aggregates_pair(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
@@ -5038,7 +5146,7 @@ async def _games_together_rows(
             UNION
             SELECT fs.game_id, fs.player_id
             FROM game_universe gu JOIN v_effective_fielding_stats fs ON fs.game_id = gu.game_id
-            WHERE fs.player_id IS NOT NULL
+            WHERE fs.player_id IS NOT NULL AND NOT fs.sub_only
             UNION
             SELECT gap0.game_id, gap0.player_id
             FROM game_universe gu JOIN game_appearances gap0 ON gap0.game_id = gu.game_id
@@ -5395,18 +5503,33 @@ async def derived_top_opening_bowlers(
 async def derived_hat_tricks(
     session: AsyncSession, *, org_id: str, limit: int, offset: int = 0, context: dict,
 ) -> list[dict]:
-    """Hat tricks from the player_achievements table (manually recorded).
+    """Hat tricks from the player_achievements table (typed in Awards, or ticked on a match page).
     Each row in the achievements table represents one hat trick instance; group
-    by player to get the count per player."""
+    by player to get the count per player.
+
+    An honour's `season` holds either a season id (what the match-page tick writes, and Awards when a
+    season is picked) or typed text, so it is read through the season it names: the board shows
+    "2013/14", never the id. A hat-trick linked to a match carries that match, so the board can open
+    its scorecard (`match_links`); `matches` is the same as text, for sorting and the CSV."""
     params = {"org_id": org_id, "limit": min(max(1, limit), 500)}
-    sql = """
+    sql = r"""
         WITH ht AS (
             SELECT
                 pa.player_id,
                 COALESCE(NULLIF(pa.player_name, ''), '?') AS player_name,
-                pa.season,
-                pa.detail
+                CASE
+                    WHEN s.name IS NOT NULL THEN s.name
+                    -- An id whose season is gone says nothing a person can read.
+                    WHEN pa.season ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NULL
+                    ELSE NULLIF(BTRIM(pa.season), '')
+                END AS season_name,
+                g.id AS game_id,
+                g.played_at
             FROM player_achievements pa
+            LEFT JOIN seasons s ON s.id = CASE
+                WHEN pa.season ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN pa.season::uuid ELSE NULL END
+            LEFT JOIN v_effective_games g ON g.id = pa.linked_game_id
             WHERE pa.org_id = CAST(:org_id AS UUID)
               AND (
                 LOWER(COALESCE(pa.subcategory, '')) = 'hat tricks'
@@ -5419,7 +5542,14 @@ async def derived_hat_tricks(
             COALESCE(player_id::text, MD5(player_name)) AS player_id,
             player_name,
             COUNT(*)::int AS hat_tricks,
-            STRING_AGG(DISTINCT NULLIF(season, ''), ', ' ORDER BY NULLIF(season, '')) AS seasons
+            STRING_AGG(DISTINCT season_name, ', ' ORDER BY season_name) AS seasons,
+            STRING_AGG(TO_CHAR(played_at, 'FMDD Mon YYYY'), ', ' ORDER BY played_at)
+                FILTER (WHERE game_id IS NOT NULL) AS matches,
+            COALESCE(
+                JSONB_AGG(JSONB_BUILD_OBJECT('game_id', game_id::text,
+                                             'label', TO_CHAR(played_at, 'FMDD Mon YYYY'))
+                          ORDER BY played_at) FILTER (WHERE game_id IS NOT NULL),
+                '[]'::jsonb) AS match_links
         FROM ht
         GROUP BY player_id, player_name
         ORDER BY hat_tricks DESC, player_name ASC
@@ -5427,7 +5557,15 @@ async def derived_hat_tricks(
     """
     params["offset"] = offset
     result = await session.execute(text(sql), params)
-    return [dict(r) for r in result.mappings()]
+    rows = []
+    for r in result.mappings():
+        row = dict(r)
+        links = row.get("match_links")
+        if isinstance(links, str):   # a driver that hands JSONB back as text
+            links = json.loads(links)
+        row["match_links"] = links or []
+        rows.append(row)
+    return rows
 
 
 # ─── C&B dismissals — separate from generic 'caught' ──────────────────────────
@@ -6101,6 +6239,21 @@ DERIVED_QUERIES: dict[str, dict] = {
             {"key": "played_at", "label": "DATE"},
         ],
     },
+    "family_partnerships": {
+        "label": "Partnerships by family members",
+        "description": "Every partnership between two members of the same family, biggest first.",
+        "fn": derived_family_partnerships,
+        "columns": [
+            {"key": "player_a_id", "label": "BATTER A", "kind": "player_a"},
+            {"key": "player_b_id", "label": "BATTER B", "kind": "player_b"},
+            {"key": "family_name", "label": "FAMILY"},
+            {"key": "runs", "label": "RUNS", "decimal": False},
+            {"key": "wicket_number", "label": "WKT", "decimal": False},
+            {"key": "opposition", "label": "VS"},
+            {"key": "grade_name", "label": "GRADE"},
+            {"key": "played_at", "label": "DATE"},
+        ],
+    },
     "partnership_aggregates_pair": {
         "label": "Top partnership aggregates",
         "description": "Total partnership runs accumulated by each pair of batters.",
@@ -6171,11 +6324,13 @@ DERIVED_QUERIES: dict[str, dict] = {
     # Hat tricks — from manually-recorded achievements
     "hat_tricks": {
         "label": "Hat tricks",
-        "description": "Hat tricks recorded in Admin → Awards. Manual entries.",
+        "description": "Hat tricks ticked on a match page or typed in Admin → Awards.",
         "fn": derived_hat_tricks,
         "columns": [
             {"key": "hat_tricks", "label": "HT", "decimal": False},
             {"key": "seasons", "label": "SEASONS"},
+            # Text for sorting and the CSV; the table draws each match as a link to its scorecard.
+            {"key": "matches", "label": "MATCHES", "links": "match_links"},
         ],
     },
     # C&B — caught and bowled (batter view: dismissals)

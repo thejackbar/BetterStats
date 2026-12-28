@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { notSeniorWords } from '../lib/gradeCategories'
 import { RateMark, RateInfo } from '../components/RateCoverage'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useClub } from '../hooks/useClub'
@@ -743,6 +744,8 @@ function describeScope(scope, { season, grade, finals }) {
     parts.push(scope.categories.map(c => CATEGORY_LABELS[c] || c).join(' + '))
   if (scope?.format_active && (scope.formats || []).length)
     parts.push(scope.formats.map(f => FORMAT_LABELS[f] || f).join(' + '))
+  const left = notSeniorWords(scope?.not_senior)
+  if (left) parts.push(`${left} not counted`)
   if (finals) parts.push('Finals only')
   return parts.length ? parts.join(' · ') : 'All grades, all seasons'
 }
@@ -1131,7 +1134,7 @@ export default function Records() {
   const [gender, setGender] = useState(null)
   // Grade type and match type, the same two rows every other stats screen has.
   const {
-    available: availableCategories, availableFormats, defaultCategories,
+    available: availableCategories, availableFormats, defaultCategories, notSenior,
     gradeType, setGradeType, matchFormat, setMatchFormat,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
@@ -1246,6 +1249,7 @@ export default function Records() {
             availableCategories={availableCategories}
             availableFormats={availableFormats}
             defaultCategories={defaultCategories}
+            notSenior={selectedGradeName ? null : notSenior}
             showCompetitionFilter={showCompetitionFilter}
             showGradeTypeFilter
             showMatchFormatFilter

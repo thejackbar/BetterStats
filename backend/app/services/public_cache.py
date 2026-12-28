@@ -30,6 +30,9 @@ once. `routers/organisations._sync_safe` does not hold: it groups the grades int
 the match pairing after the sync, but a club's first sync must not wait on the yearbooks it also generates, so
 it schedules a second run (`post_sync`) only if either step changed something.
 
+A CLUB NOTHING REBUILDS (never opened, a rebuild cut off by a deploy, a retired cache version) is found and built
+overnight by `public_cache_topup`, from the marker the job leaves when it ends.
+
 Nothing here raises into the caller: `schedule`, `hold` and `release` swallow and log. A step of the job that
 fails is logged and counted, and the job carries on.
 """
@@ -328,7 +331,8 @@ async def built_at_by_club(db) -> dict:
     try:
         async with db.begin_nested():
             rows = (await db.execute(text(
-                "SELECT organisation_id, MAX(built_epoch) FROM kept_stats_cache GROUP BY organisation_id"))).all()
+                "SELECT organisation_id, MAX(built_epoch) FROM kept_stats_cache "
+                "WHERE cache <> 'primed' GROUP BY organisation_id"))).all()
     except Exception:
         logger.exception("public cache: could not read when clubs were last built")
         return {}
@@ -342,7 +346,7 @@ async def inventory(db, org_id) -> dict:
     org = str(org_id)
     rows = (await db.execute(text(
         "SELECT cache, COUNT(*), MAX(built_epoch) FROM kept_stats_cache "
-        "WHERE organisation_id = CAST(:o AS uuid) GROUP BY cache"), {"o": org})).all()
+        "WHERE organisation_id = CAST(:o AS uuid) AND cache <> 'primed' GROUP BY cache"), {"o": org})).all()
     pages = (await db.execute(text(
         "SELECT COUNT(*), MAX(built_epoch) FROM kept_player_pages WHERE organisation_id = CAST(:o AS uuid)"),
         {"o": org})).one()
@@ -413,6 +417,8 @@ async def _job(org: str, reasons: list, *, reset: bool = False) -> dict:
     result["finished_at"] = time.time()
     st.step = None
     st.last = result
+    from app.services import public_cache_topup      # lazy: it imports this module
+    await public_cache_topup.mark(org, started, len(result["failures"]))
     logger.info("public cache: org %s rebuilt in %.1fs (%s; %d requests, %d failed)",
                 org, result["seconds"], ",".join(sorted(set(reasons))) or "-", result["requests"],
                 len(result["failures"]))

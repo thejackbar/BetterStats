@@ -433,7 +433,7 @@ export default function Leaderboard() {
   // stats screen, and Match Type is only answerable here now that it is read
   // per fixture.
   const {
-    available: availableCategories, availableFormats, defaultCategories,
+    available: availableCategories, availableFormats, defaultCategories, notSenior,
     gradeType, setGradeType, matchFormat, setMatchFormat,
     categoriesParam, formatsParam, competitionsParam,
     competition, setCompetition, availableCompetitions, showCompetitionFilter,
@@ -605,6 +605,7 @@ export default function Leaderboard() {
             availableCategories={availableCategories}
             availableFormats={availableFormats}
             defaultCategories={defaultCategories}
+            notSenior={selectedGradeName ? null : notSenior}
             showCompetitionFilter={showCompetitionFilter}
             showGradeTypeFilter
             showMatchFormatFilter

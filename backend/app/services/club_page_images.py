@@ -242,7 +242,8 @@ HOLD_REASON = ("Held: waiting for the club's home page to fill with its games an
 async def candidates(session: AsyncSession, limit: int, *, club_slug: Optional[str] = None) -> list:
     """Live customers (paying, or on a running trial, as ``club_teaser_link`` defines it) whose
     page has a player in it and whose picture is missing or older than ``REFRESH_DAYS``. Newest
-    first, because a brand-new club is the one waiting on its welcome email. A cheap SQL cut,
+    first, because a brand-new club is the one waiting on its welcome email. "Registered" is the
+    later of the club's creation and its newest completed self-serve registration. A cheap SQL cut,
     then the disk decides, so the page is only opened for a club that may need it."""
     params: dict = {"recent": datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)}
     extra = ""
@@ -253,15 +254,22 @@ async def candidates(session: AsyncSession, limit: int, *, club_slug: Optional[s
         SELECT o.id AS org_id, o.slug, o.name, mc.id AS club_id
         FROM marketing_clubs mc
         JOIN organisations o ON o.id = mc.existing_org_id
+        -- A club whose trial lapsed registers again onto its old row, so created_at keeps the first
+        -- date. Its newest completed registration counts as "recently registered" too, or the
+        -- returning club's welcome email waits the full WAIT_HOURS and goes out with no picture.
+        LEFT JOIN LATERAL (
+            SELECT MAX(k.created_at) AS at FROM self_serve_idempotency_keys k
+            WHERE k.org_id = o.id AND k.status = 'completed'
+        ) reg ON true
         WHERE """ + LIVE_CUSTOMER_SQL + """
           AND o.archived_at IS NULL AND o.is_active
           AND NOT COALESCE(o.password_protected, false)
           AND COALESCE(o.is_marketing_outreach, false) = false
           AND o.slug IS NOT NULL
-          AND o.created_at >= :recent
+          AND GREATEST(o.created_at, reg.at) >= :recent
           AND EXISTS (SELECT 1 FROM players p WHERE p.organisation_id = o.id)
           """ + extra + """
-        ORDER BY o.created_at DESC
+        ORDER BY GREATEST(o.created_at, reg.at) DESC
         LIMIT 500
     """), params)).mappings().all()
     stale_before = time.time() - REFRESH_DAYS * 86400

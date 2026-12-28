@@ -24,6 +24,8 @@ from app.models.db import OrgModuleSubscription, Organisation
 from app.services import comms_limits
 
 
+from app.services import trial_early_end  # noqa: E402
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -57,6 +59,31 @@ def _follow_comms_tier(org, module_key: str, previous_status, new_status) -> Non
         comms_limits.apply_comms_subscription_tier(org, previous_status, new_status)
 
 
+def _note_cut_short(org, sub, status, trial_started_at, trial_ends_at, now) -> None:
+    """Record an early end when a RUNNING trial's row is replaced by a shorter or cancelled one.
+
+    This is the path the Super Admin club screen takes: its trial "Update" re-posts the trial with new
+    dates (``start_trial_billing``), it does not call ``set_trial_end_billing``. The same trial with an
+    earlier end is cut short. A trial started afresh (a later start) is a new trial, not a shortened
+    one, even when its end happens to fall before the old end. Never raises."""
+    try:
+        if not trial_early_end.trial_is_running(sub, now):
+            return
+        if status == STATUS_CANCELLED:
+            trial_early_end.note(org, sub.module_key, trial_early_end.HOW_CANCELLED, ended_at=now)
+            return
+        if status != STATUS_TRIAL or trial_ends_at is None:
+            return
+        old_start, old_end = sub.trial_started_at, sub.trial_ends_at
+        same_trial = (old_start is None or trial_started_at is None
+                      or trial_started_at <= old_start + timedelta(minutes=1))
+        if same_trial and (old_end is None or trial_ends_at < old_end):
+            trial_early_end.note(org, sub.module_key, trial_early_end.HOW_END_MOVED,
+                                 ended_at=max(trial_ends_at, now))
+    except TypeError:
+        pass  # a date with no time zone cannot be compared; the change itself still applies
+
+
 def upsert_subscription(
     org,
     module_key: str,
@@ -75,6 +102,8 @@ def upsert_subscription(
     if sub is None:
         sub = OrgModuleSubscription(organisation_id=org.id, module_key=module_key, started_at=now)
         org.module_subscriptions.append(sub)
+    else:
+        _note_cut_short(org, sub, status, trial_started_at, trial_ends_at, now)
     sub.status = status
     sub.renewal_date = renewal_date
     sub.trial_started_at = trial_started_at
@@ -117,6 +146,9 @@ def set_status(org, module_key: str, status: str, *, renewal_date=..., now: date
             renewal_date=None if renewal_date is ... else renewal_date, now=now,
         )
     previous_status = sub.status
+    # Cancelling a trial that is still running cuts it short.
+    if status == STATUS_CANCELLED and trial_early_end.trial_is_running(sub, now):
+        trial_early_end.note(org, module_key, trial_early_end.HOW_CANCELLED, ended_at=now)
     sub.status = status
     if renewal_date is not ...:
         sub.renewal_date = renewal_date
@@ -162,6 +194,11 @@ def remove_module(org, module_key: str, *, now: datetime | None = None) -> bool:
     if sub is None:
         return False
     previous_status = sub.status
+    # Removing a module deletes its row, so this record is all that is left to say
+    # a running trial was taken away (services/trial_early_end.py).
+    stamp = now or _now()
+    if trial_early_end.trial_is_running(sub, stamp):
+        trial_early_end.note(org, module_key, trial_early_end.HOW_REMOVED, ended_at=stamp)
     org.module_subscriptions.remove(sub)
     recompute_overrides_cache(org, now or _now())
     # A module taken away is a lapse as far as the sending limit goes.
@@ -215,6 +252,17 @@ def set_trial_end_billing(org, billing_key: str, trial_ends_at, *, now=None) -> 
     for ek in expand_billing_module(billing_key):
         sub = _find(org, ek)
         if sub is not None:
+            # A running trial whose end is moved EARLIER is cut short. The record is dated
+            # at the new end (or now, if that is already past), so it starts counting when
+            # the trial actually stops and an end moved later again outdates it.
+            try:
+                old = sub.trial_ends_at
+                if (trial_ends_at is not None and trial_early_end.trial_is_running(sub, now)
+                        and (old is None or trial_ends_at < old)):
+                    trial_early_end.note(org, ek, trial_early_end.HOW_END_MOVED,
+                                         ended_at=max(trial_ends_at, now))
+            except TypeError:
+                pass  # a date with no time zone cannot be compared; the change itself still applies
             sub.trial_ends_at = trial_ends_at
             sub.updated_at = now
     recompute_overrides_cache(org, now)

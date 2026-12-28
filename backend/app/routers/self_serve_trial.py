@@ -33,6 +33,7 @@ from app.services import platform_settings as ps
 from app.services import playhq_client
 from app.services import rate_limit
 from app.services import returning_club_followup
+from app.services import trial_marketing_optin
 from app.services import self_serve_verification as verification
 from app.services.login_audit import client_ip
 from app.services.memberships import ensure_primary_admin
@@ -495,6 +496,16 @@ async def send_verification_code(data: SendCodeRequest, db: AsyncSession = Depen
     return {"sent": True}
 
 
+async def _marketing_unsubscribed(db: AsyncSession, email: str) -> bool:
+    """Never raises: a hiccup here must not stop a verified person registering, it just hides the optional line."""
+    try:
+        return await trial_marketing_optin.is_marketing_unsubscribed(db, email)
+    except Exception:  # noqa: BLE001
+        logger.warning("marketing opt-in lookup failed", exc_info=True)
+        await db.rollback()
+        return False
+
+
 class CheckCodeRequest(BaseModel):
     email: str
     code: str
@@ -517,7 +528,9 @@ async def check_verification_code(data: CheckCodeRequest, db: AsyncSession = Dep
 
     if outcome in (verification.VerifyOutcome.OK, verification.VerifyOutcome.ALREADY_VERIFIED):
         rate_limit.clear_failures(lock_key)
-        return {"verified": True}
+        # Told only now, once the emailed code has proved this is their mailbox, so nobody can probe whether an
+        # address is unsubscribed. The wizard shows its one optional "send me tips and news" line when it is true.
+        return {"verified": True, "marketing_unsubscribed": await _marketing_unsubscribed(db, email)}
 
     if outcome == verification.VerifyOutcome.EXPIRED:
         # About the caller's own code, not another account — safe to be specific.
@@ -664,6 +677,9 @@ class SubmitRequest(BaseModel):
     # to give and leaves it None. Used to classify the new platform deal's
     # Lead Source — see crm.lead_source_from_attribution.
     attribution: "dict | None" = None
+    # Only read when the verified address is unsubscribed from marketing: True re-subscribes it, False or absent leaves
+    # it unsubscribed and tags the contact for a Service campaign. See services/trial_marketing_optin.py.
+    marketing_opt_in: "bool | None" = None
 
 
 @router.post("/submit")
@@ -899,6 +915,13 @@ async def submit(data: SubmitRequest, background_tasks: BackgroundTasks, db: Asy
             idempotency_key=key, email=email, status="completed",
             org_id=org.id, user_id=None if returning_user is not None else user.id,
         ))
+        # The registrant's answer about marketing email, if their address was unsubscribed. Inside its own savepoint:
+        # it can fail without taking the registration with it.
+        try:
+            async with db.begin_nested():
+                await trial_marketing_optin.apply_choice(db, email, data.marketing_opt_in, org_id=org.id)
+        except Exception:  # noqa: BLE001
+            logger.warning("trial marketing opt-in choice not recorded for %s", org.id, exc_info=True)
         await db.commit()
 
         # The registering admin is this club's primary admin, so they belong on

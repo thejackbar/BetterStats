@@ -14,11 +14,13 @@
 // Same frame as the team of the week and milestones (totw-templates.jsx): a
 // masthead, a body and the sponsor strip, on the workspace palette and display
 // font, every element a layer.
-import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText } from './cricket-templates'
+import { GrainSVG as Grain, Halftone, Stripes, ClubLogo, AutoFitText, EXPORT_SLACK } from './cricket-templates'
 import { pick } from './postAspect'
 import { LayerRoot } from './postLayers'
 import { slotTW, bandFrame, bandFooter } from './totw-templates'
 import { pc, registerParts, colorPart } from './layoutParts'
+import { FitLine } from './kit'
+import { EDGE } from './postTokens'
 
 const DISPLAY = "var(--social-display-font, 'Anton', sans-serif)"
 const MONO = "'JetBrains Mono', monospace"
@@ -45,22 +47,28 @@ function empty(pal, text) {
 }
 
 // Plain function returning its root `div`, called inline, so it takes a z-index.
-function masthead({ pal, team, kicker, title1, title2, width, big, parts }) {
+// The top-right corner is the workspace's name and crest. The Content step can
+// switch it off (`cornerOff`) or retype the name (`cornerText`); both live on the
+// review object (social/roundReviewPost.js), so every layout reads the same.
+function masthead({ pal, team, review = {}, kicker, title1, title2, width, big, parts }) {
+  const cornerName = String(review.cornerText || '').trim() || team.fullName || team.name
   return (
     <div data-layer="Masthead" style={{
-      position: 'absolute', left: 0, right: 0, top: 0, padding: '44px 56px 26px',
+      position: 'absolute', left: 0, right: 0, top: 0, padding: `44px ${EDGE}px 26px`,
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, width, boxSizing: 'border-box',
     }}>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontFamily: MONO, fontSize: 15, letterSpacing: 3, color: pc(parts, 'roundColor', pal.accent), fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{`// ${up(kicker)}`}</div>
+        <FitLine size={15} style={{ fontFamily: MONO, letterSpacing: 3, color: pc(parts, 'roundColor', pal.accent), fontWeight: 600 }}>{`// ${up(kicker)}`}</FitLine>
         <div style={{ fontFamily: DISPLAY, fontSize: big, letterSpacing: -1, lineHeight: 0.86, marginTop: 8, color: pc(parts, 'title1Color', undefined), whiteSpace: 'nowrap' }}>
           {up(title1)}{title2 ? <span style={{ color: pc(parts, 'title2Color', pal.accent) }}>{` ${up(title2)}`}</span> : null}
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
-        <div style={{ fontFamily: DISPLAY, fontSize: 26, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 230, textAlign: 'right', color: pc(parts, 'clubColor', undefined) }}>{team.fullName || team.name}</div>
-        <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={100} shape="shield" />
-      </div>
+      {review.cornerOff ? null : (
+        <div data-testid="rv-corner" style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
+          {cornerName && !review.cornerNameOff ? <div style={{ fontFamily: DISPLAY, fontSize: 26, letterSpacing: 0.5, lineHeight: 0.95, maxWidth: 230, textAlign: 'right', color: pc(parts, 'clubColor', undefined) }}>{cornerName}</div> : null}
+          {review.cornerCrestOff ? null : <ClubLogo src={team.logo || null} monogram={team.monogram} color={pal.ink} size={100} shape="shield" />}
+        </div>
+      )}
     </div>
   )
 }
@@ -80,8 +88,8 @@ export function ReviewWrap({ palette: pal, width = 1080, height = 1080, team = {
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.035} gap={28} angle={45} />
-      {masthead({ pal, team, kicker: kickerOf({ ...review, round: '' }, review.comps || 'ROUND WRAP'), title1: review.title || review.round || 'ROUND', title2: review.title ? '' : 'WRAP', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
-      <div data-layer="Headlines" style={{ position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {masthead({ pal, team, review, kicker: kickerOf({ ...review, round: '' }, review.comps || 'ROUND WRAP'), title1: review.title || review.round || 'ROUND', title2: review.title ? '' : 'WRAP', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      <div data-layer="Headlines" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', borderTop: `3px solid ${pc(parts, 'ruleColor', pal.accent)}` }}>
           {n === 0 ? empty(pal, 'PULL THE ROUND IN THE TRACKER') : null}
           {lines.map((t, i) => (
@@ -111,10 +119,10 @@ function StatList({ label, rows, pal, parts, rowH, nameMax, figMax, crest }) {
       <div style={{ fontFamily: MONO, fontSize: 16, letterSpacing: 3, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent), paddingBottom: 8, borderBottom: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`, flexShrink: 0 }}>{up(label)}</div>
       {rows.length === 0 ? <div style={{ fontFamily: MONO, fontSize: 14, opacity: 0.5, paddingTop: 12 }}>NONE THIS ROUND</div> : null}
       {rows.map((r, i) => (
-        <div key={i} style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}`, minWidth: 0 }}>
+        <div key={i} data-fit-row style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, borderBottom: `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}`, minWidth: 0 }}>
           <Crest src={r.logo} name={r.team} size={crest} pal={pal} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <AutoFitText text={up(r.name)} max={nameMax} min={14} lines={1}
+            <AutoFitText text={up(r.name)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK}
               style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
             <div style={{ fontFamily: MONO, fontSize: Math.max(11, Math.round(nameMax * 0.4)), letterSpacing: 1, opacity: 0.65, marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'subColor', undefined) }}>
               {up([r.team, r.opp ? `V ${r.opp}` : '', r.comp].filter(Boolean).join(' · '))}
@@ -142,8 +150,8 @@ export function ReviewPerformers({ palette: pal, width = 1080, height = 1080, te
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'TOP', title2: review.title ? '' : 'PERFORMERS', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
-      <div data-layer="Stats" style={{ position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: side ? 'row' : 'column', gap: side ? 36 : 30 }}>
+      {masthead({ pal, team, review, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'TOP', title2: review.title ? '' : 'PERFORMERS', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      <div data-layer="Stats" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: side ? 'row' : 'column', gap: side ? 36 : 30 }}>
         <StatList label="Top scores" rows={scores} pal={pal} parts={parts} rowH={rowH} nameMax={nameMax} figMax={figMax} crest={crest} />
         <StatList label="Best bowling" rows={bowling} pal={pal} parts={parts} rowH={rowH} nameMax={nameMax} figMax={figMax} crest={crest} />
       </div>
@@ -159,14 +167,14 @@ export function ReviewPerformers({ palette: pal, width = 1080, height = 1080, te
 export function ReviewPlayer({ palette: pal, width = 1080, height = 1080, team = {}, review = {}, parts }) {
   const F = bandFrame(width, height)
   const p = review.potr || null
-  const bodyW = width - 112
+  const bodyW = width - EDGE * 2
   const crest = pick(F.A, { square: 330, portrait: 400, story: 520 })
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.06} size={11} />
       <Stripes color={pal.accent} opacity={0.035} gap={28} angle={45} />
-      {masthead({ pal, team, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'PLAYER OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 70, portrait: 80, story: 92 }), parts })}
-      <div data-layer="Player" style={{ position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10 }}>
+      {masthead({ pal, team, review, kicker: kickerOf(review, 'ROUND REVIEW'), title1: review.title || 'PLAYER OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 70, portrait: 80, story: 92 }), parts })}
+      <div data-layer="Player" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10 }}>
         {!p ? empty(pal, 'PICK THE PLAYER OF THE ROUND') : (
           <>
             <div data-layer="Crest" style={{ position: 'absolute', right: 0, top: 0, opacity: 0.95 }}>
@@ -212,23 +220,23 @@ export function ReviewMatch({ palette: pal, width = 1080, height = 1080, team = 
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker: kickerOf({ ...review, round: review.nextRound || 'NEXT ROUND', date: '' }, 'COMING UP'), title1: review.title || 'MATCH OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
-      <div data-layer="Matches" style={{ position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
+      {masthead({ pal, team, review, kicker: kickerOf({ ...review, round: review.nextRound || 'NEXT ROUND', date: '' }, 'COMING UP'), title1: review.title || 'MATCH OF', title2: review.title ? '' : 'THE ROUND', width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      <div data-layer="Matches" style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
         {games.length === 0 ? empty(pal, 'PULL THE ROUND IN THE TRACKER') : null}
         {games.map((g, i) => (
           <div key={i} style={{ height: gameH, flexShrink: 0, position: 'relative', background: pc(parts, 'cardBg', `${pal.secondary}`), border: `2px solid ${pc(parts, 'cardBorder', pal.accent)}`, boxSizing: 'border-box', padding: '10px 22px', display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
-            <div style={{ fontFamily: MONO, fontSize: 14, letterSpacing: 2.5, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <FitLine size={14} style={{ fontFamily: MONO, letterSpacing: 2.5, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>
               {up([g.comp, g.when, g.venue].filter(Boolean).join(' · '))}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 6, minWidth: 0 }}>
+            </FitLine>
+            <div data-fit-row style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 6, minWidth: 0 }}>
               <Crest src={g.homeLogo} name={g.home} size={crest} pal={pal} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <AutoFitText text={up(g.home)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
+                <AutoFitText text={up(g.home)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
                 {g.homeRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.homeRank)} ON THE LADDER`}</div> : null}
               </div>
               <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nameMax * 1.1), color: pc(parts, 'numColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
-                <AutoFitText text={up(g.away)} max={nameMax} min={14} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: 'right' }} />
+                <AutoFitText text={up(g.away)} max={nameMax} min={14} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: 'right' }} />
                 {g.awayRank ? <div style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.5, opacity: 0.65 }}>{`${ord(g.awayRank)} ON THE LADDER`}</div> : null}
               </div>
               <Crest src={g.awayLogo} name={g.away} size={crest} pal={pal} />
@@ -306,12 +314,12 @@ function listFrame({ pal, width, height, team, review, parts, kicker, title1, ti
   return (
     <LayerRoot style={{ width, height, position: 'relative', overflow: 'hidden', background: pal.primary, color: pal.ink, fontFamily: BODY }}>
       <Halftone color={pal.ink} opacity={0.05} size={12} />
-      {masthead({ pal, team, kicker, title1: review.title || title1, title2: review.title ? '' : title2, width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
-      <div data-layer={layer} style={{ position: 'absolute', left: 56, right: 56, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: R.length < 4 ? 'center' : 'flex-start' }}>
+      {masthead({ pal, team, review, kicker, title1: review.title || title1, title2: review.title ? '' : title2, width, big: pick(F.A, { square: 78, portrait: 90, story: 104 }), parts })}
+      <div data-layer={layer} style={{ position: 'absolute', left: EDGE, right: EDGE, top: F.top, bottom: F.bottom, display: 'flex', flexDirection: 'column', justifyContent: R.length < 4 ? 'center' : 'flex-start' }}>
         {header ? <div style={{ height: headH, flexShrink: 0, display: 'flex', alignItems: 'flex-end', paddingBottom: 6, borderBottom: `3px solid ${pc(parts, 'ruleColor', pal.accent)}`, fontFamily: MONO, fontSize: 13, letterSpacing: 2, fontWeight: 700, color: pc(parts, 'roundColor', pal.accent) }}>{header}</div> : null}
         {R.length === 0 ? empty(pal, emptyText) : null}
         {R.map((r, i) => (
-          <div key={i} style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, borderBottom: i < R.length - 1 ? `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}` : 'none' }}>
+          <div key={i} data-fit-row style={{ height: rowH, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16, minWidth: 0, borderBottom: i < R.length - 1 ? `1px solid ${pc(parts, 'dividerColor', `${pal.ink}1f`)}` : 'none' }}>
             {renderRow(r, i, rowH)}
           </div>
         ))}
@@ -343,7 +351,7 @@ export function ReviewResults({ palette: pal, width = 1080, height = 1080, team 
         <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, flexDirection: right ? 'row-reverse' : 'row', opacity: won ? 1 : 0.62 }}>
           <Crest src={logo} name={name} size={Math.round(z.crest * 0.8)} pal={pal} />
           <div style={{ minWidth: 0, flex: 1, textAlign: right ? 'right' : 'left' }}>
-            <AutoFitText text={up(name)} max={nm} min={12} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
+            <AutoFitText text={up(name)} max={nm} min={12} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
           </div>
           <div style={{ fontFamily: DISPLAY, fontSize: Math.round(nm * 1.1), color: won ? pc(parts, 'statColor', pal.accent) : pc(parts, 'nameColor', pal.ink), flexShrink: 0, whiteSpace: 'nowrap' }}>{score}</div>
         </div>
@@ -355,9 +363,9 @@ export function ReviewResults({ palette: pal, width = 1080, height = 1080, team 
             <div style={{ fontFamily: MONO, fontSize: z.sub, opacity: 0.6, flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
             {side(r.away, r.awayScore, r.awayLogo, r.winner === 'away', true)}
           </div>
-          <div style={{ fontFamily: MONO, fontSize: z.sub, letterSpacing: 1.2, opacity: 0.7, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'subColor', undefined) }}>
+          <FitLine size={z.sub} style={{ fontFamily: MONO, letterSpacing: 1.2, opacity: 0.7, textAlign: 'center', color: pc(parts, 'subColor', undefined) }}>
             {up([r.margin, many ? r.comp : ''].filter(Boolean).join(' · '))}
-          </div>
+          </FitLine>
         </div>
       )
     },
@@ -372,11 +380,11 @@ function rankedRow(pal, parts, rowH, { rank, logo, name, sub, value, valueSmall 
       {rank !== undefined ? <div style={{ fontFamily: MONO, fontSize: Math.round(z.sub * 1.3), fontWeight: 700, color: pc(parts, 'numColor', pal.accent), width: Math.round(z.sub * 2.4), flexShrink: 0 }}>{rank}</div> : null}
       <Crest src={logo} name={name} size={z.crest} pal={pal} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <AutoFitText text={up(name)} max={z.name} min={13} lines={1} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
-        {sub ? <div style={{ fontFamily: MONO, fontSize: z.sub, letterSpacing: 1, opacity: 0.65, marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: pc(parts, 'subColor', undefined) }}>{up(sub)}</div> : null}
+        <AutoFitText text={up(name)} max={z.name} min={13} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, letterSpacing: 0.5, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} />
+        {sub ? <FitLine size={z.sub} style={{ fontFamily: MONO, letterSpacing: 1, opacity: 0.65, marginTop: 4, color: pc(parts, 'subColor', undefined) }}>{up(sub)}</FitLine> : null}
       </div>
       <div style={{ flexShrink: 0, textAlign: 'right', maxWidth: '45%' }}>
-        <div style={{ fontFamily: DISPLAY, fontSize: valueSmall ? Math.round(z.fig * 0.7) : z.fig, lineHeight: 1, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.accent), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{up(value)}</div>
+        <FitLine size={valueSmall ? Math.round(z.fig * 0.7) : z.fig} style={{ fontFamily: DISPLAY, lineHeight: 1, letterSpacing: -0.5, color: pc(parts, 'statColor', pal.accent) }}>{up(value)}</FitLine>
       </div>
     </>
   )
@@ -418,7 +426,7 @@ export function ReviewLadder({ palette: pal, width = 1080, height = 1080, team =
         <>
           <div style={{ fontFamily: MONO, fontSize: Math.round(z.sub * 1.3), fontWeight: 700, color: pc(parts, 'numColor', pal.accent), width: Math.round(z.sub * 2.4), flexShrink: 0 }}>{r.rank}</div>
           <Crest src={r.logo} name={r.team} size={Math.round(z.crest * 0.85)} pal={pal} />
-          <div style={{ flex: 1, minWidth: 0 }}><AutoFitText text={up(r.team)} max={z.name} min={13} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 0 }}><AutoFitText text={up(r.team)} max={z.name} min={13} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%' }} /></div>
           <div style={{ ...num, width: 70, opacity: 0.7 }}>{r.played ?? ''}</div>
           <div style={{ ...num, width: 90, opacity: 0.7 }}>{`${r.won ?? 0}-${r.lost ?? 0}`}</div>
           <div style={{ ...num, width: 90, color: pc(parts, 'statColor', pal.accent) }}>{r.points ?? 0}</div>
@@ -443,7 +451,7 @@ export function ReviewFixtures({ palette: pal, width = 1080, height = 1080, team
         <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, flexDirection: right ? 'row-reverse' : 'row', opacity: name === 'Bye' ? 0.55 : 1 }}>
           {name === 'Bye' ? null : <Crest src={logo} name={name} size={Math.round(z.crest * 0.8)} pal={pal} />}
           <div style={{ minWidth: 0, flex: 1, textAlign: right ? 'right' : 'left' }}>
-            <AutoFitText text={up(name)} max={nm} min={12} lines={1} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
+            <AutoFitText text={up(name)} max={nm} min={12} lines={1} slack={EXPORT_SLACK} style={{ fontFamily: DISPLAY, lineHeight: 1, color: pc(parts, 'nameColor', undefined), maxWidth: '100%', textAlign: right ? 'right' : 'left' }} />
             {rank ? <div style={{ fontFamily: MONO, fontSize: Math.max(9, z.sub - 2), opacity: 0.6, letterSpacing: 1 }}>{up(rank)}</div> : null}
           </div>
         </div>
@@ -455,9 +463,9 @@ export function ReviewFixtures({ palette: pal, width = 1080, height = 1080, team
             <div style={{ fontFamily: DISPLAY, fontSize: nm, color: pc(parts, 'numColor', pal.accent), flexShrink: 0, whiteSpace: 'nowrap' }}>V</div>
             {side(f.away, f.awayRank, f.awayLogo, true)}
           </div>
-          <div style={{ fontFamily: MONO, fontSize: z.sub, letterSpacing: 1.2, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: f.pick ? pc(parts, 'roundColor', pal.accent) : pc(parts, 'subColor', pal.ink), opacity: f.pick ? 1 : 0.7, fontWeight: f.pick ? 700 : 400 }}>
+          <FitLine size={z.sub} style={{ fontFamily: MONO, letterSpacing: 1.2, textAlign: 'center', color: f.pick ? pc(parts, 'roundColor', pal.accent) : pc(parts, 'subColor', pal.ink), opacity: f.pick ? 1 : 0.7, fontWeight: f.pick ? 700 : 400 }}>
             {up([f.pick ? 'MATCH OF THE ROUND' : '', many ? f.comp : '', f.bye ? '' : f.when, f.bye ? '' : f.venue].filter(Boolean).join(' · '))}
-          </div>
+          </FitLine>
         </div>
       )
     },

@@ -61,6 +61,7 @@ function buildNav({ modules, counts, storefront }) {
     // button that opens a draft already addressed to it.
     { to: '/admin/comms/segments', label: 'Segments', icon: 'filter', cap: CAP.MANAGE_COMMS, module: 'comms' },
     { to: '/admin/comms/templates', label: 'Templates', icon: 'sheet', cap: CAP.MANAGE_COMMS, module: 'comms' },
+    { to: '/admin/comms/contacts', label: 'Contacts', icon: 'teams', cap: CAP.MANAGE_COMMS, module: 'comms' },
     { to: '/admin/comms/settings', label: 'Email settings', icon: 'settings', cap: CAP.MANAGE_COMMS, module: 'comms' },
 
     { heading: 'Club' },
@@ -114,6 +115,7 @@ function buildInternalNav({ counts }) {
     { to: '/admin/comms/segments', label: 'Segments', icon: 'filter' },
     { to: '/admin/comms/templates', label: 'Templates', icon: 'sheet' },
     { to: '/admin/comms/campaigns', label: 'Campaigns', icon: 'rotation' },
+    { to: '/admin/comms/contacts', label: 'Contacts', icon: 'teams' },
     { to: '/admin/comms/settings', label: 'Email settings', icon: 'settings' },
   ]
 }

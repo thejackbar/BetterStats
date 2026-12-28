@@ -132,3 +132,6 @@
 | Branch, L12696-12700 | history only (stale branch note) | FLAG-OPS-1 |
 | Architecture, L12701-12707 | rules extracted | Rule 26 |
 | Key Notes, L12812-12819 | rules extracted | Rules 27 to 31 |
+
+- **Automated emails to a trial club are stopped, except BetterAdmin Campaigns** (v9.174.6, `services/trial_email_stop.py`, full wording of each in `docs/dev-notes/trial-emails-stopped.md`). The six trial lifecycle emails (`services/trial_lifecycle`) are off for every club: the daily job is not scheduled, `scan_and_send` returns `{"stopped": True}` and `_send` refuses, all behind `LIFECYCLE_EMAILS_STOPPED`, not a platform setting. The club notification digest (`services/notification_scan`) is not emailed to a TRIAL CLUB (`is_trial_club`: has trialled, holds no `active` or `past_due` module row): `scan_org` closes the email channel so no delivery is queued, and `dispatch_emails` marks anything already queued `skipped` so a club that subscribes is not flooded. The in-app bell is unchanged. To email a trial club, build a Campaign; never add an exception inside a sender. The sign-up verification code, password reset and invite emails, webinar emails, internal staff alerts and club-feature emails are deliberately not stopped (table in the doc).
+

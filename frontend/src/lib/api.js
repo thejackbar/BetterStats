@@ -215,6 +215,16 @@ function tzQuery() {
   return tz ? `?tz=${encodeURIComponent(tz)}` : ''
 }
 
+// The campaign log's filters as a query string. Only the filters that are set are sent.
+function commsSeqLogQuery(f, page) {
+  const qs = new URLSearchParams()
+  for (const k of ['date_from', 'date_to', 'club', 'contact', 'template', 'segment', 'step', 'result']) {
+    if (f[k]) qs.set(k, f[k])
+  }
+  if (page) { qs.set('limit', String(page.limit)); qs.set('offset', String(page.offset)) }
+  return qs.toString()
+}
+
 export const api = {
   // Set BetterIQ's Grade Type / Match Type filter. Lives on `api` (not just as
   // a bare export) because every caller already holds this object, and the
@@ -273,7 +283,30 @@ export const api = {
   // Performance Tracker (routers/performance.py): one competition's round from a
   // match link, and the tracked rounds. A PATCH changes only the keys sent.
   performancePull: (q) => request(`/admin/performance/pull?q=${encodeURIComponent(q || '')}`),
+  // BetterAssociation (routers/association.py): saved association pages, their grades, the weekends they play.
+  associationSources: () => request('/admin/association/sources'),
+  associationAddSource: (url, name) => request('/admin/association/sources', { method: 'POST', body: JSON.stringify({ url, ...(name ? { name } : null) }) }),
+  associationUpdateSource: (id, fields) => request(`/admin/association/sources/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  associationArchiveSource: (id) => request(`/admin/association/sources/${id}/archive`, { method: 'POST' }),
+  associationGrades: (id, season) => request(`/admin/association/sources/${id}/grades${season ? `?season=${encodeURIComponent(season)}` : ''}`),
+  // Player spotlight (services/association_players.py): clubs in the saved associations, a club's
+  // players, and one player from one or more profiles (several = a temporary merge, never saved).
+  associationClubs: () => request('/admin/association/clubs'),
+  associationClubPlayers: (clubId) => request(`/admin/association/clubs/${encodeURIComponent(clubId)}/players`),
+  associationPlayer: (profiles, year) => request(`/admin/association/player?p=${encodeURIComponent(profiles)}${year ? `&year=${encodeURIComponent(year)}` : ''}`),
+  associationPlayerElsewhere: (profiles, read = false) => request(`/admin/association/player/elsewhere?p=${encodeURIComponent(profiles)}${read ? '&read=true' : ''}`),
+  associationWeeks: (gradeIds) => request(`/admin/association/weeks?grades=${encodeURIComponent((gradeIds || []).join(','))}`),
   performanceRounds: () => request('/admin/performance/rounds'),
+  // Mid Season Review (clubs): the season so far, read live, and the club's saved words.
+  seasonReview: ({ start, end, grades = [] } = {}) => {
+    const q = new URLSearchParams()
+    if (start) q.set('start', start)
+    if (end) q.set('end', end)
+    for (const g of grades) q.append('g', g)
+    return request(`/admin/season-review?${q.toString()}`)
+  },
+  seasonReviewNotes: (key) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`),
+  saveSeasonReviewNotes: (key, patch) => request(`/admin/season-review/notes?key=${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }),
   performanceCreateRound: () => request('/admin/performance/rounds', { method: 'POST' }),
   performanceRound: (id) => request(`/admin/performance/rounds/${id}`),
   performanceSaveRound: (id, fields) => request(`/admin/performance/rounds/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
@@ -386,6 +419,11 @@ export const api = {
   adminTagCompetitionJunior: (id, isJunior) =>
     request(`/admin/competitions/${id}/junior`, {
       method: 'PATCH', body: JSON.stringify({ is_junior: isJunior }),
+    }),
+  // Whether games in a competition count towards the club's senior tally (migration 429).
+  adminSetCompetitionCountsSenior: (id, countsSenior) =>
+    request(`/admin/competitions/${id}/counts-senior`, {
+      method: 'PATCH', body: JSON.stringify({ counts_senior: countsSenior }),
     }),
   // What "hide juniors" would hide right now, whether or not it is switched on.
   adminJuniorsPreview: () => request('/admin/juniors/preview'),
@@ -555,6 +593,8 @@ export const api = {
   unmarkNotPlayed: (gameId, playerId) =>
     request(`/games/${gameId}/not-played/${playerId}`, { method: 'DELETE' }),
   getPlayerGamesForExclusion: (playerId) => request(`/club-admin/game-exclusions/players/${playerId}/games`),
+  // A pasted scorecard link: that game's team list ({kind: 'game' | 'choose' | 'unknown'}, as matchLookup)
+  findExclusionGame: (link) => request(`/club-admin/game-exclusions/find-game?link=${encodeURIComponent(link)}`),
   // A whole match the club leaves out of its players' stats (a friendly, a pre-season cup).
   getStatExclusions: () => request('/club-admin/stat-exclusions'),
   lookupStatExclusion: (link) => request(`/club-admin/stat-exclusions/lookup?link=${encodeURIComponent(link)}`),
@@ -574,6 +614,24 @@ export const api = {
     request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'PUT', body: JSON.stringify({ rows, ...extras }) }),
   resetFow: (gameId, innings) =>
     request(`/games/${gameId}/fall-of-wickets/${innings}`, { method: 'DELETE' }),
+  // A club types the extras Cricket Australia's card has wrong for one innings of a synced match.
+  getExtrasEditor: (gameId) => request(`/games/${gameId}/extras`),
+  // body: { extras_total?, byes?, leg_byes?, wides?, no_balls?, penalties? }
+  saveExtras: (gameId, innings, body) =>
+    request(`/games/${gameId}/extras/${innings}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetExtras: (gameId, innings) =>
+    request(`/games/${gameId}/extras/${innings}`, { method: 'DELETE' }),
+  // Hat-tricks recorded against a match, ticked per bowler.
+  // A club types how one of its batters was out where the synced card is blank or wrong.
+  getDismissalEditor: (gameId) => request(`/games/${gameId}/dismissals`),
+  // body: { method, fielder_name?, bowler_name?, caught_behind? }
+  saveDismissal: (gameId, innings, position, body) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetDismissal: (gameId, innings, position) =>
+    request(`/games/${gameId}/dismissals/${innings}/${position}`, { method: 'DELETE' }),
+  getHatTricks: (gameId) => request(`/games/${gameId}/hat-tricks`),
+  setHatTrick: (gameId, playerId, on) =>
+    request(`/games/${gameId}/hat-tricks/${playerId}`, { method: 'PUT', body: JSON.stringify({ hat_trick: on }) }),
 
   // Admin / merge tools
   getMergeCandidates: (orgId) => request(`/admin/merge-candidates?org_id=${orgId}`),
@@ -721,7 +779,7 @@ export const api = {
     request(`/admin/fill-ins/links/${linkId}/show-name`, { method: 'POST', body: JSON.stringify({ show }) }),
 
   // Grade category label + public visibility
-  classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order } = {}) =>
+  classifyGrade: (gradeName, { category, categories, match_formats, is_public, display_order, counts_senior } = {}) =>
     request('/admin/grades/classify', {
       method: 'PATCH',
       // Only send what the caller actually set: the endpoint reads an omitted
@@ -734,6 +792,7 @@ export const api = {
         ...(match_formats !== undefined ? { match_formats } : {}),
         ...(is_public !== undefined ? { is_public } : {}),
         ...(display_order !== undefined ? { display_order } : {}),
+        ...(counts_senior !== undefined ? { counts_senior } : {}),
       }),
     }),
   applyGradeSuggestions: () =>
@@ -2530,6 +2589,8 @@ export const api = {
   // Login-attempt audit log (super admin). opts: { limit, onlyFailures, q }
   // Better HQ > Reporting > Trial Summary: every club that signed up or went on a trial.
   superTrialSummary: () => request('/club-admin/super/trial-summary'),
+  // Its Calendar view: trial dates, emails sent, setup steps and admin use per Perth day, start to end inclusive.
+  superTrialCalendar: (start, end) => request(`/club-admin/super/trial-summary/calendar?start=${start}&end=${end}`),
   superListLoginAttempts: (opts = {}) => {
     const p = new URLSearchParams()
     if (opts.limit) p.set('limit', opts.limit)
@@ -2724,6 +2785,11 @@ export const api = {
     }),
   // Association socials workspaces (BetterSocials only, no club behind them).
   superListAssociationWorkspaces: () => request('/club-admin/super/association-workspaces'),
+  // BetterAssociation's nominated users (routers/club_admin, services/association_access.py).
+  superAssociationAccess: () => request('/club-admin/super/association-access'),
+  superCreateAssociationUser: (data) => request('/club-admin/super/association-users', { method: 'POST', body: JSON.stringify(data) }),
+  superSetAssociationAccess: (userId, workspaceIds) =>
+    request(`/club-admin/super/association-access/${userId}`, { method: 'PUT', body: JSON.stringify({ workspace_ids: workspaceIds }) }),
   superCreateAssociationWorkspace: (data) =>
     request('/club-admin/super/association-workspaces', { method: 'POST', body: JSON.stringify(data) }),
   superCreateClub: (data) =>
@@ -2860,6 +2926,8 @@ export const api = {
     const qs = params.toString()
     return request(`/club-admin/billing/discount-report${qs ? `?${qs}` : ''}`)
   },
+  // Named people only — routers/revenues.py. basis: 'fy' | 'season'.
+  superRevenues: (basis) => request(`/club-admin/super/revenues?basis=${encodeURIComponent(basis)}`),
   // Setup Wizard analytics (super-admin) — routers/wizard_analytics.py.
   superWizardAnalytics: () => request('/club-admin/super/wizard-analytics'),
   // BetterCricket-managed discount coupons (migration 154) —
@@ -4516,14 +4584,26 @@ export const api = {
   commsSeqGet: (id) => request(`/club-admin/comms/sequences/${id}`),
   commsSeqUpdate: (id, data) =>
     request(`/club-admin/comms/sequences/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  // A new draft with the same setup and none of the original's clubs or history.
+  commsSeqDuplicate: (id) => request(`/club-admin/comms/sequences/${id}/duplicate`, { method: 'POST' }),
+  // Rename only, in any state. Not the full-definition save.
+  commsSeqRename: (id, name) =>
+    request(`/club-admin/comms/sequences/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   commsSeqDelete: (id) => request(`/club-admin/comms/sequences/${id}`, { method: 'DELETE' }),
-  commsSeqSegmentSummary: (segmentId) => request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}`),
-  commsSeqPreview: (id) => request(`/club-admin/comms/sequences/${id}/preview`, { method: 'POST' }),
+  commsSeqSegmentSummary: (segmentId, category = 'marketing') =>
+    request(`/club-admin/comms/sequences/segment-summary?segment_id=${encodeURIComponent(segmentId)}&category=${encodeURIComponent(category)}`),
+  // Clubs the entry segment matches that have nobody who can be emailed, with the reason for each.
+  commsSeqCannotBeEmailed: (id) => request(`/club-admin/comms/sequences/${id}/cannot-be-emailed`),
+  // onlyNew: what activating with "only new clubs meeting the criteria" would do (clubs that started qualifying today).
+  commsSeqPreview: (id, { onlyNew = false } = {}) =>
+    request(`/club-admin/comms/sequences/${id}/preview${onlyNew ? '?only_new=true' : ''}`, { method: 'POST' }),
   commsSeqActivate: (id, includeExisting) =>
     request(`/club-admin/comms/sequences/${id}/activate`, { method: 'POST', body: JSON.stringify({ include_existing: includeExisting }) }),
   commsSeqPause: (id) => request(`/club-admin/comms/sequences/${id}/pause`, { method: 'POST' }),
   commsSeqResume: (id) => request(`/club-admin/comms/sequences/${id}/resume`, { method: 'POST' }),
   commsSeqEnd: (id) => request(`/club-admin/comms/sequences/${id}/end`, { method: 'POST' }),
+  commsSeqRemoveClub: (id, enrolmentId) =>
+    request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}/remove`, { method: 'POST' }),
   commsSeqRunNow: (id) => request(`/club-admin/comms/sequences/${id}/run-now`, { method: 'POST' }),
   commsSeqOverview: (id) => request(`/club-admin/comms/sequences/${id}/overview`),
   commsSeqRecipients: (id, { q = '', state = '', limit = 50, offset = 0 } = {}) => {
@@ -4533,6 +4613,18 @@ export const api = {
     qs.set('limit', String(limit))
     qs.set('offset', String(offset))
     return request(`/club-admin/comms/sequences/${id}/recipients?${qs.toString()}`)
+  },
+  commsSeqLog: (id, f = {}, { limit = 50, offset = 0 } = {}) =>
+    request(`/club-admin/comms/sequences/${id}/log?${commsSeqLogQuery(f, { limit, offset })}`),
+  // The same filters as a CSV download, named by the server.
+  commsSeqLogCsv: async (id, f = {}) => {
+    const res = await fetch(`${BASE}/club-admin/comms/sequences/${id}/log.csv?${commsSeqLogQuery(f)}`, { credentials: 'include' })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Download failed (${res.status})`)
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'campaign-log.csv'
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a'); a.href = url; a.download = name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
   },
   commsSeqEnrolment: (id, enrolmentId) =>
     request(`/club-admin/comms/sequences/${id}/enrolments/${enrolmentId}`),
@@ -4596,6 +4688,9 @@ export const api = {
   commsSegmentExportCsvUrl: (id) => `${BASE}/club-admin/comms/segments/${id}/export.csv`,
   commsSegmentOptions: () => request('/club-admin/comms/segments/options'),
   // The UNION size of a saved segment (rules ∪ static set) — the rail figure.
+  // Opt out the contacts in a segment today. Without apply it only counts and samples; with apply it needs the count it showed.
+  commsSegmentOptOut: (id, body) =>
+    request(`/club-admin/comms/segments/${id}/opt-out-contacts`, { method: 'POST', body: JSON.stringify(body) }),
   commsSegmentSize: (id) => request(`/club-admin/comms/segments/${id}/size`),
   // The frozen hand-picked (static) member set on a segment. Persist immediately.
   commsSegmentMembers: (id) => request(`/club-admin/comms/segments/${id}/members`),

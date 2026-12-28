@@ -86,7 +86,7 @@ function ContactRow({ c, action, onDetails, last, checked, onCheck, tag }) {
 const isSendable = (c) => c.subscribed === true && !c.suppressed
 
 export function StaticMembersProvider({
-  children, segmentId, memberIds, inCount, outCount, reachable, otherRoute, clubs, onChanged,
+  children, segmentId, memberIds, inCount, outCount, reachable, otherRoute, clubs, notEmailable = 0, unsubscribed = 0, onChanged,
 }) {
   const [memberRows, setMemberRows] = useState(segmentId ? null : [])
   const [contacts, setContacts] = useState(null)
@@ -178,7 +178,7 @@ export function StaticMembersProvider({
   const toggleTile = (which) => setShow(s => ({ ...s, [which]: !s[which] }))
 
   const value = {
-    segmentId, inCount, outCount, reachable, otherRoute, clubs,
+    segmentId, inCount, outCount, reachable, otherRoute, clubs, notEmailable, unsubscribed,
     show, toggleTile,
     query, setQuery, filters, setFilters, modes, setModes,
     facetOptions, showDirChips, activeFilters, clearAll,
@@ -232,6 +232,12 @@ export function SegmentTiles() {
           <b style={{ color: 'var(--pb-positive-ink)' }}>{sm.reachable.toLocaleString()}</b> reachable by email
           {sm.otherRoute > 0 && <> · <b style={{ color: '#f5b542' }}>{sm.otherRoute.toLocaleString()}</b> need another route</>}
           {sm.clubs > 0 && <> · <b style={{ color: 'var(--pb-accent-ink)' }}>{sm.clubs.toLocaleString()}</b> {sm.clubs === 1 ? 'club' : 'clubs'}</>}
+          {sm.notEmailable > 0 && (
+            <span data-testid="not-emailable"> · <b style={{ color: '#f5b542' }}>{sm.notEmailable.toLocaleString()}</b> will not be emailed
+              {sm.unsubscribed > 0 && <> ({sm.unsubscribed.toLocaleString()} unsubscribed{sm.notEmailable > sm.unsubscribed ? ', the rest bounced or suppressed' : ''})</>}
+              {sm.unsubscribed === 0 && <> (bounced, complained or suppressed)</>}
+            </span>
+          )}
         </div>
       )}
     </div>

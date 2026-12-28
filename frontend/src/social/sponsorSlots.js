@@ -37,8 +37,11 @@ import { SPONSOR_SLOTS as DESIGN } from './design-templates'
 import { SPONSOR_SLOTS as DESIGN2 } from './design-templates-2'
 import { SPONSOR_SLOTS as DESIGN3 } from './design-templates-3'
 import { SPONSOR_SLOTS as MINIMAL } from './minimal-templates'
+import { SPONSOR_SLOTS as SQUAD_CARDS } from './squad-cards-template'
+import { SPONSOR_SLOTS as SEASON } from './season-review-templates'
+import { SPONSOR_SLOTS as SPOTLIGHT } from './player-spotlight-templates'
 
-const SLOTS = { ...CRICKET, ...SPLIT, ...CARD, ...GLASS, ...COVER, ...HIGHLIGHTS, ...GIANT, ...ROUND, ...TOTW, ...MILESTONES, ...EVENT, ...REVIEW, ...CARDS, ...DESIGN, ...DESIGN2, ...DESIGN3, ...MINIMAL }
+const SLOTS = { ...CRICKET, ...SPLIT, ...CARD, ...GLASS, ...COVER, ...HIGHLIGHTS, ...GIANT, ...ROUND, ...TOTW, ...MILESTONES, ...EVENT, ...REVIEW, ...CARDS, ...DESIGN, ...DESIGN2, ...DESIGN3, ...MINIMAL, ...SQUAD_CARDS, ...SEASON, ...SPOTLIGHT }
 
 /** Does this layout reserve a sponsor slot of its own? */
 export function hasSponsorSlot(templateId) {
