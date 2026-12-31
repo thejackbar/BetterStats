@@ -60,6 +60,7 @@
 **Sync internals**
 35. Two passes per full sync: Grassroots aggregate (`playhq_client.get_*_stats`, source of `player_season_stats`), then the scores pass (`sync_grassroots_game_level_data`). Per-game session pattern avoids async session deadlock. Never run a second game-level source (same match, different UUIDs, duplicate rows).
 36. `sync_runs`: `update_sync_run`/`finish_sync_run` MERGE stats. Stale `running` rows become `error` at startup. `owns_run = run_id is None`: when a caller passes `run_id`, the CALLER must call `finish_sync_run` (hard-refresh does, on its true-success branch).
+36a. A run row is closed by whoever opened it, on every way out. `sync_organisation` opens and closes the row for a caller that passes no `run_id` (the scheduler); `_sync_organisation_impl` never does. `sync._LIVE_RUNS` is what this process is working on, so a `running` row that is not in it (`sync_run_is_live`) is dead: `stop_sync_run` closes a dead or paused row and only flags a live one. Never cancel with `request_sync_control` alone, a flag on a dead row is read by nobody. Archive: grep `Dead sync rows`.
 37. `merge_logs` maps (columns `removed_player_id` / `keep_player_id`, NOT `kept_`): filter `undone_at IS NULL`, resolve transitively with a cycle break, in both the aggregate and game passes. The game pass checks `known_player_ids` then `merged_away` at all five `participantId` consumers (batting, bowling, fielding, FOW, derived partnerships).
 38. An `except` that hides a DB error must roll back AND hand back objects the request still reads. A bare `db.rollback()` expires every loaded instance; the next attribute read raises `greenlet_spawn has not been called`. Use `_rollback_keeping(db, *instances)` (`routers/admin.py`).
 
@@ -93,6 +94,7 @@
 - Club silently short results after a failed scorecard pull: watermark stepped over it (rule 27).
 - Club stops syncing when its new season opens: "nothing played" decided from grades not yet created (rule 32).
 - Games missing from a club, run says OK: `gr_matches_seen` is more than `gr_games_new` + `gr_games_skipped_done` + `gr_games_skipped_no_data` (pre-v9.120.4.1) or `gr_games_failed` is above 0. A swallowed per-game error; first read `gr_game_errors` in `/organisations/{id}/sync-logs`. A foreign key on `player_id` means a dangling redirect (rule 55): a chain that ends at a player who is not in `players`, or loops back on itself. Judge the END of the chain (recursive CTE); a row whose immediate `keep_player_id` is missing is often fine.
+- Two or more syncs for one club "running" for days at the same count (Melville, 3/32): the runs raised and were never closed (rule 36a). The error is in the container log as `Sync failed for org`, and from v9.178.2.2 on the row itself.
 - `Column expression ... got <property object>` from `select(Player.display_name)`: it is a Python property. Select mapped columns, compute in Python.
 
 ## How to verify a change here

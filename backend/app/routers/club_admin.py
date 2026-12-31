@@ -2764,19 +2764,20 @@ async def super_club_sync_control(
     """Pause Sync / Cancel Sync / Continue Sync for a club's current Full
     Sync — the All Clubs "Full sync activity" row actions. The target run is
     resolved server-side from the club's most recent running-or-paused
-    org_full/org_hard_refresh row (the per-org run locks mean there's never
-    more than one), so the client only ever needs to say which club + which
-    action, not track a run id itself.
+    org_full/org_hard_refresh row, so the client only ever needs to say which
+    club + which action, not track a run id itself.
 
     Pause/Cancel a RUNNING sync are cooperative — they set sync_runs.control
     and wait for the run's own loop checkpoint (services/sync.py's
     _check_sync_control) to notice, typically within a season or a few dozen
     games. Cancelling an already-PAUSED sync is immediate (nothing is
-    running to signal). Continue starts a brand new incremental sync — safe
-    even for a paused Full Rebuild, since its wipe phase already committed
-    before the pause took effect; see pause_sync_run's docstring."""
+    running to signal), and so is cancelling a row left 'running' by a sync
+    that is no longer going (services/sync.py's stop_sync_run). Continue
+    starts a brand new incremental sync — safe even for a paused Full Rebuild,
+    since its wipe phase already committed before the pause took effect; see
+    pause_sync_run's docstring."""
     from app.services.sync import (
-        request_sync_control, cancel_sync_run, start_sync_run,
+        request_sync_control, start_sync_run, stop_sync_run,
     )
 
     action = (body.action or "").strip().lower()
@@ -2805,13 +2806,21 @@ async def super_club_sync_control(
         return {"status": "pause_requested", "run_id": str(run.id)}
 
     if action == "cancel":
-        if not run:
-            raise HTTPException(status_code=409, detail="No running or paused sync to cancel")
-        if run.status == "running":
-            await request_sync_control(run.id, "cancel")
-            return {"status": "cancel_requested", "run_id": str(run.id)}
-        await cancel_sync_run(run.id, {})
-        return {"status": "cancelled", "run_id": str(run.id)}
+        # Every open row of the club, not just the newest: a run that died
+        # without closing its row leaves one behind each time it is tried.
+        open_ids = (await db.execute(
+            select(SyncRun.id).where(
+                SyncRun.org_id == club.id,
+                SyncRun.kind.in_(_FULL_SYNC_KINDS),
+                SyncRun.status.in_(("running", "paused")),
+            ).order_by(SyncRun.started_at.desc())
+        )).scalars().all()
+        results = {rid: await stop_sync_run(rid) for rid in open_ids}
+        for outcome in ("cancel_requested", "cancelled"):
+            for rid, got in results.items():
+                if got == outcome:
+                    return {"status": outcome, "run_id": str(rid)}
+        raise HTTPException(status_code=409, detail="No running or paused sync to cancel")
 
     # continue
     if not run or run.status != "paused":

@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import unquote_plus
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1620,6 +1620,7 @@ async def background_processes(
 
     All read-only and cheap; the panel polls this every few seconds.
     """
+    from app.services.sync import STOPPABLE_KINDS, sync_run_is_live
     now = datetime.now(timezone.utc)
 
     def _secs(ts) -> Optional[int]:
@@ -1639,7 +1640,7 @@ async def background_processes(
     # ── Syncs (running or paused) ────────────────────────────────────────────
     sync_rows = (await db.execute(text("""
         SELECT sr.id, sr.org_id, sr.kind, sr.status, sr.started_at, sr.updated_at,
-               sr.stats, sr.player_id,
+               sr.stats, sr.player_id, sr.control,
                o.name AS club_name,
                u.email AS user_email, u.display_name AS user_display_name,
                p.name AS player_name, p.display_name_override AS player_display_name
@@ -1673,6 +1674,11 @@ async def background_processes(
             "done": st.get("progress_done"),
             "total": st.get("progress_total"),
             "resumed_after_restart": bool(st.get("resumed_after_restart")),
+            "can_cancel": r["kind"] in STOPPABLE_KINDS,
+            "cancelling": r["control"] == "cancel",
+            # Still marked running, but nothing in this process is working on it.
+            "dead": (r["status"] == "running" and r["kind"] in STOPPABLE_KINDS
+                     and not sync_run_is_live(r["id"], r["org_id"])),
         })
 
     # Orgs with a sync/rebuild currently in flight. Used below as the sole
@@ -1851,6 +1857,20 @@ async def background_processes(
         "registrations": registrations,
         "onboarding": onboarding,
     }
+
+
+@router.post("/club-admin/usage/background-processes/syncs/{run_id}/cancel")
+async def cancel_background_sync(
+    run_id: _uuid.UUID,
+    _: User = Depends(require_super_admin),
+):
+    """Cancel one sync from the panel. A live one stops at its next checkpoint;
+    one with nothing behind it is closed straight away (sync.stop_sync_run)."""
+    from app.services.sync import stop_sync_run
+    outcome = await stop_sync_run(run_id)
+    if outcome is None:
+        raise HTTPException(status_code=409, detail="That sync has already finished")
+    return {"status": outcome, "run_id": str(run_id)}
 
 
 @router.get("/club-admin/usage/background-settings")

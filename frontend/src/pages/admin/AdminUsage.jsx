@@ -433,6 +433,7 @@ function BackgroundProcessesSection() {
   const [, tick] = useState(0)
   const [open, toggle] = useCollapse('bgproc', true)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [cancelling, setCancelling] = useState(null)
 
   const load = useCallback(async () => {
     try {
@@ -454,6 +455,18 @@ function BackgroundProcessesSection() {
     const id = setInterval(() => tick(n => n + 1), 1000)
     return () => clearInterval(id)
   }, [])
+
+  const cancelSync = async (runId) => {
+    setCancelling(runId)
+    try {
+      await api.adminCancelBackgroundSync(runId)
+      await load()
+    } catch (e) {
+      setError(e?.message || 'Could not cancel that sync')
+    } finally {
+      setCancelling(null)
+    }
+  }
 
   const syncs = (data?.syncs || []).filter(Boolean)
   const prewarms = (data?.iq_prewarm || []).filter(Boolean)
@@ -523,11 +536,21 @@ function BackgroundProcessesSection() {
                     <span className="font-display font-bold text-[12px] text-pb-text">{s.kind_label}</span>
                     {s.status === 'paused'
                       ? <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded border pb-hairline text-pb-amber">paused</span>
-                      : <Dot on color="#8b5cf6" title="running" />}
+                      : s.dead
+                        ? <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded border pb-hairline text-pb-amber" title="Nothing is working on this sync any more. Its record was never closed.">not running</span>
+                        : <Dot on color="#8b5cf6" title="running" />}
                     {s.resumed_after_restart && (
                       <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded border pb-hairline text-pb-accent" title="Auto-restarted after a server restart">auto-resumed</span>
                     )}
                     <span className="font-mono text-[10px] text-pb-faint ml-auto">{fmtSecs(s.running_seconds)}</span>
+                    {s.can_cancel && (
+                      <button onClick={() => cancelSync(s.run_id)}
+                        disabled={cancelling === s.run_id || s.cancelling}
+                        title={s.dead ? 'Close this record' : 'Stop this sync at its next safe checkpoint'}
+                        className="font-mono text-[10px] px-2 py-0.5 rounded border pb-hairline text-pb-red/80 hover:text-pb-red disabled:opacity-50">
+                        {s.cancelling ? 'Stopping' : s.dead ? 'Clear' : 'Cancel'}
+                      </button>
+                    )}
                   </div>
                   <div className="font-mono text-[11px] text-pb-faint mt-0.5 truncate">
                     {s.club_name || '—'}{s.player_name ? ` · ${s.player_name}` : ''}

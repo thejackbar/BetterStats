@@ -2080,6 +2080,8 @@ export const api = {
   // Snapshot of running background work — syncs, IQ prewarms, in-flight
   // registrations, active Setup Wizard sessions (Current Background Processes).
   adminUsageBackgroundProcesses: () => request('/club-admin/usage/background-processes'),
+  adminCancelBackgroundSync: (runId) =>
+    request(`/club-admin/usage/background-processes/syncs/${runId}/cancel`, { method: 'POST' }),
   // Idle-abandonment limits for the Current Background Processes panel (the
   // Settings dialog): how long a mid-flow registration / onboarding club can sit
   // idle before it's dropped from the panel as abandoned.

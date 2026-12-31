@@ -477,6 +477,51 @@ async def request_sync_control(run_id: uuid.UUID, action: str) -> bool:
         return True
 
 
+# The runs that go through ``sync_organisation`` and honour a cancel. sync_runs
+# also holds jobs of other kinds (competition grouping, a single player's deep
+# sync), which close their own rows and never read ``control``.
+STOPPABLE_KINDS = ("org_full", "org_hard_refresh", "org_recent", "org_quick")
+
+# run id -> club id, for each run this process is working on (or holding in the
+# governor queue) right now. Every sync runs in the one API process and a
+# restart closes whatever it left 'running', so a 'running' row that is not in
+# here has nothing driving it.
+_LIVE_RUNS: dict[uuid.UUID, str] = {}
+
+
+def sync_run_is_live(run_id: uuid.UUID, org_id) -> bool:
+    """Is anything still working on this 'running' row?
+
+    The two in-memory club guards cover the parts of a run that happen outside
+    ``sync_organisation``: a Full Rebuild's wipe, and the gap between the row
+    being written and the task starting. They name a club, not a run, so they
+    only vouch for this row when no other run of the club is the live one."""
+    if run_id in _LIVE_RUNS:
+        return True
+    if str(org_id) in _LIVE_RUNS.values():
+        return False
+    from app.routers.organisations import _org_sync_running
+    from app.routers.club_admin import _hard_refresh_running
+    return str(org_id) in _org_sync_running or str(org_id) in _hard_refresh_running
+
+
+async def stop_sync_run(run_id: uuid.UUID) -> Optional[str]:
+    """Cancel one club sync, whatever state it is in.
+
+    ``cancel_requested``: it is live, so its loop stops at the next checkpoint.
+    ``cancelled``: it was paused, or was left 'running' with nothing behind it,
+    so the row is closed here. A flag on a dead row is never read by anybody.
+    ``None``: there is no such sync, or it has already finished."""
+    async with async_session_maker() as session:
+        run = await session.get(SyncRun, run_id)
+    if not run or run.kind not in STOPPABLE_KINDS or run.status not in ("running", "paused"):
+        return None
+    if run.status == "running" and sync_run_is_live(run.id, run.org_id):
+        return "cancel_requested" if await request_sync_control(run.id, "cancel") else None
+    await cancel_sync_run(run.id, {})
+    return "cancelled"
+
+
 async def pause_sync_run(run_id: uuid.UUID, stats: dict) -> None:
     """Finalize a run as 'paused' once its loop has honoured a pause request
     and exited cleanly. Deliberately leaves completed_at unset — the run
@@ -753,13 +798,34 @@ async def sync_organisation(
     ``since`` switches the run to INCREMENTAL mode — see
     ``_sync_organisation_impl``. The scheduled runs pass it; every manual
     action leaves it None and gets exactly the sync it always did."""
-    if run_id is not None and _SYNC_GOVERNOR.locked():
-        await update_sync_run(run_id, {
-            "progress_phase": "Queued — waiting for another club's sync to finish",
-            "progress_pct": 0, "progress_done": None, "progress_total": None,
-        })
-    async with _SYNC_GOVERNOR:
-        result = await _sync_organisation_impl(org_id_str, run_id=run_id, kind=kind, since=since)
+    # The scheduled runs pass no run_id, so their row is opened here and has to be
+    # closed here too, whichever way the run ends. The scheduler only logs what
+    # comes out of this function: a run that blew up used to stay 'running' until
+    # the next restart, with its error in the container log and nowhere else.
+    org_uuid = _parse_uuid(org_id_str)
+    owns_run = run_id is None and org_uuid is not None
+    if owns_run:
+        run_id = await start_sync_run(org_uuid, kind)
+    if run_id is not None:
+        _LIVE_RUNS[run_id] = org_id_str
+    try:
+        if run_id is not None and _SYNC_GOVERNOR.locked():
+            await update_sync_run(run_id, {
+                "progress_phase": "Queued — waiting for another club's sync to finish",
+                "progress_pct": 0, "progress_done": None, "progress_total": None,
+            })
+        async with _SYNC_GOVERNOR:
+            result = await _sync_organisation_impl(org_id_str, run_id=run_id, kind=kind, since=since)
+        if owns_run:
+            await finish_sync_run(run_id, result, result.get("error") or "")
+    except SyncControlSignal:
+        raise  # the checkpoint that raised it has already finalised the row
+    except Exception as e:
+        if owns_run:
+            await finish_sync_run(run_id, {}, f"Unexpected error: {str(e)[:2000]}")
+        raise
+    finally:
+        _LIVE_RUNS.pop(run_id, None)
     # Outside the governor: the fee refresh is database-only and must not hold
     # the slot another club's sync is queued behind.
     if kind != "player_deep":
@@ -856,11 +922,6 @@ async def _sync_organisation_impl(
         f"Starting sync for org {org_id_str} (run_id={run_id}, kind={kind}"
         + (f", since={since}" if incremental else "") + ")"
     )
-
-    org_uuid = _parse_uuid(org_id_str)
-    owns_run = run_id is None
-    if owns_run and org_uuid:
-        run_id = await start_sync_run(org_uuid, kind)
 
     org_data = await playhq_client.get_organisation(org_id_str)
     if not org_data:
@@ -1462,9 +1523,7 @@ async def _sync_organisation_impl(
         except Exception:
             logger.exception("public cache rebuild not scheduled for %s", org_id_str)
 
-        if run_id and owns_run:
-            await finish_sync_run(run_id, stats)
-        elif run_id:
+        if run_id:
             await update_sync_run(run_id, stats)
         return stats
 
