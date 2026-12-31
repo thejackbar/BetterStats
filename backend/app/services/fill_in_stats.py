@@ -182,9 +182,9 @@ async def claim_participant(db: AsyncSession, org_id, guid: str, name: str) -> P
     """The club's player record for a Cricket Australia participant: the one it holds under that id,
     else a new one with sync's identity (id = the raw id, or uuid5(org, id) only when another club
     already holds the raw id; grassroots_id = the raw id). Flushes, does not commit."""
-    from app.services import player_privacy
+    from app.services import player_identity, player_privacy
     try:
-        guid_uuid = uuid.UUID(guid)
+        uuid.UUID(guid)
     except (ValueError, TypeError):
         raise FillInError("That participant id is not a valid id.")
     org_uuid = org_id if isinstance(org_id, uuid.UUID) else uuid.UUID(str(org_id))
@@ -192,8 +192,10 @@ async def claim_participant(db: AsyncSession, org_id, guid: str, name: str) -> P
         Player.organisation_id == org_uuid, Player.grassroots_id == guid))).scalar_one_or_none()
     if player is not None:
         return player
-    clash = await db.get(Player, guid_uuid)
-    new_id = uuid.uuid5(org_uuid, guid) if clash is not None else guid_uuid
+    player, new_id = await player_identity.resolve(db, org_uuid, guid)
+    if player is not None:
+        await db.flush()
+        return player
     player = Player(id=new_id, name=name, organisation_id=org_uuid, grassroots_id=guid)
     await player_privacy.protect_new_player(db, player, guid)
     db.add(player)

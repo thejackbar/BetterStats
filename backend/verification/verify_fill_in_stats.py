@@ -147,7 +147,7 @@ EXTRA_DDL = (
         bowler_wicket_ids JSONB DEFAULT '[]', fielder_wicket_ids JSONB DEFAULT '[]',
         grade_stat_ids JSONB DEFAULT '[]', appearance_game_ids JSONB DEFAULT '[]',
         imported_stat_ids JSONB DEFAULT '[]', carried_row_ids JSONB DEFAULT '{}',
-        removed_cricketstatz_player_id TEXT, undone_at TIMESTAMPTZ)""",
+        removed_cricketstatz_player_id TEXT, removed_player_grassroots_id TEXT, undone_at TIMESTAMPTZ)""",
     """CREATE TABLE IF NOT EXISTS audit_logs (
         id SERIAL PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW(), org_id UUID NOT NULL,
         user_id UUID, action TEXT NOT NULL, target_type TEXT, target_id TEXT, details JSONB DEFAULT '{}')""",

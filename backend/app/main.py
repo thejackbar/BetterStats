@@ -1330,6 +1330,11 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE merge_logs ADD COLUMN IF NOT EXISTS "
             "removed_cricketstatz_player_id TEXT"
         ))
+        # Migration 433: the Cricket Australia id of the merged-away record
+        # (services/merge_log_identity_ddl.STATEMENTS, also run by alembic's 433).
+        from app.services.merge_log_identity_ddl import STATEMENTS as _MERGE_LOG_IDENTITY_DDL
+        for _stmt in _MERGE_LOG_IDENTITY_DDL:
+            await conn.execute(text(_stmt))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS merge_pair_ignores (
                 id SERIAL PRIMARY KEY,

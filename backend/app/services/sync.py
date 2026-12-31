@@ -121,16 +121,6 @@ def _parse_uuid(val: str) -> Optional[uuid.UUID]:
         return None
 
 
-def _org_player_id(org_id: uuid.UUID, grassroots_guid: str) -> uuid.UUID:
-    """Per-club player id derived from the org + raw CA participant GUID.
-
-    Mirrors the Season id scheme (uuid5(org, grassroots_id)). A CA participant
-    GUID is shared across every club a person plays for, so it can't be a global
-    primary key — this gives each club its own deterministic id for that person.
-    """
-    return uuid.uuid5(org_id, grassroots_guid)
-
-
 async def _resolve_org_player(
     session: AsyncSession,
     org_id: uuid.UUID,
@@ -156,16 +146,16 @@ async def _resolve_org_player(
     # resurrect it; the caller redirects its stats to the kept player.
     if grassroots_guid in merged_away:
         return None
-    guid_uuid = _parse_uuid(grassroots_guid)
     # Only mint a per-club uuid5 id when the raw GUID is ALREADY a player id in
     # another club (the genuine shared-participant collision). Otherwise keep
-    # using the raw GUID as the id — that's the legacy scheme the game-level
-    # scorecard sync relies on (it matches scorecard participantId == player id),
-    # so ordinary single-club players are completely unaffected. Per-club uuid5
-    # players are aggregate-only until the game-level sync learns to translate
-    # participantId -> player id (a separate, testable step).
-    clash = await session.get(Player, guid_uuid) if guid_uuid else None
-    new_id = _org_player_id(org_id, grassroots_guid) if clash is not None else guid_uuid
+    # using the raw GUID as the id, so ordinary single-club players are
+    # completely unaffected. A row the club already has under either id, but
+    # that lost its participant id, is taken back rather than inserted again.
+    from app.services import player_identity
+    held, new_id = await player_identity.resolve(session, org_id, grassroots_guid)
+    if held is not None:
+        org_player_map[grassroots_guid] = held.id
+        return held.id
     if new_id is None:
         return None
     new_player = Player(id=new_id, name=name, organisation_id=org_id, grassroots_id=grassroots_guid)

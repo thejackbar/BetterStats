@@ -643,6 +643,7 @@ async def _merge_players_core(
         keep_original_playhq_id = keep.playhq_id
         removed_playhq_id = remove.playhq_id
         removed_cricketstatz_id = getattr(remove, "cricketstatz_player_id", None)
+        removed_grassroots_id = remove.grassroots_id
         removed_name = remove.name
         removed_display_name = remove.display_name_override or remove.name
 
@@ -678,7 +679,8 @@ async def _merge_players_core(
                     fielding_stat_ids, fall_of_wicket_ids,
                     batter1_partnership_ids, batter2_partnership_ids, milestone_ids,
                     bowler_wicket_ids, fielder_wicket_ids, grade_stat_ids, appearance_game_ids,
-                    imported_stat_ids, carried_row_ids, removed_cricketstatz_player_id
+                    imported_stat_ids, carried_row_ids, removed_cricketstatz_player_id,
+                    removed_player_grassroots_id
                 ) VALUES (
                     :org_id, :keep_id, :keep_name,
                     :remove_id, :remove_name, :remove_playhq_id,
@@ -687,7 +689,8 @@ async def _merge_players_core(
                     :field_ids, :fow_ids,
                     :b1_ids, :b2_ids, :mil_ids,
                     :bw_ids, :fw_ids, :grade_ids, :appear_ids,
-                    :imported_ids, CAST(:carried AS JSONB), :removed_cs_id
+                    :imported_ids, CAST(:carried AS JSONB), :removed_cs_id,
+                    :removed_gr_id
                 )
             """),
             {
@@ -713,6 +716,8 @@ async def _merge_players_core(
                 "imported_ids": json.dumps(moved_imported_ids),
                 "carried": json.dumps(carried),
                 "removed_cs_id": removed_cricketstatz_id,
+                # '' says "it had none"; NULL is left for a merge from before the column.
+                "removed_gr_id": removed_grassroots_id or "",
             },
         )
 
@@ -1823,11 +1828,14 @@ async def undo_merge(req: UndoMergeRequest, db: AsyncSession = Depends(get_db), 
         keep.playhq_id = None
         await db.flush()
 
-    # Re-create removed player. grassroots_id (raw CA participant GUID, added in
-    # migration 062) must be restored or the next sync won't find this row by
-    # (org, grassroots_id) and would mint a fresh per-club duplicate. The merge
-    # log predates the column, but for every legacy row the id IS the raw GUID,
-    # so id::text is the correct value (it's exactly what 062's backfill used).
+    # Re-create removed player. grassroots_id (raw CA participant GUID) must be
+    # restored or the next sync won't find this row by (org, grassroots_id). It
+    # is the row's own id only at the first club to see the person: writing that
+    # for everyone else left a row sync could neither find nor insert, and every
+    # sync of that club died on it (services/player_identity.py).
+    from app.services import player_identity
+    restored_gid = await player_identity.restored_grassroots_id(
+        db, req.org_id, remove_id, log.get("removed_player_grassroots_id"))
     await db.execute(
         text("""
             INSERT INTO players (id, name, organisation_id, playhq_id, grassroots_id, claimed)
@@ -1839,7 +1847,7 @@ async def undo_merge(req: UndoMergeRequest, db: AsyncSession = Depends(get_db), 
             "name": log["removed_player_name"],
             "org_id": req.org_id,
             "playhq_id": log["removed_player_playhq_id"],
-            "grassroots_id": str(remove_id),
+            "grassroots_id": restored_gid,
         },
     )
     # The raw INSERT above skips the create-time guard. A person who asked to be

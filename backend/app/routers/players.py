@@ -1769,7 +1769,7 @@ async def claim_fill_in(
     if not guid or not name:
         raise HTTPException(status_code=400, detail="grassroots_participant_id and name are required")
     try:
-        guid_uuid = uuid.UUID(guid)
+        uuid.UUID(guid)
     except ValueError:
         raise HTTPException(status_code=400, detail="grassroots_participant_id is not a valid id")
 
@@ -1781,13 +1781,15 @@ async def claim_fill_in(
     )
     player = existing_res.scalar_one_or_none()
 
+    new_id = None
     if player is None:
-        # Only mint a per-club uuid5 id when the raw GUID is already a player
-        # id elsewhere (a genuine shared-participant collision) — same rule
-        # sync.py's _resolve_org_player uses, so this row and a future sync
-        # agree on the same id.
-        clash = await db.get(Player, guid_uuid)
-        new_id = uuid.uuid5(club.id, guid) if clash is not None else guid_uuid
+        # The rule sync.py's _resolve_org_player uses, so this row and a future
+        # sync agree on the same id: a per-club uuid5 only when the raw GUID is
+        # already a player elsewhere, and a row the club already has under
+        # either id is taken back rather than inserted again.
+        from app.services import player_identity
+        player, new_id = await player_identity.resolve(db, club.id, guid)
+    if player is None:
         player = Player(id=new_id, name=name, organisation_id=club.id, grassroots_id=guid)
         await player_privacy.protect_new_player(db, player, guid)
         db.add(player)

@@ -55,7 +55,7 @@ EXTRA_DDL = (
         bowler_wicket_ids JSONB DEFAULT '[]', fielder_wicket_ids JSONB DEFAULT '[]',
         grade_stat_ids JSONB DEFAULT '[]', appearance_game_ids JSONB DEFAULT '[]',
         imported_stat_ids JSONB DEFAULT '[]',
-        carried_row_ids JSONB DEFAULT '{}', removed_cricketstatz_player_id TEXT,
+        carried_row_ids JSONB DEFAULT '{}', removed_cricketstatz_player_id TEXT, removed_player_grassroots_id TEXT,
         undone_at TIMESTAMPTZ
     )
     """,
